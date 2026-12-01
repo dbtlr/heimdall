@@ -1171,9 +1171,12 @@ describe('the price table', () => {
 });
 
 // What a refresh says: the error it throws, or how many Sessions it refreshed.
-const outcome = async (sql: SQL): Promise<string> => {
+const outcome = async (
+  sql: SQL,
+  options?: Parameters<typeof refreshSessionInsight>[1],
+): Promise<string> => {
   try {
-    return `refreshed ${String(await refreshSessionInsight(sql))}`;
+    return `refreshed ${String(await refreshSessionInsight(sql, options))}`;
   } catch (error) {
     return String(error);
   }
@@ -1208,7 +1211,109 @@ describe('a Session whose refresh fails', () => {
     await addRequest(db.sql, 'poison', 'poison-late', 30);
 
     expect(await outcome(db.sql)).toMatch(/poison/u);
+    expect(await outcome(db.sql)).toMatch(/poison/u);
+    expect(await outcome(db.sql)).toMatch(/poison/u);
+    expect(await outcome(db.sql)).toBe('refreshed 0');
+
+    // A price change marks every Session's totals through a range, not by key.
+    await price(db.sql, 4_000_000);
+
+    expect(await outcome(db.sql)).toMatch(/poison/u);
   });
+});
+
+// How many times each stale Session's refresh has failed.
+const attempts = (sql: SQL) =>
+  sql`SELECT session_id, attempts FROM stale_sessions ORDER BY session_id`;
+
+describe('a Session whose refresh exceeds the statement timeout', () => {
+  // Stands in for the Hub's STATEMENT_TIMEOUT_MS, set the way openDatabase sets it: well
+  // under the trigger's 2 s sleep, and far above any other statement here, even on a slow runner.
+  const STATEMENT_TIMEOUT_MS = 1000;
+  const TEST_TIMEOUT_MS = 15_000;
+  const timeout =
+    /Could not refresh 1 Session\(s\): claude-code laptop-1 slow: canceling statement due to statement timeout$/u;
+
+  // Two stale Sessions, s1 and slow, whose latest requests are at the given
+  // seconds; storing slow's totals sleeps past the statement timeout.
+  const slowAndHealthy = async (db: Db, latest: { s1: number; slow: number }) => {
+    await addSession(db.sql, { id: 's1', requests: [10] });
+    await addSession(db.sql, { id: 'slow', requests: [20] });
+    await db.sql`
+      CREATE FUNCTION delay_session_totals() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        PERFORM pg_sleep(2);
+        RETURN NEW;
+      END
+      $$
+    `;
+    await db.sql`
+      CREATE TRIGGER delay_slow_session BEFORE INSERT ON stored_session_totals
+        FOR EACH ROW WHEN (NEW.session_id = 'slow') EXECUTE FUNCTION delay_session_totals()
+    `;
+    await addRequest(db.sql, 's1', 's1-late', latest.s1);
+    await addRequest(db.sql, 'slow', 'slow-late', latest.slow);
+    return new SQL({ connection: { statement_timeout: STATEMENT_TIMEOUT_MS }, url: db.url.href });
+  };
+
+  test(
+    'fails, is named, and is left after 3 tries until marked again',
+    async () => {
+      await using db = await database();
+      // s1 is picked first, so slow's failure counts on slow, not on the first Session picked;
+      // s2 is picked after slow, so the timeout holds up no Session behind it.
+      await addSession(db.sql, { id: 's2', requests: [5] });
+      await using timed = await slowAndHealthy(db, { s1: 25, slow: 21 });
+      await addRequest(db.sql, 's2', 's2-late', 15);
+
+      const first = await outcome(timed);
+      expect(
+        await db.sql`
+      SELECT session_id, requests::int AS requests FROM insight.session_totals ORDER BY session_id
+    `,
+      ).toEqual([
+        { requests: 2, session_id: 's1' },
+        { requests: 2, session_id: 's2' },
+        { requests: 1, session_id: 'slow' },
+      ]);
+      expect(first).toMatch(timeout);
+      expect(await attempts(db.sql)).toEqual([{ attempts: 1, session_id: 'slow' }]);
+
+      expect(await outcome(timed)).toMatch(timeout);
+      expect(await outcome(timed)).toMatch(timeout);
+      expect(await attempts(db.sql)).toEqual([{ attempts: 3, session_id: 'slow' }]);
+      expect(await outcome(timed)).toBe('refreshed 0');
+
+      await addRequest(db.sql, 'slow', 'slow-again', 22);
+
+      expect(await outcome(timed)).toMatch(timeout);
+      expect(await attempts(db.sql)).toEqual([{ attempts: 1, session_id: 'slow' }]);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  // The Hub's budget is shorter than its statement timeout, so a run ends right
+  // after the Session that timed out; the Sessions it left must not pay for it.
+  test(
+    'ends a run whose budget it spent without counting against the Sessions it left',
+    async () => {
+      await using db = await database();
+      await using timed = await slowAndHealthy(db, { s1: 11, slow: 21 });
+
+      expect(await outcome(timed, { budgetMs: 0 })).toMatch(timeout);
+      expect(await attempts(db.sql)).toEqual([
+        { attempts: 0, session_id: 's1' },
+        { attempts: 1, session_id: 'slow' },
+      ]);
+      // s1 has failed fewer times, so the next run takes it before slow.
+      expect(await outcome(timed, { budgetMs: 0 })).toBe('refreshed 1');
+      expect(await outcome(timed, { budgetMs: 0 })).toMatch(timeout);
+      expect(await outcome(timed, { budgetMs: 0 })).toMatch(timeout);
+      expect(await attempts(db.sql)).toEqual([{ attempts: 3, session_id: 'slow' }]);
+      expect(await outcome(timed, { budgetMs: 0 })).toBe('refreshed 0');
+    },
+    TEST_TIMEOUT_MS,
+  );
 });
 
 describe('the refresh order', () => {
