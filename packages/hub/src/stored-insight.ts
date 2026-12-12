@@ -64,7 +64,7 @@ export const refreshSessionInsight = async (
   return finish(refreshed, failed);
 };
 
-// The pass finished processing its queue but individual Sessions failed.
+// The pass reached its normal stopping point, but individual Sessions failed.
 export class SessionRefreshError extends Error {
   override name = 'SessionRefreshError';
 }

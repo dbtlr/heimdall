@@ -57,7 +57,10 @@ export type RefreshPass = {
 // continuity, without attributing either neighbor's work to this day.
 export const summarizePasses = (start: number, passes: readonly RefreshPass[], carry: number) => {
   let previous: RefreshPass | undefined;
-  let trailing = carry;
+  // A clock correction can cross midnight more than once. Only the last
+  // finish belonging to yesterday supplies its trailing run.
+  const predecessor = passes.findLast((pass) => pass.finished_at.getTime() < start);
+  let trailing = 0;
   let longest = 0;
   let covered = true;
   let complete = true;
@@ -68,7 +71,16 @@ export const summarizePasses = (start: number, passes: readonly RefreshPass[], c
   for (const pass of passes) {
     const time = pass.finished_at.getTime();
     if (time < start) {
+      if (previous && previous.finished_at.getTime() >= start) {
+        covered = false;
+      }
+      trailing = pass === predecessor ? carry : 0;
       previous = pass;
+      continue;
+    }
+    // Only the first following finish establishes coverage at the end.
+    // Keep looking for in-day rows, even after seeing that neighbor.
+    if (closed && time >= start + DAY_MS) {
       continue;
     }
     const sameRun = previous?.hub_run === pass.hub_run;
@@ -83,8 +95,10 @@ export const summarizePasses = (start: number, passes: readonly RefreshPass[], c
     }
     if (time >= start + DAY_MS) {
       closed = true;
-      break;
+      previous = pass;
+      continue;
     }
+    closed = false;
     if (gap || !sameRun) {
       trailing = 0;
     }

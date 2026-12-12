@@ -109,6 +109,43 @@ test('a restart at 70 seconds preserves coverage but ends a pressure run carried
   expect(summarizePasses(midnight, rows.slice(0, -1), 7).complete).toBe(false);
 });
 
+test('a clock reversal across midnight counts each finish once and breaks pressure on both days', () => {
+  const rows = passes();
+  const boundary = midnight + day;
+  rows.push({
+    budget_ms: 10000,
+    elapsed_ms: 10000,
+    eligible: 1,
+    finished_at: new Date(boundary - 5000),
+    hub_run: 'one',
+    id: 1443,
+    ordinal: 1443,
+    outcome: 'abort',
+  });
+  const next = passes();
+  for (const row of next.slice(1)) {
+    row.finished_at = new Date(row.finished_at.getTime() + day);
+    row.id += 1442;
+    row.ordinal += 1442;
+    rows.push(row);
+  }
+  const first = summarizePasses(midnight, rows, 0);
+  expect(first).toMatchObject({
+    abort: 1,
+    covered: false,
+    longest: 1440,
+    success: 1440,
+    trailing: 1,
+  });
+  expect(summarizePasses(boundary, rows, first.trailing)).toMatchObject({
+    abort: 0,
+    covered: false,
+    // The measured abort after the clock step starts a fresh run across midnight.
+    longest: 1441,
+    success: 1441,
+  });
+});
+
 test('a measured abort qualifies on budget and backlog but makes pressure incomplete', () => {
   const rows = passes();
   for (const row of rows.slice(4)) {
