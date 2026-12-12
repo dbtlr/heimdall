@@ -52,3 +52,4 @@ A Harness that changes where or how it writes transcripts needs a Collector rele
 
 - 2026-10-09: Clarification. Every Report carries the Collector's whole set of sources and its spool's size and age, not only Reports sent when the set changes, because the spool changes with every acknowledged chunk. A Collector that captures nothing reports no sources and an empty spool. The decision is unchanged.
 - 2026-10-11: Clarification. Deleting generations also removes the Session facts derived from them, re-deriving any that another generation still holds ([ADR-0014](0014-session-insight-is-a-rebuildable-projection-read-through-insight-views.md)), so nothing derived outlives its transcript. The decision is unchanged.
+- 2026-12-12: [Hub scale history](../spec.md#hub-scale-history) records aggregate observations of the Hub. These survive transcript deletion and System purge until normal expiry. All Session-level projections still follow transcript deletion.

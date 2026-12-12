@@ -559,6 +559,81 @@ upgrade alongside anything else it reports. Parser failure reasons never reach
 the dashboard. Rebuild start time and rejected Report counts are not
 recorded.
 
+## Hub scale history
+
+The Hub measures archive growth and refresh work independently of System health
+([ADR-0026](decisions/0026-the-hub-records-scale-history-and-reports-sustained-refresh-pressure.md)). It never sends a push for these measurements.
+Thresholds, level evaluation, Doctor and the statistics API are separate work.
+
+### Refresh observations
+
+After every refresh, including a failure, the Hub appends to `scale_passes` in
+execution order. Each row has an increasing id, Hub run identifier, ordinal
+within that run, UTC finish time, elapsed milliseconds from a monotonic clock,
+work budget in milliseconds (currently 10,000), outcome, and the remaining
+counts of eligible Sessions, set-aside Sessions and unexpanded ranges. A range
+can cover many Sessions or overlap another range. Its count stays separate.
+A failed observation warns and leaves a gap without rolling back refresh work.
+A missing ordinal or known recording failure breaks coverage even within 70 seconds.
+
+A pass contributes to pressure if it spent at least its work budget and left
+eligible Sessions (fewer than three attempts). Record the longest consecutive
+run reached in each UTC day, counting a pass on its finish day. Carry the
+trailing length across midnight, even past the lifetime of the individual rows.
+A measured pass that misses either test ends the run. An individual Session
+failure counts under the same rule as success. An abort that prevents the Hub
+from processing the queue, such as a failure expanding ranges or picking work,
+makes the day's pressure evidence incomplete even if measurements survived.
+Keep valid measurements as lower bounds.
+
+A Hub restart breaks a run. With at most 70 seconds between finishes and no
+known lost observation, the restart alone leaves coverage intact. Longer gaps
+or lost observations break the run and make the affected days incomplete.
+Check both day boundaries against neighboring finishes, including gaps across
+midnight. A day with no passes has no coverage. Incomplete evidence can raise
+a level but cannot lower or clear one.
+
+The third failure of a Session stamps `stale_sessions.set_aside_at` in the same
+transaction. Becoming eligible or leaving the queue removes the stamp. Existing
+waits start unknown. If any start is unknown, the oldest known wait gives only
+a lower bound, or the age is unknown when no start is known. With none waiting,
+the count is zero and the age is inapplicable.
+
+### Nightly observations
+
+The Hub checks for due work at startup and hourly. The scale pass summarizes
+the previous UTC day after allowing 70 seconds for the next finish. In one
+transaction it publishes rows in `scale_daily` keyed by UTC day and statistic.
+Each has its actual observation time, value and evidence quality. Missing
+evidence affects only the measurements that need it. A retry cannot duplicate
+a day or overwrite a completed sample.
+
+- From the day's passes keep counts by outcome (success, Session failure,
+  abort), peak duration in milliseconds, peak eligible count and longest
+  pressure run in passes. Keep the trailing run for continuation.
+- At collection time sample eligible, pending range and set-aside counts and
+  oldest set-aside age in milliseconds. Sample visible Session and request
+  counts and maximum requests in one Session across all its conversations
+  (zero for an empty archive). These follow `insight.sessions` and
+  `insight.requests`, including current parser selection and the exclusion of
+  Sessions being re-derived. They do not depend on refresh progress.
+
+After downtime, process recoverable days oldest first. A recovered alert
+therefore carries through subsequent incomplete days. A later evaluation takes
+precedence over an older one. Reconstruct pass summaries only from surviving
+evidence. Leave missed point samples absent, including when recovering an
+older day alongside the current nightly collection. Never fill them with a
+later archive or queue size. Retain passes for 14 days and daily results for
+365 days. Expire observations independently of parser changes and rebuilds.
+
+Historical measurements describe the whole Hub. They contain no System or
+Session identifiers, transcript paths, content or error text. Transcript
+deletion and System purge, including `--transcripts`, leave those aggregates
+until normal expiry. A historical maximum can still describe the size of a
+Session since deleted. The next observation reflects the surviving visible
+archive. Any per-Session counts used to compute these observations are part
+of the projection and follow its deletion rules.
+
 ## Reading the records back
 
 The Collector sends its whole record set in a Report's `records` section when it starts, when a `record` or `forget` changes the set, and an hour after the Hub last answered a Report carrying the set. The section carries each record as the provisioner recorded it and the kind and name of each record the Collector could not read from its own state. A row whose kind or name the section cannot carry, which only a damaged state file holds, is left out, and the Collector logs a warning. A job's runs are not part of the set.
