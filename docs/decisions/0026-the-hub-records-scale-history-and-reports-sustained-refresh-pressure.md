@@ -69,3 +69,7 @@ Expose only aggregate measurements and their interpretation. Exclude Session ide
 - A backlog can build and drain between nightly evaluations. Pass history preserves the sequence for diagnosis. After 14 days only daily evidence remains.
 - A missed night is distinguishable from recovery. A warning can outlast the underlying problem until the next complete observation.
 - The implementing changes must specify the storage schema, limits, request parameters and response fields alongside the code that uses them. This decision sets the behavior for those changes.
+
+## Changelog
+
+- 2026-12-12: [Hub scale history](../spec.md#hub-scale-history) records aggregate observations of the Hub. These survive transcript deletion and System purge until normal expiry. All Session-level projections still follow transcript deletion.

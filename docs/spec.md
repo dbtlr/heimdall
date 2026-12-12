@@ -504,7 +504,7 @@ listens, and before any timer pass runs, it stores `version`, `started_at`, and
 `delivery_configured`, a boolean that never includes a destination, topic, or
 credential. A Hub that fails to start, such as one that cannot bind its port,
 leaves the running Hub's row alone. `last_runs` maps each timer pass the Hub runs
-(`listening`, `prune`, `conditions`, `parse`, `refresh`, `upstreams`, `prices`,
+(`listening`, `prune`, `conditions`, `parse`, `refresh`, `scale`, `upstreams`, `prices`,
 and `delivery` when delivery is configured) to its schedule, `interval_ms` and
 `budget_ms`, and, in epoch milliseconds, when its latest run started
 (`started_at`) and finished (`finished_at`), when a run last succeeded
@@ -514,7 +514,7 @@ budget is the longest one run is meant to take: for refresh, its 10-second
 budget plus one 30-second statement timeout; for prices, its 30-second fetch plus one 30-second statement
 timeout for each of the five statements its write runs, the lock wait
 included, 180 seconds in all; for every other pass, which has no time cap of its
-own, one statement timeout. A status write waits at most one
+own, one statement timeout. The hourly scale pass has a 30-second budget. A status write waits at most one
 second for a lock another session holds on the row. A failed status write logs a
 warning and fails neither startup nor the pass.
 
@@ -529,7 +529,7 @@ finished within twice its interval; one that never ran counts from when the Hub
 started. With the intervals above, that is 150 seconds for Conditions, 90
 seconds for listening and delivery, 60 seconds for parse, 70 seconds for
 refresh, 630 seconds for upstream checks, two hours and 30 seconds for
-prune, and two hours and three minutes for prices. A pass whose runs keep failing shows as failing since its first failure,
+prune and scale, and two hours and three minutes for prices. A pass whose runs keep failing shows as failing since its first failure,
 even while a new run is in progress. The Hub was last heard at the newest of
 `hub_listening.heard_at`, the row's `started_at`, and every pass's
 `started_at`, `finished_at`, and `succeeded_at`, since the running Hub wrote
@@ -558,6 +558,83 @@ as unknown, and while the table itself is missing the page asks for a Hub
 upgrade alongside anything else it reports. Parser failure reasons never reach
 the dashboard. Rebuild start time and rejected Report counts are not
 recorded.
+
+## Hub scale history
+
+The Hub measures archive growth and refresh work independently of System health
+([ADR-0026](decisions/0026-the-hub-records-scale-history-and-reports-sustained-refresh-pressure.md)). It never sends a push for these measurements.
+Thresholds, level evaluation, Doctor and the statistics API are separate work.
+
+### Refresh observations
+
+After every refresh, including a failure, the Hub appends to `scale_passes` in
+execution order. Each row has an increasing id, Hub run identifier, ordinal
+within that run, UTC finish time, elapsed milliseconds from a monotonic clock,
+work budget in milliseconds (currently 10,000), outcome, and the remaining
+counts of eligible Sessions, set-aside Sessions and unexpanded ranges. A range
+can cover many Sessions or overlap another range. Its count stays separate.
+A failed observation warns and leaves a gap without rolling back refresh work.
+A missing ordinal or known recording failure breaks coverage even within 70 seconds.
+
+A pass contributes to pressure if it spent at least its work budget and left
+eligible Sessions (fewer than three attempts). Record the longest consecutive
+run reached in each UTC day, counting a pass on its finish day. Carry the
+trailing length across midnight, even past the lifetime of the individual rows.
+A measured pass that misses either test ends the run. An individual Session
+failure counts under the same rule as success. An abort that prevents the Hub
+from processing the queue, such as a failure expanding ranges or picking work,
+makes the day's pressure evidence incomplete even if measurements survived.
+An abort with both measurements extends the run if it meets both tests and
+ends it otherwise. A missing measurement always breaks the run, including
+at midnight. Keep valid measurements as lower bounds.
+
+A Hub restart breaks a run. With at most 70 seconds between finishes and no
+known lost observation, the restart alone leaves coverage intact. Longer gaps
+or lost observations break the run and make the affected days incomplete.
+Check both day boundaries against neighboring finishes, including gaps across
+midnight. A day with no passes has no coverage. Incomplete evidence can raise
+a level but cannot lower or clear one.
+
+The third failure of a Session stamps `stale_sessions.set_aside_at` in the same
+transaction. Becoming eligible or leaving the queue removes the stamp. Existing
+waits start unknown. If any start is unknown, the oldest known wait gives only
+a lower bound, or the age is unknown when no start is known. With none waiting,
+the count is zero and the age is inapplicable.
+
+### Nightly observations
+
+The Hub checks for due work at startup and hourly. The scale pass summarizes
+the previous UTC day after allowing 70 seconds for the next finish. In one
+transaction it publishes rows in `scale_daily` keyed by UTC day and statistic.
+Each has its actual observation time, value and evidence quality. Missing
+evidence affects only the measurements that need it. A retry cannot duplicate
+a day or overwrite a completed sample.
+
+- From the day's passes keep counts by outcome (success, Session failure,
+  abort), peak duration in milliseconds, peak eligible count and longest
+  pressure run in passes. Keep the trailing run for continuation.
+- At collection time sample eligible, pending range and set-aside counts and
+  oldest set-aside age in milliseconds. Sample visible Session and request
+  counts and maximum requests in one Session across all its conversations
+  (zero for an empty archive). These follow `insight.sessions` and
+  `insight.requests`, including current parser selection and the exclusion of
+  Sessions being re-derived. They do not depend on refresh progress.
+
+After downtime, process recoverable days oldest first. A recovered alert
+therefore carries through subsequent incomplete days. A later evaluation takes
+precedence over an older one. Reconstruct pass summaries only from surviving
+evidence. Leave missed point samples absent, including when recovering an
+older day alongside the current nightly collection. Never fill them with a
+later archive or queue size. Retain passes for 14 days and daily results for
+365 days. Expire observations independently of parser changes and rebuilds.
+
+Historical measurements describe the whole Hub. They contain no System or
+Session identifiers, transcript paths, content or error text. Transcript
+deletion and System purge, including `--transcripts`, leave those aggregates
+until normal expiry. A historical maximum can still describe the size of a
+Session since deleted. The next observation reflects the surviving visible
+archive. Any per-Session counts used to compute these observations are part
+of the projection and follow its deletion rules.
 
 ## Reading the records back
 
@@ -796,7 +873,7 @@ Every fact carries its Harness and the parser version that wrote it, and the `in
 
 Versions only move forward. A Hub whose parser is older than its Harness's current version, as when two Hubs share a database during an upgrade, leaves that Harness alone and logs why. No Hub switches a Harness back to an earlier version. A Hub deletes only facts of versions earlier than both the current version, which each delete reads as it runs, and its own. A version earlier than the current one never becomes current again, so no Hub deletes the current version's facts or a newer Hub's rebuild, and a Hub that falls behind during a run deletes none of a version later than its own.
 
-A request counts once within a System's source, however many generations or files hold it, keyed by the Harness's own id for it, and so does a tool call. Deleting generations with `heimdall-hub transcripts delete` deletes, in the same transaction, the facts of every Session the generations touched, and resets that Session's other generations so the next runs parse them again. The Session leaves the views until its current version has parsed it again from the generations that still hold it, so it reappears whole and never half-built. A request or a tool call that another Session's generation still holds is derived again from that generation, and that Session stays shown. A live Session that only grows stays shown, its new facts appearing as they are parsed. The cleanup of an earlier version's facts takes no lock, so it can deadlock with a delete, and PostgreSQL aborts one of them. An aborted cleanup loses nothing and a later run repeats it; an aborted delete tries its transaction again, up to three tries with a short backoff, and fails with the deadlock after the third, having deleted nothing. A delete waits for any batch being stored to commit, and no batch is stored while a delete runs: a run that finds one under way leaves the rest to the next run. So a batch either commits before the delete reads the facts, or finds its generation deleted or its progress reset, and nothing derived outlives its transcript. A Session touched during a rebuild stays hidden until the rebuild's version is current and has parsed it again, since only the new parser runs.
+A request counts once within a System's source, however many generations or files hold it, keyed by the Harness's own id for it, and so does a tool call. Deleting generations with `heimdall-hub transcripts delete` deletes, in the same transaction, the facts of every Session the generations touched, and resets that Session's other generations so the next runs parse them again. The Session leaves the views until its current version has parsed it again from the generations that still hold it, so it reappears whole and never half-built. A request or a tool call that another Session's generation still holds is derived again from that generation, and that Session stays shown. A live Session that only grows stays shown, its new facts appearing as they are parsed. The cleanup of an earlier version's facts takes no lock, so it can deadlock with a delete, and PostgreSQL aborts one of them. An aborted cleanup loses nothing and a later run repeats it; an aborted delete tries its transaction again, up to three tries with a short backoff, and fails with the deadlock after the third, having deleted nothing. A delete waits for any batch being stored to commit, and no batch is stored while a delete runs: a run that finds one under way leaves the rest to the next run. So a batch either commits before the delete reads the facts, or finds its generation deleted or its progress reset, and no Session-level projection outlives its transcript. A Session touched during a rebuild stays hidden until the rebuild's version is current and has parsed it again, since only the new parser runs.
 
 ### Claude Code
 

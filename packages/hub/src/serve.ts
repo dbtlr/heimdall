@@ -34,7 +34,8 @@ import { BUNDLED_PRICES } from './prices.ts';
 import type { PriceEntry } from './prices.ts';
 import { projectionNotes, projectTranscripts } from './projection.ts';
 import { pruneJobRuns, pruneServiceStops, pruneVitals } from './retention.ts';
-import { REFRESH_BUDGET_MS, refreshSessionInsight } from './stored-insight.ts';
+import { collectScale, refreshWithHistory } from './scale-history.ts';
+import { REFRESH_BUDGET_MS } from './stored-insight.ts';
 import { SYSTEM_CONDITION_THRESHOLDS } from './system-conditions.ts';
 import { pairedSystemCount } from './tokens.ts';
 import { checkUpstreams } from './upstream-checks.ts';
@@ -79,6 +80,7 @@ export const PASS_SCHEDULES = {
   prices: { budgetMs: FETCH_TIMEOUT_MS + 5 * STATEMENT_TIMEOUT_MS, intervalMs: PRICES_INTERVAL_MS },
   prune: { budgetMs: STATEMENT_TIMEOUT_MS, intervalMs: PRUNE_INTERVAL_MS },
   refresh: { budgetMs: REFRESH_BUDGET_MS + STATEMENT_TIMEOUT_MS, intervalMs: PROJECT_INTERVAL_MS },
+  scale: { budgetMs: STATEMENT_TIMEOUT_MS, intervalMs: 3_600_000 },
   upstreams: { budgetMs: STATEMENT_TIMEOUT_MS, intervalMs: UPSTREAM_PASS_INTERVAL_MS },
 } as const satisfies Record<HubPass, PassSchedule>;
 
@@ -230,12 +232,13 @@ const serveUntilStopped = async ({
       hostname: options.host,
       port: options.port,
     });
+    const warn = (message: string) => {
+      void log.warn(clean(message));
+    };
     const status = hubStatusRecorder({
       now: Date.now,
       sql,
-      warn: (message) => {
-        void log.warn(clean(message));
-      },
+      warn,
     });
     const priceSource: PriceSource = options['price-source'];
     // A prices pass whose source is off never runs, and its record says so.
@@ -256,6 +259,7 @@ const serveUntilStopped = async ({
     let stopJudging: (() => Promise<void>) | undefined;
     let stopDelivering: (() => Promise<void>) | undefined;
     let stopProjecting: (() => Promise<void>) | undefined;
+    let stopScale: (() => Promise<void>) | undefined;
     let stopRefreshing: (() => Promise<void>) | undefined;
     let stopChecking: (() => Promise<void>) | undefined;
     let stopPricing: (() => Promise<void>) | undefined;
@@ -338,12 +342,18 @@ const serveUntilStopped = async ({
             }
           }),
       });
+      const refresh = refreshWithHistory(sql, warn);
       stopRefreshing = every({
         intervalMs: PASS_SCHEDULES.refresh.intervalMs,
         onError: (error) => {
           void log.warn(clean(`Could not store Session insight: ${describeError(error)}`));
         },
-        task: () => status.pass('refresh', () => refreshSessionInsight(sql)),
+        task: () => status.pass('refresh', refresh),
+      });
+      stopScale = every({
+        intervalMs: PASS_SCHEDULES.scale.intervalMs,
+        onError: (error) => warn(`Could not collect scale history: ${describeError(error)}`),
+        task: () => status.pass('scale', () => collectScale(sql, Date.now(), warn)),
       });
       stopChecking = every({
         intervalMs: PASS_SCHEDULES.upstreams.intervalMs,
@@ -393,13 +403,14 @@ const serveUntilStopped = async ({
         await once(signal, 'abort');
       }
     } finally {
-      // A record, prune, judgment, delivery, parse, refresh, upstream check, or price fetch still running must finish before the database closes.
+      // Let every active timer pass finish before closing the database.
       await stopListening?.();
       await stopPruning?.();
       await stopJudging?.();
       await stopDelivering?.();
       await stopProjecting?.();
       await stopRefreshing?.();
+      await stopScale?.();
       await stopChecking?.();
       await stopPricing?.();
       await server.stop();

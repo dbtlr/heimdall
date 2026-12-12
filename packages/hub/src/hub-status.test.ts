@@ -152,7 +152,10 @@ describe('serve', () => {
           // oxlint-disable-next-line no-await-in-loop -- polls until every pass has run once.
           row = await statusRow(db.sql);
           runs = row?.last_runs ?? {};
-          if (Object.values(runs).filter((run) => run.finished_at !== undefined).length === 7) {
+          if (
+            Object.values(runs).filter((run) => run.finished_at !== undefined).length ===
+            Object.keys(PASS_SCHEDULES).length - 1
+          ) {
             return;
           }
           // oxlint-disable-next-line no-await-in-loop -- polls until every pass has run once.
@@ -162,6 +165,8 @@ describe('serve', () => {
     });
     expect(code).toBe(130);
     expect(row).toMatchObject({ delivery_configured: true, version: HUB_VERSION });
+    expect(runs.scale?.succeeded_at).toBeNumber();
+    expect(await db.sql`SELECT outcome FROM scale_passes`).toEqual([{ outcome: 'success' }]);
     expect(Object.keys(runs).toSorted()).toEqual(Object.keys(PASS_SCHEDULES).toSorted());
     // The tests' price source is off, so the prices pass records that instead.
     const { prices, ...ran } = PASS_SCHEDULES;
