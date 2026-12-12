@@ -1,7 +1,7 @@
 ---
 type: adr
 title: ADR-0026 - The Hub records scale history and reports sustained refresh pressure
-description: "The Hub keeps refresh passes for 14 days and daily scale summaries for a year. Doctor and the dashboard read API report threshold crossings without changing System health or sending pushes."
+description: "The Hub keeps refresh passes for 14 days and daily scale summaries for a year. The dashboard's Doctor page and read API report threshold crossings without changing System health or sending pushes."
 status: accepted
 created: 2026-12-12
 modified: 2026-12-12
@@ -19,17 +19,21 @@ After three failures the Hub sets a Session aside until it is marked stale again
 
 ## Decision
 
+Doctor is the planned dashboard page under More for scale history and threshold crossings. Hub status remains the separate checklist of the Hub's current health.
+
 ### Keep observations in the Hub's PostgreSQL database
 
 The Hub owns collection, evaluation and pruning. Keep individual refresh passes for **14 days** and daily summaries for **365 days**, following the retention periods for Vitals in [ADR-0008](0008-vitals-roll-up-as-they-arrive-serve-prunes.md). These are observations of work the Hub did. A parser change or rebuild of Session insight cannot reconstruct them and must leave their history intact.
 
 Record each completed refresh pass, including failures. Keep its finish time, execution order, elapsed work time, work budget in force, outcome and counts of Sessions still eligible for refresh and set aside. Measure elapsed time with a monotonic clock. Count eligible rows with fewer than three attempts after the pass. Pending ranges have yet to expand into Session keys and count separately. A failed observation leaves a gap. It must neither undo a refresh nor count as an empty queue.
 
-Record the time a Session reaches its third failure in the same transaction that increments its attempt count. Clear that time when the Session becomes eligible again or leaves the queue. At each nightly observation, record the count set aside and the age of the oldest continuous wait since that third failure. With none set aside, the count is zero and age is inapplicable. For Sessions already set aside when recording begins, the start is unknown. Report the age as unknown while any such wait remains.
+Record the time a Session reaches its third failure in the same transaction that increments its attempt count. Clear that time when the Session becomes eligible again or leaves the queue. At each nightly observation, record the count set aside and the age of the oldest continuous wait since that third failure. With none set aside, the count is zero and age is inapplicable.
+
+A Session already set aside when recording begins has no known start time. While any such wait remains, mark the exact oldest age unknown. Keep the longest wait with a recorded start as a lower bound, when available. For example, if one start is unknown and another Session has waited nine days, report at least nine days. This evidence can raise the age level but cannot lower or clear it.
 
 ### Evaluate scale once a night
 
-Use UTC days. Attribute a pass to the day it finishes. For the day just ended, summarize pass outcomes, peak duration, peak eligible backlog and the longest run of pressure. Sample archive and queue sizes at collection time and keep that timestamp distinct from the day summarized. Include maximum requests per Session across all its conversations, total Sessions and total requests, using the visible projection. Keep measurements independent so a missing value affects only the statistics that need it.
+Use UTC days. Attribute a pass to the day it finishes. For the day just ended, summarize pass outcomes, peak duration, peak eligible backlog and the longest run of pressure. Sample archive and queue sizes at collection time and keep that timestamp distinct from the day summarized. Include maximum requests per Session across all its conversations, total Sessions and total requests, as shown by `insight.sessions` and `insight.requests`. Keep measurements independent so a missing value affects only the statistics that need it.
 
 A pass counts toward **refresh pressure** when it used at least its work budget **and** left eligible Sessions waiting. A pass with known measurements counts even if some refreshes failed. Any measured pass that fails either test ends the run. A single qualifying pass contributes to the recorded peaks but cannot raise the pressure level on its own.
 
@@ -52,13 +56,13 @@ Missing or incomplete evidence cannot lower or clear a level. Show the last know
 | An alert is open and a gap leaves only a shorter observed run | Keep the alert and mark the evidence incomplete. |
 | The next complete day stays below both limits | Clear the pressure alert. Evaluate set-aside Sessions separately. |
 
-These levels describe Heimdall's capacity across the archive. They appear in Doctor and the API only. They never create a System Condition, change System health, send a push or generate a recovery message. A System silence has no effect. The Hub has no authoritative local System identity, and attributing archive growth to one machine would misstate its health ([ADR-0017](0017-the-hub-sets-condition-levels.md), [ADR-0020](0020-the-hub-delivers-alerts-through-ntfy.md)).
+These levels describe Heimdall's capacity across the archive. They appear in Doctor and the API only. They never create a System Condition, change System health, send a push or generate a recovered message. A System silence has no effect. The Hub has no authoritative local System identity, and attributing archive growth to one machine would misstate its health ([ADR-0017](0017-the-hub-sets-condition-levels.md), [ADR-0020](0020-the-hub-delivers-alerts-through-ntfy.md)).
 
 ### Share one aggregate read
 
 The dashboard serves Doctor and the versioned statistics read through the same queries and the same tailnet access as its existing reads ([ADR-0015](0015-dashboard-is-its-own-app-reading-the-hubs-database.md)). Return the latest evaluated statistics with freshness, limits and levels. Allow callers to request daily history by statistic and date range. Return individual refresh passes only on explicit request for a bounded time range within the retained 14 days. Bound each response and allow callers to continue in stable order. A caller can inspect finish times, durations, budgets, outcomes and backlog counts without rerunning an archive query.
 
-Expose only aggregate measurements and their interpretation. Exclude Session identifiers, transcript content, locators and raw error text. The read grants no database role or general query access. [ADR-0014](0014-session-insight-is-a-rebuildable-projection-read-through-insight-views.md) continues to govern Session insight. How agents might ask arbitrary questions about Session history remains a separate decision.
+Expose only aggregate measurements and their interpretation. Exclude Session identifiers, transcript content, locators and raw error text. The read grants no database role or general query access. [ADR-0014](0014-session-insight-is-a-rebuildable-projection-read-through-insight-views.md) continues to govern Session insight. It defines the read-only insight reader role for agents querying Session history. Any additional way to query that history remains a separate decision.
 
 ## Consequences
 
