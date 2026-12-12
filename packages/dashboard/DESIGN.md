@@ -14,7 +14,7 @@ On desktop (1024 px and wider), combine Home and Systems in one **Fleet** overvi
 
 1. **Summary.** Show reporting and sleeping Systems, Service health, job outcomes, and running Sessions. Give counts in context: “1 of 24 Services down” or “23 up · 1 unknown”. Don't repeat the summary in a second verdict or a row of metric cards.
 2. **Exceptions, only when present.** List open alerts before warnings. Leave notes out. Name the subject, System, problem, and duration or last success. Link to the evidence: “View checks”, “View runs”, or the Condition itself. If space is short, show how many more there are and link to all of them.
-3. **Systems by default.** Use one row per paired System. Align Last seen, CPU trend and current value, memory, disk, Services, jobs, and active projects. Keep the same Systems and exceptions when switching to **Timeline**, a six-hour comparison of CPU and agent activity. This is a view of the board, not a history page.
+3. **Systems by default.** Use one row per paired System. Align Last seen, CPU trend and current value, memory, disk, Services, jobs, and active projects. Keep the same Systems and exceptions when switching to the six-hour comparison of CPU and agent activity. This is a view of the board, not a history page.
 4. **Supporting detail.** Show today's list-price cost by project, the usual cost by this time when known, recent job outcomes, and disk growth by System and mount. Label forecasts as estimates and use the Hub's limits.
 
 On a phone, keep the short Home briefing, bottom navigation, and safe areas. Open details on demand rather than shrinking the desktop table. At every width, keep the same status, units, time window, and destination for the same fact.
@@ -31,7 +31,7 @@ On a phone, keep the short Home briefing, bottom navigation, and safe areas. Ope
 
 ## Keep urgency, evidence, and history separate
 
-**Read the Hub's level.** Alert means act now, warning means act this week, and note means information. A System's health follows its worst open level. Notes alone leave it healthy, however many there are. Old evidence never lowers an open level. Show active silences and failed delivery. A silence holds notifications only. Delivery trouble belongs to the Hub, not to a System. See [ADR-0017](../../docs/decisions/0017-the-hub-sets-condition-levels.md) and [ADR-0020](../../docs/decisions/0020-the-hub-delivers-alerts-through-ntfy.md).
+**Read the Hub's level.** Alert means act now, warning means act this week, and note means information. A System's health follows its worst open level. Notes alone leave it healthy, however many there are. Old evidence never lowers an open level. Show active silences and failed delivery. A silence holds delivery only. Delivery trouble belongs to the Hub, not to a System. See [ADR-0017](../../docs/decisions/0017-the-hub-sets-condition-levels.md) and [ADR-0020](../../docs/decisions/0020-the-hub-delivers-alerts-through-ntfy.md).
 
 **Report coverage separately.** Last seen means the Hub heard from a System, not that a check passed. Distinguish no Systems paired, no Report yet, expected sleep, stale readings, and a failed read. Show when retained readings were observed. Never substitute zero for missing data or infer “all healthy” from the absence of warnings and alerts.
 
@@ -41,7 +41,7 @@ On a phone, keep the short Home briefing, bottom navigation, and safe areas. Ope
 
 **Separate deadlines from outcomes.** A job can be overdue before its first run or after a successful run. Show both facts: “Overdue · No run recorded” or “Overdue · Last success yesterday”. A failed backup marks the job and System, not the CPU trace.
 
-**Name the time window.** Running means a Session had a request in the last five minutes, not that a process is alive. Distinguish the Session's lifetime cost from today's cost since the viewer's local midnight. Include completed Sessions in the daily project breakdown. Use the same requests as the daily total. If any request lacks a price, say “at least”.
+**Name the time window.** Running means a Session had a request in the last five minutes, not that a process is alive. Distinguish the Session's lifetime cost from today's cost since the viewer's local midnight. Include completed Sessions in the daily project breakdown. Use the same requests as the daily total. When only some requests have a price, show “At least” with the priced subtotal. When requests exist but none has a price, show “No list price”.
 
 ## Use Slate consistently
 
