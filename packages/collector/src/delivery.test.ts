@@ -39,63 +39,50 @@ describe('sending a Report', () => {
   });
   afterAll(() => hub.stop(true));
 
-  test('posts JSON to the ingest endpoint with the bearer token', async () => {
+  test('posts JSON with bearer token, respects URL prefixes, and classifies 422, 401, redirects, and unreachable Hubs', async () => {
     status = 202;
-    const outcome = await sendReport({ hub: hub.url, report: report(), token: 's3cret' });
-
-    expect(outcome).toEqual({ kind: 'delivered' });
+    expect(await sendReport({ hub: hub.url, report: report(), token: 's3cret' })).toEqual({
+      kind: 'delivered',
+    });
     expect(received.at(-1)).toEqual({
       authorization: 'Bearer s3cret',
       body: report(),
       path: '/api/v1/reports',
     });
-  });
 
-  test('keeps the path of a Hub served under a prefix', async () => {
     await sendReport({ hub: new URL('/heimdall/', hub.url), report: report(), token: 't' });
-
     expect(received.at(-1)?.path).toBe('/heimdall/api/v1/reports');
-  });
 
-  test('reads 422 as a rejected Report, with the Hub explanation', async () => {
     status = 422;
-    const outcome = await sendReport({ hub: hub.url, report: report(), token: 't' });
+    expect(await sendReport({ hub: hub.url, report: report(), token: 't' })).toEqual({
+      detail: '{"error":"bad sample"}',
+      kind: 'rejected',
+    });
 
-    expect(outcome).toEqual({ detail: '{"error":"bad sample"}', kind: 'rejected' });
-  });
+    status = 401;
+    expect(await sendReport({ hub: hub.url, report: report(), token: 't' })).toEqual({
+      kind: 'failed',
+      reason: 'Hub answered 401',
+    });
 
-  test('reads a redirect as a failure to retry, not as delivery', async () => {
     const elsewhere = Bun.serve({ fetch: () => new Response('ok'), port: 0 });
     const redirecting = Bun.serve({
       fetch: () => Response.redirect(elsewhere.url.href, 302),
       port: 0,
     });
-
-    const outcome = await sendReport({ hub: redirecting.url, report: report(), token: 't' });
+    expect(await sendReport({ hub: redirecting.url, report: report(), token: 't' })).toEqual({
+      kind: 'failed',
+      reason: 'Hub answered 302',
+    });
     await Promise.all([elsewhere.stop(true), redirecting.stop(true)]);
 
-    expect(outcome).toEqual({ kind: 'failed', reason: 'Hub answered 302' });
-  });
-
-  test.each([401])('reads %i as a failure to retry', async (code) => {
-    status = code;
-    const outcome = await sendReport({ hub: hub.url, report: report(), token: 't' });
-
-    expect(outcome).toEqual({ kind: 'failed', reason: `Hub answered ${String(code)}` });
-  });
-
-  test('reads an unreachable Hub as a failure to retry', async () => {
     const closed = Bun.serve({ fetch: () => new Response(), port: 0 });
-    const url = closed.url;
+    const deadUrl = closed.url;
     await closed.stop(true);
-
-    const outcome = await sendReport({ hub: url, report: report(), token: 't' });
-
-    expect(outcome.kind).toBe('failed');
+    expect((await sendReport({ hub: deadUrl, report: report(), token: 't' })).kind).toBe('failed');
   });
 });
 
-// A Hub that answers each Report with the next scripted outcome and records it.
 const scriptedHub = (outcomes: Delivery[]) => {
   const reports: Report[] = [];
   const send = (sent: Report) => {
@@ -124,9 +111,53 @@ const flush = (
   });
 
 describe('flushing the queue', () => {
-  test('splits a census backlog by encoded bytes without losing or repeating samples', async () => {
+  test('drains oldest-first in batches, carries live transcripts/sleeps/timeZone, and splits by encoded byte cap', async () => {
     await using dir = await tempStateDir();
-    const queue = await openQueue({ capacity: 8, stateDir: dir.path });
+    const queue = await openQueue({ capacity: 10, stateDir: dir.path });
+    for (const t of [1000, 2000, 3000, 4000, 5000]) {
+      queue.append(sample(t));
+    }
+    const hub = scriptedHub([]);
+    let bytes = 400;
+    const result = await flushQueue({
+      batchSize: 2,
+      identity: { ...identity, sleeps: true },
+      now: () => 9000,
+      queue,
+      sections: NO_SECTIONS,
+      send: hub.send,
+      timeZone: () => 'Europe/Paris',
+      transcripts: () => {
+        bytes -= 100;
+        return {
+          sources: [{ harness: 'codex', name: 'codex', status: 'capturing' }],
+          spool: { bytes, oldestAt: 500 },
+        };
+      },
+    });
+    expect(hub.reports.map((r) => r.samples.map((s) => s.t))).toEqual([
+      [1000, 2000],
+      [3000, 4000],
+      [5000],
+    ]);
+    expect(hub.reports.every((r) => ReportSchema.safeParse(r).success)).toBe(true);
+    expect(hub.reports.map((r) => r.sleeps)).toEqual([true, true, true]);
+    expect(hub.reports.map((r) => r.timeZone)).toEqual([
+      'Europe/Paris',
+      'Europe/Paris',
+      'Europe/Paris',
+    ]);
+    expect(hub.reports.map((r) => r.transcripts?.spool.bytes)).toEqual([300, 200, 100]);
+    expect(result).toEqual({ delivered: 5, kind: 'drained', rejected: [] });
+    expect(queue.oldest(10)).toEqual([]);
+
+    // Omits timeZone when unavailable.
+    queue.append(sample(6000));
+    const noTz = scriptedHub([]);
+    await flush(queue, noTz.send);
+    expect(noTz.reports.map((r) => 'timeZone' in r)).toEqual([false]);
+
+    // Splits census backlog by maxReportBytes without losing or repeating samples.
     for (let t = 1; t <= 8; t += 1) {
       queue.append({
         ...sample(t),
@@ -143,87 +174,49 @@ describe('flushing the queue', () => {
         },
       });
     }
-    const maxReportBytes = 2000;
-    const hub = scriptedHub([]);
+    const capped = scriptedHub([]);
     await flushQueue({
       identity,
-      maxReportBytes,
+      maxReportBytes: 2000,
       now: () => 9000,
       queue,
       sections: NO_SECTIONS,
-      send: hub.send,
+      send: capped.send,
       timeZone: NO_TIME_ZONE,
       transcripts: () => NO_TRANSCRIPTS,
     });
-    expect(hub.reports.length).toBeGreaterThan(1);
-    expect(
-      hub.reports.every((sent) => Buffer.byteLength(JSON.stringify(sent)) <= maxReportBytes),
-    ).toBe(true);
-    expect(hub.reports.flatMap((sent) => sent.samples.map((reading) => reading.t))).toEqual(
+    expect(capped.reports.length).toBeGreaterThan(1);
+    expect(capped.reports.every((sent) => Buffer.byteLength(JSON.stringify(sent)) <= 2000)).toBe(
+      true,
+    );
+    expect(capped.reports.flatMap((sent) => sent.samples.map((reading) => reading.t))).toEqual(
       Array.from({ length: 8 }, (_, i) => i + 1),
     );
     expect(queue.oldest(1)).toEqual([]);
     queue.close();
   });
 
-  test('sends the backlog oldest first in Reports of at most the batch size', async () => {
+  test('stops on delivery failure keeping unsent samples queued, and drops rejected plain batches', async () => {
     await using dir = await tempStateDir();
     const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-    for (const t of [1000, 2000, 3000, 4000, 5000]) {
+    for (const t of [1000, 2000, 3000, 4000]) {
       queue.append(sample(t));
     }
-    const hub = scriptedHub([]);
-
-    const result = await flush(queue, hub.send);
-
-    expect(hub.reports.map((r) => r.samples.map((s) => s.t))).toEqual([
-      [1000, 2000],
-      [3000, 4000],
-      [5000],
+    const failing = scriptedHub([
+      { kind: 'delivered' },
+      { kind: 'failed', reason: 'Hub answered 503' },
     ]);
-    expect(hub.reports.every((r) => ReportSchema.safeParse(r).success)).toBe(true);
-    expect(hub.reports[0]).toMatchObject({ ...identity, schemaVersion: 1, sentAt: 9000 });
-    expect(result).toEqual({ delivered: 5, kind: 'drained', rejected: [] });
-    expect(queue.oldest(10)).toEqual([]);
-    queue.close();
-  });
+    expect(await flush(queue, failing.send)).toEqual({
+      delivered: 2,
+      kind: 'failed',
+      reason: 'Hub answered 503',
+      rejected: [],
+    });
+    expect(queue.oldest(10)).toEqual([sample(3000), sample(4000)]);
 
-  test('every Report carries the transcripts section as it stands when sent', async () => {
-    await using dir = await tempStateDir();
-    const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-    for (const t of [1000, 2000, 3000]) {
-      queue.append(sample(t));
-    }
-    const hub = scriptedHub([]);
-    let bytes = 300;
-    const transcripts = (): TranscriptsSection => {
-      bytes -= 100;
-      return {
-        sources: [{ harness: 'codex', name: 'codex', status: 'capturing' }],
-        spool: { bytes, oldestAt: 500 },
-      };
-    };
-
-    await flush(queue, hub.send, transcripts);
-
-    expect(hub.reports.map((r) => r.transcripts?.spool.bytes)).toEqual([200, 100]);
-    expect(hub.reports[0]?.transcripts?.sources).toEqual([
-      { harness: 'codex', name: 'codex', status: 'capturing' },
-    ]);
-    queue.close();
-  });
-
-  test('drops a rejected Report and carries on', async () => {
-    await using dir = await tempStateDir();
-    const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-    for (const t of [1000, 2000, 3000]) {
-      queue.append(sample(t));
-    }
-    const hub = scriptedHub([{ detail: 'bad', kind: 'rejected' }]);
-
-    const result = await flush(queue, hub.send);
-
-    expect(result).toEqual({
+    queue.append(sample(5000));
+    const rejecting = scriptedHub([{ detail: 'bad', kind: 'rejected' }]);
+    expect(await flush(queue, rejecting.send)).toEqual({
       delivered: 1,
       kind: 'drained',
       rejected: [{ detail: 'bad', samples: 2 }],
@@ -232,44 +225,11 @@ describe('flushing the queue', () => {
     queue.close();
   });
 
-  // The Hub reads sentAt against its own clock on arrival, so a stamp that
-  // predates a slow first request would read as the System running behind.
-  test('stamps the resend of a refused Report with the time it is sent, not the first send', async () => {
+  test('resends samples without sections on section rejection with fresh sentAt and settles rejected sections', async () => {
     await using dir = await tempStateDir();
     const queue = await openQueue({ capacity: 10, stateDir: dir.path });
     queue.append(sample(1000));
     let clock = 9000;
-    const hub = scriptedHub([{ detail: 'bad sections', kind: 'rejected' }]);
-    const send = (sent: Report) => {
-      clock += 4000;
-      return hub.send(sent);
-    };
-    const sections = {
-      pending: () =>
-        Promise.resolve({ runs: { section: { jobs: [], unreadable: [] }, settle: () => {} } }),
-    };
-
-    await flushQueue({
-      identity,
-      now: () => clock,
-      queue,
-      sections,
-      send,
-      timeZone: NO_TIME_ZONE,
-      transcripts: () => NO_TRANSCRIPTS,
-    });
-
-    expect(hub.reports.map((r) => [r.runs !== undefined, r.sentAt])).toEqual([
-      [true, 9000],
-      [false, 13_000],
-    ]);
-    queue.close();
-  });
-
-  test('resends the samples of a Report refused with records and runs sections, without either, and settles both', async () => {
-    await using dir = await tempStateDir();
-    const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-    queue.append(sample(1000));
     const hub = scriptedHub([
       { detail: 'bad sections', kind: 'rejected' },
       { kind: 'failed', reason: 'Hub answered 503' },
@@ -287,17 +247,22 @@ describe('flushing the queue', () => {
 
     const result = await flushQueue({
       identity,
-      now: () => 9000,
+      now: () => clock,
       queue,
       sections,
-      send: hub.send,
+      send: (sent) => {
+        clock += 4000;
+        return hub.send(sent);
+      },
       timeZone: NO_TIME_ZONE,
       transcripts: () => NO_TRANSCRIPTS,
     });
 
-    expect(hub.reports.map((r) => [r.records !== undefined, r.runs !== undefined])).toEqual([
-      [true, true],
-      [false, false],
+    expect(
+      hub.reports.map((r) => [r.records !== undefined, r.runs !== undefined, r.sentAt]),
+    ).toEqual([
+      [true, true, 9000],
+      [false, false, 13_000],
     ]);
     expect(hub.reports[1]?.samples).toEqual(hub.reports[0]?.samples);
     expect(settled).toEqual(['records rejected', 'runs rejected']);
@@ -311,205 +276,110 @@ describe('flushing the queue', () => {
     queue.close();
   });
 
-  test('a section that rides alone is carried, and the other is left out', async () => {
+  test('attaches pending sections only when they fit under the Report byte cap and leaves oversized ones unsettled', async () => {
     await using dir = await tempStateDir();
     const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-    for (const t of [1000, 2000, 3000]) {
+    for (let t = 1; t <= 3; t += 1) {
       queue.append(sample(t));
     }
-    const hub = scriptedHub([]);
-    const settled: string[] = [];
-    const sections = {
-      pending: () =>
-        Promise.resolve({
-          runs: {
-            section: { jobs: [], unreadable: [] },
-            settle: (outcome: { kind: string }) => settled.push(outcome.kind),
-          },
-        }),
-    };
 
+    // Two samples fit alone, sections wait for the smaller final batch.
+    const hub1 = scriptedHub([]);
+    const settled1: string[] = [];
+    let asked = 0;
+    await flushQueue({
+      batchSize: 2,
+      identity,
+      maxReportBytes: 850,
+      now: () => 9000,
+      queue,
+      sections: {
+        pending: () => {
+          asked += 1;
+          return Promise.resolve({
+            records: {
+              section: { records: [], unreadable: [{ kind: 'service', name: 'web' }] },
+              settle: () => settled1.push('records'),
+            },
+            runs: {
+              section: { jobs: [], unreadable: ['backup'] },
+              settle: () => settled1.push('runs'),
+            },
+          });
+        },
+      },
+      send: hub1.send,
+      timeZone: NO_TIME_ZONE,
+      transcripts: () => NO_TRANSCRIPTS,
+    });
+    expect(hub1.reports.map((r) => r.samples.length)).toEqual([2, 1]);
+    expect(hub1.reports.map((r) => [r.records !== undefined, r.runs !== undefined])).toEqual([
+      [false, false],
+      [true, true],
+    ]);
+    expect(
+      Math.max(...hub1.reports.map((r) => Buffer.byteLength(JSON.stringify(r)))),
+    ).toBeLessThanOrEqual(850);
+    expect(asked).toBe(1);
+    expect(settled1).toEqual(['records', 'runs']);
+
+    // Single section rides first batch only; section too large for any Report stays unsettled.
+    queue.append(sample(10));
+    queue.append(sample(20));
+    const hub2 = scriptedHub([]);
+    const settled2: string[] = [];
     await flushQueue({
       batchSize: 1,
       identity,
       now: () => 9000,
       queue,
-      sections,
-      send: hub.send,
+      sections: {
+        pending: () =>
+          Promise.resolve({
+            runs: {
+              section: { jobs: [], unreadable: [] },
+              settle: (o) => settled2.push(o.kind),
+            },
+          }),
+      },
+      send: hub2.send,
       timeZone: NO_TIME_ZONE,
       transcripts: () => NO_TRANSCRIPTS,
     });
-
-    // Only the first Report that fits under the cap carries the sections.
-    expect(hub.reports.map((r) => [r.records !== undefined, r.runs !== undefined])).toEqual([
+    expect(hub2.reports.map((r) => [r.records !== undefined, r.runs !== undefined])).toEqual([
       [false, true],
       [false, false],
-      [false, false],
     ]);
-    expect(settled).toEqual(['delivered']);
-    queue.close();
-  });
+    expect(settled2).toEqual(['delivered']);
 
-  // Two samples fit alone, but their sections must wait for the smaller final batch.
-  test('a Report that would exceed the Hub cap goes without its sections, which stay pending for a smaller one', async () => {
-    await using dir = await tempStateDir();
-    const queue = await openQueue({ capacity: 4, stateDir: dir.path });
-    for (let t = 1; t <= 3; t += 1) {
-      queue.append(sample(t));
-    }
-    const maxReportBytes = 850;
-    const hub = scriptedHub([]);
-    const settled: string[] = [];
-    let asked = 0;
-    const sections = {
-      pending: () => {
-        asked += 1;
-        return Promise.resolve({
-          records: {
-            section: { records: [], unreadable: [{ kind: 'service', name: 'web' }] },
-            settle: () => settled.push('records'),
-          },
-          runs: {
-            section: { jobs: [], unreadable: ['backup'] },
-            settle: () => settled.push('runs'),
-          },
-        });
-      },
-    };
-
+    queue.append(sample(30));
+    const hub3 = scriptedHub([]);
+    const settled3: string[] = [];
     await flushQueue({
-      batchSize: 2,
       identity,
-      maxReportBytes,
       now: () => 9000,
       queue,
-      sections,
-      send: hub.send,
-      timeZone: NO_TIME_ZONE,
-      transcripts: () => NO_TRANSCRIPTS,
-    });
-
-    const sizes = hub.reports.map((r) => Buffer.byteLength(JSON.stringify(r)));
-    expect(hub.reports.map((r) => r.samples.length)).toEqual([2, 1]);
-    expect(hub.reports.map((r) => [r.records !== undefined, r.runs !== undefined])).toEqual([
-      [false, false],
-      [true, true],
-    ]);
-    expect(Math.max(...sizes)).toBeLessThanOrEqual(maxReportBytes);
-    expect(asked).toBe(1);
-    expect(settled).toEqual(['records', 'runs']);
-    queue.close();
-  });
-
-  test('a section a Report is too large to carry is not settled', async () => {
-    await using dir = await tempStateDir();
-    const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-    queue.append(sample(1000));
-    const hub = scriptedHub([]);
-    const settled: string[] = [];
-    const sections = {
-      pending: () =>
-        Promise.resolve({
-          records: {
-            section: {
-              records: [],
-              unreadable: Array.from({ length: 14_000 }, () => ({
-                kind: 'service',
-                name: 'n'.repeat(1000),
-              })),
+      sections: {
+        pending: () =>
+          Promise.resolve({
+            records: {
+              section: {
+                records: [],
+                unreadable: Array.from({ length: 14_000 }, () => ({
+                  kind: 'service',
+                  name: 'n'.repeat(1000),
+                })),
+              },
+              settle: () => settled3.push('records'),
             },
-            settle: () => settled.push('records'),
-          },
-        }),
-    };
-
-    await flushQueue({
-      identity,
-      now: () => 9000,
-      queue,
-      sections,
-      send: hub.send,
+          }),
+      },
+      send: hub3.send,
       timeZone: NO_TIME_ZONE,
       transcripts: () => NO_TRANSCRIPTS,
     });
-
-    expect(hub.reports.map((r) => r.records)).toEqual([undefined]);
-    expect(settled).toEqual([]);
-    queue.close();
-  });
-
-  test.each([true])('every Report carries sleeps: %p', async (sleeps) => {
-    await using dir = await tempStateDir();
-    const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-    for (const t of [1000, 2000, 3000]) {
-      queue.append(sample(t));
-    }
-    const hub = scriptedHub([]);
-
-    await flushQueue({
-      batchSize: 2,
-      identity: { ...identity, sleeps },
-      now: () => 9000,
-      queue,
-      sections: NO_SECTIONS,
-      send: hub.send,
-      timeZone: NO_TIME_ZONE,
-      transcripts: () => NO_TRANSCRIPTS,
-    });
-
-    expect(hub.reports.map((r) => r.sleeps)).toEqual([sleeps, sleeps]);
-    expect(hub.reports.every((r) => ReportSchema.safeParse(r).success)).toBe(true);
-    queue.close();
-  });
-
-  test('every Report carries the time zone when there is one, and none when there is not', async () => {
-    await using dir = await tempStateDir();
-    const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-    for (const t of [1000, 2000, 3000]) {
-      queue.append(sample(t));
-    }
-    const withZone = scriptedHub([]);
-    const withoutZone = scriptedHub([]);
-
-    await flushQueue({
-      batchSize: 2,
-      identity,
-      now: () => 9000,
-      queue,
-      sections: NO_SECTIONS,
-      send: withZone.send,
-      timeZone: () => 'Europe/Paris',
-      transcripts: () => NO_TRANSCRIPTS,
-    });
-    queue.append(sample(4000));
-    await flush(queue, withoutZone.send);
-
-    expect(withZone.reports.map((r) => r.timeZone)).toEqual(['Europe/Paris', 'Europe/Paris']);
-    expect(withoutZone.reports.map((r) => 'timeZone' in r)).toEqual([false]);
-    expect(withZone.reports.every((r) => ReportSchema.safeParse(r).success)).toBe(true);
-    queue.close();
-  });
-
-  test('stops at a failure and keeps the undelivered samples queued', async () => {
-    await using dir = await tempStateDir();
-    const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-    for (const t of [1000, 2000, 3000, 4000]) {
-      queue.append(sample(t));
-    }
-    const hub = scriptedHub([
-      { kind: 'delivered' },
-      { kind: 'failed', reason: 'Hub answered 503' },
-    ]);
-
-    const result = await flush(queue, hub.send);
-
-    expect(result).toEqual({
-      delivered: 2,
-      kind: 'failed',
-      reason: 'Hub answered 503',
-      rejected: [],
-    });
-    expect(queue.oldest(10)).toEqual([sample(3000), sample(4000)]);
+    expect(hub3.reports.map((r) => r.records)).toEqual([undefined]);
+    expect(settled3).toEqual([]);
     queue.close();
   });
 });

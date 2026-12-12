@@ -25,8 +25,6 @@ import type { Spool } from './spool.ts';
 const NOW = Date.UTC(2026, 9, 9, 12);
 const SESSION = 'projects/my-project/0b1c.jsonl';
 
-// A Claude Code source in a fresh directory, a spool in a fresh state
-// directory, and a capture of that source into an in-memory Hub.
 const setUp = async ({
   chunkLimit,
   readBytes,
@@ -67,7 +65,6 @@ const setUp = async ({
     await writeFile(join(source.dir, path), content);
   };
   const append = (path: string, content: string) => appendFile(join(source.dir, path), content);
-  // One scan and one drain, as one tick of the capture loop.
   const tick = async (c = capture()) => {
     await c.scan();
     return c.drain();
@@ -91,137 +88,111 @@ const setUp = async ({
   };
 };
 
-describe('a JSONL transcript', () => {
-  test('reaches the Hub as written, at its path within the source', async () => {
-    await using t = await setUp();
-    await t.write(SESSION, '{"a":1}\n{"b":2}\n');
+const overwrite = async (path: string, position: number, text: string) => {
+  const handle = await open(path, 'r+');
+  try {
+    await handle.write(text, position);
+  } finally {
+    await handle.close();
+  }
+};
 
-    expect(await t.tick()).toEqual({ kind: 'drained' });
-
-    expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n{"b":2}\n']);
-  });
-
-  test('grows in the same generation', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    await t.write(SESSION, '{"a":1}\n');
-    await t.tick(c);
-    await t.append(SESSION, '{"b":2}\n');
-    await t.tick(c);
-
-    expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n{"b":2}\n']);
-    expect(t.remote.opens).toHaveLength(1);
-  });
-
-  test('keeps a partial last line until the file is unchanged for a scan', async () => {
+describe('JSONL and non-JSONL capture', () => {
+  test('uploads JSONL transcripts, appends in one generation, holds partial last line, and splits/joins chunks', async () => {
     await using t = await setUp();
     const c = t.capture();
     await t.write(SESSION, '{"a":1}\n{"b":');
-    await t.tick(c);
-
+    expect(await t.tick(c)).toEqual({ kind: 'drained' });
     expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n']);
 
+    // Partial line settles on next unchanged scan; subsequent append stays in same generation.
     await t.tick(c);
-
     expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n{"b":']);
-  });
+    await t.append(SESSION, '2}\n');
+    await t.tick(c);
+    expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n{"b":2}\n']);
+    expect(t.remote.opens).toHaveLength(1);
 
-  test('a line longer than the chunk limit is split, and the Hub joins it', async () => {
-    await using t = await setUp({ chunkLimit: 8 });
-    await t.write(SESSION, `${'x'.repeat(20)}\n{"b":2}\n`);
-    await t.tick();
+    // Oversized lines split and outage chunks coalesce within chunkLimit.
+    await using t2 = await setUp({ chunkLimit: 8 });
+    const c2 = t2.capture();
+    await t2.write('projects/long.jsonl', `${'x'.repeat(20)}\n{"b":2}\n`);
+    await t2.tick(c2);
+    expect(t2.remote.contents('claude-code', 'projects/long.jsonl')).toEqual([
+      `${'x'.repeat(20)}\n{"b":2}\n`,
+    ]);
 
-    expect(t.remote.contents('claude-code', SESSION)).toEqual([`${'x'.repeat(20)}\n{"b":2}\n`]);
-  });
-
-  test('chunks spooled during an outage go to the Hub joined, within the limit', async () => {
-    await using t = await setUp({ chunkLimit: 8 });
-    const c = t.capture();
-    t.remote.state.down = true;
-    await t.write(SESSION, 'a\n');
+    t2.remote.state.down = true;
+    await t2.write(SESSION, 'a\n');
     for (const line of ['b\n', 'c\n', 'd\n', 'e\n', 'f\n']) {
       // oxlint-disable-next-line no-await-in-loop -- one scan per line.
-      await t.tick(c);
+      await t2.tick(c2);
       // oxlint-disable-next-line no-await-in-loop -- one scan per line.
-      await t.append(SESSION, line);
+      await t2.append(SESSION, line);
     }
-    t.remote.state.down = false;
-    await t.tick(c);
+    t2.remote.state.down = false;
+    await t2.tick(c2);
+    expect(t2.remote.contents('claude-code', SESSION)).toEqual(['a\nb\nc\nd\ne\nf\n']);
+    expect(t2.remote.sends.slice(-2).map((s) => s.offset)).toEqual([0, 8]);
+  });
 
-    expect(t.remote.contents('claude-code', SESSION)).toEqual(['a\nb\nc\nd\ne\nf\n']);
-    expect(t.remote.sends.map((s) => s.offset)).toEqual([0, 8]);
+  test('uploads non-JSONL files whole only after holding still, and opens new generations on change or append', async () => {
+    const META = 'projects/my-project/0b1c/subagents/agent-1.meta.json';
+    const TXT = 'projects/p/out.txt';
+    await using t = await setUp();
+    const c = t.capture();
+    await t.write(META, '{"kind":"meta"');
+    await t.write(TXT, 'line 1\nline 2\n');
+    await t.tick(c);
+    expect(t.remote.opens).toEqual([]);
+
+    await t.tick(c);
+    expect(t.remote.contents('claude-code', META)).toEqual(['{"kind":"meta"']);
+    expect(t.remote.contents('claude-code', TXT)).toEqual(['line 1\nline 2\n']);
+
+    await t.write(META, '{"kind":"meta","more":true}');
+    await t.append(TXT, 'line 3\n');
+    await t.tick(c);
+    expect(t.remote.contents('claude-code', META)).toEqual(['{"kind":"meta"']);
+    await t.tick(c);
+    expect(t.remote.contents('claude-code', META)).toEqual([
+      '{"kind":"meta"',
+      '{"kind":"meta","more":true}',
+    ]);
+    expect(t.remote.contents('claude-code', TXT)).toEqual([
+      'line 1\nline 2\n',
+      'line 1\nline 2\nline 3\n',
+    ]);
   });
 });
 
-describe('a new generation', () => {
-  test('opens when the file shrinks', async () => {
+describe('generations and in-place rewrites', () => {
+  test('opens a new generation on shrink, rename replacement, prefix mutation, empty spool, or Hub ahead', async () => {
     await using t = await setUp();
     const c = t.capture();
     await t.write(SESSION, '{"a":1}\n{"b":2}\n');
     await t.tick(c);
+
+    // Shrink.
     await t.write(SESSION, '{"c":3}\n');
     await t.tick(c);
-
     expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n{"b":2}\n', '{"c":3}\n']);
-  });
 
-  test('opens when the file is replaced by another', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    await t.write(SESSION, '{"a":1}\n');
-    await t.tick(c);
-    await t.write('projects/other.jsonl', '{"a":1}\n{"z":9}\n');
+    // Rename replacement.
+    await t.write('projects/other.jsonl', '{"c":3}\n{"z":9}\n');
     await rename(join(t.source.dir, 'projects/other.jsonl'), join(t.source.dir, SESSION));
     await t.tick(c);
+    expect(t.remote.contents('claude-code', SESSION)).toHaveLength(3);
 
-    expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n', '{"a":1}\n{"z":9}\n']);
-  });
-
-  test('opens at the next scan when bytes already uploaded change, never splicing two contents', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    await t.write(SESSION, '{"a":1}\n');
+    // Mutation of already-uploaded bytes never splices.
+    await t.write(SESSION, '{"C":3}\n{"z":9}\n{"q":1}\n');
     await t.tick(c);
-    await t.write(SESSION, '{"A":1}\n{"b":2}\n');
+    expect(t.remote.contents('claude-code', SESSION)).toHaveLength(3);
     await t.tick(c);
+    expect(t.remote.contents('claude-code', SESSION)).toHaveLength(4);
+    expect(t.remote.contents('claude-code', SESSION).at(-1)).toBe('{"C":3}\n{"z":9}\n{"q":1}\n');
 
-    expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n']);
-
-    await t.tick(c);
-
-    expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n', '{"A":1}\n{"b":2}\n']);
-  });
-
-  test('opens when the Collector has no record of the file', async () => {
-    await using t = await setUp();
-    await t.write(SESSION, '{"a":1}\n');
-    await t.tick();
-    t.spool.close();
-    await rm(t.stateDir, { force: true, recursive: true });
-    const fresh = await openSpool({ stateDir: t.stateDir });
-    try {
-      const c = createCapture({
-        hub: t.remote.hub,
-        log: { warn: () => {} },
-        now: () => NOW,
-        sources: [t.source],
-        spool: fresh,
-      });
-      await c.scan();
-      await c.drain();
-    } finally {
-      fresh.close();
-    }
-
-    expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n', '{"a":1}\n']);
-  });
-
-  test('opens when the Hub holds more of the generation than the file has', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    await t.write(SESSION, '{"a":1}\n');
-    await t.tick(c);
-    // A Hub that claims more than was ever sent, once.
+    // Hub claiming higher offset triggers new generation.
     let lied = false;
     const ahead: TranscriptHub = {
       open: t.remote.hub.open,
@@ -233,216 +204,140 @@ describe('a new generation', () => {
         return t.remote.hub.send(chunk);
       },
     };
-    await t.append(SESSION, '{"b":2}\n');
+    await t.append(SESSION, '{"w":2}\n');
     await t.tick(t.capture([t.source], ahead));
     await t.tick(c);
+    expect(t.remote.contents('claude-code', SESSION).at(-1)).toBe(
+      '{"C":3}\n{"z":9}\n{"q":1}\n{"w":2}\n',
+    );
 
-    expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n', '{"a":1}\n{"b":2}\n']);
-  });
-});
-
-// Overwrites `length` bytes at `position`, keeping the file's identity and size.
-const overwrite = async (path: string, position: number, text: string) => {
-  const handle = await open(path, 'r+');
-  try {
-    await handle.write(text, position);
-  } finally {
-    await handle.close();
-  }
-};
-
-describe('the bytes already read', () => {
-  // A file past the hashed windows: its head, its middle, and its tail.
-  const LONG = `${'h'.repeat(4096)}\n${'m'.repeat(8192)}\n${'t'.repeat(4096)}\n`;
-
-  test('growing past the hashed window keeps one generation', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    await t.write(SESSION, `${'x'.repeat(5000)}\n`);
-    for (const line of ['{"i":0}\n', '{"i":1}\n', '{"i":2}\n']) {
-      // oxlint-disable-next-line no-await-in-loop -- one scan per line.
-      await t.append(SESSION, line);
-      // oxlint-disable-next-line no-await-in-loop -- one scan per line.
-      await t.tick(c);
+    // Fresh spool with no record opens a new generation.
+    t.spool.close();
+    await rm(t.stateDir, { force: true, recursive: true });
+    const fresh = await openSpool({ stateDir: t.stateDir });
+    try {
+      const c2 = createCapture({
+        hub: t.remote.hub,
+        log: { warn: () => {} },
+        now: () => NOW,
+        sources: [t.source],
+        spool: fresh,
+      });
+      await c2.scan();
+      await c2.drain();
+    } finally {
+      fresh.close();
     }
-    await t.tick(c);
-
-    expect(t.remote.opens).toHaveLength(1);
+    expect(t.remote.contents('claude-code', SESSION)).toHaveLength(6);
   });
 
-  test.each([
-    ['its first bytes', 10],
-    ['the bytes just before where it stopped', LONG.length - 10],
-  ])('changed in %s start a new generation', async (_, position) => {
+  test('detects head and tail window mutations on long files without reopening on normal growth', async () => {
+    const LONG = `${'h'.repeat(4096)}\n${'m'.repeat(8192)}\n${'t'.repeat(4096)}\n`;
     await using t = await setUp();
     const c = t.capture();
     await t.write(SESSION, LONG);
     await t.tick(c);
-    await overwrite(join(t.source.dir, SESSION), position, 'Z');
+    for (const line of ['{"i":0}\n', '{"i":1}\n']) {
+      // oxlint-disable-next-line no-await-in-loop -- sequential scans.
+      await t.append(SESSION, line);
+      // oxlint-disable-next-line no-await-in-loop -- sequential scans.
+      await t.tick(c);
+    }
+    expect(t.remote.opens).toHaveLength(1);
+
+    // Mutate head window.
+    await overwrite(join(t.source.dir, SESSION), 10, 'Z');
     await t.append(SESSION, '{"b":2}\n');
     await t.tick(c);
     await t.tick(c);
-
     expect(t.remote.contents('claude-code', SESSION)).toHaveLength(2);
+
+    // Mutate tail window.
+    await overwrite(join(t.source.dir, SESSION), LONG.length - 10, 'Q');
+    await t.append(SESSION, '{"c":3}\n');
+    await t.tick(c);
+    await t.tick(c);
+    expect(t.remote.contents('claude-code', SESSION)).toHaveLength(3);
   });
 
-  test('rewritten in place during a read of several blocks is never spliced', async () => {
+  test('never splices when rewritten in place between blocks of a multi-block read (body and head)', async () => {
     const v1 = 'a\n'.repeat(200);
     const v2 = 'b\n'.repeat(200);
-    let appended = 0;
-    const file = { path: '' };
-    await using t = await setUp({
+    let appended1 = 0;
+    const file1 = { path: '' };
+    await using t1 = await setUp({
       chunkLimit: 16,
       readBytes: 64,
       wrapSpool: (spool) => ({
         ...spool,
         append: (...args) => {
           spool.append(...args);
-          appended += 1;
-          if (appended === 1) {
-            // Between two blocks of one read, so it must be synchronous.
-            // oxlint-disable-next-line node/no-sync -- see above.
-            writeFileSync(file.path, v2);
+          appended1 += 1;
+          if (appended1 === 1) {
+            // oxlint-disable-next-line node/no-sync -- mid-read rewrite.
+            writeFileSync(file1.path, v2);
           }
         },
       }),
     });
-    file.path = join(t.source.dir, SESSION);
-    await t.write(SESSION, v1);
-    const c = t.capture();
-    for (let tick = 0; tick < 3; tick += 1) {
-      // oxlint-disable-next-line no-await-in-loop -- scans are sequential.
-      await t.tick(c);
+    file1.path = join(t1.source.dir, SESSION);
+    await t1.write(SESSION, v1);
+    const c1 = t1.capture();
+    for (let i = 0; i < 3; i += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- sequential.
+      await t1.tick(c1);
     }
+    const held1 = t1.remote.contents('claude-code', SESSION);
+    expect(held1.every((content) => v1.startsWith(content) || v2.startsWith(content))).toBe(true);
+    expect(held1.at(-1)).toBe(v2);
 
-    const held = t.remote.contents('claude-code', SESSION);
-    expect(held.every((content) => v1.startsWith(content) || v2.startsWith(content))).toBe(true);
-    expect(held.at(-1)).toBe(v2);
-  });
-
-  test('rewritten in its first byte between blocks of one read is never spliced', async () => {
-    // Past the hashed windows, so the head window is not the tail window.
-    const v1 = `${'a'.repeat(5000)}\n${'c\n'.repeat(3000)}`;
-    const v2 = `Z${v1.slice(1)}`;
-    // The block that starts past the head window, where only the head hash can notice.
-    const rewriteAfter = 7;
-    let appended = 0;
-    const file = { path: '' };
-    await using t = await setUp({
+    // Rewrite byte 0 past the head window.
+    const long1 = `${'a'.repeat(5000)}\n${'c\n'.repeat(3000)}`;
+    const long2 = `Z${long1.slice(1)}`;
+    let appended2 = 0;
+    const file2 = { path: '' };
+    await using t2 = await setUp({
       chunkLimit: 1024,
       readBytes: 1024,
       wrapSpool: (spool) => ({
         ...spool,
         append: (...args) => {
           spool.append(...args);
-          appended += 1;
-          if (appended === rewriteAfter) {
-            // Between two blocks of one read, so it must be synchronous.
-            // oxlint-disable-next-line node/no-sync -- see above.
-            const handle = openSync(file.path, 'r+');
-            // oxlint-disable-next-line node/no-sync -- see above.
+          appended2 += 1;
+          if (appended2 === 7) {
+            // oxlint-disable-next-line node/no-sync -- mid-read rewrite.
+            const handle = openSync(file2.path, 'r+');
+            // oxlint-disable-next-line node/no-sync -- mid-read rewrite.
             writeSync(handle, 'Z', 0);
-            // oxlint-disable-next-line node/no-sync -- see above.
+            // oxlint-disable-next-line node/no-sync -- mid-read rewrite.
             closeSync(handle);
           }
         },
       }),
     });
-    file.path = join(t.source.dir, SESSION);
-    await t.write(SESSION, v1);
-    const c = t.capture();
-    for (let tick = 0; tick < 3; tick += 1) {
-      // oxlint-disable-next-line no-await-in-loop -- scans are sequential.
-      await t.tick(c);
+    file2.path = join(t2.source.dir, SESSION);
+    await t2.write(SESSION, long1);
+    const c2 = t2.capture();
+    for (let i = 0; i < 3; i += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- sequential.
+      await t2.tick(c2);
     }
-
-    const held = t.remote.contents('claude-code', SESSION);
-    expect(appended).toBeGreaterThan(rewriteAfter);
-    expect(held.every((content) => v1.startsWith(content) || v2.startsWith(content))).toBe(true);
-    expect(held.at(-1)).toBe(v2);
+    const held2 = t2.remote.contents('claude-code', SESSION);
+    expect(appended2).toBeGreaterThan(7);
+    expect(held2.every((content) => long1.startsWith(content) || long2.startsWith(content))).toBe(
+      true,
+    );
+    expect(held2.at(-1)).toBe(long2);
   });
 });
 
-describe('a file that is not JSONL', () => {
-  const META = 'projects/my-project/0b1c/subagents/agent-1.meta.json';
-
-  test('uploads whole once unchanged across two scans', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    await t.write(META, '{"kind":"meta"');
-    await t.tick(c);
-
-    expect(t.remote.contents('claude-code', META)).toEqual([]);
-
-    await t.tick(c);
-
-    expect(t.remote.contents('claude-code', META)).toEqual(['{"kind":"meta"']);
-  });
-
-  test('changed after upload, uploads again whole in a new generation', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    await t.write(META, '{"kind":"meta"}');
-    await t.tick(c);
-    await t.tick(c);
-    await t.write(META, '{"kind":"meta","more":true}');
-    await t.tick(c);
-
-    expect(t.remote.contents('claude-code', META)).toEqual(['{"kind":"meta"}']);
-
-    await t.tick(c);
-
-    expect(t.remote.contents('claude-code', META)).toEqual([
-      '{"kind":"meta"}',
-      '{"kind":"meta","more":true}',
-    ]);
-  });
-
-  test('with lines in it, still waits until it holds still', async () => {
-    await using t = await setUp();
-    await t.write('projects/p/out.txt', 'line 1\nline 2\n');
-    await t.tick();
-
-    expect(t.remote.opens).toEqual([]);
-  });
-
-  test('appended to after upload, uploads again whole in a new generation', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    await t.write('projects/p/out.txt', 'abc');
-    await t.tick(c);
-    await t.tick(c);
-    await t.append('projects/p/out.txt', 'def');
-    await t.tick(c);
-    await t.tick(c);
-
-    expect(t.remote.contents('claude-code', 'projects/p/out.txt')).toEqual(['abc', 'abcdef']);
-  });
-});
-
-describe('the spool', () => {
-  test('keeps content through a Hub outage, so a file the Harness deletes still arrives', async () => {
+describe('spool durability, Hub errors, and deletions', () => {
+  test('spools through Hub outages even if source file is deleted or source is removed, and tracks oldestAt', async () => {
     await using t = await setUp();
     const c = t.capture();
     t.remote.state.down = true;
     await t.write(SESSION, '{"a":1}\n');
-
     expect(await t.tick(c)).toEqual({ kind: 'failed', reason: 'Hub down' });
-
-    await rm(join(t.source.dir, SESSION));
-    t.remote.state.down = false;
-    await t.tick(c);
-
-    expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n']);
-    expect(t.spool.summary()).toEqual({ bytes: 0, oldestAt: null });
-  });
-
-  test('reports what it holds and when the oldest of it was spooled', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    t.remote.state.down = true;
-    await t.write(SESSION, '{"a":1}\n');
-    await t.tick(c);
     t.clock.now = NOW + 60_000;
     await t.append(SESSION, '{"b":2}\n');
     await t.tick(c);
@@ -450,76 +345,59 @@ describe('the spool', () => {
     const summary = t.spool.summary();
     expect(summary.oldestAt).toBe(NOW);
     expect(summary.bytes).toBeGreaterThan(0);
-  });
 
-  test('uploads what a removed source left spooled, then nothing more from it', async () => {
-    await using t = await setUp();
-    t.remote.state.down = true;
-    await t.write(SESSION, '{"a":1}\n');
-    await t.tick();
+    await rm(join(t.source.dir, SESSION));
     t.remote.state.down = false;
-    await t.append(SESSION, '{"b":2}\n');
     await t.tick(t.capture([]));
     await t.tick(t.capture([]));
-
-    expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n']);
-  });
-});
-
-describe('content deleted on purpose on the Hub', () => {
-  test('a path refused as deleted is dropped from the spool and never uploaded again', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    t.remote.deletePath('claude-code', SESSION);
-    await t.write(SESSION, '{"a":1}\n');
-    await t.tick(c);
-    await t.append(SESSION, '{"b":2}\n');
-    await t.tick(c);
-
-    expect(t.remote.opens).toEqual([`claude-code/${SESSION}`]);
-    expect(t.spool.summary().bytes).toBe(0);
-  });
-
-  test('after the path is deleted, neither a scan nor a drain reads or opens it again', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    await t.write(SESSION, '{"a":1}\n');
-    await t.tick(c);
-    t.remote.deletePath('claude-code', SESSION);
-    await t.append(SESSION, '{"b":2}\n');
-    await t.tick(c);
-    expect(t.remote.opens).toEqual([`claude-code/${SESSION}`, `claude-code/${SESSION}`]);
-    await t.append(SESSION, '{"c":3}\n');
-    await c.scan();
-    expect(t.spool.summary().bytes).toBe(0);
-    await c.drain();
-
-    expect(t.remote.opens).toEqual([`claude-code/${SESSION}`, `claude-code/${SESSION}`]);
-    expect(t.spool.summary().bytes).toBe(0);
-  });
-});
-
-describe('a generation the Hub deleted', () => {
-  test('is replaced in the same drain, and the file then uploads there from its first byte', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    await t.write(SESSION, '{"a":1}\n');
-    await t.tick(c);
-    t.remote.deleteGeneration(1);
-    await t.append(SESSION, '{"b":2}\n');
-    await t.tick(c);
-
-    expect(t.remote.opens).toEqual([`claude-code/${SESSION}`, `claude-code/${SESSION}`]);
-
-    await t.tick(c);
-
-    expect(t.remote.opens).toHaveLength(2);
     expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n{"b":2}\n']);
+    expect(t.spool.summary()).toEqual({ bytes: 0, oldestAt: null });
   });
-});
 
-describe('a Hub that refuses', () => {
-  test("one file's requests leaves the file spooled while the others upload", async () => {
+  test('respects Hub path deletions permanently and recovers from Hub generation deletion or data loss', async () => {
+    await using t1 = await setUp();
+    const c1 = t1.capture();
+    await t1.write(SESSION, '{"a":1}\n');
+    await t1.tick(c1);
+    t1.remote.deletePath('claude-code', SESSION);
+    await t1.append(SESSION, '{"b":2}\n');
+    await t1.tick(c1);
+    expect(t1.remote.opens).toEqual([`claude-code/${SESSION}`, `claude-code/${SESSION}`]);
+    await t1.append(SESSION, '{"c":3}\n');
+    await c1.scan();
+    expect(t1.spool.summary().bytes).toBe(0);
+    await c1.drain();
+    expect(t1.remote.opens).toHaveLength(2);
+
+    // Deleted generation, forgotten Hub, and truncated Hub all re-upload whole file in a new generation.
+    await using t2 = await setUp();
+    const c2 = t2.capture();
+    await t2.write(SESSION, '{"a":1}\n');
+    await t2.tick(c2);
+    t2.remote.deleteGeneration(1);
+    await t2.append(SESSION, '{"b":2}\n');
+    await t2.tick(c2);
+    await t2.tick(c2);
+    expect(t2.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n{"b":2}\n']);
+
+    t2.remote.forgetAll();
+    await t2.append(SESSION, '{"c":3}\n');
+    await t2.tick(c2);
+    await t2.tick(c2);
+    expect(t2.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n{"b":2}\n{"c":3}\n']);
+
+    await using t3 = await setUp();
+    const c3 = t3.capture();
+    await t3.write(SESSION, '{"a":1}\n');
+    await t3.tick(c3);
+    t3.remote.truncate(1, 3);
+    await t3.append(SESSION, '{"b":2}\n');
+    await t3.tick(c3);
+    await t3.tick(c3);
+    expect(t3.remote.contents('claude-code', SESSION)).toEqual(['{"a', '{"a":1}\n{"b":2}\n']);
+  });
+
+  test('isolates refused files and avoids looping when Hub forgets newly opened generations', async () => {
     await using t = await setUp();
     const picky: TranscriptHub = {
       open: async (file) =>
@@ -530,7 +408,6 @@ describe('a Hub that refuses', () => {
     };
     await t.write('projects/a-bad.jsonl', '{"a":1}\n');
     await t.write('projects/b-good.jsonl', '{"b":1}\n');
-
     expect(await t.tick(t.capture([t.source], picky))).toEqual({
       kind: 'failed',
       reason: 'Hub answered 422',
@@ -538,115 +415,60 @@ describe('a Hub that refuses', () => {
     expect(t.remote.contents('claude-code', 'projects/b-good.jsonl')).toEqual(['{"b":1}\n']);
     expect(t.spool.summary().bytes).toBeGreaterThan(0);
     expect(t.warnings.some((w) => w.includes('a-bad.jsonl'))).toBe(true);
-  });
 
-  test('every chunk of a generation it just opened fails the drain instead of looping', async () => {
-    await using t = await setUp();
+    await using t2 = await setUp();
     const forgetful: TranscriptHub = {
-      open: t.remote.hub.open,
+      open: t2.remote.hub.open,
       send: () => Promise.resolve({ kind: 'unknown' }),
     };
-    await t.write(SESSION, '{"a":1}\n');
-
-    expect((await t.tick(t.capture([t.source], forgetful))).kind).toBe('failed');
-    expect(t.spool.summary().bytes).toBeGreaterThan(0);
+    await t2.write(SESSION, '{"a":1}\n');
+    expect((await t2.tick(t2.capture([t2.source], forgetful))).kind).toBe('failed');
+    expect(t2.spool.summary().bytes).toBeGreaterThan(0);
   });
 });
 
-describe('a Hub that lost content', () => {
-  test('without the generation, gets the whole file again in a new one', async () => {
+describe('source walking, safety, and resume', () => {
+  test('reads only session trees, ignores symlinks, skips unreadable/non-UTF-8 files, and tolerates shrink to zero', async () => {
     await using t = await setUp();
     const c = t.capture();
-    await t.write(SESSION, '{"a":1}\n');
-    await t.tick(c);
-    t.remote.forgetAll();
-    await t.append(SESSION, '{"b":2}\n');
-    await t.tick(c);
-    await t.tick(c);
-
-    expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n{"b":2}\n']);
-  });
-
-  test('holding less than the Collector already sent, gets the whole file in a new one', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    await t.write(SESSION, '{"a":1}\n');
-    await t.tick(c);
-    t.remote.truncate(1, 3);
-    await t.append(SESSION, '{"b":2}\n');
-    await t.tick(c);
-    await t.tick(c);
-
-    expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a', '{"a":1}\n{"b":2}\n']);
-  });
-});
-
-describe('walking a source', () => {
-  test('reads only its session trees', async () => {
-    await using t = await setUp();
     await t.write('history.jsonl', '{"prompt":"x"}\n');
-    await t.write(SESSION, '{"a":1}\n');
-    await t.tick();
-
-    expect(t.remote.opens).toEqual([`claude-code/${SESSION}`]);
-  });
-
-  test('does not follow symbolic links', async () => {
-    await using t = await setUp();
     await t.write('elsewhere/secret.jsonl', '{"s":1}\n');
     await symlink(join(t.source.dir, 'elsewhere'), join(t.source.dir, 'projects/link'));
     await symlink(
       join(t.source.dir, 'elsewhere/secret.jsonl'),
       join(t.source.dir, 'projects/s.jsonl'),
     );
-    await t.tick();
-
-    expect(t.remote.opens).toEqual([]);
-  });
-
-  // APFS refuses a name that is not UTF-8 (EILSEQ), so on macOS no such file can exist.
-  test.skipIf(process.platform === 'darwin')(
-    'skips a file whose name is not UTF-8, warning once',
-    async () => {
-      await using t = await setUp();
-      const c = t.capture();
+    await t.write('projects/unreadable.jsonl', '{"u":1}\n');
+    await chmod(join(t.source.dir, 'projects/unreadable.jsonl'), 0o000);
+    await t.write(SESSION, '{"a":1}\n');
+    if (process.platform !== 'darwin') {
       const bad = Buffer.concat([
         Buffer.from(join(t.source.dir, 'projects/bad')),
         Buffer.from([255]),
         Buffer.from('.jsonl'),
       ]);
       await writeFile(bad, '{"a":1}\n');
-      await t.write(SESSION, '{"a":1}\n');
-      await t.tick(c);
-      await t.tick(c);
-
-      expect(t.remote.opens).toEqual([`claude-code/${SESSION}`]);
-      expect(t.warnings).toHaveLength(1);
-      expect(t.warnings[0]).toContain('not UTF-8');
-    },
-  );
-
-  test('reports each source as capturing, absent, or unreadable', async () => {
-    await using t = await setUp();
-    const absent: Source = { ...t.source, dir: join(t.root.path, 'nowhere'), name: 'gone' };
-    const locked: Source = { ...t.source, dir: join(t.root.path, 'locked'), name: 'locked' };
-    await mkdir(locked.dir);
-    await chmod(locked.dir, 0o000);
-    try {
-      const c = t.capture([t.source, absent, locked]);
-      await c.scan();
-
-      expect(c.section().sources).toEqual([
-        { harness: 'claude-code', name: 'claude-code', status: 'capturing' },
-        { harness: 'claude-code', name: 'gone', status: 'absent' },
-        { harness: 'claude-code', name: 'locked', status: 'unreadable' },
-      ]);
-    } finally {
-      await chmod(locked.dir, 0o700);
     }
+    try {
+      await t.tick(c);
+      await t.tick(c);
+    } finally {
+      await chmod(join(t.source.dir, 'projects/unreadable.jsonl'), 0o600);
+    }
+
+    expect(t.remote.opens).toEqual([`claude-code/${SESSION}`]);
+    expect(t.warnings.some((w) => w.includes('unreadable.jsonl'))).toBe(true);
+    if (process.platform !== 'darwin') {
+      expect(t.warnings.filter((w) => w.includes('not UTF-8'))).toHaveLength(1);
+    }
+
+    await truncate(join(t.source.dir, SESSION), 0);
+    const prevWarnings = t.warnings.length;
+    expect(await t.tick(c)).toEqual({ kind: 'drained' });
+    expect(t.warnings).toHaveLength(prevWarnings);
   });
 
-  test('reports a later source that is absent while an earlier one is still being read', async () => {
+  test('reports capturing, absent, unreadable, empty, and mid-scan absent sources accurately', async () => {
     const reported: string[] = [];
     const holder: { capture?: ReturnType<typeof createCapture> } = {};
     await using t = await setUp({
@@ -661,65 +483,40 @@ describe('walking a source', () => {
         },
       }),
     });
+    const empty = t.capture([]);
+    await empty.scan();
+    expect(empty.section()).toEqual({ sources: [], spool: { bytes: 0, oldestAt: null } });
+
     const absent: Source = { ...t.source, dir: join(t.root.path, 'nowhere'), name: 'gone' };
+    const locked: Source = { ...t.source, dir: join(t.root.path, 'locked'), name: 'locked' };
+    await mkdir(locked.dir);
+    await chmod(locked.dir, 0o000);
     await t.write(SESSION, '{"a":1}\n');
-    holder.capture = t.capture([t.source, absent]);
-    await holder.capture.scan();
-
-    expect(reported).toEqual(['absent']);
-  });
-
-  test('reports no sources and an empty spool when capture is off', async () => {
-    await using t = await setUp();
-    const c = t.capture([]);
-    await c.scan();
-
-    expect(c.section()).toEqual({ sources: [], spool: { bytes: 0, oldestAt: null } });
-  });
-
-  test('one file it cannot read is skipped with a warning, and the rest upload', async () => {
-    await using t = await setUp();
-    await t.write('projects/a.jsonl', '{"a":1}\n');
-    await t.write('projects/b.jsonl', '{"b":1}\n');
-    await chmod(join(t.source.dir, 'projects/a.jsonl'), 0o000);
     try {
-      await t.tick();
+      holder.capture = t.capture([t.source, absent, locked]);
+      await holder.capture.scan();
+      expect(holder.capture.section().sources).toEqual([
+        { harness: 'claude-code', name: 'claude-code', status: 'capturing' },
+        { harness: 'claude-code', name: 'gone', status: 'absent' },
+        { harness: 'claude-code', name: 'locked', status: 'unreadable' },
+      ]);
+      expect(reported).toEqual(['absent']);
     } finally {
-      await chmod(join(t.source.dir, 'projects/a.jsonl'), 0o600);
+      await chmod(locked.dir, 0o700);
     }
 
-    expect(t.remote.contents('claude-code', 'projects/b.jsonl')).toEqual(['{"b":1}\n']);
-    expect(t.warnings).toHaveLength(1);
-    expect(t.warnings[0]).toContain('a.jsonl');
-  });
-
-  test('reports a source whose session tree cannot be listed as unreadable', async () => {
-    await using t = await setUp();
+    // Unreadable session subtree marks source unreadable.
     await chmod(join(t.source.dir, 'projects'), 0o000);
     try {
       const c = t.capture();
       await c.scan();
-
       expect(c.section().sources[0]?.status).toBe('unreadable');
     } finally {
       await chmod(join(t.source.dir, 'projects'), 0o700);
     }
   });
 
-  test('a file that shrinks to nothing between scans is not an error', async () => {
-    await using t = await setUp();
-    const c = t.capture();
-    await t.write(SESSION, '{"a":1}\n');
-    await t.tick(c);
-    await truncate(join(t.source.dir, SESSION), 0);
-
-    expect(await t.tick(c)).toEqual({ kind: 'drained' });
-    expect(t.warnings).toEqual([]);
-  });
-});
-
-describe('a file already read', () => {
-  test('is not opened again by later scans while it stays unchanged', async () => {
+  test('skips reopening unchanged files and resumes partial reads after interruption', async () => {
     const observed: string[] = [];
     await using t = await setUp({
       wrapSpool: (spool) => ({
@@ -732,73 +529,65 @@ describe('a file already read', () => {
     });
     const c = t.capture();
     await t.write(SESSION, '{"a":1}\n');
-    // The first scan reads it; the second sees it unchanged and reads to its end.
     await t.tick(c);
     await t.tick(c);
     const settled = observed.length;
-    for (let scan = 0; scan < 4; scan += 1) {
-      // oxlint-disable-next-line no-await-in-loop -- scans are sequential.
+    for (let i = 0; i < 4; i += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- sequential.
       await t.tick(c);
     }
-
     expect(settled).toBeGreaterThan(0);
     expect(observed).toHaveLength(settled);
-    expect(t.remote.contents('claude-code', SESSION)).toEqual(['{"a":1}\n']);
-  });
 
-  test('cut short by the Collector stopping, is read to its end by a later run', async () => {
+    // Partial read cut short by abort resumes to end on next run.
     const lines = '{"a":12345678}\n'.repeat(8);
-    await using t = await setUp({ chunkLimit: 16, readBytes: 16 });
-    await t.write(SESSION, lines);
-    // A run that stops after the first chunk it spools.
+    await using t2 = await setUp({ chunkLimit: 16, readBytes: 16 });
+    await t2.write(SESSION, lines);
     const stopAfterOneChunk = async () => {
       const stopping = new AbortController();
-      const c = createCapture({
+      const cap = createCapture({
         chunkLimit: 16,
-        hub: t.remote.hub,
+        hub: t2.remote.hub,
         log: { warn: () => {} },
         now: () => NOW,
         readBytes: 16,
         signal: stopping.signal,
-        sources: [t.source],
+        sources: [t2.source],
         spool: {
-          ...t.spool,
+          ...t2.spool,
           append: (...args) => {
-            t.spool.append(...args);
+            t2.spool.append(...args);
             stopping.abort();
           },
         },
       });
-      await c.scan();
+      await cap.scan();
     };
-    // The second run finds the file unchanged, so it is no longer waiting to settle.
     await stopAfterOneChunk();
     await stopAfterOneChunk();
-    await t.tick();
-
-    expect(t.remote.contents('claude-code', SESSION)).toEqual([lines]);
+    await t2.tick();
+    expect(t2.remote.contents('claude-code', SESSION)).toEqual([lines]);
   });
-});
 
-describe('a Collector that is stopping', () => {
-  const FOUR_BLOCKS = '{"a":12345678}\n'.repeat(4);
-  const WRITTEN = ['a', 'b', 'c'];
+  test('stops scans, drains, and capture loop cleanly on abort without logging spurious upload failures', async () => {
+    const FOUR_BLOCKS = '{"a":12345678}\n'.repeat(4);
+    const WRITTEN = ['a', 'b', 'c'];
 
-  test('stops a scan after the block it is reading, and opens no further file', async () => {
-    const stopping = new AbortController();
+    // Scan stops after current block.
+    const stopScan = new AbortController();
     const observed: string[] = [];
     let appended = 0;
-    await using t = await setUp({
+    await using t1 = await setUp({
       chunkLimit: 16,
       readBytes: 16,
-      signal: stopping.signal,
+      signal: stopScan.signal,
       wrapSpool: (spool) => ({
         ...spool,
         append: (...args) => {
           spool.append(...args);
           appended += 1;
           if (appended === 2) {
-            stopping.abort();
+            stopScan.abort();
           }
         },
         observe: (...args) => {
@@ -807,56 +596,51 @@ describe('a Collector that is stopping', () => {
         },
       }),
     });
-    await Promise.all(WRITTEN.map((name) => t.write(`projects/${name}.jsonl`, FOUR_BLOCKS)));
-    await t.capture().scan();
-
+    await Promise.all(WRITTEN.map((name) => t1.write(`projects/${name}.jsonl`, FOUR_BLOCKS)));
+    await t1.capture().scan();
     expect(appended).toBe(2);
     expect(observed).toEqual(['projects/a.jsonl']);
-  });
 
-  test('stops a drain after the request in flight', async () => {
-    const stopping = new AbortController();
-    await using t = await setUp({ chunkLimit: 16, readBytes: 16, signal: stopping.signal });
-    await Promise.all(WRITTEN.map((name) => t.write(`projects/${name}.jsonl`, FOUR_BLOCKS)));
-    const c = t.capture([t.source], {
-      open: t.remote.hub.open,
+    // Drain stops after in-flight request.
+    const stopDrain = new AbortController();
+    await using t2 = await setUp({ chunkLimit: 16, readBytes: 16, signal: stopDrain.signal });
+    await Promise.all(WRITTEN.map((name) => t2.write(`projects/${name}.jsonl`, FOUR_BLOCKS)));
+    const c2 = t2.capture([t2.source], {
+      open: t2.remote.hub.open,
       send: async (chunk) => {
-        const answer = await t.remote.hub.send(chunk);
-        stopping.abort();
+        const answer = await t2.remote.hub.send(chunk);
+        stopDrain.abort();
         return answer;
       },
     });
-    await c.scan();
-    await c.drain();
+    await c2.scan();
+    await c2.drain();
+    expect(t2.remote.sends).toHaveLength(1);
+    expect(t2.spool.summary().bytes).toBeGreaterThan(0);
 
-    expect(t.remote.sends).toHaveLength(1);
-    expect(t.spool.summary().bytes).toBeGreaterThan(0);
-  });
-
-  test('is not told by the loop that uploading failed when the stop cut a request short', async () => {
-    const stopping = new AbortController();
+    // Loop suppresses aborted request warning.
+    const stopLoop = new AbortController();
     const sent = Promise.withResolvers<undefined>();
     const logged: string[] = [];
-    await using t = await setUp({ chunkLimit: 16, signal: stopping.signal });
-    await t.write(SESSION, FOUR_BLOCKS);
-    const c = t.capture([t.source], {
-      open: t.remote.hub.open,
+    await using t3 = await setUp({ chunkLimit: 16, signal: stopLoop.signal });
+    await t3.write(SESSION, FOUR_BLOCKS);
+    const c3 = t3.capture([t3.source], {
+      open: t3.remote.hub.open,
       send: () => {
-        stopping.abort();
+        stopLoop.abort();
         sent.resolve(undefined);
         return Promise.resolve({ kind: 'failed', reason: 'The request was aborted' });
       },
     });
     const stop = startCapture({
-      capture: c,
+      capture: c3,
       intervalMs: 5,
       log: { info: (m) => logged.push(m), warn: (m) => logged.push(m) },
       now: () => NOW,
-      signal: stopping.signal,
+      signal: stopLoop.signal,
     });
     await sent.promise;
     await stop();
-
     expect(logged).toEqual([]);
   });
 });

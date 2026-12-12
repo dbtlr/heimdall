@@ -37,24 +37,27 @@ const readings = (from: number, minutes: number, cores = 0.86): VitalsSample[] =
     uptimeSeconds: 1000 + (from - NOW + i * STEP) / 1000,
   }));
 
-const send = async (h: Hub, samples: VitalsSample[]) => {
+const send = async (
+  h: Hub,
+  samples: VitalsSample[],
+  system: 'laptop-1' | 'server-1' = 'laptop-1',
+) => {
   const last = samples.at(-1);
   if (last === undefined) {
     throw new Error('Expected process observations.');
   }
   h.clock.now = Math.max(h.clock.now, last.t);
+  const token = system === 'laptop-1' ? 'laptop-token' : 'server-token';
   expect(
-    (
-      await push(
-        h.hub,
-        { ...report('laptop-1', []), samples, sentAt: h.clock.now },
-        { token: 'laptop-token' },
-      )
-    ).status,
+    (await push(h.hub, { ...report(system, []), samples, sentAt: h.clock.now }, { token })).status,
   ).toBe(200);
 };
 
-const evaluate = async (h: Hub, limits = parseConditionLimits(undefined)) => {
+const evaluate = async (
+  h: Hub,
+  limits = parseConditionLimits(undefined),
+  system: 'laptop-1' | 'server-1' = 'laptop-1',
+) => {
   await evaluateConditions(h.db.sql, () => h.clock.now, {
     ...SYSTEM_CONDITION_THRESHOLDS,
     ...limits,
@@ -62,7 +65,7 @@ const evaluate = async (h: Hub, limits = parseConditionLimits(undefined)) => {
   return (
     await readAttention(h.db.sql, {
       now: h.clock.now,
-      systems: [{ name: 'laptop-1', paired: true }],
+      systems: [{ name: system, paired: true }],
     })
   ).filter((item) => item.kind === 'hot_process');
 };
@@ -77,8 +80,6 @@ const shortLimits = () =>
     },
   });
 
-// The judge receives the readings selected by the transaction, without a Hub
-// or database. Held levels and sample spans are facts of the prior occurrence.
 const judge = (
   samples: VitalsSample[],
   overrides: Partial<HotProcessFacts> = {},
@@ -104,7 +105,6 @@ const warningHeld: HotProcessFacts['held'] = [
   { level: 'warning', sample_from: new Date(NOW + MINUTE), subject },
 ];
 
-// An omitted process with a complete census can be quiet, unreadable, or gone.
 const omitted = (
   samples: VitalsSample[],
   census: NonNullable<VitalsSample['processes']>['census'],
@@ -114,7 +114,7 @@ const omitted = (
     processes: row.processes === undefined ? undefined : { ...row.processes, census, top: [] },
   }));
 
-test('half-core equality stays quiet and measured hot time reaches note then warning with a process reason', () => {
+test('half-core equality stays quiet, sustained hot time reaches note then warning, and recurring bursts qualify despite a quiet tail', () => {
   const limits = parseConditionLimits(undefined).process;
   const quiet = readings(NOW, 30, 0.5);
   expect(judge(quiet, { limits }).verdicts).toEqual([]);
@@ -134,11 +134,44 @@ test('half-core equality stays quiet and measured hot time reaches note then war
   expect(
     judge([...hot, ...readings(NOW + 60 * MINUTE, 90)], { limits }).verdicts.at(-1)?.verdict,
   ).toMatchObject({ level: 'warning' });
+
+  const bursts = readings(NOW, 1).map((row, i) =>
+    Object.assign(row, {
+      processes:
+        row.processes === undefined
+          ? undefined
+          : {
+              ...row.processes,
+              top: row.processes.top.map((entry) => ({
+                ...entry,
+                cpuCores: i === 1 || i === 3 ? 0.86 : 0.1,
+              })),
+            },
+    }),
+  );
+  expect(judge(bursts).verdicts.at(-1)?.verdict).toMatchObject({ level: 'note' });
 });
 
-test('top-list omission preserves a warning until bounded CPU proves quiet or a complete census proves exit', () => {
+test('partial, busy, unreadable, or missing readings preserve held warnings with unknown coverage until bounded quiet or exit clears', () => {
   const hot = readings(NOW, 1);
   const held = { cursor: { through: new Date(NOW + MINUTE) }, held: warningHeld };
+
+  const missing = readings(NOW + 5 * MINUTE, 1).map(({ processes: _processes, ...row }) => row);
+  expect(judge([...hot, ...missing], held)).toEqual({
+    coverage: { [subject]: false },
+    verdicts: [],
+  });
+  const unreadable = omitted(readings(NOW + 6.25 * MINUTE, 2), {
+    kind: 'complete',
+    presentPids: [42],
+    remainderMaxCores: 0,
+    unknownPids: [42],
+  });
+  expect(judge([...hot, ...missing, ...unreadable], held)).toEqual({
+    coverage: { [subject]: false },
+    verdicts: [],
+  });
+
   const unknown = omitted(readings(NOW + 1.25 * MINUTE, 2), { kind: 'partial' });
   const uncertain = [...hot, ...unknown];
   expect(judge(uncertain, held)).toEqual({ coverage: { [subject]: false }, verdicts: [] });
@@ -175,27 +208,7 @@ test('top-list omission preserves a warning until bounded CPU proves quiet or a 
   });
 });
 
-test('missing readings and unreadable PIDs preserve the held warning and mark coverage unknown', () => {
-  const hot = readings(NOW, 1);
-  const missing = readings(NOW + 5 * MINUTE, 1).map(({ processes: _processes, ...row }) => row);
-  const held = { cursor: { through: new Date(NOW + MINUTE) }, held: warningHeld };
-  expect(judge([...hot, ...missing], held)).toEqual({
-    coverage: { [subject]: false },
-    verdicts: [],
-  });
-  const unreadable = omitted(readings(NOW + 6.25 * MINUTE, 2), {
-    kind: 'complete',
-    presentPids: [42],
-    remainderMaxCores: 0,
-    unknownPids: [42],
-  });
-  expect(judge([...hot, ...missing, ...unreadable], held)).toEqual({
-    coverage: { [subject]: false },
-    verdicts: [],
-  });
-});
-
-test('sleep supplies no busy time and a reboot starts a separate process lifetime', () => {
+test('sleep/reboot resets lifetime, stale evidence/exits do not open or clear, and history-covered/empty facts judge nothing', () => {
   const beforeReboot = [...readings(NOW, 0.25), ...readings(NOW + MINUTE, 0)];
   expect(judge(beforeReboot).verdicts).toEqual([]);
   const reboot = readings(NOW + 1.25 * MINUTE, 0.25).map((row, i) =>
@@ -205,27 +218,7 @@ test('sleep supplies no busy time and a reboot starts a separate process lifetim
     }),
   );
   expect(judge([...beforeReboot, ...reboot]).verdicts).toEqual([]);
-});
 
-test('recurring CPU bursts qualify despite a quiet newest reading', () => {
-  const bursts = readings(NOW, 1).map((row, i) =>
-    Object.assign(row, {
-      processes:
-        row.processes === undefined
-          ? undefined
-          : {
-              ...row.processes,
-              top: row.processes.top.map((entry) => ({
-                ...entry,
-                cpuCores: i === 1 || i === 3 ? 0.86 : 0.1,
-              })),
-            },
-    }),
-  );
-  expect(judge(bursts).verdicts.at(-1)?.verdict).toMatchObject({ level: 'note' });
-});
-
-test('old evidence cannot open a Condition and a stale exit cannot clear a held one after host-only readings', () => {
   const hot = readings(NOW, 1);
   const now = NOW + 3 * 60 * MINUTE;
   expect(judge(hot, {}, now).verdicts).toEqual([]);
@@ -243,12 +236,9 @@ test('old evidence cannot open a Condition and a stale exit cannot clear a held 
       now,
     ).verdicts,
   ).toEqual([]);
-});
 
-test('history-covered samples do not raise a duplicate and empty facts judge nothing', () => {
-  const samples = readings(NOW, 1);
   expect(
-    judge(samples, {
+    judge(hot, {
       inserted: [{ sample_from: new Date(NOW), sample_until: new Date(NOW + MINUTE), subject }],
     }).verdicts,
   ).toEqual([]);
@@ -284,36 +274,35 @@ test('PID reuse starts another lifetime and subsequent evaluations keep its own 
   expect((await evaluate(h, shortLimits()))[0]?.subject).toBe(second?.subject);
 });
 
-test('fresh host-only Vitals cannot turn an old exit census into recovery', async () => {
+test('partial census and fresh host-only Vitals leave held warnings unknown and never turn old exits into recovery', async () => {
   await using h = await startHub();
-  await send(h, readings(NOW, 1));
-  expect((await evaluate(h, shortLimits()))[0]?.level).toBe('warning');
+  await send(h, readings(NOW, 1), 'server-1');
+  expect((await evaluate(h, shortLimits(), 'server-1'))[0]?.level).toBe('warning');
+  await send(h, omitted(readings(NOW + 1.25 * MINUTE, 2), { kind: 'partial' }), 'server-1');
+  expect((await evaluate(h, shortLimits(), 'server-1'))[0]).toMatchObject({
+    evidence: 'unknown',
+    level: 'warning',
+    subject,
+  });
+
+  h.clock.now = NOW;
+  await send(h, readings(NOW, 1), 'laptop-1');
+  expect((await evaluate(h, shortLimits(), 'laptop-1'))[0]?.level).toBe('warning');
   h.clock.now = NOW + 3 * 60 * MINUTE;
-  const gone = readings(NOW + 1.25 * MINUTE, 0).map((row) =>
-    Object.assign(row, {
-      processes:
-        row.processes === undefined
-          ? undefined
-          : {
-              ...row.processes,
-              census: {
-                kind: 'complete' as const,
-                presentPids: [],
-                remainderMaxCores: 0,
-                unknownPids: [],
-              },
-              top: [],
-            },
-    }),
-  );
-  await send(h, gone);
-  expect((await evaluate(h, shortLimits()))[0]).toMatchObject({
+  const gone = omitted(readings(NOW + 1.25 * MINUTE, 0), {
+    kind: 'complete',
+    presentPids: [],
+    remainderMaxCores: 0,
+    unknownPids: [],
+  });
+  await send(h, gone, 'laptop-1');
+  expect((await evaluate(h, shortLimits(), 'laptop-1'))[0]).toMatchObject({
     evidence: 'old',
     level: 'warning',
   });
   const hostOnly = readings(h.clock.now, 0).map(({ processes: _processes, ...row }) => row);
-  await send(h, hostOnly);
-  expect((await evaluate(h, shortLimits()))[0]).toMatchObject({
+  await send(h, hostOnly, 'laptop-1');
+  expect((await evaluate(h, shortLimits(), 'laptop-1'))[0]).toMatchObject({
     evidence: 'unknown',
     level: 'warning',
   });
@@ -325,87 +314,61 @@ test('fresh host-only Vitals cannot turn an old exit census into recovery', asyn
         uptimeSeconds: 1000 + (h.clock.now + STEP - NOW) / 1000,
       }),
     ),
+    'laptop-1',
   );
-  expect(await evaluate(h, shortLimits())).toEqual([]);
+  expect(await evaluate(h, shortLimits(), 'laptop-1')).toEqual([]);
 });
 
-test('older backlogs record completed episodes once, including exit, without opening a current Condition', async () => {
+test('older backlogs record completed episodes once and carry unfinished episodes across batches until fresh recovery', async () => {
   await using h = await startHub();
-  const hot = readings(NOW, 1);
-  const gone = readings(NOW + 1.25 * MINUTE, 0).map((row) =>
-    Object.assign(row, {
-      processes:
-        row.processes === undefined
-          ? undefined
-          : {
-              ...row.processes,
-              census: {
-                kind: 'complete' as const,
-                presentPids: [],
-                remainderMaxCores: 0,
-                unknownPids: [],
-              },
-              top: [],
-            },
-    }),
-  );
   h.clock.now = NOW + 3 * 60 * MINUTE;
-  await send(h, [...hot, ...gone]);
-  expect(await evaluate(h, shortLimits())).toEqual([]);
+
+  const hot = readings(NOW, 1);
+  const gone = omitted(readings(NOW + 1.25 * MINUTE, 0), {
+    kind: 'complete',
+    presentPids: [],
+    remainderMaxCores: 0,
+    unknownPids: [],
+  });
+  await send(h, [...hot, ...gone], 'laptop-1');
+  expect(await evaluate(h, shortLimits(), 'laptop-1')).toEqual([]);
   const history: { action: string; level: string }[] = await h.db.sql`
     SELECT t.action, t.level FROM condition_transitions t JOIN conditions c ON c.id = t.condition
-    WHERE c.kind = 'hot_process' ORDER BY t.id
+    WHERE c.system = 'laptop-1' AND c.kind = 'hot_process' ORDER BY t.id
   `;
   expect(history).toEqual([
     { action: 'raised', level: 'note' },
     { action: 'level_changed', level: 'warning' },
     { action: 'cleared', level: 'warning' },
   ]);
-  await send(h, [...hot, ...gone]);
-  await evaluate(h, shortLimits());
-  const count: { n: number }[] = await h.db
-    .sql`SELECT count(*)::int AS n FROM conditions WHERE kind = 'hot_process'`;
-  expect(count[0]?.n).toBe(1);
-});
+  await send(h, [...hot, ...gone], 'laptop-1');
+  await evaluate(h, shortLimits(), 'laptop-1');
+  const [doneCount]: { n: number }[] = await h.db.sql`
+    SELECT count(*)::int AS n FROM conditions WHERE system = 'laptop-1' AND kind = 'hot_process'
+  `;
+  expect(doneCount?.n).toBe(1);
 
-test('an unfinished old episode survives separate batches until fresh quiet evidence records recovery', async () => {
-  await using h = await startHub();
-  h.clock.now = NOW + 3 * 60 * MINUTE;
-  await send(h, readings(NOW, 1));
-  expect(await evaluate(h, shortLimits())).toEqual([]);
-  await send(h, readings(NOW + MINUTE, 1, 0.1));
-  expect(await evaluate(h, shortLimits())).toEqual([]);
-  await send(h, readings(h.clock.now, 1.25, 0.1));
-  expect(await evaluate(h, shortLimits())).toEqual([]);
+  await send(h, readings(NOW, 1), 'server-1');
+  expect(await evaluate(h, shortLimits(), 'server-1')).toEqual([]);
+  await send(h, readings(NOW + MINUTE, 1, 0.1), 'server-1');
+  expect(await evaluate(h, shortLimits(), 'server-1')).toEqual([]);
+  await send(h, readings(h.clock.now, 1.25, 0.1), 'server-1');
+  expect(await evaluate(h, shortLimits(), 'server-1')).toEqual([]);
   const rows: { level: string; cleared_at: Date | null }[] = await h.db.sql`
-    SELECT level, cleared_at FROM conditions WHERE kind = 'hot_process'
+    SELECT level, cleared_at FROM conditions WHERE system = 'server-1' AND kind = 'hot_process'
   `;
   expect(rows).toEqual([{ cleared_at: new Date(h.clock.now), level: 'warning' }]);
-  await evaluate(h, shortLimits());
-  const count: { n: number }[] = await h.db
-    .sql`SELECT count(*)::int AS n FROM conditions WHERE kind = 'hot_process'`;
-  expect(count[0]?.n).toBe(1);
+  await evaluate(h, shortLimits(), 'server-1');
+  const [unfinishedCount]: { n: number }[] = await h.db.sql`
+    SELECT count(*)::int AS n FROM conditions WHERE system = 'server-1' AND kind = 'hot_process'
+  `;
+  expect(unfinishedCount?.n).toBe(1);
 });
 
-test('a clock rollback rejudges a cached old process episode when it becomes fresh', async () => {
+test('late historical episodes preserve a later live occurrence, and clock rollback rejudges cached old episodes', async () => {
   await using h = await startHub();
-  h.clock.now = NOW + 3 * 60 * MINUTE;
-  await send(h, readings(NOW, 1));
-  expect(await evaluate(h, shortLimits())).toEqual([]);
-  h.clock.now = NOW + 1.25 * MINUTE;
-  expect((await evaluate(h, shortLimits()))[0]).toMatchObject({
-    evidence: 'current',
-    kind: 'hot_process',
-    level: 'warning',
-    subject,
-  });
-});
-
-test('late historical episodes preserve a later live occurrence of the same process', async () => {
-  await using h = await startHub();
-  const live = readings(NOW + 10 * MINUTE, 0.5);
-  await send(h, live);
-  const [before] = await evaluate(h, shortLimits());
+  await send(h, readings(NOW + 10 * MINUTE, 0.5), 'laptop-1');
+  const [before] = await evaluate(h, shortLimits(), 'laptop-1');
   expect(before?.level).toBe('note');
   const history = readings(NOW, 2, 0.86).map((row, i) =>
     Object.assign(row, {
@@ -420,71 +383,57 @@ test('late historical episodes preserve a later live occurrence of the same proc
             },
     }),
   );
-  await send(h, history);
-  const [after] = await evaluate(h, shortLimits());
+  await send(h, history, 'laptop-1');
+  const [after] = await evaluate(h, shortLimits(), 'laptop-1');
   expect(after?.firstDetected).toBe(before?.firstDetected);
   expect(after?.level).toBe('note');
-  const count: { n: number }[] = await h.db
-    .sql`SELECT count(*)::int AS n FROM conditions WHERE kind = 'hot_process'`;
-  expect(count[0]?.n).toBe(2);
-  await evaluate(h, shortLimits());
-  const again: { n: number }[] = await h.db
-    .sql`SELECT count(*)::int AS n FROM conditions WHERE kind = 'hot_process'`;
-  expect(again[0]?.n).toBe(2);
+  await evaluate(h, shortLimits(), 'laptop-1');
+  const [count]: { n: number }[] = await h.db.sql`
+    SELECT count(*)::int AS n FROM conditions WHERE system = 'laptop-1' AND kind = 'hot_process'
+  `;
+  expect(count?.n).toBe(2);
+
+  h.clock.now = NOW + 3 * 60 * MINUTE;
+  await send(h, readings(NOW, 1), 'server-1');
+  expect(await evaluate(h, shortLimits(), 'server-1')).toEqual([]);
+  h.clock.now = NOW + 1.25 * MINUTE;
+  expect((await evaluate(h, shortLimits(), 'server-1'))[0]).toMatchObject({
+    evidence: 'current',
+    kind: 'hot_process',
+    level: 'warning',
+    subject,
+  });
 });
 
-test('per-System core limits change the next judgment and unpairing withdraws process Conditions', async () => {
+test('per-System core limits, unpair/re-pair rejudgment, and missing Vitals preserve cursor and condition invariants', async () => {
   await using h = await startHub();
-  await send(h, readings(NOW, 0.5));
+  await send(h, readings(NOW, 1));
   const raisedLimit = parseConditionLimits({
     process: shortLimits().process,
     systems: { 'laptop-1': { process: { cores: 1 } } },
   });
   expect(await evaluate(h, raisedLimit)).toEqual([]);
-  expect((await evaluate(h, shortLimits()))[0]?.level).toBe('note');
-  await unpair(h.db.sql, 'laptop-1');
-  expect(await evaluate(h, shortLimits())).toEqual([]);
-});
 
-test('re-pairing rejudges unchanged process evidence after withdrawal', async () => {
-  await using h = await startHub();
-  await send(h, readings(NOW, 1));
   const [first] = await evaluate(h, shortLimits());
   expect(first?.level).toBe('warning');
+
   await unpair(h.db.sql, 'laptop-1');
   expect(await evaluate(h, shortLimits())).toEqual([]);
   await storeToken(h.db.sql, { pairedAt: NOW, system: 'laptop-1', token: 'laptop-token' });
   h.clock.now += 0.25 * MINUTE;
-  const [next] = await evaluate(h, shortLimits());
-  expect(next?.level).toBe('warning');
-  expect(next?.firstDetected).not.toBe(first?.firstDetected);
-});
+  const [repaired] = await evaluate(h, shortLimits());
+  expect(repaired?.level).toBe('warning');
+  expect(repaired?.firstDetected).not.toBe(first?.firstDetected);
 
-test('missing Vitals leave the held process Condition and its evaluation cursor alone', async () => {
-  await using h = await startHub();
-  await send(h, readings(NOW, 1));
-  const [before] = await evaluate(h, shortLimits());
-  expect(before?.level).toBe('warning');
   await h.db.sql`DELETE FROM vitals_samples WHERE system = 'laptop-1'`;
-
-  const [after] = await evaluate(h, shortLimits());
-
-  expect(after).toMatchObject({ firstDetected: before?.firstDetected, level: 'warning', subject });
+  const [afterDelete] = await evaluate(h, shortLimits());
+  expect(afterDelete).toMatchObject({
+    firstDetected: repaired?.firstDetected,
+    level: 'warning',
+    subject,
+  });
   const rows: { through: Date }[] = await h.db.sql`
     SELECT through FROM hot_process_evaluations WHERE system = 'laptop-1'
   `;
   expect(rows).toEqual([{ through: new Date(NOW + MINUTE) }]);
-});
-
-test('a partial census received in a Report leaves the held process warning unknown', async () => {
-  await using h = await startHub();
-  await send(h, readings(NOW, 1));
-  expect((await evaluate(h, shortLimits()))[0]?.level).toBe('warning');
-  await send(h, omitted(readings(NOW + 1.25 * MINUTE, 2), { kind: 'partial' }));
-
-  expect((await evaluate(h, shortLimits()))[0]).toMatchObject({
-    evidence: 'unknown',
-    level: 'warning',
-    subject,
-  });
 });

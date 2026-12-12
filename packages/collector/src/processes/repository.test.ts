@@ -21,199 +21,87 @@ const dir = async (...parts: string[]) => {
   return path;
 };
 
-test('a working directory at the root of a repository belongs to it', async () => {
-  const repo = await dir('project');
-  await dir('project', '.git');
-
-  expect(await repositoryOf(repo)).toBe(repo);
-});
-
-test('a subdirectory belongs to the repository above it', async () => {
-  const repo = await dir('project');
-  await dir('project', '.git');
-  const deep = await dir('project', 'packages', 'app');
-
-  expect(await repositoryOf(deep)).toBe(repo);
-});
-
-test('a linked worktree belongs to the repository whose worktree it was added to', async () => {
-  const repo = await dir('project');
-  const gitdir = await dir('project', '.git', 'worktrees', 'feature');
-  await writeFile(join(gitdir, 'commondir'), '../..\n');
-  const linked = await dir('elsewhere', 'feature');
-  await writeFile(join(linked, '.git'), `gitdir: ${gitdir}\n`);
-
-  expect(await repositoryOf(linked)).toBe(repo);
-  expect(await repositoryOf(await dir('elsewhere', 'feature', 'src'))).toBe(repo);
-});
-
-test('a linked worktree with a relative gitdir resolves it from the worktree', async () => {
-  const repo = await dir('project');
-  const gitdir = await dir('project', '.git', 'worktrees', 'feature');
-  await writeFile(join(gitdir, 'commondir'), '../..');
-  const linked = await dir('project', '.worktrees', 'feature');
-  await writeFile(join(linked, '.git'), 'gitdir: ../../.git/worktrees/feature');
-
-  expect(await repositoryOf(linked)).toBe(repo);
-});
-
-test('a worktree of a bare repository belongs to the bare repository, without its .git suffix', async () => {
-  const gitdir = await dir('heimdall.git', 'worktrees', 'main');
-  await writeFile(join(gitdir, 'commondir'), '../..');
-  const linked = await dir('trees', 'main');
-  await writeFile(join(linked, '.git'), `gitdir: ${gitdir}`);
-
-  expect(await repositoryOf(linked)).toBe(join(root, 'heimdall'));
-});
-
-test('a worktree of a bare repository with no .git suffix belongs to the bare directory', async () => {
-  const gitdir = await dir('store', 'worktrees', 'main');
-  await writeFile(join(gitdir, 'commondir'), '../..');
-  const linked = await dir('trees', 'main');
-  await writeFile(join(linked, '.git'), `gitdir: ${gitdir}`);
-
-  expect(await repositoryOf(linked)).toBe(join(root, 'store'));
-});
-
-test('a submodule is its own repository', async () => {
-  const outer = await dir('outer');
-  await dir('outer', '.git', 'modules', 'inner');
-  const inner = await dir('outer', 'vendor', 'inner');
-  await writeFile(join(inner, '.git'), 'gitdir: ../../.git/modules/inner\n');
-
-  expect(await repositoryOf(inner)).toBe(inner);
-  expect(await repositoryOf(outer)).toBe(outer);
-});
-
-test('a directory outside any repository belongs to none', async () => {
-  expect(await repositoryOf(await dir('plain', 'folder'))).toBeNull();
-});
-
-test('a working directory the Collector could not read belongs to none', async () => {
-  expect(await repositoryOf(null)).toBeNull();
-  expect(await repositoryOf(join(root, 'gone'))).toBeNull();
-});
-
-// Each unusable `.git` entry sits inside an outer repository, so a lookup that
-// walked on past it would name the outer one.
 const inOuterRepository = async (name: string) => {
   await dir('outer', '.git');
   return dir('outer', name);
 };
 
-test('a .git file that is not a gitdir pointer belongs to none, not to the repository above', async () => {
-  const folder = await inOuterRepository('odd');
-  await writeFile(join(folder, '.git'), 'not a pointer');
-
-  expect(await repositoryOf(folder)).toBeNull();
-});
-
-test('a .git file whose gitdir is missing belongs to none', async () => {
-  const folder = await inOuterRepository('dangling');
-  await writeFile(join(folder, '.git'), `gitdir: ${join(root, 'missing')}`);
-
-  expect(await repositoryOf(folder)).toBeNull();
-});
-
-test('a .git file with an empty gitdir belongs to none', async () => {
-  const folder = await inOuterRepository('empty');
-  await writeFile(join(folder, '.git'), 'gitdir:   \n');
-
-  expect(await repositoryOf(folder)).toBeNull();
-});
-
-test('a linked worktree whose commondir is empty belongs to none, not to itself', async () => {
-  const gitdir = await dir('project', '.git', 'worktrees', 'feature');
-  await writeFile(join(gitdir, 'commondir'), '');
-  const folder = await inOuterRepository('feature');
-  await writeFile(join(folder, '.git'), `gitdir: ${gitdir}\n`);
-
-  expect(await repositoryOf(folder)).toBeNull();
-});
-
-test('a FIFO named .git belongs to none and is never read', async () => {
-  const folder = await inOuterRepository('fifo');
-  expect(await Bun.spawn(['mkfifo', join(folder, '.git')]).exited).toBe(0);
-
-  expect(await repositoryOf(folder)).toBeNull();
-}, 2000);
-
-test('a commondir that is not a regular file is never read', async () => {
+test('resolves standard repos, subdirectories, linked worktrees (abs/rel), bare repos, .bare folders, and submodules', async () => {
   const repo = await dir('project');
-  const gitdir = await dir('project', '.git', 'worktrees', 'feature');
-  await symlink('/dev/zero', join(gitdir, 'commondir'));
-  const linked = await inOuterRepository('feature');
-  await writeFile(join(linked, '.git'), `gitdir: ${gitdir}`);
+  await dir('project', '.git');
+  expect(await repositoryOf(repo)).toBe(repo);
+  expect(await repositoryOf(await dir('project', 'packages', 'app'))).toBe(repo);
 
-  expect(await repositoryOf(linked)).not.toBe(repo);
-  expect(await repositoryOf(linked)).toBeNull();
-}, 2000);
-
-test('a .git entry that cannot be read belongs to none, not to the repository above', async () => {
-  const folder = await inOuterRepository('looped');
-  await symlink(join(folder, '.git'), join(folder, '.git'));
-
-  expect(await repositoryOf(folder)).toBeNull();
-});
-
-test('a commondir that cannot be read belongs to none, not to the worktree itself', async () => {
-  const gitdir = await dir('project', '.git', 'worktrees', 'feature');
-  await symlink(join(gitdir, 'commondir'), join(gitdir, 'commondir'));
-  const linked = await inOuterRepository('feature');
-  await writeFile(join(linked, '.git'), `gitdir: ${gitdir}`);
-
-  expect(await repositoryOf(linked)).toBeNull();
-});
-
-// A linked worktree whose `.git` file pads its pointer with spaces after
-// `gitdir:` so that the pointer's path ends `end` bytes into the file.
-const paddedPointer = async (end: number) => {
-  const repo = await dir('project');
-  const gitdir = await dir('project', '.git', 'worktrees', 'feature');
-  await writeFile(join(gitdir, 'commondir'), '../..');
-  const linked = await dir('elsewhere', 'feature');
-  const padding = ' '.repeat(end - GITDIR.length - Buffer.byteLength(gitdir));
-  await writeFile(join(linked, '.git'), `${GITDIR}${padding}${gitdir}\n${'x'.repeat(8192)}`);
-  return { linked, repo };
-};
-
-const GITDIR = 'gitdir:';
-
-test('a pointer that ends within the first 4 KiB of its file is read', async () => {
-  const { linked, repo } = await paddedPointer(4096);
-
-  expect(await repositoryOf(linked)).toBe(repo);
-});
-
-test('a pointer is read only from the first 4 KiB of its file', async () => {
-  const { linked } = await paddedPointer(4097);
-
-  expect(await repositoryOf(linked)).toBeNull();
-});
-
-test('only the first line of a .git file is the pointer', async () => {
-  const repo = await dir('project');
-  const gitdir = await dir('project', '.git', 'worktrees', 'feature');
-  await writeFile(join(gitdir, 'commondir'), '../..');
-  const linked = await dir('elsewhere', 'feature');
-  await writeFile(join(linked, '.git'), `gitdir: ${gitdir}\nsomething else\n`);
-
-  expect(await repositoryOf(linked)).toBe(repo);
-});
-
-test('a pointer written with CRLF line endings and extra spaces is read', async () => {
-  const repo = await dir('project');
+  // Linked worktree (absolute and relative gitdir, CRLF/extra spaces, trailing lines).
   const gitdir = await dir('project', '.git', 'worktrees', 'feature');
   await writeFile(join(gitdir, 'commondir'), '../..\r\n');
   const linked = await dir('elsewhere', 'feature');
-  await writeFile(join(linked, '.git'), `gitdir:   ${gitdir}  \r\n`);
-
+  await writeFile(join(linked, '.git'), `gitdir:   ${gitdir}  \r\nsomething else\n`);
   expect(await repositoryOf(linked)).toBe(repo);
+  expect(await repositoryOf(await dir('elsewhere', 'feature', 'src'))).toBe(repo);
+
+  const relLinked = await dir('project', '.worktrees', 'feature');
+  await writeFile(join(relLinked, '.git'), 'gitdir: ../../.git/worktrees/feature');
+  expect(await repositoryOf(relLinked)).toBe(repo);
+
+  // Bare repo worktrees (with and without .git suffix).
+  const bareGit = await dir('heimdall.git', 'worktrees', 'main');
+  await writeFile(join(bareGit, 'commondir'), '../..');
+  const bareTree = await dir('trees', 'main');
+  await writeFile(join(bareTree, '.git'), `gitdir: ${bareGit}`);
+  expect(await repositoryOf(bareTree)).toBe(join(root, 'heimdall'));
+
+  const bareNoSuffix = await dir('store', 'worktrees', 'main');
+  await writeFile(join(bareNoSuffix, 'commondir'), '../..');
+  const bareTree2 = await dir('trees', 'main2');
+  await writeFile(join(bareTree2, '.git'), `gitdir: ${bareNoSuffix}`);
+  expect(await repositoryOf(bareTree2)).toBe(join(root, 'store'));
+
+  // .bare project folder + worktrees share the folder.
+  const dotBareProj = await dir('dotbare');
+  await dir('dotbare', '.bare');
+  await writeFile(join(dotBareProj, '.git'), 'gitdir: ./.bare\n');
+  const dotBareWt = await dir('dotbare', '.bare', 'worktrees', 'main');
+  await writeFile(join(dotBareWt, 'commondir'), '../..\n');
+  const dotBareMain = await dir('dotbare', 'main');
+  await writeFile(join(dotBareMain, '.git'), `gitdir: ${dotBareWt}\n`);
+  expect(await repositoryOf(dotBareProj)).toBe(dotBareProj);
+  expect(await repositoryOf(dotBareMain)).toBe(dotBareProj);
+  expect(await repositoryOf(await dir('dotbare', 'main', 'src'))).toBe(dotBareProj);
+
+  // Submodule is its own repo; worktree of separate git dir / submodule uses git dir.
+  const outer = await dir('outer-sub');
+  await dir('outer-sub', '.git', 'modules', 'inner');
+  const inner = await dir('outer-sub', 'vendor', 'inner');
+  await writeFile(join(inner, '.git'), 'gitdir: ../../.git/modules/inner\n');
+  expect(await repositoryOf(inner)).toBe(inner);
+  expect(await repositoryOf(outer)).toBe(outer);
+
+  const subWtGit = await dir('outer-sub', '.git', 'modules', 'inner', 'worktrees', 'feat');
+  await writeFile(join(subWtGit, 'commondir'), '../..\n');
+  const subWt = await dir('trees', 'subfeat');
+  await writeFile(join(subWt, '.git'), `gitdir: ${subWtGit}\n`);
+  expect(await repositoryOf(subWt)).toBe(join(root, 'outer-sub', '.git', 'modules', 'inner'));
+
+  const sepWork = await dir('sep-work');
+  await dir('sep-store', 'work.git');
+  await writeFile(join(sepWork, '.git'), `gitdir: ${join(root, 'sep-store', 'work.git')}\n`);
+  const sepWtGit = await dir('sep-store', 'work.git', 'worktrees', 'feat');
+  await writeFile(join(sepWtGit, 'commondir'), '../..\n');
+  const sepWt = await dir('trees', 'sepfeat');
+  await writeFile(join(sepWt, '.git'), `gitdir: ${sepWtGit}\n`);
+  expect(await repositoryOf(sepWork)).toBe(sepWork);
+  expect(await repositoryOf(sepWt)).toBe(join(root, 'sep-store', 'work'));
 });
 
-test('a relative working directory belongs to none, even inside a repository', async () => {
-  const repo = await dir('project');
-  await dir('project', '.git');
+test('returns null outside repos, for null/missing/relative cwds, and never falls back past malformed .git pointers', async () => {
+  expect(await repositoryOf(await dir('plain', 'folder'))).toBeNull();
+  expect(await repositoryOf(null)).toBeNull();
+  expect(await repositoryOf(join(root, 'gone'))).toBeNull();
+
+  // Relative cwds always return null even inside a repo.
+  const repo = await dir('rel-check');
+  await dir('rel-check', '.git');
   const before = process.cwd();
   process.chdir(repo);
   try {
@@ -222,44 +110,58 @@ test('a relative working directory belongs to none, even inside a repository', a
   } finally {
     process.chdir(before);
   }
+
+  // Malformed .git / commondir files inside an outer repo return null instead of walking up.
+  const odd = await inOuterRepository('odd');
+  await writeFile(join(odd, '.git'), 'not a pointer');
+  expect(await repositoryOf(odd)).toBeNull();
+
+  const dangling = await inOuterRepository('dangling');
+  await writeFile(join(dangling, '.git'), `gitdir: ${join(root, 'missing')}`);
+  expect(await repositoryOf(dangling)).toBeNull();
+
+  const empty = await inOuterRepository('empty');
+  await writeFile(join(empty, '.git'), 'gitdir:   \n');
+  expect(await repositoryOf(empty)).toBeNull();
+
+  const emptyCommonGit = await dir('proj-ec', '.git', 'worktrees', 'feature');
+  await writeFile(join(emptyCommonGit, 'commondir'), '');
+  const emptyCommon = await inOuterRepository('empty-common');
+  await writeFile(join(emptyCommon, '.git'), `gitdir: ${emptyCommonGit}\n`);
+  expect(await repositoryOf(emptyCommon)).toBeNull();
 });
 
-// A project folder that holds its bare repository as `.bare`, with a `.git`
-// file pointing there and worktrees added beside it.
-test('in a project folder holding a .bare repository, the folder and every worktree in it share the folder', async () => {
-  const project = await dir('heimdall');
-  await dir('heimdall', '.bare');
-  await writeFile(join(project, '.git'), 'gitdir: ./.bare\n');
-  const gitdir = await dir('heimdall', '.bare', 'worktrees', 'main');
-  await writeFile(join(gitdir, 'commondir'), '../..\n');
-  const main = await dir('heimdall', 'main');
-  await writeFile(join(main, '.git'), `gitdir: ${gitdir}\n`);
+test('refuses non-regular .git/commondir files (FIFOs, /dev/zero, symlink loops) and enforces 4 KiB pointer cap', async () => {
+  const fifoFolder = await inOuterRepository('fifo');
+  expect(await Bun.spawn(['mkfifo', join(fifoFolder, '.git')]).exited).toBe(0);
+  expect(await repositoryOf(fifoFolder)).toBeNull();
 
-  expect(await repositoryOf(project)).toBe(project);
-  expect(await repositoryOf(main)).toBe(project);
-  expect(await repositoryOf(await dir('heimdall', 'main', 'src'))).toBe(project);
-});
+  const devZeroGit = await dir('proj-dz', '.git', 'worktrees', 'feature');
+  await symlink('/dev/zero', join(devZeroGit, 'commondir'));
+  const devZeroLinked = await inOuterRepository('devzero');
+  await writeFile(join(devZeroLinked, '.git'), `gitdir: ${devZeroGit}`);
+  expect(await repositoryOf(devZeroLinked)).toBeNull();
 
-// Known exceptions, recorded in ADR-0019: naming these right would take
-// reading git's configuration.
-test('a linked worktree of a repository with a separate git dir is named by that git dir', async () => {
-  const work = await dir('work');
-  await dir('store', 'work.git');
-  await writeFile(join(work, '.git'), `gitdir: ${join(root, 'store', 'work.git')}\n`);
-  const gitdir = await dir('store', 'work.git', 'worktrees', 'feature');
-  await writeFile(join(gitdir, 'commondir'), '../..\n');
-  const linked = await dir('trees', 'feature');
-  await writeFile(join(linked, '.git'), `gitdir: ${gitdir}\n`);
+  const loopedGit = await inOuterRepository('looped');
+  await symlink(join(loopedGit, '.git'), join(loopedGit, '.git'));
+  expect(await repositoryOf(loopedGit)).toBeNull();
 
-  expect(await repositoryOf(work)).toBe(work);
-  expect(await repositoryOf(linked)).toBe(join(root, 'store', 'work'));
-});
+  const loopedCommonGit = await dir('proj-lc', '.git', 'worktrees', 'feature');
+  await symlink(join(loopedCommonGit, 'commondir'), join(loopedCommonGit, 'commondir'));
+  const loopedCommon = await inOuterRepository('looped-common');
+  await writeFile(join(loopedCommon, '.git'), `gitdir: ${loopedCommonGit}`);
+  expect(await repositoryOf(loopedCommon)).toBeNull();
 
-test("a linked worktree of a submodule is named by the submodule's git dir", async () => {
-  const gitdir = await dir('outer', '.git', 'modules', 'inner', 'worktrees', 'feature');
-  await writeFile(join(gitdir, 'commondir'), '../..\n');
-  const linked = await dir('trees', 'feature');
-  await writeFile(join(linked, '.git'), `gitdir: ${gitdir}\n`);
-
-  expect(await repositoryOf(linked)).toBe(join(root, 'outer', '.git', 'modules', 'inner'));
-});
+  // 4 KiB pointer boundary: 4096 bytes succeeds, 4097 bytes returns null.
+  const repo = await dir('proj-4k');
+  const gitdir = await dir('proj-4k', '.git', 'worktrees', 'feature');
+  await writeFile(join(gitdir, 'commondir'), '../..');
+  const makePadded = async (name: string, end: number) => {
+    const linked = await dir('elsewhere', name);
+    const padding = ' '.repeat(end - 'gitdir:'.length - Buffer.byteLength(gitdir));
+    await writeFile(join(linked, '.git'), `gitdir:${padding}${gitdir}\n${'x'.repeat(8192)}`);
+    return linked;
+  };
+  expect(await repositoryOf(await makePadded('fit', 4096))).toBe(repo);
+  expect(await repositoryOf(await makePadded('over', 4097))).toBeNull();
+}, 3000);

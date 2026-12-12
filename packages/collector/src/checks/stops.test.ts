@@ -12,10 +12,8 @@ import { openStopLog } from './stop-log.ts';
 const T = Date.parse('2026-10-24T02:00:00Z');
 const S = 1000;
 const MIN = 60 * S;
-
 const PROXY: ServiceRecord = { name: 'proxy', supervisor: 'systemd', unit: 'proxy.service' };
 
-// A time as `systemctl show --timestamp=us+utc` prints it.
 const shownTime = (ms: number | null) => {
   if (ms === null) {
     return '';
@@ -25,9 +23,6 @@ const shownTime = (ms: number | null) => {
   return `${weekday} ${date ?? ''} ${time ?? ''}123 UTC`;
 };
 
-// What systemd holds about a unit: whether it is running, when it last entered
-// and left its running state, its automatic restarts, and how its last run
-// ended.
 type Unit = {
   active?: string;
   enter: number | null;
@@ -68,11 +63,6 @@ const BUS_DOWN: CommandResult = {
   stdout: '',
 };
 
-// The Service checks of a Collector that recorded the proxy, in `dir`, with a
-// systemd the test sets through `check`, a boot the test sets through `reboot`,
-// and a clock the test moves. `restart` stands for the Collector restarting:
-// the checks and the stop log are opened again over the same state, and
-// `forget` for the provisioner forgetting the proxy's record.
 const setup = async (dir: { path: string }) => {
   const stateDir = join(dir.path, 'state');
   const records = await openRecords({ stateDir });
@@ -98,7 +88,6 @@ const setup = async (dir: { path: string }) => {
   };
   let held = await open();
   return {
-    // A check one minute after the last, with systemd answering `answer`.
     check: async (answer: CommandResult) => {
       now += MIN;
       system.answer = answer;
@@ -126,13 +115,11 @@ const setup = async (dir: { path: string }) => {
   };
 };
 
-test('a stop of about 87 seconds is logged with when it stopped, how it ended, and when it ran again', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await c.first();
-
-  // Stopped 10 s after the first check, and waiting to restart at the next.
-  await c.check(
+test('logs ongoing/ended stops, brief between-check stops, restart storms, and capped restart counts', async () => {
+  await using dir1 = await tempStateDir();
+  const c1 = await setup(dir1);
+  await c1.first();
+  await c1.check(
     shown({
       active: 'activating',
       enter: T - 60 * MIN,
@@ -141,13 +128,7 @@ test('a stop of about 87 seconds is logged with when it stopped, how it ended, a
       status: 3,
     }),
   );
-  const underWay = c.logged();
-  // Ran again 87 s after it stopped.
-  await c.check(shown({ enter: T + 97 * S, exit: T + 10 * S, restarts: 1 }));
-  const ended = c.logged();
-  c.close();
-
-  expect(underWay).toEqual([
+  expect(c1.logged()).toEqual([
     {
       exitStatus: 3,
       ongoing: true,
@@ -158,7 +139,8 @@ test('a stop of about 87 seconds is logged with when it stopped, how it ended, a
       stoppedAt: T + 10 * S,
     },
   ]);
-  expect(ended).toEqual([
+  await c1.check(shown({ enter: T + 97 * S, exit: T + 10 * S, restarts: 1 }));
+  expect(c1.logged()).toEqual([
     {
       exitStatus: 3,
       ongoing: false,
@@ -169,18 +151,14 @@ test('a stop of about 87 seconds is logged with when it stopped, how it ended, a
       stoppedAt: T + 10 * S,
     },
   ]);
-});
+  c1.close();
 
-test('a stop that ends between two checks is logged with its times and no result, which systemd forgot when the Service ran again', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await c.first();
-
-  await c.check(shown({ enter: T + 40 * S, exit: T + 20 * S }));
-  const logged = c.logged();
-  c.close();
-
-  expect(logged).toEqual([
+  // Between-check stop with no result + restart count clamped to int32 max.
+  await using dir2 = await tempStateDir();
+  const c2 = await setup(dir2);
+  await c2.first();
+  await c2.check(shown({ enter: T + 40 * S, exit: T + 20 * S }));
+  expect(c2.logged()).toEqual([
     {
       exitStatus: null,
       ongoing: false,
@@ -191,13 +169,14 @@ test('a stop that ends between two checks is logged with its times and no result
       stoppedAt: T + 20 * S,
     },
   ]);
-});
+  await c2.check(shown({ enter: T + 100 * S, exit: T + 80 * S, restarts: 4_000_000_000 }));
+  expect(c2.logged().at(-1)).toMatchObject({ restarts: 2_147_483_647 });
+  c2.close();
 
-test('a restart storm is one stop with its restart count while the checks see the Service stopped', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await c.first();
-
+  // Restart storm while stopped vs while running at each check.
+  await using dir3 = await tempStateDir();
+  const c3 = await setup(dir3);
+  await c3.first();
   const failing = (exit: number, restarts: number) =>
     shown({
       active: 'activating',
@@ -207,13 +186,10 @@ test('a restart storm is one stop with its restart count while the checks see th
       result: 'exit-code',
       status: 1,
     });
-  await c.check(failing(T + 50 * S, 4));
-  await c.check(failing(T + 110 * S, 9));
-  await c.check(shown({ enter: T + 150 * S, exit: T + 148 * S, restarts: 12 }));
-  const logged = c.logged();
-  c.close();
-
-  expect(logged).toEqual([
+  await c3.check(failing(T + 50 * S, 4));
+  await c3.check(failing(T + 110 * S, 9));
+  await c3.check(shown({ enter: T + 150 * S, exit: T + 148 * S, restarts: 12 }));
+  expect(c3.logged()).toEqual([
     {
       exitStatus: 1,
       ongoing: false,
@@ -224,78 +200,58 @@ test('a restart storm is one stop with its restart count while the checks see th
       stoppedAt: T + 50 * S,
     },
   ]);
+  await c3.check(shown({ enter: T + 259 * S, exit: T + 258 * S, restarts: 32 }));
+  await c3.check(shown({ enter: T + 319 * S, exit: T + 318 * S, restarts: 53 }));
+  expect(c3.logged().slice(1)).toMatchObject([
+    { restarts: 20, result: null, startedAt: T + 259 * S, stoppedAt: T + 258 * S },
+    { restarts: 21, result: null, startedAt: T + 319 * S, stoppedAt: T + 318 * S },
+  ]);
+  c3.close();
 });
 
-test('a Collector restarted within one boot finds a stop that happened while it was down', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await c.first();
+test('persists baseline across Collector restart, reset-failed, bus outages, and ignores initially stopped services', async () => {
+  await using dir1 = await tempStateDir();
+  const c1 = await setup(dir1);
+  await c1.first();
+  await c1.restart();
+  await c1.check(BUS_DOWN);
+  expect(c1.logged()).toEqual([]);
+  await c1.check(shown({ enter: T + 70 * S, exit: T + 65 * S, restarts: 4 }));
+  expect(c1.logged()).toMatchObject([
+    { restarts: 4, startedAt: T + 70 * S, stoppedAt: T + 65 * S },
+  ]);
 
-  await c.restart();
-  await c.check(shown({ enter: T + 30 * S, exit: T + 25 * S, restarts: 1 }));
-  const logged = c.logged();
-  c.close();
+  // reset-failed lowers restart count without logging a stop; later restarts count from 0.
+  await c1.check(shown({ enter: T + 70 * S, exit: T + 65 * S, restarts: 0 }));
+  expect(c1.logged()).toHaveLength(1);
+  await c1.check(shown({ enter: T + 3 * MIN, exit: T + 2.5 * MIN, restarts: 1 }));
+  expect(c1.logged().at(-1)).toMatchObject({ restarts: 1, stoppedAt: T + 2.5 * MIN });
+  c1.close();
 
-  expect(logged).toMatchObject([{ restarts: 1, startedAt: T + 30 * S, stoppedAt: T + 25 * S }]);
-});
-
-test('a lower restart count, as after reset-failed, is no stop, and later restarts count from it', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await c.check(shown({ enter: T - 5 * MIN, exit: T - 6 * MIN, restarts: 4 }));
-
-  await c.check(shown({ enter: T - 5 * MIN, exit: T - 6 * MIN, restarts: 0 }));
-  const afterReset = c.logged();
-  await c.check(shown({ enter: T + 3 * MIN, exit: T + 2.5 * MIN, restarts: 1 }));
-  const afterRestart = c.logged();
-  c.close();
-
-  expect(afterReset).toEqual([]);
-  expect(afterRestart).toMatchObject([{ restarts: 1, stoppedAt: T + 2.5 * MIN }]);
-});
-
-test('a check that cannot reach systemd logs nothing and keeps the baseline, so the stop is found by the next check that can', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await c.first();
-
-  await c.check(BUS_DOWN);
-  const unreachable = c.logged();
-  await c.check(shown({ enter: T + 70 * S, exit: T + 65 * S, restarts: 1 }));
-  const reached = c.logged();
-  c.close();
-
-  expect(unreachable).toEqual([]);
-  expect(reached).toMatchObject([{ restarts: 1, stoppedAt: T + 65 * S }]);
-});
-
-test('a Service first seen stopped is no stop, since there is nothing to compare with', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-
-  await c.check(
+  // First seen stopped logs nothing.
+  await using dir2 = await tempStateDir();
+  const c2 = await setup(dir2);
+  await c2.check(
     shown({ active: 'failed', enter: T - 5 * MIN, exit: T - MIN, result: 'exit-code', status: 1 }),
   );
-  const logged = c.logged();
-  c.close();
-
-  expect(logged).toEqual([]);
+  expect(c2.logged()).toEqual([]);
+  c2.close();
 });
 
-test('a reboot is no stop, and a stop still under way before it ends with no known end', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await c.first();
-  await c.check(
+const boom = () => {
+  throw new Error('database or disk is full');
+};
+
+test('ends ongoing stops with unknown end on reboot or forget, and isolates stop-log or bootId failures', async () => {
+  await using dir1 = await tempStateDir();
+  const c1 = await setup(dir1);
+  await c1.first();
+  await c1.check(
     shown({ active: 'failed', enter: T - 60 * MIN, exit: T + 30 * S, result: 'signal', status: 9 }),
   );
-
-  c.reboot('boot-2');
-  await c.check(shown({ enter: T + 3 * MIN, exit: null }));
-  const logged = c.logged();
-  c.close();
-
-  expect(logged).toEqual([
+  c1.reboot('boot-2');
+  await c1.check(shown({ enter: T + 3 * MIN, exit: null }));
+  expect(c1.logged()).toEqual([
     {
       exitStatus: 9,
       ongoing: false,
@@ -306,29 +262,12 @@ test('a reboot is no stop, and a stop still under way before it ends with no kno
       stoppedAt: T + 30 * S,
     },
   ]);
-});
+  c1.close();
 
-test('a storm that is running at each check is one stop per check, each with its own restarts', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await c.first();
-
-  await c.check(shown({ enter: T + 59 * S, exit: T + 58 * S, restarts: 20 }));
-  await c.check(shown({ enter: T + 119 * S, exit: T + 118 * S, restarts: 41 }));
-  const logged = c.logged();
-  c.close();
-
-  expect(logged).toMatchObject([
-    { restarts: 20, result: null, startedAt: T + 59 * S, stoppedAt: T + 58 * S },
-    { restarts: 21, result: null, startedAt: T + 119 * S, stoppedAt: T + 118 * S },
-  ]);
-});
-
-test('forgetting a Service ends its stop under way with no known end', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await c.first();
-  await c.check(
+  await using dir2 = await tempStateDir();
+  const c2 = await setup(dir2);
+  await c2.first();
+  await c2.check(
     shown({
       active: 'failed',
       enter: T - 60 * MIN,
@@ -337,9 +276,8 @@ test('forgetting a Service ends its stop under way with no known end', async () 
       status: 1,
     }),
   );
-
-  await c.forget();
-  await c.check(
+  await c2.forget();
+  await c2.check(
     shown({
       active: 'failed',
       enter: T - 60 * MIN,
@@ -348,52 +286,36 @@ test('forgetting a Service ends its stop under way with no known end', async () 
       status: 1,
     }),
   );
-  const logged = c.logged();
-  c.close();
+  expect(c2.logged()).toMatchObject([{ ongoing: false, startedAt: null, stoppedAt: T + 30 * S }]);
+  c2.close();
 
-  expect(logged).toMatchObject([{ ongoing: false, startedAt: null, stoppedAt: T + 30 * S }]);
-});
-
-const failing = () => {
-  throw new Error('database or disk is full');
-};
-
-test('a stop log that fails costs the stops, never the Service checks, and is warned about once', async () => {
-  await using dir = await tempStateDir();
-  const stateDir = join(dir.path, 'state');
+  // Stop log failure warns once and never breaks service checks; unreadable bootId logs no stops.
+  await using dir3 = await tempStateDir();
+  const stateDir = join(dir3.path, 'state');
   const records = await openRecords({ stateDir });
   records.put('service', PROXY);
   records.close();
   const warnings: string[] = [];
-  const checks = createServiceChecks({
+  const cFailLog = createServiceChecks({
     bootId: () => Promise.resolve('boot-1'),
     findSystemctl: () => Promise.resolve('/usr/bin/systemctl'),
     log: { info: () => 0, warn: (m) => warnings.push(m) },
     now: () => T,
     open: () => openRecords({ stateDir }),
     run: () => Promise.resolve(shown({ enter: T - MIN, exit: null })),
-    stops: { close: () => {}, observe: failing, pending: failing, retain: failing },
+    stops: { close: () => {}, observe: boom, pending: boom, retain: boom },
   });
-
-  await checks.tick();
-  await checks.tick();
-  checks.close();
-
-  expect(checks.latest()?.services).toMatchObject([{ service: 'proxy', state: 'up' }]);
+  await cFailLog.tick();
+  await cFailLog.tick();
+  expect(cFailLog.latest()?.services).toMatchObject([{ service: 'proxy', state: 'up' }]);
   expect(warnings).toEqual([
     expect.stringContaining('Could not log Service stops: database or disk is full'),
   ]);
-});
+  cFailLog.close();
 
-test('a boot that cannot be read logs nothing, and the Service checks go on', async () => {
-  await using dir = await tempStateDir();
-  const stateDir = join(dir.path, 'state');
-  const records = await openRecords({ stateDir });
-  records.put('service', PROXY);
-  records.close();
   const stops = await openStopLog({ stateDir });
   let answer = shown({ enter: T - MIN, exit: null });
-  const checks = createServiceChecks({
+  const cNoBoot = createServiceChecks({
     bootId: () => Promise.reject(new Error('sysctl exited 1')),
     findSystemctl: () => Promise.resolve('/usr/bin/systemctl'),
     log: { info: () => 0, warn: () => 0 },
@@ -402,26 +324,11 @@ test('a boot that cannot be read logs nothing, and the Service checks go on', as
     run: () => Promise.resolve(answer),
     stops,
   });
-
-  await checks.tick();
+  await cNoBoot.tick();
   answer = shown({ enter: T + 30 * S, exit: T + 20 * S, restarts: 1 });
-  await checks.tick();
-  const logged = stops.pending().stops;
-  checks.close();
+  await cNoBoot.tick();
+  expect(stops.pending().stops).toEqual([]);
+  expect(cNoBoot.latest()?.services).toMatchObject([{ service: 'proxy', state: 'up' }]);
+  cNoBoot.close();
   stops.close();
-
-  expect(logged).toEqual([]);
-  expect(checks.latest()?.services).toMatchObject([{ service: 'proxy', state: 'up' }]);
-});
-
-test('a restart count past what the Hub takes is sent as the most it takes', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await c.first();
-
-  await c.check(shown({ enter: T + 40 * S, exit: T + 20 * S, restarts: 4_000_000_000 }));
-  const logged = c.logged();
-  c.close();
-
-  expect(logged).toMatchObject([{ restarts: 2_147_483_647 }]);
 });

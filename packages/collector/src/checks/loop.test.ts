@@ -12,16 +12,13 @@ import { tempStateDir } from '../testing/fixtures.ts';
 import { createChecks, RECHECK_MS } from './loop.ts';
 
 const sha = (content: string) => new Bun.CryptoHasher('sha256').update(content).digest('hex');
-
 const START = Date.parse('2026-10-10T08:00:00Z');
 
-// A files record for `files`, each recorded with the hash of `content`.
 const record = (name: string, files: Record<string, string>): FilesRecord => ({
   files: Object.entries(files).map(([path, content]) => ({ path, sha256: sha(content) })),
   name,
 });
 
-// The checks section for a pass that hashed `records` and found `files`.
 const section = async (
   records: FilesRecord[],
   files: { path: string; record: string; since: number; state: string }[] = [],
@@ -32,17 +29,11 @@ const section = async (
   files,
 });
 
-// The files records a checks section lists as hashed, which a size alone lacks.
 const fileRecordsOf = (checks: ChecksSection | undefined) =>
   checks !== undefined && 'fileRecords' in checks ? checks.fileRecords : undefined;
-
-// The files a checks section lists as not matching, which a size alone lacks.
 const filesOf = (checks: ChecksSection | undefined) =>
   checks !== undefined && 'files' in checks ? checks.files : undefined;
 
-// A Collector's records in a fresh state directory and files in another, with
-// the checks over them on a clock the test sets. `elsewhere` changes the
-// records through a connection of their own, as `record` and `forget` do.
 const setup = async (
   dir: { path: string },
   { open, signal }: { open?: () => Promise<RecordStore>; signal?: AbortSignal } = {},
@@ -74,104 +65,72 @@ const setup = async (
   };
 };
 
-test('no section exists until the first pass has run', async () => {
+const insertRaw = (dir: { path: string }, row: { body: unknown; kind: string; name: string }) => {
+  const db = new Database(join(dir.path, 'state', 'records.sqlite'));
+  db.run('INSERT INTO records (kind, name, body) VALUES (?, ?, ?)', [
+    row.kind,
+    row.name,
+    JSON.stringify(row.body),
+  ]);
+  db.close();
+};
+
+test('tracks drifted/missing/restored files, since timestamps, forgotten records, and ignores unrecorded files', async () => {
   await using dir = await tempStateDir();
   const c = await setup(dir);
-
   expect(c.checks.latest()).toBeUndefined();
   await c.checks.tick();
-  c.checks.close();
-
   expect(c.checks.latest()).toEqual({ fileRecords: [], files: [] });
-});
 
-test('a changed file is drifted and a deleted file is missing, each since the pass that saw it', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
   await writeFile(c.at('etc/a.conf'), 'one');
   await writeFile(c.at('etc/b.conf'), 'two');
-  await writeFile(c.at('etc/c.conf'), 'three');
+  await writeFile(c.at('etc/manifest.json'), '{"files": []}');
   const app = record('app', {
     [c.at('etc/a.conf')]: 'one',
     [c.at('etc/b.conf')]: 'two',
-    [c.at('etc/c.conf')]: 'three',
   });
-  await c.elsewhere((store) => store.put('files', app));
+  await c.elsewhere((store) => {
+    store.put('files', app);
+    store.put('application', { name: 'webapp', version: '1.0.0' });
+  });
   await c.checks.tick();
+  expect(c.checks.latest()).toEqual(await section([app]));
+
+  // Unrecorded file deletion has no effect; recorded drift & deletion are tracked with since.
+  await rm(c.at('etc/manifest.json'));
   await writeFile(c.at('etc/a.conf'), 'changed');
   await rm(c.at('etc/b.conf'));
   c.advance(RECHECK_MS);
-
   await c.checks.tick();
-  c.checks.close();
-
+  const driftedAt = c.now();
   expect(c.checks.latest()).toEqual(
     await section(
       [app],
       [
-        { path: c.at('etc/a.conf'), record: 'app', since: c.now(), state: 'drifted' },
-        { path: c.at('etc/b.conf'), record: 'app', since: c.now(), state: 'missing' },
+        { path: c.at('etc/a.conf'), record: 'app', since: driftedAt, state: 'drifted' },
+        { path: c.at('etc/b.conf'), record: 'app', since: driftedAt, state: 'missing' },
       ],
     ),
   );
-});
 
-test('a file keeps its since time while it stays in one state, and leaves the list once restored', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await writeFile(c.at('etc/a.conf'), 'changed');
-  const app = record('app', { [c.at('etc/a.conf')]: 'one' });
-  await c.elsewhere((store) => store.put('files', app));
-  await c.checks.tick();
-  const first = c.now();
-
-  c.advance(RECHECK_MS);
-  await rm(c.at('etc/a.conf'));
-  await c.checks.tick();
-  const missingAt = c.now();
-  c.advance(RECHECK_MS);
-  await c.checks.tick();
-  const stillMissing = c.checks.latest();
+  // State stays missing -> keeps since; restored -> leaves list; forgotten -> leaves fileRecords.
   c.advance(RECHECK_MS);
   await writeFile(c.at('etc/a.conf'), 'one');
   await c.checks.tick();
-  c.checks.close();
-
-  expect(first).toBeLessThan(missingAt);
-  expect(stillMissing).toEqual(
-    await section(
-      [app],
-      [{ path: c.at('etc/a.conf'), record: 'app', since: missingAt, state: 'missing' }],
-    ),
-  );
-  expect(c.checks.latest()).toEqual(await section([app]));
-});
-
-test('a change to a files record is checked at once, and an unchanged record is not checked again before the hour', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await writeFile(c.at('etc/a.conf'), 'one');
-  await c.checks.tick();
-  await writeFile(c.at('etc/a.conf'), 'changed');
-
-  await c.checks.tick();
-  const unchanged = c.checks.latest();
-  const app = record('app', { [c.at('etc/a.conf')]: 'one' });
-  await c.elsewhere((store) => store.put('files', app));
-  c.advance(1000);
-  await c.checks.tick();
-  c.checks.close();
-
-  expect(unchanged).toEqual(await section([]));
   expect(c.checks.latest()).toEqual(
     await section(
       [app],
-      [{ path: c.at('etc/a.conf'), record: 'app', since: c.now(), state: 'drifted' }],
+      [{ path: c.at('etc/b.conf'), record: 'app', since: driftedAt, state: 'missing' }],
     ),
   );
+
+  await c.elsewhere((store) => store.forget('files', 'app'));
+  await c.checks.tick();
+  expect(c.checks.latest()).toEqual(await section([]));
+  c.checks.close();
 });
 
-test('recording a run, an application, or the same files record again hashes nothing before the hour', async () => {
+test('rehashes immediately on files record change, skips before RECHECK_MS on unrelated writes, and preserves object identity while idle', async () => {
   await using dir = await tempStateDir();
   const c = await setup(dir);
   await writeFile(c.at('etc/a.conf'), 'one');
@@ -187,9 +146,10 @@ test('recording a run, an application, or the same files record again hashes not
   });
   await c.checks.tick();
   const first = c.checks.latest();
-  // A pass now would find the file changed.
   await writeFile(c.at('etc/a.conf'), 'changed');
 
+  // Idle tick, run, application, or identical files record do not trigger rehash before RECHECK_MS.
+  await c.checks.tick();
   await c.elsewhere((store) =>
     store.putRun('backup', {
       exitStatus: 0,
@@ -202,161 +162,68 @@ test('recording a run, an application, or the same files record again hashes not
   await c.checks.tick();
   await c.elsewhere((store) => store.put('files', app));
   await c.checks.tick();
-  const idle = c.checks.latest();
+  expect(c.checks.latest()).toBe(first);
+
+  // Advancing RECHECK_MS runs a fresh pass and detects drift.
   c.advance(RECHECK_MS);
   await c.checks.tick();
-  c.checks.close();
-
-  expect(idle).toBe(first);
+  expect(c.checks.latest()).not.toBe(first);
   expect(c.checks.latest()).toEqual(
     await section(
       [app],
       [{ path: c.at('etc/a.conf'), record: 'app', since: c.now(), state: 'drifted' }],
     ),
   );
-});
-
-test('the section is the same object until a pass runs, so the reporter can tell it did not change', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await c.checks.tick();
-  const first = c.checks.latest();
-
-  await c.checks.tick();
-  const idle = c.checks.latest();
-  c.advance(RECHECK_MS);
-  await c.checks.tick();
   c.checks.close();
-
-  expect(idle).toBe(first);
-  expect(c.checks.latest()).not.toBe(first);
-  expect(c.checks.latest()).toEqual(first);
 });
 
-test('a forgotten record leaves the list', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  const app = record('app', { [c.at('etc/a.conf')]: 'one' });
-  await c.elsewhere((store) => store.put('files', app));
-  await c.checks.tick();
-  const before = c.checks.latest();
-
-  await c.elsewhere((store) => store.forget('files', 'app'));
-  await c.checks.tick();
-  c.checks.close();
-
-  expect(before).toEqual(
-    await section(
-      [app],
-      [{ path: c.at('etc/a.conf'), record: 'app', since: START, state: 'missing' }],
-    ),
-  );
-  expect(c.checks.latest()).toEqual(await section([]));
-});
-
-test('only files a files record names are checked', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  await writeFile(c.at('etc/a.conf'), 'one');
-  await writeFile(c.at('etc/manifest.json'), '{"files": []}');
-  const app = record('app', { [c.at('etc/a.conf')]: 'one' });
-  await c.elsewhere((store) => {
-    store.put('files', app);
-    store.put('application', { name: 'webapp', version: '1.0.0' });
-  });
-
-  await c.checks.tick();
-  await rm(c.at('etc/manifest.json'));
-  c.advance(RECHECK_MS);
-  await c.checks.tick();
-  c.checks.close();
-
-  expect(c.checks.latest()).toEqual(await section([app]));
-});
-
-// Writes a row straight into the Collector's database, as damage would.
-const insertRaw = (dir: { path: string }, row: { body: unknown; kind: string; name: string }) => {
-  const db = new Database(join(dir.path, 'state', 'records.sqlite'));
-  db.run('INSERT INTO records (kind, name, body) VALUES (?, ?, ?)', [
-    row.kind,
-    row.name,
-    JSON.stringify(row.body),
-  ]);
-  db.close();
-};
-
-test('a files row stored under another name, or one the Hub cannot take, is left out with a warning, once', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  const ok = record('app', { [c.at('etc/a.conf')]: 'one' });
-  await c.elsewhere((store) => store.put('files', ok));
-  insertRaw(dir, {
-    body: record('other', { [c.at('etc/b.conf')]: 'x' }),
+test('skips renamed/damaged rows with one warning, honors AbortSignal, and retries unopenable stores', async () => {
+  await using dir1 = await tempStateDir();
+  const controller = new AbortController();
+  const c1 = await setup(dir1, { signal: controller.signal });
+  await writeFile(c1.at('etc/a.conf'), 'changed');
+  const ok = record('app', { [c1.at('etc/a.conf')]: 'one' });
+  await c1.elsewhere((store) => store.put('files', ok));
+  insertRaw(dir1, {
+    body: record('other', { [c1.at('etc/b.conf')]: 'x' }),
     kind: 'files',
     name: 'renamed',
   });
-
-  await c.checks.tick();
-  c.advance(RECHECK_MS);
-  await c.checks.tick();
-  c.checks.close();
-
-  expect(fileRecordsOf(c.checks.latest())).toEqual((await section([ok])).fileRecords);
-  expect(c.warnings).toEqual([expect.stringContaining('"renamed"')]);
-});
-
-test('a files record the Collector cannot read is not among the records it hashed', async () => {
-  await using dir = await tempStateDir();
-  const c = await setup(dir);
-  const ok = record('app', { [c.at('etc/a.conf')]: 'one' });
-  await c.elsewhere((store) => store.put('files', ok));
-  insertRaw(dir, {
+  insertRaw(dir1, {
     body: { files: 'not a list', name: 'damaged' },
     kind: 'files',
     name: 'damaged',
   });
 
-  await c.checks.tick();
-  c.checks.close();
+  await c1.checks.tick();
+  c1.advance(RECHECK_MS);
+  await c1.checks.tick();
+  const settled = c1.checks.latest();
+  expect(fileRecordsOf(settled)).toEqual((await section([ok])).fileRecords);
+  expect(filesOf(settled)).toHaveLength(1);
+  expect(c1.warnings).toEqual([expect.stringContaining('"renamed"')]);
 
-  expect(fileRecordsOf(c.checks.latest())).toEqual((await section([ok])).fileRecords);
-});
-
-test('a pass the signal cuts short replaces nothing', async () => {
-  await using dir = await tempStateDir();
-  const controller = new AbortController();
-  const c = await setup(dir, { signal: controller.signal });
-  await writeFile(c.at('etc/a.conf'), 'changed');
-  const app = record('app', { [c.at('etc/a.conf')]: 'one' });
-  await c.elsewhere((store) => store.put('files', app));
-  await c.checks.tick();
-  const first = c.checks.latest();
-
+  // Aborted pass replaces nothing.
   controller.abort();
-  c.advance(RECHECK_MS);
-  await c.checks.tick();
-  c.checks.close();
+  c1.advance(RECHECK_MS);
+  await c1.checks.tick();
+  expect(c1.checks.latest()).toBe(settled);
+  c1.checks.close();
 
-  expect(filesOf(first)).toHaveLength(1);
-  expect(c.checks.latest()).toBe(first);
-});
-
-test('a store that cannot be opened warns once and is tried again on the next tick', async () => {
-  await using dir = await tempStateDir();
+  // Unopenable store warns once and retries on next tick.
+  await using dir2 = await tempStateDir();
   let failing = true;
-  const c = await setup(dir, {
+  const c2 = await setup(dir2, {
     open: () =>
       failing
         ? Promise.reject(new Error('disk is full'))
-        : openRecords({ stateDir: join(dir.path, 'state') }),
+        : openRecords({ stateDir: join(dir2.path, 'state') }),
   });
-
-  await c.checks.tick();
-  await c.checks.tick();
+  await c2.checks.tick();
+  await c2.checks.tick();
   failing = false;
-  await c.checks.tick();
-  c.checks.close();
-
-  expect(c.warnings).toEqual(['Could not read the records to check: disk is full']);
-  expect(c.checks.latest()).toEqual(await section([]));
+  await c2.checks.tick();
+  c2.checks.close();
+  expect(c2.warnings).toEqual(['Could not read the records to check: disk is full']);
+  expect(c2.checks.latest()).toEqual(await section([]));
 });

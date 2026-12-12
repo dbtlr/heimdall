@@ -87,17 +87,28 @@ const health = (service: string, state: string, since: number, detail = 'HTTP 50
 });
 
 describe('Service down wiring', () => {
-  test('is raised for a Service whose check has failed for 2 minutes of awake time, with the Service as its subject', async () => {
+  test('raises after 2 minutes on supervisor or health failure, and clears in the Timeline when passing', async () => {
     await using h = await startHub();
     await send(h, '08:02:30', {
-      checks: { services: [check('web', 'stopped', at('08:00:30'))] },
-      records: set(WEB),
+      checks: {
+        services: [
+          check('web', 'stopped', at('08:00:30')),
+          check('db', 'up', at('07:00:00')),
+          health('db', 'unhealthy', at('08:00:30')),
+        ],
+      },
+      records: set(WEB, DB),
       samples: awake('08:00:45', '08:02:45'),
     });
 
-    const { open } = await evaluate(h, '08:02:30');
-
-    expect(open).toEqual([
+    const raised = await evaluate(h, '08:02:30');
+    expect(raised.open).toEqual([
+      {
+        kind: 'service_down',
+        raisedAt: at('08:02:30'),
+        reason: 'Unhealthy: HTTP 503.',
+        subject: 'db',
+      },
       {
         kind: 'service_down',
         raisedAt: at('08:02:30'),
@@ -105,264 +116,166 @@ describe('Service down wiring', () => {
         subject: 'web',
       },
     ]);
-  });
 
-  test('is raised for a Service whose supervisor is up but whose health URL has failed for 2 minutes', async () => {
-    await using h = await startHub();
-    await send(h, '08:02:30', {
+    await send(h, '08:04:00', {
       checks: {
-        services: [check('web', 'up', at('07:00:00')), health('web', 'unhealthy', at('08:00:30'))],
+        services: [
+          check('web', 'up', at('08:03:30')),
+          check('db', 'up', at('07:00:00')),
+          health('db', 'up', at('08:03:30'), 'HTTP 200'),
+        ],
       },
-      records: set(WEB),
-      samples: awake('08:00:45', '08:02:45'),
     });
-
-    const { open } = await evaluate(h, '08:02:30');
-
-    expect(open).toMatchObject([{ reason: 'Unhealthy: HTTP 503.', subject: 'web' }]);
+    const cleared = await evaluate(h, '08:05:00');
+    expect(cleared.open).toEqual([]);
+    expect(cleared.timeline.filter((e) => e.subject === 'web')).toMatchObject([
+      { at: at('08:05:00'), condition: 'service_down', kind: 'cleared', subject: 'web' },
+      { at: at('08:02:30'), condition: 'service_down', kind: 'raised', subject: 'web' },
+    ]);
+    expect(cleared.timeline.filter((e) => e.subject === 'db')).toMatchObject([
+      { at: at('08:05:00'), condition: 'service_down', kind: 'cleared', subject: 'db' },
+      { at: at('08:02:30'), condition: 'service_down', kind: 'raised', subject: 'db' },
+    ]);
   });
 
-  // The check began mid-bucket, at 08:00:30, so a count in whole 5-minute
-  // buckets would wait for the next one.
-  test('is raised at exactly 8 samples after the check began, and not at 7, wherever it began in a 5-minute bucket', async () => {
+  test("counts exactly 8 awake samples strictly after check start on the System's own clock, isolating other Systems", async () => {
     await using h = await startHub();
-    await send(h, '08:02:15', {
-      checks: { services: [check('web', 'stopped', at('08:00:30'))] },
-      records: set(WEB),
-      samples: awake('08:00:45', '08:02:30'),
-    });
-    const seven = await evaluate(h, '08:02:15');
-    await send(h, '08:02:30', { samples: [at('08:02:30')] });
-    const eight = await evaluate(h, '08:02:30');
-
-    expect(seven.open).toEqual([]);
-    expect(subjects(eight.open)).toEqual(['web']);
-  });
-
-  test('does not count a sample taken at the moment the check began', async () => {
-    await using h = await startHub();
+    // 8 samples starting AT 08:00:00 only gives 7 strictly after 08:00:00.
     await send(h, '08:01:45', {
       checks: { services: [check('web', 'stopped', at('08:00:00'))] },
       records: set(WEB),
       samples: awake('08:00:00', '08:02:00'),
     });
+    // server-1 taking 8 samples does not help laptop-1.
+    h.clock.now = at('08:02:00');
+    expect(
+      (
+        await push(h.hub, report('server-1', awake('08:00:15', '08:02:15')), {
+          token: 'server-token',
+        })
+      ).status,
+    ).toBe(200);
+    expect((await evaluate(h, '08:01:45')).open).toEqual([]);
 
-    const { open } = await evaluate(h, '08:01:45');
+    await send(h, '08:02:00', { samples: [at('08:02:00')] });
+    expect(subjects((await evaluate(h, '08:02:00')).open)).toEqual(['web']);
 
-    expect(open).toEqual([]);
-  });
-
-  test("counts only the System's own samples, not another System's", async () => {
-    await using h = await startHub();
-    await send(h, '08:02:15', {
-      checks: { services: [check('web', 'stopped', at('08:00:30'))] },
-      records: set(WEB),
-      samples: awake('08:00:45', '08:02:30'),
-    });
-    // server-1 took 8 samples after laptop-1's check began, while laptop-1 took 7.
-    h.clock.now = at('08:02:30');
-    const response = await push(h.hub, report('server-1', awake('08:00:45', '08:02:45')), {
-      token: 'server-token',
-    });
-    expect(response.status).toBe(200);
-
-    const { open } = await evaluate(h, '08:02:30');
-
-    expect(open).toEqual([]);
-  });
-
-  test('counts samples on the System clock alone, which is ahead of the Hub', async () => {
-    await using h = await startHub();
+    // Counts on the System's own skewed clock when ahead of the Hub.
+    await using skewed = await startHub();
     const skew = 3 * HOUR;
-    await send(h, '08:02:15', {
+    await send(skewed, '08:02:15', {
       checks: { services: [check('web', 'stopped', at('08:00:30') + skew)] },
       records: set(WEB),
       samples: awake('08:00:45', '08:02:30', skew),
     });
-    const early = await evaluate(h, '08:02:15');
-    await send(h, '08:02:30', { samples: [at('08:02:30') + skew] });
-    const due = await evaluate(h, '08:02:30');
-
-    expect(early.open).toEqual([]);
-    expect(subjects(due.open)).toEqual(['web']);
+    expect((await evaluate(skewed, '08:02:15')).open).toEqual([]);
+    await send(skewed, '08:02:30', { samples: [at('08:02:30') + skew] });
+    expect(subjects((await evaluate(skewed, '08:02:30')).open)).toEqual(['web']);
   });
 
-  test('is not raised by silence after a Report that said stopped, even days later', async () => {
-    await using h = await startHub();
-    // The check had failed for 30 seconds when the Collector sent it, then the System went quiet.
-    await send(h, '08:00:00', {
+  test('counts neither silence nor sleep time toward the 2-minute failure window', async () => {
+    await using silent = await startHub();
+    await send(silent, '08:00:00', {
       checks: { services: [check('web', 'stopped', at('07:59:30'))] },
       records: set(WEB),
       samples: awake('07:59:30', '08:00:00'),
     });
+    expect((await evaluate(silent, '08:03:00')).open).toEqual([]);
+    expect((await evaluate(silent, at('08:00:00') + 3 * DAY)).open).toEqual([]);
 
-    const minutes = await evaluate(h, '08:03:00');
-    const days = await evaluate(h, at('08:00:00') + 3 * DAY);
-
-    expect(minutes.open).toEqual([]);
-    expect(days.open).toEqual([]);
-  });
-
-  test('counts no time a System slept: after 60 s of failing and 2 days asleep it is not raised in its first minute awake', async () => {
-    await using h = await startHub();
-    await send(h, '08:01:00', {
+    await using sleeper = await startHub();
+    await send(sleeper, '08:01:00', {
       checks: { services: [check('web', 'stopped', at('08:00:00'))] },
       records: set(WEB),
       samples: awake('08:00:15', '08:01:15'),
     });
     const wake = at('08:00:00') + 2 * DAY;
-    // The first Report after waking moves Last seen by two days, which counts nothing.
-    await send(h, wake + 45_000, { samples: sampleTimes(wake, wake + 45_000) });
-    const early = await evaluate(h, wake + 45_000);
-    await send(h, wake + 60_000, { samples: sampleTimes(wake + 45_000, wake + 60_000) });
-    const due = await evaluate(h, wake + 60_000);
-
-    expect(early.open).toEqual([]);
-    expect(subjects(due.open)).toEqual(['web']);
+    await send(sleeper, wake + 45_000, { samples: sampleTimes(wake, wake + 45_000) });
+    expect((await evaluate(sleeper, wake + 45_000)).open).toEqual([]);
+    await send(sleeper, wake + 60_000, { samples: sampleTimes(wake + 45_000, wake + 60_000) });
+    expect(subjects((await evaluate(sleeper, wake + 60_000)).open)).toEqual(['web']);
   });
 
-  test('clears when the check passes, and the Timeline keeps both', async () => {
-    await using h = await startHub();
-    await downAndEvaluated(h);
-    await send(h, '08:04:00', { checks: { services: [check('web', 'up', at('08:03:30'))] } });
-
-    const { open, timeline } = await evaluate(h, '08:05:00');
-
-    expect(open).toEqual([]);
-    expect(timeline).toMatchObject([
-      { at: at('08:05:00'), condition: 'service_down', kind: 'cleared', subject: 'web' },
-      { at: at('08:03:00'), condition: 'service_down', kind: 'raised', subject: 'web' },
-    ]);
-  });
-
-  test('is not raised for a check of a Service the Hub mirrors no record for', async () => {
-    await using h = await startHub();
-    await send(h, '08:00:00', {
+  test('ignores unmirrored Services and still judges Services when the files part is over budget', async () => {
+    await using noRecords = await startHub();
+    await send(noRecords, '08:00:00', {
       checks: { services: [check('web', 'stopped', at('07:55:00'))] },
-      records: set(),
-      samples: awake('07:55:00', '08:00:00'),
     });
+    expect((await evaluate(noRecords, '08:05:00')).open).toEqual([]);
 
-    const { open } = await evaluate(h, '08:05:00');
-
-    expect(open).toEqual([]);
-  });
-
-  test('is judged beside a files part over budget, which does not stop Services being judged', async () => {
     await using h = await startHub();
     await send(h, '08:00:00', {
       checks: {
         overBudget: { files: { bytes: 2_000_000 } },
-        services: [check('web', 'stopped', at('07:55:00'))],
+        services: [check('web', 'stopped', at('07:55:00')), check('db', 'stopped', at('07:55:00'))],
       },
       records: set(WEB),
       samples: awake('07:55:00', '08:00:00'),
     });
-
-    const { open } = await evaluate(h, '08:05:00');
-
-    expect(subjects(open)).toEqual(['web']);
+    expect(subjects((await evaluate(h, '08:05:00')).open)).toEqual(['web']);
   });
 
-  test('stays as it is while the services part is over budget', async () => {
+  test('holds open Service down across missing, partial, or over-budget checks and over-budget records', async () => {
+    await using neverChecks = await startHub();
+    await send(neverChecks, '08:00:00', { records: set(WEB) });
+    expect(await evaluate(neverChecks, '09:00:00')).toEqual({ open: [], timeline: [] });
+
     await using h = await startHub();
     await downAndEvaluated(h);
-    await send(h, '08:04:00', { checks: { overBudget: { services: { bytes: 2_000_000 } } } });
-
-    const { open } = await evaluate(h, '09:00:00');
-
-    expect(open).toMatchObject([{ raisedAt: at('08:03:00'), subject: 'web' }]);
+    const holdSteps: [string, { checks?: unknown; records?: unknown; samples?: number[] }][] = [
+      ['08:04:00', {}],
+      ['08:05:00', { checks: { files: [] } }],
+      ['08:06:00', { checks: { overBudget: { services: { bytes: 2_000_000 } } } }],
+      [
+        '08:07:00',
+        {
+          checks: { services: [check('web', 'up', at('08:06:30'))] },
+          records: { overBudget: { bytes: 9e6 } },
+        },
+      ],
+    ];
+    for (const [time, sections] of holdSteps) {
+      // oxlint-disable-next-line no-await-in-loop -- sequential state transitions on one Hub.
+      await send(h, time, sections);
+      // oxlint-disable-next-line no-await-in-loop -- sequential state transitions on one Hub.
+      expect((await evaluate(h, time)).open).toMatchObject([
+        { raisedAt: at('08:03:00'), subject: 'web' },
+      ]);
+    }
   });
 
-  test('stays as it is while the section carries no services part, as one from a Collector without Service checks does', async () => {
-    await using h = await startHub();
-    await downAndEvaluated(h);
-    await send(h, '08:04:00', { checks: { files: [] } });
-
-    const { open } = await evaluate(h, '09:00:00');
-
-    expect(open).toMatchObject([{ subject: 'web' }]);
-  });
-
-  test('stays as it is when a Report carries no checks, and while the System has sent none', async () => {
-    await using h = await startHub();
-    await downAndEvaluated(h);
-    await send(h, '08:04:00', {});
-    const noChecks = await evaluate(h, '09:00:00');
-    await using none = await startHub();
-    await send(none, '08:00:00', { records: set(WEB) });
-    const neverSent = await evaluate(none, '09:00:00');
-
-    expect(noChecks.open).toMatchObject([{ subject: 'web' }]);
-    expect(neverSent).toEqual({ open: [], timeline: [] });
-  });
-
-  test('judges nothing, and does not fail, for a System that sent checks but never records', async () => {
-    await using h = await startHub();
-    await send(h, '08:00:00', { checks: { services: [check('web', 'stopped', at('07:55:00'))] } });
-
-    const { open } = await evaluate(h, '08:05:00');
-
-    expect(open).toEqual([]);
-  });
-
-  test('stays as it is while the System sent its records over budget', async () => {
-    await using h = await startHub();
-    await downAndEvaluated(h);
-    await send(h, '08:04:00', {
-      checks: { services: [check('web', 'up', at('08:03:30'))] },
-      records: { overBudget: { bytes: 9e6 } },
-      samples: awake('07:55:00', '08:00:00'),
-    });
-
-    const { open } = await evaluate(h, '08:05:00');
-
-    expect(open).toMatchObject([{ subject: 'web' }]);
-  });
-
-  test('clears when the Service is forgotten', async () => {
-    await using h = await startHub();
-    await downAndEvaluated(h);
-    await send(h, '08:04:00', { records: set(DB) });
-
-    const { open, timeline } = await evaluate(h, '08:05:00');
-
-    expect(open).toEqual([]);
-    expect(timeline).toMatchObject([
-      { condition: 'service_down', kind: 'cleared', subject: 'web' },
-      {},
-    ]);
-  });
-
-  test('clears when the Service is forgotten while the services part is over budget', async () => {
+  test('clears a forgotten Service even when services checks are over budget or another record kind is unreadable', async () => {
     await using h = await startHub();
     await downAndEvaluated(h);
     await send(h, '08:04:00', {
       checks: { overBudget: { services: { bytes: 2_000_000 } } },
       records: set(DB),
     });
+    const cleared = await evaluate(h, '08:05:00');
+    expect(cleared.open).toEqual([]);
+    expect(cleared.timeline).toMatchObject([
+      { condition: 'service_down', kind: 'cleared', subject: 'web' },
+      {},
+    ]);
 
-    const { open } = await evaluate(h, '08:05:00');
-
-    expect(open).toEqual([]);
+    await using otherUnreadable = await startHub();
+    await downAndEvaluated(otherUnreadable);
+    await send(otherUnreadable, '08:04:00', {
+      records: { records: [], unreadable: [{ kind: 'file', name: 'web' }] },
+    });
+    expect((await evaluate(otherUnreadable, '08:05:00')).open).toEqual([]);
   });
 
-  test('does not clear for a forgotten Service while a service record is unreadable, since it may be that Service', async () => {
+  test('does not clear a forgotten Service while any service record is unreadable or has an unknown shape', async () => {
     await using h = await startHub();
     await downAndEvaluated(h);
+
     await send(h, '08:04:00', {
       records: { records: [], unreadable: [{ kind: 'service', name: 'web' }] },
     });
+    expect((await evaluate(h, '08:05:00')).open).toMatchObject([{ subject: 'web' }]);
 
-    const { open } = await evaluate(h, '08:05:00');
-
-    expect(open).toMatchObject([{ subject: 'web' }]);
-  });
-
-  test('does not clear for a forgotten Service while a service record has a shape the Hub does not know', async () => {
-    await using h = await startHub();
-    await downAndEvaluated(h);
-    await send(h, '08:04:00', {
+    await send(h, '08:06:00', {
       records: {
         records: [
           { kind: 'service', name: 'cache', record: { name: 'cache', supervisor: 'runit' } },
@@ -370,22 +283,7 @@ describe('Service down wiring', () => {
         unreadable: [],
       },
     });
-
-    const { open } = await evaluate(h, '08:05:00');
-
-    expect(open).toMatchObject([{ subject: 'web' }]);
-  });
-
-  test('clears a forgotten Service while only a record of another kind is unreadable', async () => {
-    await using h = await startHub();
-    await downAndEvaluated(h);
-    await send(h, '08:04:00', {
-      records: { records: [], unreadable: [{ kind: 'file', name: 'web' }] },
-    });
-
-    const { open } = await evaluate(h, '08:05:00');
-
-    expect(open).toEqual([]);
+    expect((await evaluate(h, '08:07:00')).open).toMatchObject([{ subject: 'web' }]);
   });
 });
 
@@ -423,8 +321,8 @@ const judge = (changes: Partial<ServiceDownFacts> = {}) =>
 const plain = (judged: ReturnType<typeof judgeServiceDown>) => Object.fromEntries(judged);
 
 describe('judgeServiceDown', () => {
-  test('raises a Service whose check began before the sample cutoff, with the state and detail as the reason', () => {
-    expect(judge({ checks: [stored('web', 'stopped', FAILED)] })).toEqual(
+  test('raises checks strictly before the cutoff per mirrored Service, and ignores unmirrored or insufficient samples', () => {
+    expect(judge({ checks: [stored('web', 'stopped', CUTOFF - 1)] })).toEqual(
       new Map([['web', { raise: 'Stopped: ActiveState=failed.' }]]),
     );
     expect(
@@ -432,16 +330,11 @@ describe('judgeServiceDown', () => {
         checks: [stored('web', 'unhealthy', FAILED, { detail: 'HTTP 503', kind: 'health' })],
       }),
     ).toEqual(new Map([['web', { raise: 'Unhealthy: HTTP 503.' }]]));
-  });
-
-  test('raises only a check that began strictly before the cutoff, and none while the System took too few samples', () => {
-    expect(judge({ checks: [stored('web', 'stopped', CUTOFF - 1)] }).get('web')).toBeDefined();
     expect(judge({ checks: [stored('web', 'stopped', CUTOFF)] }).size).toBe(0);
     expect(judge({ checks: [stored('web', 'stopped', 0)], sampleCutoff: undefined }).size).toBe(0);
-  });
+    expect(judge({ checks: [stored('web', 'stopped', FAILED)], mirrored: [] }).size).toBe(0);
 
-  test('judges each mirrored Service on its own checks', () => {
-    const judged = judge({
+    const multi = judge({
       checks: [
         stored('web', 'stopped', FAILED),
         stored('db', 'stopped', FAILED),
@@ -449,42 +342,34 @@ describe('judgeServiceDown', () => {
       ],
       mirrored: ['web', 'db', 'cache'],
     });
-
-    expect(plain(judged)).toEqual({
+    expect(plain(multi)).toEqual({
       cache: 'clear',
       db: { raise: 'Stopped: ActiveState=failed.' },
       web: { raise: 'Stopped: ActiveState=failed.' },
     });
   });
 
-  test('names the supervisor check when both checks have failed long enough, whatever the order they are listed in', () => {
-    const checks = [
-      stored('web', 'unhealthy', FAILED, { kind: 'health' }),
-      stored('web', 'stopped', FAILED - 1000),
-    ];
+  test('prioritizes supervisor over health when both exceed cutoff, and falls back to health when supervisor is recent or unknown', () => {
+    expect(
+      judge({
+        checks: [
+          stored('web', 'unhealthy', FAILED, { kind: 'health' }),
+          stored('web', 'stopped', FAILED - 1000),
+        ],
+      }).get('web'),
+    ).toEqual({ raise: 'Stopped: ActiveState=failed.' });
 
-    expect(judge({ checks }).get('web')).toEqual({ raise: 'Stopped: ActiveState=failed.' });
-  });
-
-  test('names the health check when the supervisor check has failed for less than 2 minutes', () => {
-    const checks = [
-      stored('web', 'stopped', RECENT),
-      stored('web', 'unhealthy', FAILED, { detail: 'HTTP 503', kind: 'health' }),
-    ];
-
-    expect(judge({ checks }).get('web')).toEqual({ raise: 'Unhealthy: HTTP 503.' });
-  });
-
-  test('raises a Service with only a failing health check, or while its supervisor check is unknown', () => {
-    const unhealthy = stored('web', 'unhealthy', FAILED, { detail: 'refused', kind: 'health' });
-
-    expect(judge({ checks: [unhealthy] }).get('web')).toEqual({ raise: 'Unhealthy: refused.' });
+    const unhealthy = stored('web', 'unhealthy', FAILED, { detail: 'HTTP 503', kind: 'health' });
+    expect(judge({ checks: [stored('web', 'stopped', RECENT), unhealthy] }).get('web')).toEqual({
+      raise: 'Unhealthy: HTTP 503.',
+    });
+    expect(judge({ checks: [unhealthy] }).get('web')).toEqual({ raise: 'Unhealthy: HTTP 503.' });
     expect(judge({ checks: [stored('web', 'unknown', FAILED), unhealthy] }).get('web')).toEqual({
-      raise: 'Unhealthy: refused.',
+      raise: 'Unhealthy: HTTP 503.',
     });
   });
 
-  test('clears a Service when every check that was made passes, even with an unchecked supervisor', () => {
+  test('clears a Service when every check made passes, even with an unchecked supervisor', () => {
     expect(
       judge({
         checks: [stored('web', 'up', UP), stored('web', 'up', UP, { kind: 'health' })],
@@ -497,7 +382,7 @@ describe('judgeServiceDown', () => {
     ).toBe('clear');
   });
 
-  test('leaves a Service as it is while any check is unknown, unchecked, or failed only recently, or none was made', () => {
+  test('holds while any check is unknown, unchecked, recent, failing, or absent', () => {
     const unhealthyRecent = stored('web', 'unhealthy', RECENT, { kind: 'health' });
     const cases = [
       [stored('web', 'unknown', FAILED)],
@@ -513,20 +398,7 @@ describe('judgeServiceDown', () => {
     }
   });
 
-  test('does not clear while either check still fails', () => {
-    const checks = [
-      stored('web', 'up', UP),
-      stored('web', 'unhealthy', RECENT, { kind: 'health' }),
-    ];
-
-    expect(judge({ checks }).get('web')).toBeUndefined();
-  });
-
-  test('judges only a Service the Hub mirrors a record for', () => {
-    expect(judge({ checks: [stored('web', 'stopped', FAILED)], mirrored: [] }).size).toBe(0);
-  });
-
-  test('judges nothing while the System sent its records over budget, not even a forgotten Service', () => {
+  test('judges nothing while records are over budget, not even forgotten Services', () => {
     expect(
       judge({
         checks: [stored('web', 'up', UP)],
@@ -537,15 +409,12 @@ describe('judgeServiceDown', () => {
     ).toBe(0);
   });
 
-  test('clears a Service with no record left even when there are no checks to read, as when the services part is over budget', () => {
+  test('clears a forgotten Service without checks unless a service record is unreadable', () => {
     expect(judge({ mirrored: ['db'], open: ['web'] })).toEqual(new Map([['web', 'clear']]));
-  });
-
-  test('does not clear a forgotten Service while a service record is unreadable', () => {
     expect(judge({ mirrored: [], open: ['web'], unreadable: true }).size).toBe(0);
   });
 
-  test('still raises and clears Services with a record while another service record is unreadable', () => {
+  test('still raises and clears mirrored Services while another service record is unreadable', () => {
     const judged = judge({
       checks: [stored('web', 'stopped', FAILED), stored('db', 'up', UP)],
       mirrored: ['web', 'db'],

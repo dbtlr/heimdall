@@ -111,21 +111,32 @@ const file = (
 const changed = 'Changed: its content no longer matches the hash recorded in webapp-config.';
 
 describe('judgeDrift', () => {
-  test('raises changed and missing files with the path as subject and the record in the reason', () => {
+  test('raises changed and missing files in code-unit record order, ignoring unreadable files and unnamed paths', () => {
     expect(judgeDrift(facts({ files: [file('drifted')] }))).toEqual(
       new Map([[CONF, { raise: changed }]]),
     );
     expect(judgeDrift(facts({ files: [file('missing')] }))).toEqual(
       new Map([[CONF, { raise: 'Missing: the file recorded in webapp-config does not exist.' }]]),
     );
-  });
+    expect(
+      judgeDrift(
+        facts({
+          files: [file('unreadable'), file('unreadable', '/etc/webapp')],
+          records: [
+            { digest: 'digest', name: 'webapp-config', paths: new Set([CONF, '/etc/webapp']) },
+          ],
+        }),
+      ),
+    ).toEqual(new Map());
+    expect(judgeDrift(facts({ files: [file('drifted', ENV)] }))).toEqual(
+      new Map([[CONF, 'clear']]),
+    );
 
-  test('judges each path once and takes the first changed record by code unit order', () => {
     const records = [
       { digest: 'a', name: 'a-config', paths: new Set([CONF, ENV]) },
       { digest: 'b', name: 'B-config', paths: new Set([CONF]) },
     ];
-    const input = facts({
+    const multi = facts({
       files: [
         file('drifted', CONF, 'a-config'),
         file('missing', CONF, 'B-config'),
@@ -141,38 +152,24 @@ describe('judgeDrift', () => {
       [CONF, { raise: 'Missing: the file recorded in B-config does not exist.' }],
       [ENV, { raise: 'Changed: its content no longer matches the hash recorded in a-config.' }],
     ]);
-    expect(judgeDrift(input)).toEqual(expected);
-    expect(judgeDrift({ ...input, records: records.toReversed() })).toEqual(expected);
-  });
+    expect(judgeDrift(multi)).toEqual(expected);
+    expect(judgeDrift({ ...multi, records: records.toReversed() })).toEqual(expected);
 
-  test('leaves unreadable files and directories alone', () => {
-    expect(
-      judgeDrift(
-        facts({
-          files: [file('unreadable'), file('unreadable', '/etc/webapp')],
-          records: [
-            { digest: 'digest', name: 'webapp-config', paths: new Set([CONF, '/etc/webapp']) },
-          ],
-        }),
-      ),
-    ).toEqual(new Map());
-  });
-
-  test('raises a changed path even if another record cannot judge it, in either record order', () => {
-    const records = [
+    // Unreadable in one record does not mask a changed finding in another, in either order.
+    const pair = [
       { digest: 'a', name: 'a-config', paths: new Set([CONF]) },
       { digest: 'b', name: 'b-config', paths: new Set([CONF]) },
     ];
-    const input = facts({
+    const pairInput = facts({
       judged: new Map([
         ['a-config', 'a'],
         ['b-config', 'b'],
       ]),
-      records,
+      records: pair,
     });
     expect(
       judgeDrift({
-        ...input,
+        ...pairInput,
         files: [file('unreadable', CONF, 'a-config'), file('drifted', CONF, 'b-config')],
       }),
     ).toEqual(
@@ -182,7 +179,7 @@ describe('judgeDrift', () => {
     );
     expect(
       judgeDrift({
-        ...input,
+        ...pairInput,
         files: [file('drifted', CONF, 'a-config'), file('unreadable', CONF, 'b-config')],
       }),
     ).toEqual(
@@ -192,7 +189,7 @@ describe('judgeDrift', () => {
     );
   });
 
-  test('clears only when every record naming a path was judged and matches', () => {
+  test('clears only when every record naming a path is judged matching, and clears forgotten paths', () => {
     const records = [
       { digest: 'a', name: 'a-config', paths: new Set([CONF]) },
       { digest: 'b', name: 'b-config', paths: new Set([CONF]) },
@@ -212,9 +209,7 @@ describe('judgeDrift', () => {
         }),
       ),
     ).toEqual(new Map([[CONF, 'clear']]));
-  });
 
-  test('judges no named path without hashed records, but clears a forgotten path even with stale checks', () => {
     expect(judgeDrift(facts({ judged: new Map() }))).toEqual(new Map());
     expect(
       judgeDrift(
@@ -230,7 +225,7 @@ describe('judgeDrift', () => {
     );
   });
 
-  test('an unreadable files record blocks all clearing but does not block raising', () => {
+  test('unreadable files records block clearing but not raising, and records over budget hold all paths', () => {
     expect(judgeDrift(facts({ judged: new Map(), records: [], unreadable: true }))).toEqual(
       new Map(),
     );
@@ -247,18 +242,9 @@ describe('judgeDrift', () => {
         }),
       ),
     ).toEqual(new Map([[ENV, { raise: changed }]]));
-  });
-
-  test('records over budget leave both changed and forgotten paths alone', () => {
     expect(
       judgeDrift(facts({ files: [file('drifted')], open: [ENV], recordsOverBudget: true })),
     ).toEqual(new Map());
-  });
-
-  test('ignores mismatches for paths the mirrored record does not name', () => {
-    expect(judgeDrift(facts({ files: [file('drifted', ENV)] }))).toEqual(
-      new Map([[CONF, 'clear']]),
-    );
   });
 
   test('an older record digest cannot raise or clear until matching checks arrive', () => {
@@ -299,31 +285,6 @@ describe('judgeDrift', () => {
 });
 
 describe('Drift wiring', () => {
-  test('stays as it is for a record the Collector could not read, though the checks omit its paths', async () => {
-    await using h = await startHub();
-    await driftedAndEvaluated(h);
-    await send(h, '09:05:00', {
-      checks: await checks([]),
-      records: { records: [], unreadable: [{ kind: 'files', name: 'webapp-config' }] },
-    });
-
-    const { open, timeline } = await evaluate(h, '09:10:00');
-
-    expect(open).toMatchObject([{ raisedAt: at('08:10:00'), subject: CONF }]);
-    expect(timeline).toHaveLength(1);
-  });
-
-  test('stays open on an unpaired System', async () => {
-    await using h = await startHub();
-    await driftedAndEvaluated(h);
-
-    await unpair(h.db.sql, 'laptop-1');
-    const { open } = await evaluate(h, '09:10:00');
-
-    expect(subjects(open)).toEqual([CONF]);
-    expect((await listSystems(h.db.sql)).find((s) => s.name === 'laptop-1')?.paired).toBe(false);
-  });
-
   test('clears when the file matches again, and the Timeline keeps both', async () => {
     await using h = await startHub();
     await driftedAndEvaluated(h);
@@ -338,74 +299,58 @@ describe('Drift wiring', () => {
     ]);
   });
 
-  test('stays as it is while the files part is over budget, and while the System has sent none', async () => {
+  test('holds open Drift across missing, partial, or over-budget checks, unreadable/unknown records, and unpairing', async () => {
     await using h = await startHub();
     await driftedAndEvaluated(h);
-    await send(h, '09:05:00', { checks: { overBudget: { files: { bytes: 2_000_000 } } } });
-    const overBudget = await evaluate(h, '09:10:00');
-    await using none = await startHub();
-    await send(none, '08:05:00', { records: set(WEBAPP) });
-    const noChecks = await evaluate(none, '08:10:00');
 
-    expect(overBudget.open).toMatchObject([{ raisedAt: at('08:10:00'), subject: CONF }]);
-    expect(overBudget.timeline).toHaveLength(1);
-    expect(noChecks).toEqual({ open: [], timeline: [] });
-  });
+    const holdSteps: [string, { checks?: unknown; records?: unknown }][] = [
+      ['09:01:00', {}],
+      ['09:02:00', { checks: {} }],
+      ['09:03:00', { checks: { fileRecords: (await checks([WEBAPP])).fileRecords } }],
+      ['09:04:00', { checks: { overBudget: { files: { bytes: 2_000_000 } } } }],
+      [
+        '09:05:00',
+        {
+          checks: await checks([]),
+          records: { records: [], unreadable: [{ kind: 'files', name: 'webapp-config' }] },
+        },
+      ],
+    ];
+    for (const [time, sections] of holdSteps) {
+      // oxlint-disable-next-line no-await-in-loop -- sequential state transitions on one Hub.
+      await send(h, time, sections);
+      // oxlint-disable-next-line no-await-in-loop -- sequential state transitions on one Hub.
+      const { open, timeline } = await evaluate(h, time);
+      expect(open).toMatchObject([{ raisedAt: at('08:10:00'), subject: CONF }]);
+      expect(timeline).toHaveLength(1);
+    }
 
-  test('judges nothing, and does not fail, for a System that sent checks but never records', async () => {
-    await using h = await startHub();
-    await send(h, '08:05:00', { checks: await checks([WEBAPP], mismatch('drifted')) });
-
-    const { open } = await evaluate(h, '08:10:00');
-
-    expect(open).toEqual([]);
-  });
-
-  test('stays as it is when a Report carries no checks', async () => {
-    await using h = await startHub();
-    await driftedAndEvaluated(h);
-    await send(h, '09:05:00', {});
-
-    const { open } = await evaluate(h, '09:10:00');
-
-    expect(open).toMatchObject([{ subject: CONF }]);
-  });
-
-  test('stays as it is when a section carries no files part, as one from a newer Collector might', async () => {
-    await using h = await startHub();
-    await driftedAndEvaluated(h);
-    await send(h, '09:05:00', { checks: {} });
-
-    const { open } = await evaluate(h, '09:10:00');
-
-    expect(open).toMatchObject([{ subject: CONF }]);
-  });
-
-  test('stays as it is when a section lists a hashed record but carries no files part', async () => {
-    await using h = await startHub();
-    await driftedAndEvaluated(h);
-    await send(h, '09:05:00', { checks: { fileRecords: (await checks([WEBAPP])).fileRecords } });
-
-    const { open } = await evaluate(h, '09:10:00');
-
-    expect(open).toMatchObject([{ raisedAt: at('08:10:00'), subject: CONF }]);
-  });
-
-  test('stays as it is for a mirrored record whose shape the Hub does not know', async () => {
-    await using h = await startHub();
-    await driftedAndEvaluated(h);
-    await send(h, '09:05:00', { checks: await checks([WEBAPP]) });
+    // Restored record corrupted in DB to an unknown shape holds open Drift too.
+    await send(h, '09:06:00', { checks: await checks([WEBAPP]), records: set(WEBAPP) });
     await h.db.sql`
       UPDATE mirrored_records SET record = '{"name": "webapp-config", "files": "?"}'::jsonb
       WHERE kind = 'files'
     `;
+    expect((await evaluate(h, '09:07:00')).open).toMatchObject([{ subject: CONF }]);
 
-    const { open } = await evaluate(h, '09:10:00');
-
-    expect(open).toMatchObject([{ subject: CONF }]);
+    // Unpairing also leaves open Drift alone.
+    await unpair(h.db.sql, 'laptop-1');
+    const afterUnpair = await evaluate(h, '09:10:00');
+    expect(subjects(afterUnpair.open)).toEqual([CONF]);
+    expect((await listSystems(h.db.sql)).find((s) => s.name === 'laptop-1')?.paired).toBe(false);
   });
 
-  test('is cleared for a forgotten record beside records of other kinds, even unreadable ones', async () => {
+  test('judges nothing for a System that sent only records or only checks', async () => {
+    await using onlyRecords = await startHub();
+    await send(onlyRecords, '08:05:00', { records: set(WEBAPP) });
+    expect(await evaluate(onlyRecords, '08:10:00')).toEqual({ open: [], timeline: [] });
+
+    await using onlyChecks = await startHub();
+    await send(onlyChecks, '08:05:00', { checks: await checks([WEBAPP], mismatch('drifted')) });
+    expect((await evaluate(onlyChecks, '08:10:00')).open).toEqual([]);
+  });
+
+  test('clears a forgotten record beside records of other kinds, even unreadable ones', async () => {
     await using h = await startHub();
     await driftedAndEvaluated(h);
     const job = {
@@ -429,29 +374,18 @@ describe('Drift wiring', () => {
     expect(open).toEqual([]);
   });
 
-  test('keep the files the Hub can read when one has a state only a newer Collector knows', async () => {
+  test('ignores unknown file states from newer Collectors and out-of-order earlier checks', async () => {
     await using h = await startHub();
     const app = filesRecord('webapp-config', CONF, ENV);
     await send(h, '08:05:00', {
       checks: await checks([app], mismatch('sparkling', CONF), mismatch('drifted', ENV)),
       records: set(app),
     });
+    // An earlier pass that saw no drift arrives later and is ignored.
+    await send(h, '08:06:00', { checks: await checks([app]), sentAt: at('08:00:00') });
 
     const { open } = await evaluate(h, '08:10:00');
 
     expect(subjects(open)).toEqual([ENV]);
-  });
-
-  test('are ignored when sent earlier than the ones the Hub holds', async () => {
-    await using h = await startHub();
-    await send(h, '08:05:00', {
-      checks: await checks([WEBAPP], mismatch('drifted')),
-      records: set(WEBAPP),
-    });
-    await send(h, '08:06:00', { checks: await checks([WEBAPP]), sentAt: at('08:00:00') });
-
-    const { open } = await evaluate(h, '08:10:00');
-
-    expect(open).toMatchObject([{ subject: CONF }]);
   });
 });

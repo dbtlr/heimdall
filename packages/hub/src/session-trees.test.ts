@@ -103,59 +103,52 @@ const rederive = async (sql: SQL, id: string, harness = 'claude-code') => {
 };
 
 describe('session parents', () => {
-  test('a launching id names the one Session with that id, on another System', async () => {
+  test('resolves cross-System and late-arriving parents without reparse, and omits Sessions with no launcher', async () => {
     await using db = await database();
+    await add(db.sql, { id: 'solo' });
     await add(db.sql, { id: 'parent-1', system: 'server-1' });
     await add(db.sql, { harness: 'codex', id: 'child-1', launchedBy: 'parent-1' });
+    await add(db.sql, { id: 'child-late', launchedBy: 'late-parent' });
+
+    expect(await parent(db.sql, 'solo')).toBeUndefined();
     expect(await parent(db.sql, 'child-1')).toMatchObject({
       launching_session_id: 'parent-1',
       parent_session_id: 'parent-1',
       parent_state: 'resolved',
     });
+    expect((await parent(db.sql, 'child-late'))?.parent_state).toBe('unmatched');
+
+    await add(db.sql, { id: 'late-parent' });
+    expect(await parent(db.sql, 'child-late')).toMatchObject({
+      parent_session_id: 'late-parent',
+      parent_state: 'resolved',
+    });
   });
 
-  test('an id no Session has stays unresolved with the raw id', async () => {
+  test('keeps unmatched, ambiguous, and self-referencing launching ids unresolved', async () => {
     await using db = await database();
-    await add(db.sql, { id: 'child-1', launchedBy: 'nobody' });
-    expect(await parent(db.sql, 'child-1')).toMatchObject({
+    await add(db.sql, { id: 'twin', system: 'server-1' });
+    await add(db.sql, { id: 'twin', system: 'laptop-1' });
+    await add(db.sql, { id: 'child-nobody', launchedBy: 'nobody' });
+    await add(db.sql, { id: 'child-twin', launchedBy: 'twin' });
+    await add(db.sql, { id: 'loop-1', launchedBy: 'loop-1' });
+
+    expect(await parent(db.sql, 'child-nobody')).toMatchObject({
       launching_session_id: 'nobody',
       parent_session_id: null,
       parent_state: 'unmatched',
     });
-  });
-
-  test('an id two Sessions share stays unresolved', async () => {
-    await using db = await database();
-    await add(db.sql, { id: 'twin', system: 'server-1' });
-    await add(db.sql, { id: 'twin', system: 'laptop-1' });
-    await add(db.sql, { id: 'child-1', launchedBy: 'twin' });
-    expect(await parent(db.sql, 'child-1')).toMatchObject({
+    expect(await parent(db.sql, 'child-twin')).toMatchObject({
       parent_session_id: null,
       parent_state: 'ambiguous',
     });
-  });
-
-  test('a Session that names itself stays unresolved', async () => {
-    await using db = await database();
-    await add(db.sql, { id: 'loop-1', launchedBy: 'loop-1' });
     expect(await parent(db.sql, 'loop-1')).toMatchObject({
       parent_session_id: null,
       parent_state: 'self',
     });
   });
 
-  test('a parent that arrives later resolves with no reparse', async () => {
-    await using db = await database();
-    await add(db.sql, { id: 'child-1', launchedBy: 'late-parent' });
-    expect((await parent(db.sql, 'child-1'))?.parent_state).toBe('unmatched');
-    await add(db.sql, { id: 'late-parent' });
-    expect(await parent(db.sql, 'child-1')).toMatchObject({
-      parent_session_id: 'late-parent',
-      parent_state: 'resolved',
-    });
-  });
-
-  test("a Codex subagent's thread id resolves to that subagent's Session", async () => {
+  test('resolves Codex subagent thread ids to their Session, but not absent Sessions or Claude Code subagents', async () => {
     await using db = await database();
     await addSession(db.sql, {
       harness: 'codex',
@@ -163,39 +156,31 @@ describe('session parents', () => {
       requests: [1],
       subagents: [{ agentId: 'thread-9', requests: [2] }],
     });
-    await add(db.sql, { id: 'child-1', launchedBy: 'thread-9' });
-    expect(await parent(db.sql, 'child-1')).toMatchObject({
-      parent_session_id: 'codex-main',
-      parent_state: 'resolved',
-    });
-  });
-
-  test('a Codex subagent whose Session the Hub does not hold resolves nothing', async () => {
-    await using db = await database();
-    await addSession(db.sql, { harness: 'codex', id: 'codex-held', requests: [1] });
     await db.sql`
       INSERT INTO projected_subagents (harness, parser_version, system, source, session_id, agent_id)
-      VALUES ('codex', 1, 'laptop-1', 'codex', 'codex-absent', 'thread-9')
+      VALUES ('codex', 1, 'laptop-1', 'codex', 'codex-absent', 'thread-absent')
     `;
-    await add(db.sql, { id: 'child-1', launchedBy: 'thread-9' });
-    expect(await parent(db.sql, 'child-1')).toMatchObject({
-      parent_session_id: null,
-      parent_state: 'unmatched',
-    });
-  });
-
-  test("a Claude Code subagent's id never names a launcher", async () => {
-    await using db = await database();
     await addSession(db.sql, {
       id: 'claude-main',
       requests: [1],
       subagents: [{ agentId: 'agent-7', requests: [2] }],
     });
-    await add(db.sql, { id: 'child-1', launchedBy: 'agent-7' });
-    expect((await parent(db.sql, 'child-1'))?.parent_state).toBe('unmatched');
+    await add(db.sql, { id: 'from-codex', launchedBy: 'thread-9' });
+    await add(db.sql, { id: 'from-absent', launchedBy: 'thread-absent' });
+    await add(db.sql, { id: 'from-claude', launchedBy: 'agent-7' });
+
+    expect(await parent(db.sql, 'from-codex')).toMatchObject({
+      parent_session_id: 'codex-main',
+      parent_state: 'resolved',
+    });
+    expect(await parent(db.sql, 'from-absent')).toMatchObject({
+      parent_session_id: null,
+      parent_state: 'unmatched',
+    });
+    expect((await parent(db.sql, 'from-claude'))?.parent_state).toBe('unmatched');
   });
 
-  test('a Session a delete is deriving again launches nothing', async () => {
+  test('excludes Sessions being re-derived as both launchers and children', async () => {
     await using db = await database();
     await add(db.sql, { id: 'root-1' });
     await addSession(db.sql, {
@@ -206,33 +191,25 @@ describe('session parents', () => {
     });
     await add(db.sql, { id: 'child-1', launchedBy: 'root-1' });
     await add(db.sql, { id: 'child-2', launchedBy: 'thread-9' });
+    await add(db.sql, { id: 'child-3', launchedBy: 'root-1' });
+
     await rederive(db.sql, 'root-1');
     await rederive(db.sql, 'codex-main', 'codex');
+    await rederive(db.sql, 'child-3');
+
     expect((await parent(db.sql, 'child-1'))?.parent_state).toBe('unmatched');
     expect((await parent(db.sql, 'child-2'))?.parent_state).toBe('unmatched');
-  });
-
-  test('a Session a delete is deriving again has no row of its own', async () => {
-    await using db = await database();
-    await add(db.sql, { id: 'root-1' });
-    await add(db.sql, { id: 'child-1', launchedBy: 'root-1' });
-    await rederive(db.sql, 'child-1');
-    expect(await parent(db.sql, 'child-1')).toBeUndefined();
-  });
-
-  test('a Session with no launching id has no row', async () => {
-    await using db = await database();
-    await add(db.sql, { id: 'solo' });
-    expect(await parent(db.sql, 'solo')).toBeUndefined();
+    expect(await parent(db.sql, 'child-3')).toBeUndefined();
   });
 });
 
 describe('session trees', () => {
-  test('a three-level tree lists its root first, each member under its parent', async () => {
+  test('a three-level tree lists its root first with summed tokens and costs', async () => {
     await using db = await database();
     await add(db.sql, { id: 'root-1' });
     await add(db.sql, { id: 'mid-1', launchedBy: 'root-1' });
     await add(db.sql, { id: 'leaf-1', launchedBy: 'mid-1' });
+
     expect(await tree(db.sql, 'root-1')).toEqual([
       { depth: 0, parent_session_id: null, session_id: 'root-1' },
       { depth: 1, parent_session_id: 'root-1', session_id: 'mid-1' },
@@ -247,27 +224,25 @@ describe('session trees', () => {
       sessions: 3,
       unpriced_requests: 0,
     });
-  });
 
-  test("a tree's token sums are its members' sums", async () => {
-    await using db = await database();
+    // Token sums across a parent-child tree.
     await addSession(db.sql, {
-      id: 'root-1',
+      id: 'tok-root',
       requests: [{ at: 1, cacheReadTokens: 5, inputTokens: 3, model: PRICED, outputTokens: 4 }],
     });
     await addSession(db.sql, {
-      id: 'child-1',
+      id: 'tok-child',
       requests: [{ at: 2, cacheReadTokens: 30, inputTokens: 10, model: PRICED, outputTokens: 20 }],
     });
-    await db.sql`UPDATE projected_sessions SET launching_session_id = 'root-1' WHERE session_id = 'child-1'`;
-    expect(await total(db.sql, 'root-1')).toMatchObject({
+    await db.sql`UPDATE projected_sessions SET launching_session_id = 'tok-root' WHERE session_id = 'tok-child'`;
+    expect(await total(db.sql, 'tok-root')).toMatchObject({
       cache_read_tokens: 35,
       input_tokens: 13,
       output_tokens: 24,
     });
   });
 
-  test("a Codex subagent's launches join its Session's tree", async () => {
+  test('Codex subagent launches join their Session tree, while ambiguous launches join neither', async () => {
     await using db = await database();
     await addSession(db.sql, {
       harness: 'codex',
@@ -276,14 +251,11 @@ describe('session trees', () => {
       subagents: [{ agentId: 'thread-9', requests: [2] }],
     });
     await add(db.sql, { id: 'child-1', launchedBy: 'thread-9' });
-    expect(await members(db.sql, 'codex-main', 'codex')).toEqual(['child-1', 'codex-main']);
-  });
-
-  test('a launch that names two Sessions joins neither tree', async () => {
-    await using db = await database();
     await add(db.sql, { id: 'twin', system: 'server-1' });
     await add(db.sql, { id: 'twin' });
-    await add(db.sql, { id: 'child-1', launchedBy: 'twin' });
+    await add(db.sql, { id: 'child-twin', launchedBy: 'twin' });
+
+    expect(await members(db.sql, 'codex-main', 'codex')).toEqual(['child-1', 'codex-main']);
     expect(await members(db.sql, 'twin')).toEqual(['twin']);
   });
 
@@ -306,20 +278,21 @@ describe('session trees', () => {
     expect(await total(db.sql, 'mid-1')).toBeUndefined();
   });
 
-  test('an unpriced request leaves a lower bound and a count', async () => {
+  test('unpriced requests and members missing stored totals leave partial lower bounds', async () => {
     await using db = await database();
     await add(db.sql, { id: 'root-1' });
-    await add(db.sql, { id: 'child-1', launchedBy: 'root-1', model: 'unpriced-model' });
-    const row = await total(db.sql, 'root-1');
-    expect(row).toMatchObject({ cost_usd: null, priced_cost_usd: 5, unpriced_requests: 1 });
-  });
-
-  test('a member with no stored totals makes the tree incomplete', async () => {
-    await using db = await database();
-    await add(db.sql, { id: 'root-1' });
-    await add(db.sql, { id: 'child-1', launchedBy: 'root-1' });
-    await db.sql`DELETE FROM stored_session_totals WHERE session_id = 'child-1'`;
+    await add(db.sql, { id: 'child-unpriced', launchedBy: 'root-1', model: 'unpriced-model' });
     expect(await total(db.sql, 'root-1')).toMatchObject({
+      cost_usd: null,
+      missing_sessions: 0,
+      priced_cost_usd: 5,
+      unpriced_requests: 1,
+    });
+
+    await add(db.sql, { id: 'root-2' });
+    await add(db.sql, { id: 'child-missing', launchedBy: 'root-2' });
+    await db.sql`DELETE FROM stored_session_totals WHERE session_id = 'child-missing'`;
+    expect(await total(db.sql, 'root-2')).toMatchObject({
       cost_usd: null,
       missing_sessions: 1,
       priced_cost_usd: 5,
@@ -328,15 +301,11 @@ describe('session trees', () => {
     });
   });
 
-  test('a Session that launched nothing is a tree of itself', async () => {
+  test('a solo Session is a tree of itself and an unknown Session has no tree', async () => {
     await using db = await database();
     await add(db.sql, { id: 'solo' });
     expect(await members(db.sql, 'solo')).toEqual(['solo']);
     expect(await total(db.sql, 'solo')).toMatchObject({ cost_usd: 5, requests: 1, sessions: 1 });
-  });
-
-  test('a Session the Hub does not hold has no tree', async () => {
-    await using db = await database();
     expect(await tree(db.sql, 'nobody')).toEqual([]);
     expect(await total(db.sql, 'nobody')).toBeUndefined();
   });

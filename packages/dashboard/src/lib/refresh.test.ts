@@ -24,7 +24,6 @@ const fakeHost = (hidden = false) => {
     },
   };
   return {
-    // Runs every timer once, as a period passing would.
     elapse: () => {
       for (const { tick } of state.scheduled.values()) {
         tick();
@@ -44,80 +43,52 @@ const fakeHost = (hidden = false) => {
 };
 
 describe('keepRefreshing', () => {
-  test('refreshes every 15 seconds while the document is visible', () => {
+  test('refreshes every 15 seconds while visible, pauses when hidden, and refreshes on return', () => {
     const fake = fakeHost();
     let refreshes = 0;
 
     keepRefreshing(() => refreshes++, fake.host, { isPending: () => false });
-    expect(fake.periods()).toEqual([15_000]);
     expect(REFRESH_EVERY_MS).toBe(15_000);
+    expect(fake.periods()).toEqual([15_000]);
     expect(refreshes).toBe(0);
 
     fake.elapse();
-    fake.elapse();
-    expect(refreshes).toBe(2);
-  });
-
-  test('pauses while the document is hidden', () => {
-    const fake = fakeHost();
-    let refreshes = 0;
-    keepRefreshing(() => refreshes++, fake.host, { isPending: () => false });
+    expect(refreshes).toBe(1);
 
     fake.show(true);
     expect(fake.running()).toBe(0);
     fake.elapse();
-
-    expect(refreshes).toBe(0);
-  });
-
-  test('refreshes at once when the document becomes visible again, then keeps its period', () => {
-    const fake = fakeHost();
-    let refreshes = 0;
-    keepRefreshing(() => refreshes++, fake.host, { isPending: () => false });
-    fake.show(true);
+    expect(refreshes).toBe(1);
 
     fake.show(false);
-    expect(refreshes).toBe(1);
+    expect(refreshes).toBe(2);
     expect(fake.running()).toBe(1);
 
     fake.elapse();
-    expect(refreshes).toBe(2);
+    expect(refreshes).toBe(3);
   });
 
-  test('does not start a second timer or an extra refresh when a visible document reports visible again', () => {
-    const fake = fakeHost();
+  test('starts paused when opened hidden, ignores redundant visible events, and stops cleanly', () => {
+    const hidden = fakeHost(true);
     let refreshes = 0;
-    keepRefreshing(() => refreshes++, fake.host, { isPending: () => false });
+    const stopHidden = keepRefreshing(() => refreshes++, hidden.host, { isPending: () => false });
+    expect(hidden.running()).toBe(0);
 
-    fake.show(false);
-
-    expect(fake.running()).toBe(1);
-    expect(refreshes).toBe(0);
-  });
-
-  test('starts paused for a document that opens hidden, and refreshes when it shows', () => {
-    const fake = fakeHost(true);
-    let refreshes = 0;
-    keepRefreshing(() => refreshes++, fake.host, { isPending: () => false });
-    expect(fake.running()).toBe(0);
-
-    fake.show(false);
-
+    hidden.show(false);
     expect(refreshes).toBe(1);
-    expect(fake.running()).toBe(1);
+    expect(hidden.running()).toBe(1);
+
+    // Already visible: no duplicate timer or extra refresh.
+    hidden.show(false);
+    expect(refreshes).toBe(1);
+    expect(hidden.running()).toBe(1);
+
+    stopHidden();
+    expect(hidden.running()).toBe(0);
+    expect(hidden.listening()).toBe(0);
   });
 
-  test('stops its timer and its listener', () => {
-    const fake = fakeHost();
-    const stop = keepRefreshing(() => undefined, fake.host, { isPending: () => false });
-
-    stop();
-
-    expect(fake.running()).toBe(0);
-    expect(fake.listening()).toBe(0);
-  });
-
-  test('skips a tick while the previous load is still pending, and refreshes on the next once it is done', () => {
+  test('skips ticks while a previous load is pending and resumes once idle', () => {
     const fake = fakeHost();
     let pending = true;
     let refreshes = 0;
@@ -137,7 +108,6 @@ describe('keepRefreshing', () => {
     let refreshes = 0;
     keepRefreshing(() => refreshes++, fake.host, { isPending: () => true });
     fake.show(true);
-
     fake.show(false);
 
     expect(refreshes).toBe(0);
@@ -146,20 +116,14 @@ describe('keepRefreshing', () => {
 });
 
 describe('isLoadRunning', () => {
-  test('is true while the router loads a page', () => {
+  test('reflects router loading, background match loaders, and idle state', () => {
     expect(isLoadRunning({ isLoading: true, matches: [{ isFetching: false }] })).toBe(true);
-  });
-
-  test('is true while a match reloads in the background, with the router idle', () => {
     expect(
       isLoadRunning({
         isLoading: false,
         matches: [{ isFetching: false }, { isFetching: 'loader' }],
       }),
     ).toBe(true);
-  });
-
-  test('is false when nothing loads', () => {
     expect(isLoadRunning({ isLoading: false, matches: [{ isFetching: false }] })).toBe(false);
   });
 });

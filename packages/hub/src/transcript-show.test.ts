@@ -8,7 +8,8 @@ import { MAX_LINE_BYTES } from './session-insight.ts';
 import { agentPath, assistant, jsonl, mainPath, SESSION, user } from './testing/claude-code.ts';
 import { configArgs, hubConfig, invoke } from './testing/cli.ts';
 import { gzip } from './testing/hub.ts';
-import { migratedDatabase, startTestServer, testDatabase } from './testing/postgres.ts';
+import type { testDatabase } from './testing/postgres.ts';
+import { migratedDatabase, startTestServer } from './testing/postgres.ts';
 import { writeHeldLines, writeRequestLines } from './transcript-reader.ts';
 import { appendChunk, deleteTranscripts, openGeneration } from './transcripts.ts';
 
@@ -110,8 +111,19 @@ const linesIn = (bytes: Buffer) =>
     .filter((line) => line !== '');
 
 describe('transcripts show', () => {
-  test('by request prints every line of that request, and only those', async () => {
-    await using a = await archive();
+  test('by request prints every line across live generations once, excluding other requests and deleted generations', async () => {
+    const extra = assistant({ at: at(1), block: { kind: 'text' }, id: 'msg_a', stop: null });
+    const other = assistant({ at: at(1), id: 'msg_b', usage: { input: 7, output: 9 } });
+    const onlyDeleted = assistant({
+      at: at(1),
+      block: { kind: 'text' },
+      id: 'msg_a',
+      stop: 'end_turn',
+    });
+    await using a = await archive({
+      deleted: jsonl([MAIN_LINES[0], MAIN_LINES[1], onlyDeleted, MAIN_LINES[2]]),
+      rewritten: jsonl([MAIN_LINES[0], MAIN_LINES[1], extra, other, MAIN_LINES[2], MAIN_LINES[3]]),
+    });
 
     const { bytes, code, stderr } = await show(a.config, [
       '--system',
@@ -124,71 +136,12 @@ describe('transcripts show', () => {
 
     expect(stderr).toBe('');
     expect(code).toBe(0);
-    expect(bytes.toString()).toBe(jsonl([MAIN_LINES[1], MAIN_LINES[2]]));
-  });
-
-  test('by request prints a line another generation holds too, and each line once', async () => {
-    const extra = assistant({ at: at(1), block: { kind: 'text' }, id: 'msg_a', stop: null });
-    await using a = await archive({
-      rewritten: jsonl([MAIN_LINES[0], MAIN_LINES[1], extra, MAIN_LINES[2], MAIN_LINES[3]]),
-    });
-
-    const { bytes, code } = await show(a.config, [
-      '--system',
-      'laptop-1',
-      '--source',
-      'claude-code',
-      '--request',
-      'msg_a',
-    ]);
-
-    expect(code).toBe(0);
     expect(linesIn(bytes).toSorted()).toEqual(
       linesIn(Buffer.from(jsonl([MAIN_LINES[1], MAIN_LINES[2], extra]))).toSorted(),
     );
   });
 
-  test("by request leaves out another request's lines, and a deleted generation's", async () => {
-    const other = assistant({ at: at(1), id: 'msg_b', usage: { input: 7, output: 9 } });
-    const onlyDeleted = assistant({ at: at(1), block: { kind: 'text' }, id: 'msg_a', stop: null });
-    await using a = await archive({
-      deleted: jsonl([MAIN_LINES[0], MAIN_LINES[1], onlyDeleted, MAIN_LINES[2]]),
-      rewritten: jsonl([MAIN_LINES[0], MAIN_LINES[1], other, MAIN_LINES[2], MAIN_LINES[3]]),
-    });
-
-    const { bytes, code } = await show(a.config, [
-      '--system',
-      'laptop-1',
-      '--source',
-      'claude-code',
-      '--request',
-      'msg_a',
-    ]);
-
-    expect(code).toBe(0);
-    expect(linesIn(bytes).toSorted()).toEqual(
-      linesIn(Buffer.from(jsonl([MAIN_LINES[1], MAIN_LINES[2]]))).toSorted(),
-    );
-  });
-
-  test('a request the views do not hold exits non-zero and says so', async () => {
-    await using a = await archive();
-
-    const { bytes, code, stderr } = await show(a.config, [
-      '--system',
-      'laptop-1',
-      '--source',
-      'claude-code',
-      '--request',
-      'msg_nope',
-    ]);
-
-    expect(stderr).toContain('No request msg_nope of claude-code on laptop-1');
-    expect(bytes.byteLength).toBe(0);
-    expect(code).toBe(1);
-  });
-
-  test("by a request's locator prints exactly the line it was read from", async () => {
+  test('by Session, --agent, generation, and request locator print the exact matching lines', async () => {
     await using a = await archive();
     const [request] = await a.db.sql`
       SELECT system, source, path, generation, byte_offset FROM insight.requests
@@ -198,7 +151,34 @@ describe('transcripts show', () => {
       throw new Error('The request was not projected.');
     }
 
-    const { bytes, code, stderr } = await show(a.config, [
+    const bySession = await show(a.config, [
+      '--system',
+      'laptop-1',
+      '--source',
+      'claude-code',
+      '--session',
+      SESSION,
+    ]);
+    expect(bySession.code).toBe(0);
+    expect(bySession.bytes.toString()).toBe(MAIN);
+
+    const byAgent = await show(a.config, [
+      '--system',
+      'laptop-1',
+      '--source',
+      'claude-code',
+      '--session',
+      SESSION,
+      '--agent',
+      's1',
+    ]);
+    expect(byAgent.code).toBe(0);
+    expect(byAgent.bytes.toString()).toBe(SUBAGENT);
+
+    const byGen = await show(a.config, ['--generation', String(a.main)]);
+    expect(byGen.bytes.toString()).toBe(MAIN);
+
+    const byLocator = await show(a.config, [
       '--system',
       request.system,
       '--source',
@@ -210,104 +190,28 @@ describe('transcripts show', () => {
       '--offset',
       request.byte_offset,
     ]);
-
-    expect(stderr).toBe('');
-    expect(code).toBe(0);
-    expect(bytes.toString()).toBe(jsonl([MAIN_LINES[2]]));
+    expect(byLocator.stderr).toBe('');
+    expect(byLocator.code).toBe(0);
+    expect(byLocator.bytes.toString()).toBe(jsonl([MAIN_LINES[2]]));
   });
 
-  test("by Session prints its main conversation's lines as the Hub holds them", async () => {
+  test('unknown requests, Sessions, generations, mismatched locators, and invalid offsets exit non-zero', async () => {
     await using a = await archive();
+    const generation = String(a.main);
 
-    const { bytes, code } = await show(a.config, [
+    const badRequest = await show(a.config, [
       '--system',
       'laptop-1',
       '--source',
       'claude-code',
-      '--session',
-      SESSION,
+      '--request',
+      'msg_nope',
     ]);
+    expect(badRequest.stderr).toContain('No request msg_nope of claude-code on laptop-1');
+    expect(badRequest.bytes.byteLength).toBe(0);
+    expect(badRequest.code).toBe(1);
 
-    expect(code).toBe(0);
-    expect(bytes.toString()).toBe(MAIN);
-  });
-
-  test("with --agent prints that subagent's lines", async () => {
-    await using a = await archive();
-
-    const { bytes, code } = await show(a.config, [
-      '--system',
-      'laptop-1',
-      '--source',
-      'claude-code',
-      '--session',
-      SESSION,
-      '--agent',
-      's1',
-    ]);
-
-    expect(code).toBe(0);
-    expect(bytes.toString()).toBe(SUBAGENT);
-  });
-
-  test('by generation alone prints the whole generation', async () => {
-    await using a = await archive();
-
-    const { bytes } = await show(a.config, ['--generation', String(a.main)]);
-
-    expect(bytes.toString()).toBe(MAIN);
-  });
-
-  test('an unknown generation exits non-zero, says so, and prints nothing to stdout', async () => {
-    await using db = await testDatabase();
-    await using config = await hubConfig(db);
-
-    const { bytes, code, stderr } = await show(config, ['--generation', '42']);
-
-    expect(stderr).toContain('No generation 42.');
-    expect(bytes.byteLength).toBe(0);
-    expect(code).toBe(1);
-  });
-
-  test("a locator whose System, source, or path is not its generation's is unknown", async () => {
-    await using a = await archive();
-
-    for (const filter of [
-      ['--system', 'server-1'],
-      ['--source', 'codex'],
-      ['--path', 'projects/elsewhere.jsonl'],
-    ]) {
-      // oxlint-disable-next-line no-await-in-loop -- one locator at a time.
-      const { bytes, code, stderr } = await show(a.config, [
-        ...filter,
-        '--generation',
-        String(a.main),
-        '--offset',
-        '0',
-      ]);
-      expect([filter, stderr.includes(`No generation ${String(a.main)} `), code]).toEqual([
-        filter,
-        true,
-        1,
-      ]);
-      expect(bytes.byteLength).toBe(0);
-    }
-  });
-
-  test('a deleted generation exits non-zero and says it was deleted', async () => {
-    await using a = await archive();
-    await deleteTranscripts(a.db.sql, { dryRun: false, now: NOW, system: 'laptop-1' });
-
-    const { code, stderr } = await show(a.config, ['--generation', String(a.main)]);
-
-    expect(stderr).toContain(`Generation ${String(a.main)} was deleted.`);
-    expect(code).toBe(1);
-  });
-
-  test('a Session the views do not hold exits non-zero and says so', async () => {
-    await using a = await archive();
-
-    const { code, stderr } = await show(a.config, [
+    const badSession = await show(a.config, [
       '--system',
       'laptop-1',
       '--source',
@@ -315,30 +219,44 @@ describe('transcripts show', () => {
       '--session',
       'no-such-session',
     ]);
+    expect(badSession.stderr).toContain('No Session no-such-session of claude-code on laptop-1');
+    expect(badSession.code).toBe(1);
 
-    expect(stderr).toContain('No Session no-such-session of claude-code on laptop-1');
-    expect(code).toBe(1);
-  });
+    const unknownGen = await show(a.config, ['--generation', '999999']);
+    expect(unknownGen.stderr).toContain('No generation 999999.');
+    expect(unknownGen.bytes.byteLength).toBe(0);
+    expect(unknownGen.code).toBe(1);
 
-  test('an offset inside a line, or past the end, exits non-zero and says so', async () => {
-    await using a = await archive();
-    const generation = String(a.main);
+    for (const filter of [
+      ['--system', 'server-1'],
+      ['--source', 'codex'],
+      ['--path', 'projects/elsewhere.jsonl'],
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- one locator at a time.
+      const res = await show(a.config, [...filter, '--generation', generation, '--offset', '0']);
+      expect([filter, res.stderr.includes(`No generation ${generation} `), res.code]).toEqual([
+        filter,
+        true,
+        1,
+      ]);
+      expect(res.bytes.byteLength).toBe(0);
+    }
 
     const inside = await show(a.config, ['--generation', generation, '--offset', '1']);
+    expect(inside.stderr).toContain(`Byte 1 of generation ${generation} does not start a line.`);
+    expect(inside.code).toBe(1);
+
     const past = await show(a.config, [
       '--generation',
       generation,
       '--offset',
       String(Buffer.byteLength(MAIN)),
     ]);
-
-    expect(inside.stderr).toContain(`Byte 1 of generation ${generation} does not start a line.`);
-    expect(inside.code).toBe(1);
     expect(past.stderr).toContain('past its end');
     expect(past.code).toBe(1);
   });
 
-  test('names what to show, and a Session with its System and source', async () => {
+  test('rejects invalid flag combinations and deleted generations', async () => {
     await using a = await archive();
 
     const nothing = await show(a.config, []);
@@ -353,13 +271,17 @@ describe('transcripts show', () => {
       '--generation',
       String(a.main),
     ]);
-
     expect(nothing.stderr).toContain('--session');
     expect(nothing.code).not.toBe(0);
     expect(bare.stderr).toContain('--system and --source');
     expect(bare.code).not.toBe(0);
     expect(both.stderr).toContain('only one');
     expect(both.code).not.toBe(0);
+
+    await deleteTranscripts(a.db.sql, { dryRun: false, now: NOW, system: 'laptop-1' });
+    const deleted = await show(a.config, ['--generation', String(a.main)]);
+    expect(deleted.stderr).toContain(`Generation ${String(a.main)} was deleted.`);
+    expect(deleted.code).toBe(1);
   });
 
   test('on a terminal escapes control characters, and piped writes the bytes as held', async () => {
@@ -387,46 +309,38 @@ describe('transcripts show', () => {
 });
 
 describe('writeHeldLines', () => {
-  // A window smaller than a line, so every read stops inside one.
-  const windowBytes = 7;
-
-  test('writes from the offset to the end, a window at a time', async () => {
+  test('writes windowed bytes to EOF, and with oneLine stops after the first newline', async () => {
     await using db = await migratedDatabase();
     const generation = await store(db, mainPath(), MAIN);
     const held = Buffer.byteLength(MAIN);
-    const written: Uint8Array[] = [];
+    // A window smaller than a line, so every read stops inside one.
+    const windowBytes = 7;
 
+    const all: Uint8Array[] = [];
     await writeHeldLines(
       db.sql,
       { from: 0, generation, held, oneLine: false, windowBytes },
       async (bytes) => {
-        written.push(bytes);
+        all.push(bytes);
       },
     );
+    expect(Buffer.concat(all).toString()).toBe(MAIN);
 
-    expect(Buffer.concat(written).toString()).toBe(MAIN);
-  });
-
-  test('with oneLine writes the line at the offset and stops after its newline', async () => {
-    await using db = await migratedDatabase();
-    const generation = await store(db, mainPath(), MAIN);
     const from = Buffer.byteLength(jsonl(MAIN_LINES.slice(0, 1)));
-    const written: Uint8Array[] = [];
-
+    const one: Uint8Array[] = [];
     await writeHeldLines(
       db.sql,
-      { from, generation, held: Buffer.byteLength(MAIN), oneLine: true, windowBytes },
+      { from, generation, held, oneLine: true, windowBytes },
       async (bytes) => {
-        written.push(bytes);
+        one.push(bytes);
       },
     );
-
-    expect(Buffer.concat(written).toString()).toBe(jsonl([MAIN_LINES[1]]));
+    expect(Buffer.concat(one).toString()).toBe(jsonl([MAIN_LINES[1]]));
   });
 });
 
 describe('writeRequestLines', () => {
-  test("writes a request's lines a window smaller than a line at a time, the last line without its newline too", async () => {
+  test('writes windowed request lines including an unterminated tail, and skips lines over MAX_LINE_BYTES', async () => {
     await using db = await migratedDatabase();
     const last = JSON.stringify(assistant({ at: at(5), id: 'msg_a' }));
     const content = MAIN + last;
@@ -445,34 +359,29 @@ describe('writeRequestLines', () => {
         written.push(bytes);
       },
     );
-
     expect(Buffer.concat(written).toString()).toBe(jsonl([MAIN_LINES[1], MAIN_LINES[2]]) + last);
-  });
 
-  test('skips a line longer than the parsers read, though no window held all of it', async () => {
-    await using db = await migratedDatabase();
     const line = JSON.stringify({ ...assistant({ at: at(1), id: 'msg_a' }), pad: '' });
-    // One byte over the limit, read in windows of half the limit: the first two
-    // windows hold the limit exactly, and the third ends the line.
+    // One byte over the limit, read in windows of half the limit.
     const long = `${line.slice(0, -2)}${'a'.repeat(MAX_LINE_BYTES + 1 - line.length)}"}`;
-    const content = `${long}\n${jsonl([MAIN_LINES[2]])}`;
-    const generation = await store(db, mainPath(), content);
-    const written: Uint8Array[] = [];
+    const oversized = `${long}\n${jsonl([MAIN_LINES[2]])}`;
+    const overGen = await store(db, mainPath(), oversized);
+    const filtered: Uint8Array[] = [];
 
     await writeRequestLines(
       db.sql,
       {
-        generations: [{ generation, held: Buffer.byteLength(content) }],
+        generations: [{ generation: overGen, held: Buffer.byteLength(oversized) }],
         request: 'msg_a',
         requestIdOf: claudeCodeParser.requestIdOf,
         windowBytes: MAX_LINE_BYTES / 2,
       },
       async (bytes) => {
-        written.push(bytes);
+        filtered.push(bytes);
       },
     );
 
     expect(Buffer.byteLength(long)).toBe(MAX_LINE_BYTES + 1);
-    expect(Buffer.concat(written).toString()).toBe(jsonl([MAIN_LINES[2]]));
+    expect(Buffer.concat(filtered).toString()).toBe(jsonl([MAIN_LINES[2]]));
   });
 });

@@ -26,8 +26,6 @@ const transcripts: TranscriptsSection = {
   spool: { bytes: 4096, oldestAt: 1_759_700_000_000 },
 };
 
-// gzip can grow incompressible content slightly, so a full chunk still fits
-// under the Hub's cap (ADR-0013).
 test('a full chunk, gzipped at its worst, fits under the request cap', () => {
   const incompressible = crypto.getRandomValues(new Uint8Array(MAX_TRANSCRIPT_CHUNK_BYTES));
 
@@ -35,30 +33,31 @@ test('a full chunk, gzipped at its worst, fits under the request cap', () => {
 });
 
 describe('opening a generation', () => {
-  test.each([
-    ['a Codex rollout', '2026/10/09/rollout-2026-10-09T10-00-00-0b1c.jsonl'],
-    ['a file with spaces and Unicode', 'café project/tool results/out 1.txt'],
-    ['a path of 4096 bytes', 'a'.repeat(4096)],
-  ])('accepts %s', (_, path) => {
-    expect(OpenGenerationSchema.safeParse({ path, source: 'claude-code' }).success).toBe(true);
+  test('accepts valid relative paths up to 4096 bytes', () => {
+    for (const path of [
+      '2026/10/09/rollout-2026-10-09T10-00-00-0b1c.jsonl',
+      'café project/tool results/out 1.txt',
+      'a'.repeat(4096),
+    ]) {
+      expect(OpenGenerationSchema.safeParse({ path, source: 'claude-code' }).success).toBe(true);
+    }
   });
 
-  test.each([
-    ['an absolute path', '/home/user/.claude/projects/a.jsonl'],
-    ['a path that climbs out of the source', 'projects/../../secrets'],
-    ['a path through the current directory', './a.jsonl'],
-    ['an empty segment', 'projects//a.jsonl'],
-    ['a trailing slash', 'projects/'],
-    ['an empty path', ''],
-    ['a NUL', 'a\0.jsonl'],
-    ['a lone surrogate', 'a\uD800.jsonl'],
-    ['a path longer than 4096 bytes', 'a'.repeat(4097)],
-    ['a path of 4096 bytes in fewer characters', '漢'.repeat(1366)],
-  ])('refuses %s', (_, path) => {
-    expect(OpenGenerationSchema.safeParse({ path, source: 'claude-code' }).success).toBe(false);
-  });
-
-  test('refuses a source name outside the naming rule', () => {
+  test('refuses absolute, traversal, malformed, oversized paths and invalid source names', () => {
+    for (const path of [
+      '/home/user/.claude/projects/a.jsonl',
+      'projects/../../secrets',
+      './a.jsonl',
+      'projects//a.jsonl',
+      'projects/',
+      '',
+      'a\0.jsonl',
+      'a\uD800.jsonl',
+      'a'.repeat(4097),
+      '漢'.repeat(1366),
+    ]) {
+      expect(OpenGenerationSchema.safeParse({ path, source: 'claude-code' }).success).toBe(false);
+    }
     expect(OpenGenerationSchema.safeParse({ path: 'a.jsonl', source: 'Claude Code' }).success).toBe(
       false,
     );
@@ -66,35 +65,22 @@ describe('opening a generation', () => {
 });
 
 describe("a Report's transcripts section", () => {
-  test('parses with its sources and spool', () => {
-    const parsed = ReportSchema.parse({ ...report(), transcripts });
-
-    expect(parsed.transcripts).toEqual(transcripts);
-  });
-
-  test('is optional', () => {
+  test('parses sources, optional absence, empty sources, and unknown future harnesses/statuses', () => {
+    expect(ReportSchema.parse({ ...report(), transcripts }).transcripts).toEqual(transcripts);
     expect(ReportSchema.parse(report()).transcripts).toBeUndefined();
-  });
 
-  test('may list no sources, when capture is off', () => {
     const off = { sources: [], spool: { bytes: 0, oldestAt: null } };
-
     expect(ReportSchema.parse({ ...report(), transcripts: off }).transcripts).toEqual(off);
-  });
 
-  // A newer Collector may support a Harness this Hub predates (ADR-0004).
-  test('accepts a Harness and a status the Hub does not know', () => {
     const newer = {
       ...transcripts,
       sources: [{ harness: 'gemini', name: 'gemini', status: 'paused' }],
     };
-
     expect(ReportSchema.safeParse({ ...report(), transcripts: newer }).success).toBe(true);
   });
 
-  test.each([
-    [
-      'two sources with one name',
+  test('rejects duplicate source names, empty statuses, and negative spool sizes', () => {
+    for (const section of [
       {
         ...transcripts,
         sources: [
@@ -102,13 +88,10 @@ describe("a Report's transcripts section", () => {
           { harness: 'codex', name: 'claude', status: 'capturing' },
         ],
       },
-    ],
-    [
-      'an empty status',
       { ...transcripts, sources: [{ harness: 'codex', name: 'codex', status: '' }] },
-    ],
-    ['a negative spool size', { ...transcripts, spool: { bytes: -1, oldestAt: null } }],
-  ])('rejects %s', (_, section) => {
-    expect(ReportSchema.safeParse({ ...report(), transcripts: section }).success).toBe(false);
+      { ...transcripts, spool: { bytes: -1, oldestAt: null } },
+    ]) {
+      expect(ReportSchema.safeParse({ ...report(), transcripts: section }).success).toBe(false);
+    }
   });
 });

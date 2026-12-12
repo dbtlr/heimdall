@@ -22,13 +22,13 @@ const STOP: SentServiceStop = {
   stoppedAt: NOW - 60_000,
 };
 
-const send = async (h: Hub, stops: SentServiceStop[], sentAt = NOW) => {
+const send = async (h: Hub, stops: SentServiceStop[], sentAt = NOW, includeChecks = true) => {
   h.clock.now = sentAt;
   const response = await push(
     h.hub,
     {
       ...report('laptop-1', [sentAt]),
-      checks: { services: [] },
+      ...(includeChecks ? { checks: { services: [] } } : {}),
       sentAt,
       serviceStops: { stops },
     },
@@ -44,9 +44,9 @@ const evaluate = async (h: Hub, now = NOW) => {
   return rows.map(({ kind, level, reason, subject }) => ({ kind, level, reason, subject }));
 };
 
-test('one Service stop raises a note naming the stop and its clean result', async () => {
+test('raises a note on a stop (even without checks) and updates count/times on a second stop without another transition', async () => {
   await using h = await startHub();
-  await send(h, [STOP]);
+  await send(h, [STOP], NOW, false);
 
   expect(await evaluate(h)).toEqual([
     {
@@ -56,25 +56,7 @@ test('one Service stop raises a note naming the stop and its clean result', asyn
       subject: 'web',
     },
   ]);
-});
 
-test('a System that sent stops but never checks still raises the note', async () => {
-  await using h = await startHub();
-  h.clock.now = NOW;
-  const response = await push(
-    h.hub,
-    { ...report('laptop-1', [NOW]), sentAt: NOW, serviceStops: { stops: [STOP] } },
-    { token: 'laptop-token' },
-  );
-  expect(response.status).toBe(200);
-
-  expect(await evaluate(h)).toMatchObject([{ kind: 'service_restarted', subject: 'web' }]);
-});
-
-test('a second stop updates the count and times without another Timeline transition', async () => {
-  await using h = await startHub();
-  await send(h, [STOP]);
-  await evaluate(h);
   await send(
     h,
     [{ ...STOP, startedAt: NOW + HOUR + 30_000, stoppedAt: NOW + HOUR }],
@@ -95,9 +77,9 @@ test('a second stop updates the count and times without another Timeline transit
   ).toEqual([{ action: 'raised', level: 'note' }]);
 });
 
-test('a stop delivered more than 24 hours after it stopped is stored but raises nothing', async () => {
+test('stores stops older than 24h without raising and clears an open note once only old stops remain', async () => {
   await using h = await startHub();
-  await send(h, [{ ...STOP, stoppedAt: NOW - DAY - 1 }]);
+  await send(h, [{ ...STOP, service: 'proxy', stoppedAt: NOW - DAY - 1 }]);
 
   expect(await evaluate(h)).toEqual([]);
   expect(
@@ -108,13 +90,9 @@ test('a stop delivered more than 24 hours after it stopped is stored but raises 
   expect(
     await plainRows(h.db.sql<Record<string, unknown>[]>`SELECT action FROM condition_transitions`),
   ).toEqual([]);
-});
 
-test('a System with only old stops clears its open note and raises nothing', async () => {
-  await using h = await startHub();
-  await send(h, [STOP, { ...STOP, service: 'proxy', stoppedAt: NOW - 2 * DAY }]);
+  await send(h, [STOP]);
   expect(await evaluate(h)).toMatchObject([{ subject: 'web' }]);
-
   expect(await evaluate(h, NOW + DAY)).toEqual([]);
   expect(
     await plainRows(
@@ -123,7 +101,7 @@ test('a System with only old stops clears its open note and raises nothing', asy
   ).toEqual([{ action: 'raised' }, { action: 'cleared' }]);
 });
 
-test('the count covers only the latest run, including 24-hour gaps and stops older than a day', async () => {
+test('counts only the latest run, bridging 24-hour gaps and aggregating automatic restarts', async () => {
   await using h = await startHub();
   await send(h, [
     { ...STOP, stoppedAt: NOW - 4 * DAY },
@@ -140,33 +118,25 @@ test('the count covers only the latest run, including 24-hour gaps and stops old
   ]);
 });
 
-test('an ended update changes the reason without another transition and remains a note', async () => {
+test('ending an ongoing stop updates reason without another transition, and evaluateConditions runs Service restarted', async () => {
   await using h = await startHub();
   await send(h, [{ ...STOP, exitStatus: null, ongoing: true, result: null, startedAt: null }]);
-  expect(await evaluate(h)).toMatchObject([{ reason: expect.stringContaining('still stopped') }]);
-  await send(h, [STOP], NOW + 1000);
+  await evaluateConditions(h.db.sql, () => NOW, SYSTEM_CONDITION_THRESHOLDS);
+  expect(
+    await plainRows(
+      h.db.sql<
+        Record<string, unknown>[]
+      >`SELECT level, latest_reason AS reason FROM conditions WHERE kind = 'service_restarted'`,
+    ),
+  ).toMatchObject([{ level: 'note', reason: expect.stringContaining('still stopped') }]);
 
+  await send(h, [STOP], NOW + 1000);
   expect(await evaluate(h, NOW + 1000)).toMatchObject([
     { level: 'note', reason: expect.not.stringContaining('still stopped') },
   ]);
   expect(
     await plainRows(h.db.sql<Record<string, unknown>[]>`SELECT action FROM condition_transitions`),
   ).toEqual([{ action: 'raised' }]);
-});
-
-test('the minute pass evaluates Service restarted after Service down', async () => {
-  await using h = await startHub();
-  await send(h, [STOP]);
-
-  await evaluateConditions(h.db.sql, () => NOW, SYSTEM_CONDITION_THRESHOLDS);
-
-  expect(
-    await plainRows(
-      h.db.sql<
-        Record<string, unknown>[]
-      >`SELECT level FROM conditions WHERE kind = 'service_restarted'`,
-    ),
-  ).toEqual([{ level: 'note' }]);
 });
 
 const AT = new Date(NOW - 60_000);
@@ -189,26 +159,29 @@ const reasonOf = (changes: Partial<StopRun>) => {
 };
 
 describe('judgeServiceStops', () => {
-  test.each([
-    { changes: {}, words: 'It last stopped cleanly.' },
-    {
-      changes: { exit_status: 1, result: 'exit-code' },
-      words: 'It last failed (exit-code, exit status 1).',
-    },
-    {
-      changes: { exit_status: null, result: 'signal' },
-      words: 'It last failed (signal, exit status unknown).',
-    },
-    { changes: { exit_status: null, result: null }, words: 'The latest result is unknown.' },
-    {
-      changes: { exit_status: 1, ongoing: true, result: 'exit-code' },
-      words: 'It last failed (exit-code, exit status 1); it is still stopped.',
-    },
-  ])('the latest result reads honestly: $words', ({ changes, words }) => {
-    expect(reasonOf(changes)).toBe(`The Service stopped once at 2026-10-06 11:59 UTC. ${words}`);
+  test('formats clean, exit-code, signal, unknown, and ongoing stop reasons accurately', () => {
+    const cases: { changes: Partial<StopRun>; words: string }[] = [
+      { changes: {}, words: 'It last stopped cleanly.' },
+      {
+        changes: { exit_status: 1, result: 'exit-code' },
+        words: 'It last failed (exit-code, exit status 1).',
+      },
+      {
+        changes: { exit_status: null, result: 'signal' },
+        words: 'It last failed (signal, exit status unknown).',
+      },
+      { changes: { exit_status: null, result: null }, words: 'The latest result is unknown.' },
+      {
+        changes: { exit_status: 1, ongoing: true, result: 'exit-code' },
+        words: 'It last failed (exit-code, exit status 1); it is still stopped.',
+      },
+    ];
+    for (const { changes, words } of cases) {
+      expect(reasonOf(changes)).toBe(`The Service stopped once at 2026-10-06 11:59 UTC. ${words}`);
+    }
   });
 
-  test('counts the stops of a run with the first and last times, and its automatic restarts', () => {
+  test('counts multi-stop runs with first/last times and singular/plural automatic restarts', () => {
     const first = new Date(NOW - 2 * DAY);
 
     expect(reasonOf({ first_stopped_at: first, restarts: 3, stops: 3 })).toBe(
@@ -217,26 +190,20 @@ describe('judgeServiceStops', () => {
     expect(reasonOf({ restarts: 1 })).toContain(', with 1 automatic restart in total.');
   });
 
-  test('raises a run until 24 hours after its latest stop on the Hub clock, then lets go of it', () => {
+  test('expires runs 24 hours after the earlier of stopped_at or received_at', () => {
     const stopped = run({ received_at: new Date(NOW - DAY), stopped_at: new Date(NOW - DAY) });
     const judge = (now: number) => judgeServiceStops({ now, open: ['web'], runs: [stopped] });
-
     expect(judge(NOW - 1).get('web')).toMatchObject({ raise: expect.any(String) });
     expect(judge(NOW).get('web')).toBe('clear');
-  });
 
-  test('expires a run by whichever is earlier, its stop or its Report, so a stop ahead of the clock still ends', () => {
     const ahead = run({ received_at: new Date(NOW), stopped_at: new Date(NOW + 5 * DAY) });
-
     expect(
       judgeServiceStops({ now: NOW + DAY - 1, open: [], runs: [ahead] }).get('web'),
-    ).toMatchObject({
-      raise: expect.stringContaining('2026-10-11 12:00 UTC'),
-    });
+    ).toMatchObject({ raise: expect.stringContaining('2026-10-11 12:00 UTC') });
     expect(judgeServiceStops({ now: NOW + DAY, open: [], runs: [ahead] }).size).toBe(0);
   });
 
-  test('judges each Service on its own run, clears an open Condition with no recent run, and leaves a Service with neither alone', () => {
+  test('judges each Service independently, clears open Conditions without recent runs, and handles empty inputs', () => {
     const old = new Date(NOW - 2 * DAY);
     const judged = judgeServiceStops({
       now: NOW,

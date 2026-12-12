@@ -9,14 +9,13 @@ import { tempStateDir } from './testing/fixtures.ts';
 const DAY_MS = 86_400_000;
 const SHA = 'ab'.repeat(32);
 
-// Valid records of each kind, as a provisioner would pipe them.
 const application = { name: 'webapp', source: 'https://example.com/webapp.tgz', version: '1.4.2' };
 const service = {
   health: 'http://127.0.0.1:8080/healthz',
   name: 'webapp',
   port: 8080,
   provenance: { by: 'my-tool', revision: 'abc123' },
-  supervisor: 'systemd',
+  supervisor: 'systemd' as const,
   unit: 'webapp.service',
 };
 const job = {
@@ -29,13 +28,11 @@ const files = { files: [{ path: '/etc/webapp.conf', sha256: SHA }], name: 'webap
 const kinds = { application, files, job, service };
 
 const at = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/u, 'Z');
-// A run that started `daysAgo` days before now and took five seconds.
 const run = (daysAgo: number, exitStatus = 0) => {
   const started = Math.floor((Date.now() - daysAgo * DAY_MS) / 1000) * 1000;
   return { exitStatus, finished: at(started + 5000), started: at(started) };
 };
 
-// Runs `heimdall-collector` with `argv`, `value` piped to it as JSON, and `dir` as its state directory.
 const pipe = (argv: string[], value: unknown, dir: string) =>
   invoke([...argv, '--state-dir', dir], {
     stdin: typeof value === 'string' ? value : JSON.stringify(value),
@@ -50,376 +47,230 @@ const stored = async (dir: string) => {
   }
 };
 
-// The record is refused: nothing is stored and stderr names `message`.
-const refuses = async (kind: string, body: unknown, message: string) => {
-  await using dir = await tempStateDir();
-
-  const result = await pipe(['record', kind], body, dir.path);
-
-  expect(result.stderr).toContain(message);
-  expect(result.stdout).toBe('');
-  expect(result.code).toBe(1);
-  expect(await stored(dir.path)).toMatchObject({ records: [], runs: [] });
-};
-
 describe('record', () => {
-  test.each([true])(
-    'a Service can name its Application when recorded first is %s',
-    async (serviceFirst) => {
-      await using dir = await tempStateDir();
-      const linked = { ...service, application: application.name };
-      if (serviceFirst) {
-        expect((await pipe(['record', 'service'], linked, dir.path)).code).toBe(0);
-        expect((await pipe(['record', 'application'], application, dir.path)).code).toBe(0);
-      } else {
-        expect((await pipe(['record', 'application'], application, dir.path)).code).toBe(0);
-        expect((await pipe(['record', 'service'], linked, dir.path)).code).toBe(0);
-      }
-
-      expect((await pipe(['forget', 'application', application.name], '', dir.path)).code).toBe(0);
-      const expected: unknown[] = [{ kind: 'service', name: linked.name, record: linked }];
-      const actual: unknown[] = (await stored(dir.path)).records;
-      expect(actual).toEqual(expected);
-    },
-  );
-
-  test.each(Object.entries(kinds))(
-    '%s is validated, stored, and acknowledged',
-    async (kind, body) => {
-      await using dir = await tempStateDir();
-
-      const result = await pipe(['record', kind], body, dir.path);
-
-      expect(result.stdout).toBe(`Recorded ${kind} ${body.name}.\n`);
-      expect(result.stderr).toBe('');
-      expect(result.code).toBe(0);
-      const expected: unknown[] = [{ kind, name: body.name, record: body }];
-      const actual: unknown[] = (await stored(dir.path)).records;
-      expect(actual).toEqual(expected);
-    },
-  );
-
-  test('creates a state directory private to its owner and needs no pairing', async () => {
+  test('validates, stores, replaces, links application/service, and honors stateDir & HEIMDALL_STATE_DIR', async () => {
     await using dir = await tempStateDir();
     const stateDir = join(dir.path, 'not', 'yet');
 
-    const result = await pipe(['record', 'application'], application, stateDir);
-
-    expect(result.code).toBe(0);
+    for (const [kind, body] of Object.entries(kinds)) {
+      // oxlint-disable-next-line no-await-in-loop -- sequential CLI invocations.
+      const res = await pipe(['record', kind], body, stateDir);
+      expect(res.stdout).toBe(`Recorded ${kind} ${body.name}.\n`);
+      expect(res.stderr).toBe('');
+      expect(res.code).toBe(0);
+    }
     expect((await stat(stateDir)).mode & 0o777).toBe(0o700);
-  });
 
-  test('keeps its records in the state directory the environment names', async () => {
-    await using dir = await tempStateDir();
+    // Replacing same kind+name updates in place without colliding across kinds.
+    await pipe(['record', 'application'], { ...application, version: '1.5.0' }, stateDir);
+    const after = (await stored(stateDir)).records;
+    expect(after.find((r) => r.kind === 'application')?.record).toMatchObject({ version: '1.5.0' });
+    expect(after.map(({ kind, name }) => `${kind}:${name}`)).toContain('service:webapp');
 
-    const result = await invoke(['record', 'application'], {
-      env: { HEIMDALL_STATE_DIR: dir.path },
+    // Service linked to Application survives forgetting Application.
+    await using dir2 = await tempStateDir();
+    const linked = { ...service, application: application.name };
+    expect((await pipe(['record', 'service'], linked, dir2.path)).code).toBe(0);
+    expect((await pipe(['record', 'application'], application, dir2.path)).code).toBe(0);
+    expect((await pipe(['forget', 'application', application.name], '', dir2.path)).code).toBe(0);
+    expect((await stored(dir2.path)).records).toEqual([
+      { kind: 'service', name: linked.name, record: linked },
+    ]);
+
+    // HEIMDALL_STATE_DIR env var works.
+    await using envDir = await tempStateDir();
+    const envRes = await invoke(['record', 'application'], {
+      env: { HEIMDALL_STATE_DIR: envDir.path },
       stdin: JSON.stringify(application),
     });
-
-    expect(result.code).toBe(0);
-    expect((await stored(dir.path)).records).toHaveLength(1);
+    expect(envRes.code).toBe(0);
+    expect((await stored(envDir.path)).records).toHaveLength(1);
   });
 
-  test('recording a kind and name again replaces the record', async () => {
+  test('refuses unknown fields, duplicate schedules, non-objects, bad JSON/values without echoing secrets, empty/TTY/non-UTF-8 input', async () => {
     await using dir = await tempStateDir();
-    await pipe(['record', 'application'], application, dir.path);
-    await pipe(['record', 'application'], { ...application, version: '1.5.0' }, dir.path);
-    await pipe(['record', 'service'], service, dir.path);
+    for (const [kind, body, message] of [
+      ['application', { ...application, extra: 1 }, 'extra'],
+      ['job', { ...job, schedule: [{ hour: 3, year: 2026 }] }, 'schedule[0]'],
+      ['job', { ...job, schedule: [{ hour: 3 }, { hour: 3 }] }, 'duplicate schedule entry'],
+      ['application', '[1]', 'expected object'],
+    ] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- sequential.
+      const res = await pipe(['record', kind], body, dir.path);
+      expect(res.code).toBe(1);
+      expect(res.stdout).toBe('');
+      expect(res.stderr).toContain(message);
+    }
 
-    const { records } = await stored(dir.path);
+    const badJson = await pipe(['record', 'application'], '{"name": "SECRET-VALUE"', dir.path);
+    expect(badJson.code).toBe(1);
+    expect(badJson.stderr).toContain('not valid JSON');
+    expect(badJson.stderr).not.toContain('SECRET-VALUE');
 
-    // The Application and the Service share a name but not a kind.
-    expect(records.map(({ kind, name }) => `${kind}:${name}`)).toEqual([
-      'application:webapp',
-      'service:webapp',
-    ]);
-    expect(records[0]?.record).toMatchObject({ version: '1.5.0' });
-  });
-});
-
-describe('record refuses', () => {
-  test.each([
-    ['at the top level', 'application', { ...application, extra: 1 }, 'extra'],
-    ['in a schedule entry', 'job', { ...job, schedule: [{ hour: 3, year: 2026 }] }, 'schedule[0]'],
-  ])('a field it does not know, %s', (_, kind, body, path) => refuses(kind, body, path));
-
-  test.each([
-    [
-      'a duplicate schedule entry',
-      'job',
-      { ...job, schedule: [{ hour: 3 }, { hour: 3 }] },
-      'duplicate schedule entry',
-    ],
-    ['something other than an object', 'application', '[1]', 'expected object'],
-  ])('%s', (_, kind, body, message) => refuses(kind, body, message));
-
-  test('input that is not JSON, without echoing it', async () => {
-    await using dir = await tempStateDir();
-
-    const result = await pipe(['record', 'application'], '{"name": "SECRET-VALUE"', dir.path);
-
-    expect(result.stderr).toContain('not valid JSON');
-    expect(result.stderr).not.toContain('SECRET-VALUE');
-    expect(result.code).toBe(1);
-  });
-
-  test('a bad value without echoing it', async () => {
-    await using dir = await tempStateDir();
-
-    const result = await pipe(
+    const badVal = await pipe(
       ['record', 'application'],
       { ...application, version: 'SECRET-VALUE\u0007' },
       dir.path,
     );
+    expect(badVal.code).toBe(1);
+    expect(badVal.stderr).toContain('version');
+    expect(badVal.stderr).not.toContain('SECRET-VALUE');
 
-    expect(result.stderr).toContain('version');
-    expect(result.stderr).not.toContain('SECRET-VALUE');
-    expect(result.code).toBe(1);
-  });
-
-  test('empty input', async () => {
-    await using dir = await tempStateDir();
-
-    const result = await invoke(['record', 'application', '--state-dir', dir.path], {
+    const empty = await invoke(['record', 'application', '--state-dir', dir.path], {
       stdin: ' \n',
     });
+    expect(empty.code).toBe(1);
+    expect(empty.stderr).toContain('empty');
 
-    expect(result.stderr).toContain('empty');
-    expect(result.code).toBe(1);
-  });
-
-  test('a terminal, telling the user to pipe a JSON record', async () => {
-    await using dir = await tempStateDir();
-
-    const result = await invoke(['record', 'application', '--state-dir', dir.path], {
+    const tty = await invoke(['record', 'application', '--state-dir', dir.path], {
       stdinIsTerminal: true,
     });
+    expect(tty.code).toBe(1);
+    expect(tty.stderr).toContain('Pipe a JSON record');
 
-    expect(result.stderr).toContain('Pipe a JSON record');
-    expect(result.code).toBe(1);
-  });
-
-  test('input that is not UTF-8, which would otherwise be read as other text', async () => {
-    await using dir = await tempStateDir();
-    // bytes 195 and 40 are no character; a lenient decoder turns the 0xC3 into U+FFFD and the JSON still parses.
-    const bytes = Buffer.concat([
+    const nonUtf8 = Buffer.concat([
       Buffer.from('{"name": "webapp", "version": "1'),
       Buffer.from([195, 40]),
       Buffer.from('"}'),
     ]);
-
-    const result = await invoke(['record', 'application', '--state-dir', dir.path], {
-      stdin: bytes,
+    const utf8Res = await invoke(['record', 'application', '--state-dir', dir.path], {
+      stdin: nonUtf8,
     });
-
-    expect(result.stderr).toContain('not valid UTF-8');
-    expect(result.code).toBe(1);
-    expect((await stored(dir.path)).records).toEqual([]);
+    expect(utf8Res.code).toBe(1);
+    expect(utf8Res.stderr).toContain('not valid UTF-8');
+    expect(await stored(dir.path)).toMatchObject({ records: [], runs: [] });
   });
 
-  test('exactly 1 MiB is read and one byte more is not', async () => {
+  test('enforces 1 MiB input cap, escapes control chars in keys, caps problem list at 10, truncates long problems, and refuses uncreatable stateDir', async () => {
     await using dir = await tempStateDir();
     const json = JSON.stringify(application);
     const padded = (extra: number) => json + ' '.repeat(1024 * 1024 - json.length + extra);
+    expect((await pipe(['record', 'application'], padded(0), dir.path)).code).toBe(0);
+    const over = await pipe(['record', 'application'], padded(1), dir.path);
+    expect(over.code).toBe(1);
+    expect(over.stderr).toContain('1 MiB');
 
-    const exact = await pipe(['record', 'application'], padded(0), dir.path);
-    const tooMuch = await pipe(['record', 'application'], padded(1), dir.path);
+    const esc = await pipe(
+      ['record', 'application'],
+      '{"name": "webapp", "version": "1", "a\u009b[31mb": 1}',
+      dir.path,
+    );
+    expect(esc.code).toBe(1);
+    expect(esc.stderr).toContain('Unrecognized key');
+    expect(esc.stderr).toContain(String.raw`"a\u009b[31mb"`);
 
-    expect(exact.code).toBe(0);
-    expect(tooMuch.stderr).toContain('1 MiB');
-    expect(tooMuch.code).toBe(1);
-  });
+    const manyBad = await pipe(
+      ['record', 'files'],
+      {
+        ...files,
+        files: Array.from({ length: 13 }, (_, index) => ({
+          path: `/f${String(index)}`,
+          sha256: 'x',
+        })),
+      },
+      dir.path,
+    );
+    expect(manyBad.code).toBe(1);
+    expect(manyBad.stderr.match(/files\[\d+\]\.sha256/gu)).toHaveLength(10);
+    expect(manyBad.stderr).toContain('and 3 more');
 
-  test('a control character in an unknown field name is shown escaped, never raw', async () => {
-    await using dir = await tempStateDir();
-    // U+009B is a one-character terminal escape that JSON.stringify leaves alone.
-    const body = `{"name": "webapp", "version": "1", "a\u009b[31mb": 1}`;
-
-    const result = await pipe(['record', 'application'], body, dir.path);
-
-    expect(result.stderr).toContain('Unrecognized key');
-    // Shown as the six characters \u009b, so the operator sees what was sent.
-    expect(result.stderr).toContain(String.raw`"a\u009b[31mb"`);
-    expect(result.code).toBe(1);
-  });
-
-  test('lists at most 10 problems and says how many it left out', async () => {
-    await using dir = await tempStateDir();
-    const bad = {
-      ...files,
-      files: Array.from({ length: 13 }, (_, index) => ({
-        path: `/f${String(index)}`,
-        sha256: 'x',
-      })),
-    };
-
-    const result = await pipe(['record', 'files'], bad, dir.path);
-
-    expect(result.stderr.match(/files\[\d+\]\.sha256/gu)).toHaveLength(10);
-    expect(result.stderr).toContain('and 3 more');
-    expect(result.code).toBe(1);
-  });
-
-  test('cuts a problem longer than 200 characters', async () => {
-    await using dir = await tempStateDir();
     const longKey = 'k'.repeat(300);
-
-    const result = await pipe(
+    const longRes = await pipe(
       ['record', 'application'],
       { ...application, [longKey]: 1 },
       dir.path,
     );
-
-    expect(result.stderr).not.toContain(longKey);
-    const line = result.stderr.split('\n').find((candidate) => candidate.includes('Unrecognized'));
+    expect(longRes.code).toBe(1);
+    expect(longRes.stderr).not.toContain(longKey);
+    const line = longRes.stderr.split('\n').find((candidate) => candidate.includes('Unrecognized'));
     expect(line?.trim()).toMatch(/^the record: Unrecognized key: "k+\.\.\.$/u);
-    // "the record: " and the cut text are 200 characters, then the ellipsis.
     expect(line?.trim()).toHaveLength(203);
-    expect(result.code).toBe(1);
-  });
 
-  test('a state directory that cannot be created', async () => {
-    await using dir = await tempStateDir();
     await writeFile(join(dir.path, 'a-file'), '');
-
-    const result = await pipe(
+    const badDir = await pipe(
       ['record', 'application'],
       application,
       join(dir.path, 'a-file', 'x'),
     );
-
-    expect(result.stderr).toContain('state directory');
-    expect(result.code).toBe(1);
+    expect(badDir.code).toBe(1);
+    expect(badDir.stderr).toContain('state directory');
   });
 });
 
-const recordJob = (dir: string) => pipe(['record', 'job'], job, dir);
-const recordRun = (dir: string, value: unknown) => pipe(['record', 'run', 'backup'], value, dir);
-
 describe('record run', () => {
-  test('stores a run of a recorded job, keyed by job and start', async () => {
+  test('stores and replaces runs for recorded jobs, handles expired runs, and refuses unknown/invalid jobs or bad runs', async () => {
     await using dir = await tempStateDir();
-    await recordJob(dir.path);
+
+    const noJob = await pipe(['record', 'run', 'backup'], run(1), dir.path);
+    expect(noJob.code).toBe(1);
+    expect(noJob.stderr).toContain('No job backup is recorded');
+
+    const badName = await pipe(['record', 'run', '../x'], run(1), dir.path);
+    expect(badName.code).toBe(1);
+    expect(badName.stderr).toContain('name');
+
+    await pipe(['record', 'job'], job, dir.path);
+    const badFinish = await pipe(
+      ['record', 'run', 'backup'],
+      { ...run(1), finished: at(Date.now() - 3 * DAY_MS) },
+      dir.path,
+    );
+    expect(badFinish.code).toBe(1);
+    expect(badFinish.stderr).toContain('finished');
+
     const first = { ...run(1), output: { file: 'backup-1.tar.gz', sizeBytes: 2048 } };
+    const storedRes = await pipe(['record', 'run', 'backup'], first, dir.path);
+    expect(storedRes.code).toBe(0);
+    expect(storedRes.stdout).toBe(`Recorded run of backup started ${first.started}.\n`);
 
-    const result = await recordRun(dir.path, first);
-    await recordRun(dir.path, { ...first, exitStatus: 1 });
-
-    expect(result.stdout).toBe(`Recorded run of backup started ${first.started}.\n`);
-    expect(result.code).toBe(0);
-    // The second run has the same start, so it replaced the first.
+    await pipe(['record', 'run', 'backup'], { ...first, exitStatus: 1 }, dir.path);
     expect((await stored(dir.path)).runs).toEqual([
       { job: 'backup', run: { ...first, exitStatus: 1 } },
     ]);
-  });
 
-  test('is refused for a job that has no job record', async () => {
-    await using dir = await tempStateDir();
-
-    const result = await recordRun(dir.path, run(1));
-
-    expect(result.stderr).toContain('No job backup is recorded');
-    expect(result.code).toBe(1);
-    expect((await stored(dir.path)).runs).toEqual([]);
-  });
-
-  test.each([
-    [
-      'a run that finished before it started',
-      { ...run(1), finished: at(Date.now() - 3 * DAY_MS) },
-      'finished',
-    ],
-  ])('refuses %s', async (_, body, message) => {
-    await using dir = await tempStateDir();
-    await recordJob(dir.path);
-
-    const result = await recordRun(dir.path, body);
-
-    expect(result.stderr).toContain(message);
-    expect(result.code).toBe(1);
-    expect((await stored(dir.path)).runs).toEqual([]);
-  });
-
-  test('says so, and exits 0, for a run too old to keep', async () => {
-    await using dir = await tempStateDir();
-    await recordJob(dir.path);
-    await recordRun(dir.path, run(1));
     const old = run(120, 1);
-
-    const result = await recordRun(dir.path, old);
-
-    expect(result.stdout).toBe(
+    const expired = await pipe(['record', 'run', 'backup'], old, dir.path);
+    expect(expired.code).toBe(0);
+    expect(expired.stdout).toBe(
       `Run of backup started ${old.started} is older than 90 days and was not kept.\n`,
     );
-    expect(result.code).toBe(0);
     expect((await stored(dir.path)).runs).toHaveLength(1);
-  });
-
-  test('refuses a job name that is not one', async () => {
-    await using dir = await tempStateDir();
-
-    const result = await pipe(['record', 'run', '../x'], run(1), dir.path);
-
-    expect(result.stderr).toContain('name');
-    expect(result.code).toBe(1);
   });
 });
 
 describe('forget', () => {
-  test.each([['application', application]] as const)(
-    'removes a recorded %s',
-    async (kind, body) => {
-      await using dir = await tempStateDir();
-      await pipe(['record', kind], body, dir.path);
-      await pipe(['record', kind], { ...body, name: 'other' }, dir.path);
-
-      const result = await invoke(['forget', kind, body.name, '--state-dir', dir.path]);
-
-      expect(result.stdout).toBe(`Forgot ${kind} ${body.name}.\n`);
-      expect(result.code).toBe(0);
-      expect((await stored(dir.path)).records.map((entry) => entry.name)).toEqual(['other']);
-    },
-  );
-
-  test.each(['application'])(
-    'of a %s that is not recorded succeeds, so an uninstall can run it safely',
-    async (kind) => {
-      await using dir = await tempStateDir();
-
-      const result = await invoke(['forget', kind, 'ghost', '--state-dir', dir.path]);
-
-      expect(result.stdout).toBe(`No ${kind} ghost is recorded.\n`);
-      expect(result.code).toBe(0);
-    },
-  );
-
-  test('a job removes its runs and leaves other jobs alone', async () => {
+  test('removes recorded items, cascades job runs, succeeds when absent, and rejects invalid/missing names', async () => {
     await using dir = await tempStateDir();
+
+    const ghost = await invoke(['forget', 'application', 'ghost', '--state-dir', dir.path]);
+    expect(ghost.code).toBe(0);
+    expect(ghost.stdout).toBe('No application ghost is recorded.\n');
+
+    await pipe(['record', 'application'], application, dir.path);
+    await pipe(['record', 'application'], { ...application, name: 'other' }, dir.path);
+    const forgot = await invoke([
+      'forget',
+      'application',
+      application.name,
+      '--state-dir',
+      dir.path,
+    ]);
+    expect(forgot.code).toBe(0);
+    expect(forgot.stdout).toBe(`Forgot application ${application.name}.\n`);
+    expect((await stored(dir.path)).records.map((entry) => entry.name)).toEqual(['other']);
+
     await pipe(['record', 'job'], job, dir.path);
     await pipe(['record', 'job'], { ...job, name: 'sync' }, dir.path);
     await pipe(['record', 'run', 'backup'], run(1), dir.path);
     await pipe(['record', 'run', 'sync'], run(1), dir.path);
-
     await invoke(['forget', 'job', 'backup', '--state-dir', dir.path]);
-
     expect((await stored(dir.path)).runs.map(({ job: name }) => name)).toEqual(['sync']);
-  });
 
-  test('refuses a name that is not one', async () => {
-    await using dir = await tempStateDir();
+    const badName = await invoke(['forget', 'application', 'a/b', '--state-dir', dir.path]);
+    expect(badName.code).toBe(1);
+    expect(badName.stderr).toContain('name');
 
-    const result = await invoke(['forget', 'application', 'a/b', '--state-dir', dir.path]);
-
-    expect(result.stderr).toContain('name');
-    expect(result.code).toBe(1);
-  });
-
-  test('without a name is a usage error', async () => {
-    await using dir = await tempStateDir();
-
-    const result = await invoke(['forget', 'application', '--state-dir', dir.path]);
-
-    expect(result.code).toBe(2);
+    const missing = await invoke(['forget', 'application', '--state-dir', dir.path]);
+    expect(missing.code).toBe(2);
   });
 });

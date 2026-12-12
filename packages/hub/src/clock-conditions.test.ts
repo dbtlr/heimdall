@@ -20,75 +20,50 @@ const agreeingBy = (spread: number) =>
   blameHubClock([entry('a', 100 * SECOND), entry('b', 100 * SECOND + spread), entry('c', 0)]);
 
 describe('blameHubClock', () => {
-  test('blames the Hub when several Systems agree on a skew and one System reads true', () => {
-    const blame = blameHubClock([
-      entry('a', -182 * SECOND),
-      entry('b', -183 * SECOND),
-      entry('c', -181 * SECOND),
-      entry('d', SECOND),
-    ]);
+  test('blames the Hub with the negated median offset when agreeing Systems outnumber one true System, even at 10 s or with note-limit jitter', () => {
+    expect(
+      blameHubClock([
+        entry('a', -182 * SECOND),
+        entry('b', -183 * SECOND),
+        entry('c', -181 * SECOND),
+        entry('d', SECOND),
+      ]),
+    ).toEqual({ agreeing: ['a', 'b', 'c'], blamed: 'd', hubOffsetMs: 182 * SECOND });
 
-    expect(blame).toEqual({ agreeing: ['a', 'b', 'c'], blamed: 'd', hubOffsetMs: 182 * SECOND });
-  });
+    expect(
+      blameHubClock([entry('a', 182 * SECOND), entry('b', 184 * SECOND), entry('c', 0)])
+        ?.hubOffsetMs,
+    ).toBe(-183 * SECOND);
 
-  test('takes the Hub offset as the negated median of the agreeing offsets', () => {
-    const blame = blameHubClock([
-      entry('a', 182 * SECOND),
-      entry('b', 184 * SECOND),
-      entry('c', 0),
-    ]);
+    expect(
+      blameHubClock([entry('a', -10 * SECOND), entry('b', -10 * SECOND), entry('c', 200)]),
+    ).toEqual({ agreeing: ['a', 'b'], blamed: 'c', hubOffsetMs: 10 * SECOND });
 
-    expect(blame?.hubOffsetMs).toBe(-183 * SECOND);
-  });
-
-  test('fires while the Hub is only 10 seconds off', () => {
-    const blame = blameHubClock([
-      entry('a', -10 * SECOND),
-      entry('b', -10 * SECOND),
-      entry('c', 200),
-    ]);
-
-    expect(blame).toEqual({ agreeing: ['a', 'b'], blamed: 'c', hubOffsetMs: 10 * SECOND });
-  });
-
-  // Classifying by a note limit flapped while the Hub's clock drifted through
-  // it: Systems sat either side of the limit with millisecond jitter.
-  test('keeps blaming the Hub while the others jitter around a note limit', () => {
     for (const jitter of [29_990, 30_010]) {
       const blame = blameHubClock([
         entry('a', -jitter),
         entry('b', -(60_000 - jitter)),
         entry('c', 200),
       ]);
-
       expect(blame?.blamed).toBe('c');
     }
   });
 
-  test('reads a System as true up to exactly 5 seconds from the Hub, and off beyond', () => {
+  test('enforces exact 5-second boundaries for true-System tolerance and agreeing-System spread', () => {
     const others = [entry('a', -40 * SECOND), entry('b', -40 * SECOND)];
 
     expect(blameHubClock([...others, entry('c', 5000)])?.blamed).toBe('c');
     expect(blameHubClock([...others, entry('c', -5000)])?.blamed).toBe('c');
     expect(blameHubClock([...others, entry('c', 5001)])).toBeUndefined();
-  });
-
-  test('fires when the off Systems are exactly 5 seconds apart, and not when further', () => {
     expect(agreeingBy(5000)).toBeDefined();
     expect(agreeingBy(5001)).toBeUndefined();
   });
 
-  test('does not fire with only one other System off', () => {
+  test('does not blame the Hub without quorum, without a single true System, or when off Systems disagree', () => {
     expect(blameHubClock([entry('a', -182 * SECOND), entry('b', SECOND)])).toBeUndefined();
-  });
-
-  test('does not fire when no System reads true', () => {
     expect(
       blameHubClock([entry('a', 182 * SECOND), entry('b', 183 * SECOND), entry('c', 181 * SECOND)]),
     ).toBeUndefined();
-  });
-
-  test('does not fire when two Systems read true', () => {
     expect(
       blameHubClock([
         entry('a', 182 * SECOND),
@@ -97,9 +72,6 @@ describe('blameHubClock', () => {
         entry('d', -SECOND),
       ]),
     ).toBeUndefined();
-  });
-
-  test('does not fire when the off Systems disagree', () => {
     expect(
       blameHubClock([entry('a', 60 * SECOND), entry('b', 182 * SECOND), entry('c', SECOND)]),
     ).toBeUndefined();
@@ -149,21 +121,24 @@ const ownLevel = (seconds: number, held?: ConditionLevel) =>
   levelOf(judge({ 'laptop-1': seconds * SECOND }, { held: { own: held } }).own);
 
 describe('judgeClockSkew', () => {
-  test.each<[number, ConditionLevel, string]>([
-    [-30 * SECOND, 'note', "Its clock is 30 s behind the Hub's."],
-    [130 * SECOND, 'warning', "Its clock is 2 min 10 s ahead of the Hub's."],
-    [-120 * SECOND, 'warning', "Its clock is 2 min behind the Hub's."],
-    [300 * SECOND, 'alert', "Its clock is 5 min ahead of the Hub's."],
-    [-3720 * SECOND, 'alert', "Its clock is 1 h 2 min behind the Hub's."],
-  ])('an offset of %d ms is judged %s on its own clock', (offset, level, reason) => {
-    expect(judge({ 'laptop-1': offset })).toEqual({ hub: 'clear', own: { level, reason } });
-  });
-
-  test('clears an offset under the note limit', () => {
+  test('grades own-clock offsets across note, warning, alert, clear, and custom limits', () => {
+    const cases: [number, ConditionLevel, string][] = [
+      [-30 * SECOND, 'note', "Its clock is 30 s behind the Hub's."],
+      [130 * SECOND, 'warning', "Its clock is 2 min 10 s ahead of the Hub's."],
+      [-120 * SECOND, 'warning', "Its clock is 2 min behind the Hub's."],
+      [300 * SECOND, 'alert', "Its clock is 5 min ahead of the Hub's."],
+      [-3720 * SECOND, 'alert', "Its clock is 1 h 2 min behind the Hub's."],
+    ];
+    for (const [offset, level, reason] of cases) {
+      expect(judge({ 'laptop-1': offset })).toEqual({ hub: 'clear', own: { level, reason } });
+    }
     expect(judge({ 'laptop-1': 29 * SECOND }).own).toBe('clear');
+
+    const limits = { ...CLOCK_LIMITS, note: 20, warning: 90 };
+    expect(judge({ 'laptop-1': 100 * SECOND }, { limits }).own).toMatchObject({ level: 'warning' });
   });
 
-  test('escalates at once, and steps down or clears only a hysteresis below each limit', () => {
+  test('escalates immediately, steps down through hysteresis, holds without fresh offsets, and clears when unpaired', () => {
     expect(ownLevel(310)).toBe('alert');
     // 295 s is the alert limit less the 5 s hysteresis.
     expect(ownLevel(295, 'alert')).toBe('alert');
@@ -172,21 +147,10 @@ describe('judgeClockSkew', () => {
     expect(ownLevel(114, 'warning')).toBe('note');
     expect(ownLevel(25, 'note')).toBe('note');
     expect(ownLevel(-24, 'note')).toBe('clear');
-    // Straight back up skips the intermediate levels.
+    // Straight back up skips intermediate levels.
     expect(ownLevel(-400, 'note')).toBe('alert');
-  });
 
-  test('judges a System by the limits it is given', () => {
-    const limits = { ...CLOCK_LIMITS, note: 20, warning: 90 };
-
-    expect(judge({ 'laptop-1': 100 * SECOND }, { limits }).own).toMatchObject({ level: 'warning' });
-  });
-
-  test('holds both identities for a System with no fresh offset', () => {
     expect(judge({ 'server-1': 60 * SECOND })).toEqual({ hub: 'hold', own: 'hold' });
-  });
-
-  test('clears both identities of a System that is no longer paired', () => {
     expect(judge({ 'laptop-1': 400 * SECOND }, { paired: false })).toEqual({
       hub: 'clear',
       own: 'clear',
@@ -196,7 +160,7 @@ describe('judgeClockSkew', () => {
   describe('when the Hub clock is wrong', () => {
     const others = { 'a-box': -183 * SECOND, 'b-box': -181 * SECOND, 'server-1': -182 * SECOND };
 
-    test('is raised on the one System that reads true, holding the Hub clock and not its own', () => {
+    test('blames the one true System, clears agreeing Systems, and transitions cleanly between own and Hub identities', () => {
       expect(judge({ 'laptop-1': SECOND, ...others })).toEqual({
         hub: {
           level: 'warning',
@@ -204,18 +168,10 @@ describe('judgeClockSkew', () => {
         },
         own: 'clear',
       });
-    });
+      expect(
+        judge({ 'laptop-1': SECOND, ...others }, { held: { own: 'warning' }, system: 'server-1' }),
+      ).toEqual({ hub: 'clear', own: 'clear' });
 
-    test('is raised on none of the Systems that agree, and clears what they held', () => {
-      const facts = { 'laptop-1': SECOND, ...others };
-
-      expect(judge(facts, { held: { own: 'warning' }, system: 'server-1' })).toEqual({
-        hub: 'clear',
-        own: 'clear',
-      });
-    });
-
-    test('moves a System between its own clock and the Hub clock as the blame comes and goes', () => {
       expect(among(40 * SECOND, 0)).toMatchObject({ hub: 'clear', own: { level: 'note' } });
       expect(among(2 * SECOND, -182 * SECOND)).toMatchObject({
         hub: { level: 'warning' },
@@ -224,26 +180,20 @@ describe('judgeClockSkew', () => {
       expect(among(2 * SECOND, 0)).toEqual({ hub: 'clear', own: 'clear' });
     });
 
-    test('raises nothing and clears the others while the Hub is under every note limit', () => {
+    test('respects Hub note limits, hysteresis band, and disagreement fallback to own-clock judgments', () => {
       const small = { 'a-box': -20 * SECOND, 'b-box': -20 * SECOND, 'server-1': -20 * SECOND };
-
       expect(judge({ 'laptop-1': 0, ...small })).toEqual({ hub: 'clear', own: 'clear' });
       expect(judge({ 'laptop-1': 0, ...small }, { system: 'a-box' })).toEqual({
         hub: 'clear',
         own: 'clear',
       });
-    });
 
-    test('blames nobody while the Systems that are off disagree, each judged on its own clock', () => {
       const spread = { 'a-box': -50 * SECOND, 'b-box': -60 * SECOND, 'server-1': -40 * SECOND };
-
       expect(judge({ 'laptop-1': 0, ...spread })).toEqual({ hub: 'clear', own: 'clear' });
       expect(judge({ 'laptop-1': 0, ...spread }, { system: 'a-box' })).toMatchObject({
         own: { level: 'note' },
       });
-    });
 
-    test('raises a note on the blamed System as the Hub drifts through 30 seconds, and keeps it through the hysteresis band', () => {
       expect(hubLevel(29)).toBe('clear');
       expect(hubLevel(31)).toBe('note');
       expect(hubLevel(33, 'note')).toBe('note');
@@ -327,25 +277,23 @@ describe('clock skew', () => {
     expect(await transitions(h)).toEqual(['raised:alert', 'level_changed:warning']);
   });
 
-  test('holds an open Condition while its offset is older than 10 minutes', async () => {
+  test('ignores offsets older than 10 minutes while holding open Conditions until fresh evidence arrives', async () => {
     await using h = await startHub();
-    await send(h, T, 60 * SECOND);
-    await evaluate(h, T);
-    await send(h, T + MINUTE, 0);
+    // Stale offset on server-1 raises nothing.
+    await send(h, T, 400 * SECOND, 'server-1');
+    await evaluate(h, T + 10 * MINUTE + SECOND);
+    expect(await open(h)).toEqual([]);
 
-    await evaluate(h, T + MINUTE + 10 * MINUTE + SECOND);
+    // Open Condition on laptop-1 is held when offset ages past 10 min, cleared at exactly 10 min.
+    const t2 = T + 12 * MINUTE;
+    await send(h, t2, 60 * SECOND, 'laptop-1');
+    await evaluate(h, t2);
+    await send(h, t2 + MINUTE, 0, 'laptop-1');
+
+    await evaluate(h, t2 + MINUTE + 10 * MINUTE + SECOND);
     expect((await open(h)).map((row) => row.level)).toEqual(['note']);
 
-    await evaluate(h, T + MINUTE + 10 * MINUTE);
-    expect(await open(h)).toEqual([]);
-  });
-
-  test('raises nothing from an offset older than 10 minutes', async () => {
-    await using h = await startHub();
-    await send(h, T, 400 * SECOND);
-
-    await evaluate(h, T + 10 * MINUTE + SECOND);
-
+    await evaluate(h, t2 + MINUTE + 10 * MINUTE);
     expect(await open(h)).toEqual([]);
   });
 
@@ -379,48 +327,31 @@ describe('clock skew', () => {
     expect(await transitions(h)).toEqual(['raised:note', 'cleared:note']);
   });
 
-  describe('when the Hub clock is wrong', () => {
-    test('is raised on the one System that reads true, and on none that agree', async () => {
-      await using h = await startHub();
-      await pair(h, 'a-box', 'b-box');
-      await send(h, T, SECOND, 'laptop-1');
-      await send(h, T, -182 * SECOND, 'server-1');
-      await send(h, T, -183 * SECOND, 'a-box');
-      await send(h, T, -181 * SECOND, 'b-box');
+  test('attributes Hub clock skew to the one true System and tracks it through the hysteresis band', async () => {
+    await using h = await startHub();
+    await pair(h, 'a-box', 'b-box');
+    let time = T;
+    const drift = async (hubAhead: number) => {
+      for (const [i, system] of ['server-1', 'a-box', 'b-box'].entries()) {
+        // oxlint-disable-next-line no-await-in-loop -- one Report at a time.
+        await send(h, time, -(hubAhead * SECOND + (i - 1) * 500), system);
+      }
+      await send(h, time, 0, 'laptop-1');
+      await evaluate(h, time);
+      time += MINUTE;
+      return await open(h);
+    };
 
-      await evaluate(h, T);
-
-      expect(await open(h)).toEqual([
-        {
-          level: 'warning',
-          reason: "The Hub's clock is 3 min 2 s ahead of 3 other Systems.",
-          subject: 'hub',
-          system: 'laptop-1',
-        },
-      ]);
-    });
-
-    test('raises a note on the blamed System as the Hub drifts through 30 seconds, and keeps it through the hysteresis band', async () => {
-      await using h = await startHub();
-      await pair(h, 'a-box', 'b-box');
-      let time = T;
-      const drift = async (hubAhead: number) => {
-        // A little spread between the others, as real clocks have.
-        for (const [i, system] of ['server-1', 'a-box', 'b-box'].entries()) {
-          // oxlint-disable-next-line no-await-in-loop -- one Report at a time.
-          await send(h, time, -(hubAhead * SECOND + (i - 1) * 500), system);
-        }
-        await send(h, time, 0, 'laptop-1');
-        await evaluate(h, time);
-        time += MINUTE;
-        return (await open(h)).map((row) => `${row.system}:${row.subject}:${row.level}`);
-      };
-
-      expect(await drift(29)).toEqual([]);
-      expect(await drift(31)).toEqual(['laptop-1:hub:note']);
-      expect(await drift(33)).toEqual(['laptop-1:hub:note']);
-      expect(await drift(27)).toEqual(['laptop-1:hub:note']);
-      expect(await drift(24)).toEqual([]);
-    });
+    expect(await drift(29)).toEqual([]);
+    expect(await drift(31)).toEqual([
+      expect.objectContaining({ level: 'note', subject: 'hub', system: 'laptop-1' }),
+    ]);
+    expect((await drift(182)).map((r) => [r.system, r.subject, r.level, r.reason])).toEqual([
+      ['laptop-1', 'hub', 'warning', "The Hub's clock is 3 min 2 s ahead of 3 other Systems."],
+    ]);
+    expect((await drift(27)).map((r) => `${r.system}:${r.subject}:${r.level}`)).toEqual([
+      'laptop-1:hub:note',
+    ]);
+    expect(await drift(24)).toEqual([]);
   });
 });

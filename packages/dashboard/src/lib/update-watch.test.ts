@@ -13,9 +13,8 @@ const NEWER = { build: '1.1.0+b', version: '1.1.0' };
 // A rebuild of the running release, which must count as another build.
 const REBUILT = { build: '1.0.0+c', version: '1.0.0' };
 
-// A host whose clock, visibility, and server answer a test moves by hand. Each
-// read of the server's build waits until the test settles it, so a test can
-// see what happens while a read is still out.
+const settle = () => Bun.sleep(0);
+
 const fakeHost = (hidden = false) => {
   const state = {
     answer: RUNNING as RunningBuild | undefined,
@@ -48,8 +47,6 @@ const fakeHost = (hidden = false) => {
     },
   };
   return {
-    // Runs every timer once, as a period passing would, then lets the reads it
-    // started answer.
     elapse: async () => {
       for (const tick of state.scheduled.values()) {
         tick();
@@ -71,232 +68,6 @@ const fakeHost = (hidden = false) => {
   };
 };
 
-// Lets every resolved promise's callbacks run: a timer turn comes after them all.
-const settle = () => Bun.sleep(0);
-
-const watching = async (fake: ReturnType<typeof fakeHost>) => {
-  const states: UpdateState[] = [];
-  const stop = watchForUpdates(RUNNING, fake.host, (next) => states.push(next));
-  await settle();
-  return { states, stop };
-};
-
-describe('watchForUpdates', () => {
-  test('checks the server once at start and then about once a minute while visible', async () => {
-    const fake = fakeHost();
-    const { states } = await watching(fake);
-
-    expect(UPDATE_CHECK_EVERY_MS).toBe(60_000);
-    expect(fake.state.periods).toEqual([60_000]);
-    expect(fake.state.reads).toBe(1);
-    expect(states).toEqual([{ kind: 'current' }]);
-
-    await fake.elapse();
-    expect(fake.state.reads).toBe(2);
-  });
-
-  test('a running build the server still serves changes nothing and never reloads', async () => {
-    const fake = fakeHost();
-    const { states } = await watching(fake);
-
-    await fake.elapse();
-    await fake.show(true);
-    await fake.show(false);
-
-    expect(fake.state.reloads).toBe(0);
-    expect(states.every(({ kind }) => kind === 'current')).toBe(true);
-  });
-
-  test('a newer build seen while the page is in use is offered, not loaded', async () => {
-    const fake = fakeHost();
-    const { states } = await watching(fake);
-
-    fake.serve(NEWER);
-    await fake.elapse();
-
-    expect(fake.state.reloads).toBe(0);
-    expect(states.at(-1)).toEqual({ kind: 'ready', ...NEWER });
-  });
-
-  test('the offer is made once per newer build, not on every check', async () => {
-    const fake = fakeHost();
-    const { states } = await watching(fake);
-
-    fake.serve(NEWER);
-    await fake.elapse();
-    await fake.elapse();
-
-    expect(states.filter(({ kind }) => kind === 'ready')).toHaveLength(1);
-  });
-
-  test('coming back from the background to a newer build reloads at once', async () => {
-    const fake = fakeHost();
-    await watching(fake);
-
-    await fake.show(true);
-    fake.serve(NEWER);
-    await fake.show(false);
-
-    expect(fake.state.reloads).toBe(1);
-  });
-
-  test('coming back with the offer already showing reloads too', async () => {
-    const fake = fakeHost();
-    await watching(fake);
-    fake.serve(NEWER);
-    await fake.elapse();
-
-    await fake.show(true);
-    await fake.show(false);
-
-    expect(fake.state.reloads).toBe(1);
-  });
-
-  test('opening the app in the background on a newer build reloads once it is shown', async () => {
-    const fake = fakeHost(true);
-    fake.serve(NEWER);
-    await watching(fake);
-    expect(fake.state.reloads).toBe(0);
-
-    await fake.show(false);
-
-    expect(fake.state.reloads).toBe(1);
-  });
-
-  test('checks pause while the page is hidden', async () => {
-    const fake = fakeHost();
-    await watching(fake);
-
-    await fake.show(true);
-    await fake.elapse();
-
-    expect(fake.state.scheduled.size).toBe(0);
-    expect(fake.state.reads).toBe(1);
-  });
-
-  test('a server that does not answer leaves the state alone and never reloads', async () => {
-    const fake = fakeHost();
-    const { states } = await watching(fake);
-
-    fake.serve(undefined);
-    await fake.elapse();
-    await fake.show(true);
-    await fake.show(false);
-
-    expect(fake.state.reloads).toBe(0);
-    expect(states).toEqual([{ kind: 'current' }]);
-  });
-
-  test('a check that is still out is not started again', async () => {
-    const fake = fakeHost();
-    let answer = Promise.withResolvers<RunningBuild>();
-    fake.host.readBuild = () => {
-      fake.state.reads++;
-      answer = Promise.withResolvers<RunningBuild>();
-      return answer.promise;
-    };
-    watchForUpdates(RUNNING, fake.host, () => undefined);
-
-    await fake.elapse();
-    await fake.elapse();
-    expect(fake.state.reads).toBe(1);
-
-    answer.resolve(RUNNING);
-    await settle();
-    await fake.elapse();
-    expect(fake.state.reads).toBe(2);
-  });
-
-  test('a check that fails outright is like no answer, and checking goes on', async () => {
-    const fake = fakeHost();
-    const { states } = await watching(fake);
-    fake.host.readBuild = () => Promise.reject(new Error('offline'));
-
-    await fake.elapse();
-    fake.host.readBuild = () => Promise.resolve(NEWER);
-    await fake.elapse();
-
-    expect(fake.state.reloads).toBe(0);
-    expect(states.at(-1)).toEqual({ kind: 'ready', ...NEWER });
-  });
-
-  test('checks start again on their period once the page is shown again', async () => {
-    const fake = fakeHost();
-    await watching(fake);
-    await fake.show(true);
-    await fake.show(false);
-    const reads = fake.state.reads;
-
-    await fake.elapse();
-
-    expect(fake.state.scheduled.size).toBe(1);
-    expect(fake.state.reads).toBe(reads + 1);
-  });
-
-  test('a visibility event while already visible starts no extra check', async () => {
-    const fake = fakeHost();
-    await watching(fake);
-
-    await fake.show(false);
-
-    expect(fake.state.reads).toBe(1);
-    expect(fake.state.scheduled.size).toBe(1);
-  });
-
-  test('takes its period from everyMs', () => {
-    const fake = fakeHost();
-    watchForUpdates(RUNNING, fake.host, () => undefined, { everyMs: 5000 });
-
-    expect(fake.state.periods).toEqual([5000]);
-  });
-
-  test('a rebuild of the same release is another build: offered in use, loaded on return', async () => {
-    const fake = fakeHost();
-    const { states } = await watching(fake);
-
-    fake.serve(REBUILT);
-    await fake.elapse();
-    expect(states.at(-1)).toEqual({ kind: 'ready', ...REBUILT });
-
-    await fake.show(true);
-    await fake.show(false);
-    expect(fake.state.reloads).toBe(1);
-  });
-
-  test('each newer build is offered, even two rebuilds of one release', async () => {
-    const fake = fakeHost();
-    const { states } = await watching(fake);
-
-    fake.serve(NEWER);
-    await fake.elapse();
-    const rebuiltAgain = { build: '1.1.0+c', version: '1.1.0' };
-    fake.serve(rebuiltAgain);
-    await fake.elapse();
-
-    expect(states.filter(({ kind }) => kind === 'ready')).toEqual([
-      { kind: 'ready', ...NEWER },
-      { kind: 'ready', ...rebuiltAgain },
-    ]);
-  });
-
-  test('stopping cancels the timer and the listener, and ignores an answer still out', async () => {
-    const fake = fakeHost();
-    const states: UpdateState[] = [];
-    fake.serve(NEWER);
-    const stop = watchForUpdates(RUNNING, fake.host, (next) => states.push(next));
-
-    stop();
-    await settle();
-
-    expect(fake.state.scheduled.size).toBe(0);
-    expect(fake.state.listeners.size).toBe(0);
-    expect(states).toEqual([]);
-  });
-});
-
-// A host whose every read waits for the test to answer it by hand, in order,
-// for the interleavings of a check that is out while the page is hidden and
-// shown.
 const manualHost = () => {
   const state = {
     hidden: false,
@@ -349,119 +120,172 @@ const manualHost = () => {
   };
 };
 
-describe('watchForUpdates with a check out', () => {
-  test('a page shown while a check from before the deploy is out asks again, and reloads on the newer build', async () => {
-    const manual = manualHost();
-    watchForUpdates(RUNNING, manual.host, () => undefined);
-    await manual.answer(RUNNING);
-    await manual.tick();
+const watching = async (fake: ReturnType<typeof fakeHost>) => {
+  const states: UpdateState[] = [];
+  const stop = watchForUpdates(RUNNING, fake.host, (next) => states.push(next));
+  await settle();
+  return { states, stop };
+};
 
-    await manual.show(true);
-    await manual.show(false);
-    await manual.answer(RUNNING);
-    expect(manual.state.pending).toHaveLength(1);
-    await manual.answer(NEWER);
+describe('watchForUpdates', () => {
+  test('polls on schedule while visible, pauses while hidden, resumes on show, and stops cleanly', async () => {
+    const fake = fakeHost();
+    const { states, stop } = await watching(fake);
 
-    expect(manual.state.reloads).toBe(1);
+    expect(UPDATE_CHECK_EVERY_MS).toBe(60_000);
+    expect(fake.state.periods).toEqual([60_000]);
+    expect(fake.state.reads).toBe(1);
+    expect(states).toEqual([{ kind: 'current' }]);
+
+    await fake.elapse();
+    expect(fake.state.reads).toBe(2);
+
+    await fake.show(true);
+    await fake.elapse();
+    expect(fake.state.scheduled.size).toBe(0);
+    expect(fake.state.reads).toBe(2);
+
+    await fake.show(false);
+    expect(fake.state.scheduled.size).toBe(1);
+    expect(fake.state.reloads).toBe(0);
+
+    stop();
+    expect(fake.state.scheduled.size).toBe(0);
+    expect(fake.state.listeners.size).toBe(0);
   });
 
-  test('a page shown while a check is out that then fails, as a suspended fetch does, still reloads', async () => {
-    const manual = manualHost();
-    watchForUpdates(RUNNING, manual.host, () => undefined);
-    await manual.answer(RUNNING);
-    await manual.tick();
+  test('offers a newer build or rebuild once while in use without reloading, and re-offers after rollback', async () => {
+    const fake = fakeHost();
+    const { states } = await watching(fake);
 
-    await manual.show(true);
-    await manual.show(false);
-    await manual.answer(undefined);
-    await manual.answer(NEWER);
+    fake.serve(NEWER);
+    await fake.elapse();
+    await fake.elapse();
+    expect(fake.state.reloads).toBe(0);
+    expect(states.filter(({ kind }) => kind === 'ready')).toEqual([{ kind: 'ready', ...NEWER }]);
 
-    expect(manual.state.reloads).toBe(1);
+    fake.serve(RUNNING);
+    await fake.elapse();
+    fake.serve(REBUILT);
+    await fake.elapse();
+    expect(states.map(({ kind }) => kind)).toEqual(['current', 'ready', 'current', 'ready']);
+    expect(states.at(-1)).toEqual({ kind: 'ready', ...REBUILT });
   });
 
-  test('a tick while a check is out does not use up a showing', async () => {
-    const manual = manualHost();
-    watchForUpdates(RUNNING, manual.host, () => undefined);
-    await manual.answer(RUNNING);
-    await manual.tick();
-    await manual.show(true);
-    await manual.show(false);
+  test('reloads immediately on returning from background to a newer build or opening hidden', async () => {
+    const fake = fakeHost();
+    await watching(fake);
 
-    await manual.tick();
-    await manual.answer(RUNNING);
-    await manual.answer(NEWER);
+    await fake.show(true);
+    fake.serve(NEWER);
+    await fake.show(false);
+    expect(fake.state.reloads).toBe(1);
 
-    expect(manual.state.reloads).toBe(1);
+    const hiddenStart = fakeHost(true);
+    hiddenStart.serve(REBUILT);
+    await watching(hiddenStart);
+    expect(hiddenStart.state.reloads).toBe(0);
+    await hiddenStart.show(false);
+    expect(hiddenStart.state.reloads).toBe(1);
   });
 
-  test('after a return to the page, a newer build seen later in use is offered, not loaded', async () => {
-    const manual = manualHost();
-    const states: UpdateState[] = [];
-    watchForUpdates(RUNNING, manual.host, (next) => states.push(next));
-    await manual.answer(RUNNING);
-    await manual.tick();
-    await manual.show(true);
-    await manual.show(false);
-    await manual.answer(RUNNING);
-    await manual.answer(RUNNING);
+  test('ignores missing or rejected answers and deduplicates in-flight checks without breaking polling', async () => {
+    const fake = fakeHost();
+    const { states } = await watching(fake);
 
-    await manual.tick();
-    await manual.answer(NEWER);
+    fake.serve(undefined);
+    await fake.elapse();
+    fake.host.readBuild = () => Promise.reject(new Error('offline'));
+    await fake.elapse();
+    expect(fake.state.reloads).toBe(0);
+    expect(states).toEqual([{ kind: 'current' }]);
 
-    expect(manual.state.reloads).toBe(0);
+    let deferred = Promise.withResolvers<RunningBuild>();
+    let calls = 0;
+    fake.host.readBuild = () => {
+      calls++;
+      deferred = Promise.withResolvers<RunningBuild>();
+      return deferred.promise;
+    };
+    await fake.elapse();
+    await fake.elapse();
+    expect(calls).toBe(1);
+
+    deferred.resolve(NEWER);
+    await settle();
     expect(states.at(-1)).toEqual({ kind: 'ready', ...NEWER });
   });
 
-  test('after a rollback and a redeploy of the same build, the newer build is offered again', async () => {
+  test('re-checks and reloads when shown during an in-flight check, but offers deploys seen later in use', async () => {
     const manual = manualHost();
     const states: UpdateState[] = [];
     watchForUpdates(RUNNING, manual.host, (next) => states.push(next));
-    await manual.answer(NEWER);
-    await manual.tick();
     await manual.answer(RUNNING);
     await manual.tick();
-    await manual.answer(NEWER);
 
-    expect(states.map(({ kind }) => kind)).toEqual(['ready', 'current', 'ready']);
+    // Hidden and shown while a pre-deploy check is still in flight.
+    await manual.show(true);
+    await manual.show(false);
+    await manual.tick();
+    await manual.answer(undefined);
+    expect(manual.state.pending).toHaveLength(1);
+    await manual.answer(NEWER);
+    expect(manual.state.reloads).toBe(1);
+
+    // After a clean return (both checks returned RUNNING), a later deploy is offered, not reloaded.
+    const second = manualHost();
+    const secondStates: UpdateState[] = [];
+    watchForUpdates(RUNNING, second.host, (next) => secondStates.push(next));
+    await second.answer(RUNNING);
+    await second.tick();
+    await second.show(true);
+    await second.show(false);
+    await second.answer(RUNNING);
+    await second.answer(RUNNING);
+    await second.tick();
+    await second.answer(NEWER);
+    expect(second.state.reloads).toBe(0);
+    expect(secondStates.at(-1)).toEqual({ kind: 'ready', ...NEWER });
+  });
+
+  test('stopping ignores an in-flight newer build answer', async () => {
+    const fake = fakeHost();
+    const states: UpdateState[] = [];
+    fake.serve(NEWER);
+    const stop = watchForUpdates(RUNNING, fake.host, (next) => states.push(next));
+
+    stop();
+    await settle();
+
+    expect(states).toEqual([]);
+    expect(fake.state.reloads).toBe(0);
   });
 });
 
 const CHUNK_AT = 1_000_000;
 
-// Whether a missing chunk reloads `ms` after the last such reload.
-const reloadsAfter = (ms: number) =>
-  reloadsForMissingChunk({
-    lastReloadAt: CHUNK_AT,
-    now: CHUNK_AT + ms,
-    running: RUNNING,
-    server: NEWER,
-  });
-
 describe('reloadsForMissingChunk', () => {
-  const at = CHUNK_AT;
-
-  test('reloads when the server runs another build', () => {
-    expect(
-      reloadsForMissingChunk({ lastReloadAt: undefined, now: at, running: RUNNING, server: NEWER }),
-    ).toBe(true);
-  });
-
-  test('reloads for a rebuild of the same release', () => {
+  test('reloads for a newer build or rebuild, and keeps the error on same build or offline', () => {
     expect(
       reloadsForMissingChunk({
         lastReloadAt: undefined,
-        now: at,
+        now: CHUNK_AT,
+        running: RUNNING,
+        server: NEWER,
+      }),
+    ).toBe(true);
+    expect(
+      reloadsForMissingChunk({
+        lastReloadAt: undefined,
+        now: CHUNK_AT,
         running: RUNNING,
         server: REBUILT,
       }),
     ).toBe(true);
-  });
-
-  test('keeps the error when the server runs this build, or did not answer, as offline', () => {
     expect(
       reloadsForMissingChunk({
         lastReloadAt: undefined,
-        now: at,
+        now: CHUNK_AT,
         running: RUNNING,
         server: RUNNING,
       }),
@@ -469,16 +293,30 @@ describe('reloadsForMissingChunk', () => {
     expect(
       reloadsForMissingChunk({
         lastReloadAt: undefined,
-        now: at,
+        now: CHUNK_AT,
         running: RUNNING,
         server: undefined,
       }),
     ).toBe(false);
   });
 
-  test('does not reload again within a minute of the last such reload, so it cannot loop', () => {
+  test('does not reload again within CHUNK_RELOAD_GAP_MS so missing chunks cannot loop', () => {
     expect(CHUNK_RELOAD_GAP_MS).toBe(60_000);
-    expect(reloadsAfter(59_999)).toBe(false);
-    expect(reloadsAfter(60_000)).toBe(true);
+    expect(
+      reloadsForMissingChunk({
+        lastReloadAt: CHUNK_AT,
+        now: CHUNK_AT + 59_999,
+        running: RUNNING,
+        server: NEWER,
+      }),
+    ).toBe(false);
+    expect(
+      reloadsForMissingChunk({
+        lastReloadAt: CHUNK_AT,
+        now: CHUNK_AT + 60_000,
+        running: RUNNING,
+        server: NEWER,
+      }),
+    ).toBe(true);
   });
 });

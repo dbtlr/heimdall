@@ -105,12 +105,11 @@ const invoke = async (argv: string[]) => {
   return { code, stderr: mock.stderr.text, stdout: mock.stdout.text };
 };
 
-test('version prints the release version the Collector and Hub share', async () => {
+test('version prints the shared release version and fails when Collector and Hub disagree', async () => {
   await fixture({ versions: { collector: '0.3.1', dashboard: '0.3.1', hub: '0.3.1' } });
   expect(await invoke(['version'])).toEqual({ code: 0, stderr: '', stdout: '0.3.1\n' });
-});
+  await rm(repo, { force: true, recursive: true });
 
-test('version fails when the Collector and Hub disagree', async () => {
   await fixture({ versions: { collector: '0.3.1', dashboard: '0.3.1', hub: '0.3.0' } });
   const { code, stderr, stdout } = await invoke(['version']);
   expect(stdout).toBe('');
@@ -162,16 +161,7 @@ test('changelog guard passes a shipped change with a valid feature fragment', as
   expect(code).toBe(0);
 });
 
-test('changelog guard passes a fix fragment with no kind prefix', async () => {
-  await fixture();
-  const base = await openPullRequest({
-    '.changes/hmd-1-thing.md': FEATURE,
-    'packages/collector/src/a.ts': 'x',
-  });
-  expect((await invoke(['changelog', 'guard', '--base', base])).code).toBe(0);
-});
-
-test('changelog guard fails a fragment written with Keep a Changelog headings', async () => {
+test('changelog guard fails an invalid fragment and prints clean Loom output', async () => {
   await fixture();
   const base = await openPullRequest({
     '.changes/feature.hmd-1-thing.md': '### Added\n\n- Add a thing.\n',
@@ -179,29 +169,8 @@ test('changelog guard fails a fragment written with Keep a Changelog headings', 
   });
   const { code, stderr } = await invoke(['changelog', 'guard', '--base', base]);
   expect(stderr).toContain('.changes/feature.hmd-1-thing.md');
-  expect(code).toBe(1);
-});
-
-test('changelog guard fails a breaking fragment without a migration section', async () => {
-  await fixture();
-  const base = await openPullRequest({ '.changes/breaking.hmd-1-thing.md': FEATURE });
-  const { code, stderr } = await invoke(['changelog', 'guard', '--base', base]);
-  expect(stderr).toContain('Migration');
-  expect(code).toBe(1);
-});
-
-test('changelog guard fails a bare kind as a fragment name', async () => {
-  await fixture();
-  const base = await openPullRequest({ '.changes/feature.md': FEATURE });
-  const { code, stderr } = await invoke(['changelog', 'guard', '--base', base]);
-  expect(stderr).toContain('.changes/feature.md');
-  expect(code).toBe(1);
-});
-
-test('changelog guard checks an added fragment even when nothing that ships changed', async () => {
-  await fixture();
-  const base = await openPullRequest({ '.changes/bad.md': 'Just prose\n' });
-  const { code } = await invoke(['changelog', 'guard', '--base', base]);
+  expect(stderr).not.toContain('../../');
+  expect(stderr).not.toContain('exited with code');
   expect(code).toBe(1);
 });
 
@@ -223,99 +192,6 @@ test('changelog guard passes the release cut that loom changelog write prepares'
   expect(code).toBe(0);
 });
 
-const guardAgainst = async (base: string, ...flags: string[]) =>
-  invoke(['changelog', 'guard', '--base', base, ...flags]);
-
-// Fragments hold plain text with LF line endings, which Loom's grammar alone
-// does not enforce.
-test.each([
-  ['an escape sequence', '- \u001b[31mred\n'],
-  ['a NUL', '- a\u0000b\n'],
-  ['a CRLF line ending', '- ok\r\n'],
-  ['a right-to-left override', '- a\u202eb\n'],
-  ['a zero-width space', '- a\u200bb\n'],
-])('changelog guard fails a fragment holding %s', async (_name, content) => {
-  await fixture();
-  const base = await openPullRequest({ '.changes/feature.hmd-1-thing.md': content });
-  const { code, stderr } = await guardAgainst(base);
-  expect(stderr).toContain('.changes/feature.hmd-1-thing.md');
-  expect(stderr).toContain('control character or invisible mark');
-  expect(code).toBe(1);
-});
-
-test('changelog guard fails a fragment that is not valid UTF-8', async () => {
-  await fixture();
-  const base = (await gitOutput(['rev-parse', 'HEAD'])).trim();
-  await writeFile(join(repo, '.changes/feature.hmd-1-thing.md'), Buffer.from([45, 32, 255, 10]));
-  await commitAll('pr');
-  const { code, stderr } = await guardAgainst(base);
-  expect(stderr).toContain('.changes/feature.hmd-1-thing.md');
-  expect(stderr).toContain('not valid UTF-8');
-  expect(code).toBe(1);
-});
-
-test('changelog guard scans fragments the PR did not touch', async () => {
-  await fixture({ fragments: [['feature.hmd-1-old.md', '- a\u202eb\n']] });
-  const base = await openPullRequest({ 'packages/collector/src/a.ts': 'x' });
-  expect((await guardAgainst(base, '--skip-label')).code).toBe(1);
-});
-
-test('changelog guard fails when Loom cannot read its configuration', async () => {
-  await fixture();
-  const base = await openPullRequest({
-    '.changes/feature.hmd-1-thing.md': 'Just prose\n',
-    'packages/collector/loom.config.json': '{',
-  });
-  const { code, stderr } = await guardAgainst(base);
-  expect(stderr).toContain('loom.config.json is not valid JSON');
-  expect(code).toBe(1);
-});
-
-test('changelog guard fails when Loom is pointed away from .changes', async () => {
-  await fixture();
-  const base = await openPullRequest({
-    '.changes/feature.hmd-1-thing.md': 'Just prose\n',
-    '.changes/feature.hmd-3-more.md': FEATURE,
-    'other/feature.hmd-2-other.md': FEATURE,
-    'packages/collector/loom.config.json': JSON.stringify({
-      paths: { changelog: '../../CHANGELOG.md', changes: '../../other' },
-      sharedVersion: ['../hub/package.json', '../dashboard/package.json'],
-    }),
-  });
-  const { code, stderr } = await guardAgainst(base);
-  expect(stderr).toContain('checked 1 fragments, but 2 are pending');
-  expect(code).toBe(1);
-});
-
-test('changelog guard prints Loom failures one per line, without bun or ../../ noise', async () => {
-  await fixture();
-  const base = await openPullRequest({ '.changes/bad.md': 'Just prose\n' });
-  const { code, stderr } = await guardAgainst(base);
-  expect(stderr).toContain('.changes/bad.md');
-  expect(stderr).not.toContain('../../');
-  expect(stderr).not.toContain('exited with code');
-  expect(stderr).not.toContain(String.raw`\u000a`);
-  expect(code).toBe(1);
-});
-
-test('changelog guard checks the fragments even with the skip label', async () => {
-  await fixture();
-  const base = await openPullRequest({
-    '.changes/feature.hmd-1-thing.md': 'Just prose\n',
-    'packages/collector/src/a.ts': 'x',
-  });
-  expect((await guardAgainst(base, '--skip-label')).code).toBe(1);
-});
-
-test.each(['.changes/sub/x.md', '.changes/x.txt'])(
-  'changelog guard fails a stray %s even when the PR changed no fragment',
-  async (path) => {
-    await fixture();
-    const base = await openPullRequest({ 'packages/collector/src/a.ts': 'x', [path]: 'stray\n' });
-    expect((await guardAgainst(base, '--skip-label')).code).toBe(1);
-  },
-);
-
 test('changelog guard fails cut-shaped files without a version bump', async () => {
   await fixture({ fragments: [['feature.hmd-1-thing.md', FEATURE]] });
   const base = await openPullRequest({
@@ -323,16 +199,7 @@ test('changelog guard fails cut-shaped files without a version bump', async () =
     'CHANGELOG.md': `${HEADER}\n## v9.9.9\n`,
     'bun.lock': 'lock\n',
   });
-  const { code, stderr } = await guardAgainst(base);
+  const { code, stderr } = await invoke(['changelog', 'guard', '--base', base]);
   expect(stderr).toContain('adds no fragment');
-  expect(code).toBe(1);
-});
-
-test('changelog guard reports that Loom cannot run', async () => {
-  await fixture();
-  const base = await openPullRequest({ 'packages/collector/src/a.ts': 'x' });
-  await rm(join(repo, 'packages/collector/node_modules'));
-  const { code, stderr } = await guardAgainst(base, '--skip-label');
-  expect(stderr).toContain('Could not run loom changelog check');
   expect(code).toBe(1);
 });

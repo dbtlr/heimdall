@@ -8,13 +8,10 @@ import type { SQL } from 'bun';
 import { dailyFetch } from './fetched-prices.ts';
 import type { PassRecord } from './hub-status.ts';
 import { configArgs, configFile, hubConfig, invoke } from './testing/cli.ts';
-import { migratedDatabase, startTestServer, testDatabase } from './testing/postgres.ts';
+import { migratedDatabase, startTestServer } from './testing/postgres.ts';
 
-// A test run on its own would otherwise pay for `initdb` within its timeout.
 beforeAll(startTestServer, 60_000);
 
-// A list as LiteLLM's gives it: a model no table prices, one the Hub cannot
-// price, and the bundled gpt-5 with an input price a thousand times its own.
 const NEW_MODEL = {
   input_cost_per_token: 2e-6,
   litellm_provider: 'openai',
@@ -28,7 +25,6 @@ const LIST = {
 };
 const SUSPECT = { 'gpt-5': { ...NEW_MODEL, input_cost_per_token: 1.25e-3 } };
 
-// A price list served nearby, counting the requests it answers.
 const listServer = (answer: () => Response) => {
   let requests = 0;
   const server = Bun.serve({
@@ -74,85 +70,39 @@ const overridesFile = async () => {
 };
 
 describe('prices update', () => {
-  test('prints each model it adds entries for and how many it skipped, then that a second run finds nothing new', async () => {
+  test('loads configured overrides, adds new models, warns on unit errors, and reports up to date on second run', async () => {
     await using db = await migratedDatabase();
-    await using list = listServer(() => Response.json(LIST));
+    await using list = listServer(() => Response.json({ ...LIST, ...SUSPECT }));
+    await using overrides = await overridesFile();
     await using config = await hubConfig(db);
-    const args = ['prices', 'update', ...configArgs(config), '--price-source', list.url];
+    const args = [
+      'prices',
+      'update',
+      ...configArgs(config),
+      '--price-source',
+      list.url,
+      '--price-overrides',
+      overrides.path,
+    ];
 
     const first = await invoke(args);
     const second = await invoke(args);
 
-    expect(first.stdout).toBe(
-      'Added fetched prices for fixture-model from 2020-01-01: every prompt.\nSkipped 1 model.\n',
-    );
     expect(first.code).toBe(0);
-    expect(second.stdout).toBe('Prices are up to date.\nSkipped 1 model.\n');
+    expect(first.stderr).toContain('Skipped gpt-5, a possible unit error: Its input price');
+    expect(first.stdout).toBe(
+      'Added fetched prices for fixture-model from 2020-01-01: every prompt.\nSkipped 2 models.\n',
+    );
     expect(second.code).toBe(0);
+    expect(second.stdout).toBe('Prices are up to date.\nSkipped 2 models.\n');
+    expect(await configuredCount(db.sql)).toBe(1);
     expect(await fetchedModels(db.sql)).toEqual(['fixture-model']);
   });
 
-  test('loads the bundled and configured prices first, from the overrides it names', async () => {
-    await using db = await testDatabase();
-    await using list = listServer(() => Response.json(LIST));
-    await using overrides = await overridesFile();
-    await using config = await hubConfig(db);
-
-    const { code } = await invoke([
-      'prices',
-      'update',
-      ...configArgs(config),
-      '--price-source',
-      list.url,
-      '--price-overrides',
-      overrides.path,
-    ]);
-
-    expect(code).toBe(0);
-    expect(await configuredCount(db.sql)).toBe(1);
-  });
-
-  test('warns of a model skipped as a possible unit error', async () => {
-    await using db = await migratedDatabase();
-    await using list = listServer(() => Response.json({ ...LIST, ...SUSPECT }));
-    await using config = await hubConfig(db);
-
-    const { code, stderr, stdout } = await invoke([
-      'prices',
-      'update',
-      ...configArgs(config),
-      '--price-source',
-      list.url,
-    ]);
-
-    expect(stderr).toContain('Skipped gpt-5, a possible unit error: Its input price');
-    expect(stdout).toEndWith('Skipped 2 models.\n');
-    expect(code).toBe(0);
-  });
-
-  test('with the source off, loads the bundled and configured prices, says fetching is off, and exits 0', async () => {
-    await using db = await migratedDatabase();
-    await using overrides = await overridesFile();
-    await using config = await hubConfig(db);
-
-    const { code, stdout } = await invoke([
-      'prices',
-      'update',
-      ...configArgs(config),
-      '--price-overrides',
-      overrides.path,
-    ]);
-
-    expect(stdout).toBe(
-      'Fetching prices is off, so only the bundled and configured prices were loaded.\n',
-    );
-    expect(code).toBe(0);
-    expect(await configuredCount(db.sql)).toBe(1);
-  });
-
-  test('reads the source from the configuration file', async () => {
+  test('with source off loads only bundled/configured prices, and reads source URL from hub.toml', async () => {
     await using db = await migratedDatabase();
     await using list = listServer(() => Response.json(LIST));
+    await using overrides = await overridesFile();
     await using config = await configFile([
       '[database]',
       `url = "${db.url.href}"`,
@@ -160,26 +110,45 @@ describe('prices update', () => {
       `source = "${list.url}"`,
     ]);
 
-    const { code } = await invoke(['prices', 'update', ...configArgs(config)], {
+    const offRun = await invoke([
+      'prices',
+      'update',
+      ...configArgs(config),
+      '--price-overrides',
+      overrides.path,
+    ]);
+    expect(offRun.code).toBe(0);
+    expect(offRun.stdout).toBe(
+      'Fetching prices is off, so only the bundled and configured prices were loaded.\n',
+    );
+    expect(await configuredCount(db.sql)).toBe(1);
+    expect(list.requests).toBe(0);
+
+    const fromConfig = await invoke(['prices', 'update', ...configArgs(config)], {
       configuredPriceSource: true,
     });
-
-    expect(code).toBe(0);
+    expect(fromConfig.code).toBe(0);
     expect(list.requests).toBe(1);
   });
 
-  test.each([
-    ['a status other than 200', () => new Response('{}', { status: 503 }), 'status 503'],
-    ['an answer that is not a JSON object', () => new Response('[]'), 'not a JSON object'],
-    ['a list in which no model fits', () => Response.json({ x: NEW_MODEL.mode }), 'no model'],
-  ])(
-    'on %s, says why and exits 1, with the bundled and configured prices loaded',
-    async (_name, answer, why) => {
-      await using db = await migratedDatabase();
-      await using list = listServer(answer);
-      await using overrides = await overridesFile();
-      await using config = await hubConfig(db);
+  test('on HTTP error, non-object JSON, or empty fitting list, exits 1 with reason while keeping configured prices loaded', async () => {
+    await using db = await migratedDatabase();
+    await using overrides = await overridesFile();
+    await using config = await hubConfig(db);
+    let answer: (() => Response) | undefined;
+    await using list = listServer(() =>
+      answer === undefined ? new Response(null, { status: 500 }) : answer(),
+    );
 
+    const cases: [() => Response, string][] = [
+      [() => new Response('{}', { status: 503 }), 'status 503'],
+      [() => new Response('[]'), 'not a JSON object'],
+      [() => Response.json({ x: NEW_MODEL.mode }), 'no model'],
+    ];
+
+    for (const [nextAnswer, why] of cases) {
+      answer = nextAnswer;
+      // oxlint-disable-next-line no-await-in-loop -- run each failure response in turn.
       const { code, stderr } = await invoke([
         'prices',
         'update',
@@ -189,16 +158,17 @@ describe('prices update', () => {
         '--price-overrides',
         overrides.path,
       ]);
-
       expect(stderr).toContain(why);
       expect(code).toBe(1);
+      // oxlint-disable-next-line no-await-in-loop -- verify DB state after each failure.
       expect(await configuredCount(db.sql)).toBe(1);
+      // oxlint-disable-next-line no-await-in-loop -- verify no fetched prices stored.
       expect(await fetchedModels(db.sql)).toEqual([]);
-    },
-  );
+    }
+  });
 
-  test('refuses a source that is neither an http or https URL nor off', async () => {
-    const { code, stderr } = await invoke([
+  test('refuses invalid schemes and credentialed URLs without leaking the password', async () => {
+    const badScheme = await invoke([
       'prices',
       'update',
       '--database',
@@ -206,13 +176,10 @@ describe('prices update', () => {
       '--price-source',
       'ftp://example.test/prices.json',
     ]);
+    expect(badScheme.stderr).toContain('off');
+    expect(badScheme.code).toBe(2);
 
-    expect(stderr).toContain('off');
-    expect(code).toBe(2);
-  });
-
-  test('refuses a source with a user name or password, and says the URL must omit them', async () => {
-    const { code, stderr } = await invoke([
+    const creds = await invoke([
       'prices',
       'update',
       '--database',
@@ -220,21 +187,18 @@ describe('prices update', () => {
       '--price-source',
       'https://user:secret@example.test/prices.json',
     ]);
-
-    expect(stderr).toContain('without a user name or password');
-    expect(stderr).not.toContain('secret');
-    expect(code).toBe(2);
+    expect(creds.stderr).toContain('without a user name or password');
+    expect(creds.stderr).not.toContain('secret');
+    expect(creds.code).toBe(2);
   });
 });
 
-// The Hub's status row, as serve writes it.
 const pricesRun = async (sql: SQL) => {
   const [row]: { last_runs: Record<string, PassRecord> }[] =
     await sql`SELECT last_runs FROM hub_status`;
   return row?.last_runs.prices;
 };
 
-// Polls `check` until it holds, for at most a few seconds.
 const eventually = async (check: () => Promise<boolean>) => {
   for (let tries = 0; tries < 200; tries += 1) {
     // oxlint-disable-next-line no-await-in-loop -- polls until it holds.
@@ -247,10 +211,17 @@ const eventually = async (check: () => Promise<boolean>) => {
 };
 
 describe('serve', () => {
-  test('fetches as it starts, logs each model it adds and each possible unit error, and keeps the entries across a restart', async () => {
+  test('fetches on startup, logs added/suspect models, keeps entries across restart, and records off pass without fetching', async () => {
     await using db = await migratedDatabase();
     await using list = listServer(() => Response.json({ ...LIST, ...SUSPECT }));
-    await using config = await hubConfig(db);
+    await using config = await configFile([
+      'host = "127.0.0.1"',
+      'port = 0',
+      '[database]',
+      `url = "${db.url.href}"`,
+      '[prices]',
+      'source = "off"',
+    ]);
     const args = ['serve', ...configArgs(config)];
 
     const { code, stdout } = await invoke(args, {
@@ -258,7 +229,10 @@ describe('serve', () => {
       whileServing: () =>
         eventually(async () => (await pricesRun(db.sql))?.succeeded_at !== undefined),
     });
+    expect(list.requests).toBe(1);
+
     await invoke(args, {
+      configuredPriceSource: true,
       whileServing: () => eventually(async () => (await pricesRun(db.sql))?.off === true),
     });
 
@@ -269,6 +243,10 @@ describe('serve', () => {
     expect(stdout).toMatch(/Z warning: Skipped gpt-5, a possible unit error: Its input price, /u);
     expect(stdout).not.toContain('fixture-unfit');
     expect(await fetchedModels(db.sql)).toEqual(['fixture-model']);
+    const offRun = await pricesRun(db.sql);
+    expect(offRun).toMatchObject({ off: true });
+    expect(offRun?.started_at).toBeUndefined();
+    expect(list.requests).toBe(1);
   });
 
   test('warns when a fetch fails, keeps serving, and records the prices pass failing', async () => {
@@ -290,36 +268,13 @@ describe('serve', () => {
     expect(code).toBe(130);
     expect(await fetchedModels(db.sql)).toEqual([]);
   });
-
-  test('with the source off, records the prices pass as off and never fetches', async () => {
-    await using db = await migratedDatabase();
-    await using list = listServer(() => Response.json(LIST));
-    await using config = await configFile([
-      'host = "127.0.0.1"',
-      'port = 0',
-      '[database]',
-      `url = "${db.url.href}"`,
-      '[prices]',
-      'source = "off"',
-    ]);
-
-    await invoke(['serve', ...configArgs(config)], {
-      configuredPriceSource: true,
-      whileServing: () => eventually(async () => (await pricesRun(db.sql)) !== undefined),
-    });
-
-    const run = await pricesRun(db.sql);
-    expect(run).toMatchObject({ off: true });
-    expect(run?.started_at).toBeUndefined();
-    expect(list.requests).toBe(0);
-  });
 });
 
 describe('the daily fetch', () => {
   const DAY = 86_400_000;
 
-  test('fetches when the process has had no successful fetch in the last day, and retries a failure on the next run', async () => {
-    const clock = { now: 0 };
+  test('fetches once per day, retries failures on next run, and re-runs when the clock goes back', async () => {
+    const clock = { now: 10 * DAY };
     let fetches = 0;
     let fails = false;
     const run = dailyFetch({
@@ -333,11 +288,11 @@ describe('the daily fetch', () => {
     });
 
     await run();
-    clock.now = DAY - 1;
+    clock.now += DAY - 1;
     await run();
     expect(fetches).toBe(1);
 
-    clock.now = DAY;
+    clock.now += 1;
     fails = true;
     let failure: unknown;
     try {
@@ -346,29 +301,18 @@ describe('the daily fetch', () => {
       failure = error;
     }
     expect(failure).toEqual(new Error('unreachable'));
-    clock.now = DAY + 3_600_000;
+
+    clock.now += 3_600_000;
     fails = false;
     await run();
     expect(fetches).toBe(3);
-    clock.now = 2 * DAY;
+
+    clock.now += DAY - 1;
     await run();
     expect(fetches).toBe(3);
-  });
 
-  test('is due when the clock has gone back since its last success', async () => {
-    const clock = { now: 10 * DAY };
-    let fetches = 0;
-    const run = dailyFetch({
-      fetch: async () => {
-        fetches += 1;
-      },
-      now: () => clock.now,
-    });
-
+    clock.now -= DAY;
     await run();
-    clock.now -= 1;
-    await run();
-
-    expect(fetches).toBe(2);
+    expect(fetches).toBe(4);
   });
 });

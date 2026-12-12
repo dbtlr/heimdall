@@ -2,10 +2,11 @@ import { expect, test } from 'bun:test';
 
 import { CODE_ALPHABET, newCode, readCode, showCode } from './pairing.ts';
 
-test('a new code is 8 characters of the code alphabet', () => {
+test('newCode generates unique 8-character codes from the code alphabet', () => {
   for (let i = 0; i < 100; i += 1) {
     expect(newCode()).toMatch(/^[0-9A-HJKMNP-TV-Z]{8}$/u);
   }
+  expect(newCode()).not.toBe(newCode());
 });
 
 // Every byte value fills one code character. 256 is a multiple of 32, so when
@@ -30,34 +31,32 @@ test('every random byte value maps to each character equally often', () => {
   expect(new Set(counts.values())).toEqual(new Set([8]));
 });
 
-test('two new codes differ', () => {
-  expect(newCode()).not.toBe(newCode());
-});
-
-test('a code is shown as two groups of four joined by a dash', () => {
+test('showCode formats a code as two groups of four joined by a dash', () => {
   expect(showCode('7K3MQ9XA')).toBe('7K3M-Q9XA');
 });
 
-test.each([
-  ['as shown', '7K3M-Q9XA'],
-  ['without the dash', '7K3MQ9XA'],
-  ['in lowercase', '7k3m-q9xa'],
-  ['with surrounding whitespace', '  7K3M-Q9XA\n'],
-])('a code typed %s reads as the code', (_, typed) => {
-  expect(readCode(typed)).toBe('7K3MQ9XA');
+test('readCode normalizes valid codes with or without dash, case, and outer whitespace', () => {
+  for (const typed of ['7K3M-Q9XA', '7K3MQ9XA', '7k3m-q9xa', '  7K3M-Q9XA\n']) {
+    expect(readCode(typed)).toBe('7K3MQ9XA');
+  }
 });
 
-test.each([
-  ['too short', '7K3M-Q9X'],
-  ['too long', '7K3M-Q9XAB'],
-  ['a letter outside the alphabet', '7K3M-Q9XU'],
-  ['a dash in the wrong place', '7K3-MQ9XA'],
-  ['two dashes', '7K3M--Q9XA'],
-  ['a space inside', '7K3M Q9XA'],
-  ['a letter that only uppercases into the alphabet', '7K3M-Q9\u00DF'],
-  ['a Kelvin sign in place of a K', '7\u212A3M-Q9XA'],
-  ['empty', ''],
-  ['not a string', 12_345_678],
-])('a code that is %s is malformed', (_, typed) => {
-  expect(readCode(typed)).toBeUndefined();
+test('readCode rejects codes with invalid length, alphabet, dash placement, or internal whitespace', () => {
+  for (const typed of [
+    '7K3M-Q9X',
+    '7K3M-Q9XAB',
+    '7K3M-Q9XU',
+    '7K3-MQ9XA',
+    '7K3M--Q9XA',
+    '7K3M Q9XA',
+    '',
+  ]) {
+    expect(readCode(typed)).toBeUndefined();
+  }
+});
+
+test('readCode rejects non-ASCII case-folding lookalikes and non-string inputs', () => {
+  for (const typed of ['7K3M-Q9\u00DF', '7\u212A3M-Q9XA', 12_345_678]) {
+    expect(readCode(typed)).toBeUndefined();
+  }
 });

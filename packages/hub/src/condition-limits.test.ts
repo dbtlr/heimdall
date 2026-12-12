@@ -43,7 +43,7 @@ test('clock limits default to 30, 120, and 300 seconds, inherit per field per Sy
     note: 20,
     warning: 120,
   });
-  const invalid = [
+  for (const clock of [
     { hysteresis: 0 },
     { note: 5 },
     { note: 120 },
@@ -53,8 +53,7 @@ test('clock limits default to 30, 120, and 300 seconds, inherit per field per Sy
     { note: -1 },
     { note: '30' },
     { unknown: 1 },
-  ];
-  for (const clock of invalid) {
+  ]) {
     expect(() => parseConditionLimits({ clock })).toThrow();
     expect(() => parseConditionLimits({ systems: { 'laptop-1': { clock } } })).toThrow();
   }
@@ -90,32 +89,7 @@ test('hot-process limits inherit individual core and rolling duration settings p
   expect(() => parseConditionLimits({ process: { cores: 4 } })).not.toThrow();
 });
 
-test('load limits inherit fleet values and validate the complete System override', () => {
-  const limits = parseConditionLimits({
-    cpu: { percent: 85 },
-    systems: { 'laptop-1': { cpu: { noteMinutes: 20 }, memory: { percent: 95 } } },
-  });
-  expect(limits.cpu).toEqual({
-    noteMinutes: 30,
-    noteWindowMinutes: 60,
-    percent: 85,
-    warningMinutes: 120,
-    warningWindowMinutes: 240,
-  });
-  expect(limits.systems.get('laptop-1')?.cpu).toEqual({ ...limits.cpu, noteMinutes: 20 });
-  expect(limits.systems.get('laptop-1')?.memory).toEqual({
-    percent: 95,
-    warningMinutes: 30,
-    warningWindowMinutes: 60,
-  });
-  expect(() => parseConditionLimits({ cpu: { noteMinutes: 61 } })).toThrow();
-  expect(() => parseConditionLimits({ memory: { warningWindowMinutes: 30_000 } })).toThrow();
-  expect(() =>
-    parseConditionLimits({ systems: { 'laptop-1': { cpu: { warningMinutes: 10 } } } }),
-  ).toThrow();
-});
-
-test('disk limits inherit fields per System', () => {
+test('CPU, memory, and disk limits inherit fleet values per System and validate complete overrides', () => {
   const limits = parseConditionLimits({
     cpu: { percent: 85 },
     disk: { note: 60, warning: 75 },
@@ -137,36 +111,53 @@ test('disk limits inherit fields per System', () => {
     warning: 75,
   });
   expect(limits.systems.has('server-1')).toBe(false);
-  expect(limits.systems.get('laptop-1')?.cpu).toEqual({
-    noteMinutes: 15,
+  expect(limits.cpu).toEqual({
+    noteMinutes: 30,
     noteWindowMinutes: 60,
     percent: 85,
     warningMinutes: 120,
     warningWindowMinutes: 240,
   });
+  expect(limits.systems.get('laptop-1')?.cpu).toEqual({ ...limits.cpu, noteMinutes: 15 });
   expect(limits.systems.get('laptop-1')?.memory).toEqual({
     percent: 95,
     warningMinutes: 20,
     warningWindowMinutes: 60,
   });
+  expect(() => parseConditionLimits({ cpu: { noteMinutes: 61 } })).toThrow();
+  expect(() => parseConditionLimits({ memory: { warningWindowMinutes: 30_000 } })).toThrow();
+  expect(() =>
+    parseConditionLimits({ systems: { 'laptop-1': { cpu: { warningMinutes: 10 } } } }),
+  ).toThrow();
 });
 
-test.each([
-  { disk: { note: 80 } },
-  { disk: { note: 4 } },
-  { disk: { hysteresis: 0 } },
-  { disk: { alert: 101 } },
-  { disk: { warning: '80' } },
-  { disk: { unknown: 80 } },
-  { systems: { 'bad.name': { disk: { alert: 95 } } } },
-  { systems: { 'laptop-1': { disk: { warning: 88 } } } },
-  { systems: { 'laptop-1': { service_down: 'note' } } },
-  { cpu: { percent: 0 } },
-  { memory: { percent: 101 } },
-  { cpu: { noteWindowMinutes: 500 } },
-  { systems: { 'laptop-1': { memory: { warningWindowMinutes: 10 } } } },
-])('invalid limits are refused: %j', (value) => {
-  expect(() => parseConditionLimits(value)).toThrow();
+test('refuses invalid fleet and System limits with full key paths in error messages', () => {
+  for (const value of [
+    { disk: { note: 80 } },
+    { disk: { note: 4 } },
+    { disk: { hysteresis: 0 } },
+    { disk: { alert: 101 } },
+    { disk: { warning: '80' } },
+    { disk: { unknown: 80 } },
+    { systems: { 'bad.name': { disk: { alert: 95 } } } },
+    { systems: { 'laptop-1': { disk: { warning: 88 } } } },
+    { systems: { 'laptop-1': { service_down: 'note' } } },
+    { cpu: { percent: 0 } },
+    { memory: { percent: 101 } },
+    { cpu: { noteWindowMinutes: 500 } },
+    { systems: { 'laptop-1': { memory: { warningWindowMinutes: 10 } } } },
+  ]) {
+    expect(() => parseConditionLimits(value)).toThrow();
+  }
+
+  expect(() => parseConditionLimits({ disk: { noet: 1 } })).toThrow(
+    new Error('conditions.disk.noet: not a setting'),
+  );
+  expect(() => parseConditionLimits({ cpu: { percent: 'high' }, disk: { noet: 1 } })).toThrow(
+    new Error(
+      'conditions.cpu.percent: Invalid input: expected number, received string; conditions.disk.noet: not a setting',
+    ),
+  );
 });
 
 test('serve refuses invalid inherited System limits before touching its database', async () => {
@@ -184,13 +175,15 @@ test('serve refuses invalid inherited System limits before touching its database
   expect(result.stderr).not.toContain('Could not prepare the database');
 });
 
+const storedDiskLimits = (sql: SQL): Promise<{ disk: unknown; system: string }[]> =>
+  sql`SELECT system, limits->'disk' AS disk FROM condition_limits ORDER BY system`;
+
 test('serve judges disk using fleet defaults and partial System overrides from hub.toml', async () => {
   await using db = await migratedDatabase();
   const now = Date.now();
   for (const system of ['laptop-1', 'server-1']) {
     // oxlint-disable-next-line no-await-in-loop -- seed each System before serving.
     await storeToken(db.sql, { pairedAt: now, system, token: system });
-    // Sent at the time it is received, so that no clock skew is judged.
     const body = { ...report(system, [now]), sentAt: now };
     body.samples[0]?.disks.splice(0, body.samples[0].disks.length, {
       mount: '/',
@@ -240,9 +233,6 @@ test('serve judges disk using fleet defaults and partial System overrides from h
   expect(result.stderr).toBe('');
 });
 
-const storedDiskLimits = (sql: SQL): Promise<{ disk: unknown; system: string }[]> =>
-  sql`SELECT system, limits->'disk' AS disk FROM condition_limits ORDER BY system`;
-
 test('stored limits hold the fleet defaults and each overridden System, replaced as a whole', async () => {
   await using db = await migratedDatabase();
   await storeConditionLimits(
@@ -280,15 +270,4 @@ test('stored limits hold the fleet defaults and each overridden System, replaced
   expect(await storedDiskLimits(db.sql)).toEqual([
     { disk: { alert: 90, hysteresis: 5, note: 65, warning: 80 }, system: '' },
   ]);
-});
-
-test('a bad conditions value is refused with one sentence naming its full key', () => {
-  expect(() => parseConditionLimits({ disk: { noet: 1 } })).toThrow(
-    new Error('conditions.disk.noet: not a setting'),
-  );
-  expect(() => parseConditionLimits({ cpu: { percent: 'high' }, disk: { noet: 1 } })).toThrow(
-    new Error(
-      'conditions.cpu.percent: Invalid input: expected number, received string; conditions.disk.noet: not a setting',
-    ),
-  );
 });

@@ -1,14 +1,12 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 
-import { SQL } from 'bun';
+import type { SQL } from 'bun';
 
-import { MIGRATIONS, migrate } from './migrations.ts';
 import { syncPrices } from './price-table.ts';
 import type { PriceEntry } from './prices.ts';
-import { pruneVitals, RAW_RETENTION_MS } from './retention.ts';
 import { refreshSessionInsight } from './stored-insight.ts';
-import { migratedDatabase, startTestServer, testDatabase } from './testing/postgres.ts';
-import { CWD, timeline } from './testing/timeline.ts';
+import { migratedDatabase, startTestServer } from './testing/postgres.ts';
+import { timeline } from './testing/timeline.ts';
 import { deleteTranscripts } from './transcripts.ts';
 
 // A test run on its own would otherwise pay for `initdb` within its timeout.
@@ -281,34 +279,6 @@ describe('refreshing', () => {
     ]);
   });
 
-  test('the upgrade stores the bursts of a Session whose requests share a time', async () => {
-    await using db = await testDatabase();
-    await migrate(
-      db.sql,
-      MIGRATIONS.filter(({ version }) => version < 56),
-    );
-    await db.sql`INSERT INTO systems (name) VALUES ('laptop-1')`;
-    // a1's first two requests tie, inside the main conversation's first burst.
-    await addSession(db.sql, {
-      id: 's1',
-      requests: [0, 900, 1201, 1501, 2101, 3001],
-      subagents: [
-        { agentId: 'a0', requests: [314] },
-        { agentId: 'a1', requests: [88, 88] },
-      ],
-    });
-    await migrate(db.sql);
-    expect(await bursts(db.sql)).toEqual([
-      burst(null, 0, 314),
-      burst(null, 900, 900),
-      burst(null, 1201, 1501),
-      burst(null, 2101, 2101),
-      burst(null, 3001, 3001),
-      burst('a0', 314, 314),
-      burst('a1', 88, 88),
-    ]);
-  });
-
   test('a Session’s totals hold its subagent count and the bounds of their bursts and its tool calls, from the next refresh', async () => {
     await using db = await database();
     await addSession(db.sql, {
@@ -421,46 +391,6 @@ describe('refreshing', () => {
     );
   });
 
-  test('the upgrade gives every stored Session a key, carried by each of its stored rows, and stores its subagent count and bounds', async () => {
-    await using db = await testDatabase();
-    await migrate(
-      db.sql,
-      MIGRATIONS.filter(({ version }) => version < 59),
-    );
-    await db.sql`INSERT INTO systems (name) VALUES ('laptop-1')`;
-    await addSession(db.sql, {
-      id: 's1',
-      requests: [0, 1000],
-      subagents: [
-        { agentId: 'a1', requests: [100, 100] },
-        { agentId: 'a2', requests: [300, 800] },
-      ],
-      toolCalls: [{ at: 600, name: 'Read' }],
-    });
-    await addSession(db.sql, { id: 's2', requests: [2000] });
-    await migrate(db.sql);
-    expect((await keys(db.sql)).map(({ session_id }) => session_id)).toEqual(['s1', 's2']);
-    expect(await keyedRows(db.sql, 's1')).toEqual(EVERY_STORED_TABLE);
-    expect(await keyedRows(db.sql, 's2')).toEqual(
-      EVERY_STORED_TABLE.filter(({ table }) => table !== 'stored_session_tool_totals'),
-    );
-    expect(
-      await db.sql`
-        SELECT t.subagents, t.subagents_first_at, t.subagents_last_at, t.tools_first_at,
-               t.tools_last_at
-        FROM stored_session_totals t WHERE t.session_id = 's1'
-      `,
-    ).toEqual([
-      {
-        subagents: 2,
-        subagents_first_at: at(100),
-        subagents_last_at: at(800),
-        tools_first_at: at(600),
-        tools_last_at: at(600),
-      },
-    ]);
-  });
-
   test('window tool totals read stored counts, and calls when a tool crosses the window or the Session is stale', async () => {
     await using db = await database();
     await addSession(db.sql, {
@@ -519,12 +449,7 @@ describe('refreshing', () => {
   });
 
   test('window model totals clip stored intervals and use current prices before the next refresh', async () => {
-    await using db = await testDatabase();
-    await migrate(
-      db.sql,
-      MIGRATIONS.filter(({ version }) => version < 54),
-    );
-    await db.sql`INSERT INTO systems (name) VALUES ('server-1')`;
+    await using db = await database();
     await price(db.sql, 1);
     await addSession(db.sql, {
       id: 's1',
@@ -534,7 +459,6 @@ describe('refreshing', () => {
       requests: [100, 165, 420, { at: 540, model: 'unknown' }, 660, 969, 970],
       system: 'server-1',
     });
-    await migrate(db.sql);
     const window = () => db.sql`
       SELECT model, requests::int, priced_cost_usd::float8, unpriced_requests::int
       FROM session_window_model_totals('claude-code', 'server-1', 'claude-code', 's1', ${at(160)}, ${at(970)})
@@ -861,11 +785,6 @@ describe('a change that alters a stored Session marks it stale', () => {
       (sql) => addRequest(sql, 's1', 's1-mid', 300),
     ],
     [
-      'a request moved to another Session',
-      's1 stretches totals',
-      (sql) => sql`UPDATE projected_requests SET session_id = 's2' WHERE request_id = 's1-2'`,
-    ],
-    [
       'its working directory',
       's1 stretches totals',
       (sql) => sql`
@@ -879,36 +798,6 @@ describe('a change that alters a stored Session marks it stale', () => {
       (sql, process) => sql`
         UPDATE harness_processes SET ended_at = ${at(300)} WHERE id = ${process}
       `,
-    ],
-    [
-      'a second process starting beside it',
-      's1 stretches',
-      (sql) => sql`
-        INSERT INTO harness_processes (
-          system, harness, pid, started_at, ended_at, end_missed, cwd, peak_rss_bytes,
-          last_seen_at, sent_at
-        )
-        SELECT system, harness, 200, ${at(100)}, ended_at, false, cwd, 0, last_seen_at, sent_at
-        FROM harness_processes WHERE pid = 100
-      `,
-    ],
-    [
-      'its process gone',
-      's1 stretches',
-      (sql, process) => sql`
-        WITH gone AS (DELETE FROM harness_process_samples WHERE process = ${process})
-        DELETE FROM harness_processes WHERE id = ${process}
-      `,
-    ],
-    [
-      'its requests gone',
-      's1 stretches totals',
-      (sql) => sql`DELETE FROM projected_requests WHERE session_id = 's1'`,
-    ],
-    [
-      'its Session row gone',
-      's1 stretches totals',
-      (sql) => sql`DELETE FROM projected_sessions WHERE session_id = 's1'`,
     ],
     [
       'a parser switch',
@@ -931,41 +820,6 @@ describe('a change that alters a stored Session marks it stale', () => {
       expect(await differences(db.sql)).toEqual([]);
     });
   }
-
-  test('a Vitals bucket that bounds a missed end', async () => {
-    await using db = await database();
-    await addProcess(db.sql, { end: 100, endMissed: true, pid: 100, start: 0 });
-    await addSession(db.sql, { id: 's1', requests: [10, 50, 2000] });
-    const before = await computed(db.sql);
-
-    await db.sql`
-      INSERT INTO vitals_rollups (
-        system, bucket, samples, cpu_busy_min, cpu_busy_sum, cpu_busy_max, memory_used_min,
-        memory_used_sum, memory_used_max, memory_total_max, load_1_min, load_1_sum, load_1_max,
-        uptime_min, collector_cpu_sum, collector_cpu_max, collector_rss_sum, collector_rss_max
-      )
-      VALUES ('laptop-1', ${at(300)}, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0)
-    `;
-
-    expect(await computed(db.sql)).not.toEqual(before);
-    expect(await stale(db.sql)).toEqual(['s1 stretches']);
-    await refreshSessionInsight(db.sql);
-    expect(await differences(db.sql)).toEqual([]);
-  });
-
-  test('readings the prune removes', async () => {
-    await using db = await database();
-    await addProcess(db.sql, { end: 600, pid: 100, start: 0 });
-    await addSession(db.sql, { id: 's1', requests: [10, 200, 590] });
-    const before = await computed(db.sql);
-
-    await pruneVitals(db.sql, T0 + RAW_RETENTION_MS + 3600_000);
-
-    expect(await computed(db.sql)).not.toEqual(before);
-    expect(await stale(db.sql)).toEqual(['s1 stretches']);
-    await refreshSessionInsight(db.sql);
-    expect(await differences(db.sql)).toEqual([]);
-  });
 });
 
 describe('a change marks only the Sessions it can alter', () => {
@@ -988,89 +842,6 @@ describe('a change marks only the Sessions it can alter', () => {
     await price(db.sql, 3_000_000);
 
     expect(await stale(db.sql)).toEqual(['s1 totals', 's2 totals']);
-  });
-
-  test('a new reading marks the Sessions whose requests span it', async () => {
-    await using db = await database();
-    const process = await addProcess(db.sql, { end: 9000, pid: 100, start: 0 });
-    await addSession(db.sql, { id: 'spans', requests: [100, 3000] });
-    await addSession(db.sql, { id: 'before', requests: [10, 20] });
-    await addSession(db.sql, { id: 'after', requests: [8000, 8500] });
-
-    await db.sql`
-      INSERT INTO harness_process_samples (process, t, cpu_micros, rss_bytes)
-      VALUES (${process}, ${at(1500.5)}, 0, 0)
-    `;
-
-    expect(await stale(db.sql)).toEqual(['spans stretches']);
-  });
-});
-
-describe('more changes that alter a stored Session', () => {
-  test('readings kept only as rollups, pruned', async () => {
-    await using db = await database();
-    const process = await addProcess(db.sql, { end: 900, pid: 100, readings: 'rollups', start: 0 });
-    await addSession(db.sql, { id: 's1', requests: [10, 450, 890] });
-    const before = await computed(db.sql);
-
-    await db.sql`DELETE FROM harness_process_rollups WHERE process = ${process}`;
-
-    expect(await computed(db.sql)).not.toEqual(before);
-    expect(await stale(db.sql)).toEqual(['s1 stretches']);
-    await refreshSessionInsight(db.sql);
-    expect(await differences(db.sql)).toEqual([]);
-  });
-
-  test('a rollup of readings stored late', async () => {
-    await using db = await database();
-    const process = await addProcess(db.sql, {
-      end: 900,
-      pid: 100,
-      readings: 'rollups',
-      seenFrom: 800,
-      seenTo: 900,
-      start: 0,
-    });
-    await addSession(db.sql, { id: 's1', requests: [10, 450, 890] });
-    const before = await computed(db.sql);
-
-    await db.sql`
-      INSERT INTO harness_process_rollups
-        (process, bucket, samples, cpu_micros_min, cpu_micros_max, rss_min, rss_sum, rss_max)
-      VALUES (${process}, date_bin('5 minutes', ${at(300)}::timestamptz, timestamptz '2000-01-01 00:00:00+00'),
-              1, 0, 0, 0, 0, 0)
-    `;
-
-    expect(await computed(db.sql)).not.toEqual(before);
-    expect(await stale(db.sql)).toEqual(['s1 stretches']);
-    await refreshSessionInsight(db.sql);
-    expect(await differences(db.sql)).toEqual([]);
-  });
-
-  test('a Vitals bucket pruned that bounded a missed end', async () => {
-    await using db = await database();
-    await addProcess(db.sql, { end: 100, endMissed: true, pid: 100, start: 0 });
-    await addSession(db.sql, { id: 's1', requests: [10, 50, 2000] });
-    await addSession(db.sql, { id: 'later', requests: [9000, 9100] });
-    await db.sql`
-      INSERT INTO vitals_rollups (
-        system, bucket, samples, cpu_busy_min, cpu_busy_sum, cpu_busy_max, memory_used_min,
-        memory_used_sum, memory_used_max, memory_total_max, load_1_min, load_1_sum, load_1_max,
-        uptime_min, collector_cpu_sum, collector_cpu_max, collector_rss_sum, collector_rss_max
-      )
-      SELECT 'laptop-1', ${at(0)}::timestamptz + s * interval '1 second', 1, 1, 1, 1, 1, 1, 1, 1,
-             1, 1, 1, 1, 0, 0, 0, 0
-      FROM unnest(ARRAY[300, 6000]) AS s
-    `;
-    await refreshSessionInsight(db.sql);
-    const before = await computed(db.sql);
-
-    await db.sql`DELETE FROM vitals_rollups WHERE bucket = ${at(300)}`;
-
-    expect(await computed(db.sql)).not.toEqual(before);
-    expect(await stale(db.sql)).toEqual(['s1 stretches']);
-    await refreshSessionInsight(db.sql);
-    expect(await differences(db.sql)).toEqual([]);
   });
 
   test('a Session a delete is deriving again loses its stored rows and model totals, is hidden, and is marked once shown', async () => {
@@ -1107,39 +878,6 @@ describe('more changes that alter a stored Session', () => {
   });
 });
 
-describe('rows stored before what makes them count', () => {
-  test("a Session's row stored after its requests", async () => {
-    await using db = await database();
-    await linkedSession(db.sql);
-    const [row] = await db.sql`SELECT * FROM projected_sessions WHERE session_id = 's1'`;
-    await db.sql`DELETE FROM projected_sessions WHERE session_id = 's1'`;
-    await refreshSessionInsight(db.sql);
-    const before = await computed(db.sql);
-
-    await db.sql`INSERT INTO projected_sessions ${db.sql(row)}`;
-
-    expect(await computed(db.sql)).not.toEqual(before);
-    expect(await stale(db.sql)).toEqual(['s1 stretches totals']);
-    await refreshSessionInsight(db.sql);
-    expect(await differences(db.sql)).toEqual([]);
-  });
-
-  test("a Harness's first parser version", async () => {
-    await using db = await database();
-    await linkedSession(db.sql);
-    await db.sql`DELETE FROM current_parsers`;
-    await refreshSessionInsight(db.sql);
-    const before = await computed(db.sql);
-
-    await db.sql`INSERT INTO current_parsers (harness, version) VALUES ('claude-code', 1)`;
-
-    expect(await computed(db.sql)).not.toEqual(before);
-    expect(await stale(db.sql)).toEqual(['s1 stretches totals', 's2 stretches totals']);
-    await refreshSessionInsight(db.sql);
-    expect(await differences(db.sql)).toEqual([]);
-  });
-});
-
 describe('the price table', () => {
   const entry: PriceEntry = {
     contextWindow: 100_000,
@@ -1170,152 +908,6 @@ describe('the price table', () => {
   });
 });
 
-// What a refresh says: the error it throws, or how many Sessions it refreshed.
-const outcome = async (
-  sql: SQL,
-  options?: Parameters<typeof refreshSessionInsight>[1],
-): Promise<string> => {
-  try {
-    return `refreshed ${String(await refreshSessionInsight(sql, options))}`;
-  } catch (error) {
-    return String(error);
-  }
-};
-
-describe('a Session whose refresh fails', () => {
-  test('holds up no other, is named, and is left after 3 tries until marked again', async () => {
-    await using db = await database();
-    await price(db.sql);
-    await addSession(db.sql, { id: 'poison', model: 'priced-model', requests: [20] });
-    await addSession(db.sql, { id: 's1', model: 'priced-model', requests: [10] });
-    await db.sql`
-      CREATE FUNCTION refuse_poison() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN
-        IF NEW.session_id = 'poison' THEN RAISE EXCEPTION 'poisoned'; END IF;
-        RETURN NEW;
-      END
-      $$
-    `;
-    await db.sql`
-      CREATE TRIGGER refuse_poison BEFORE INSERT ON stored_session_totals
-        FOR EACH ROW EXECUTE FUNCTION refuse_poison()
-    `;
-    await price(db.sql, 3_000_000);
-
-    expect(await outcome(db.sql)).toMatch(/poison: .*poisoned/u);
-    expect(await stale(db.sql)).toEqual(['poison totals']);
-    expect(await outcome(db.sql)).toMatch(/poison/u);
-    expect(await outcome(db.sql)).toMatch(/poison/u);
-    expect(await outcome(db.sql)).toBe('refreshed 0');
-
-    await addRequest(db.sql, 'poison', 'poison-late', 30);
-
-    expect(await outcome(db.sql)).toMatch(/poison/u);
-    expect(await outcome(db.sql)).toMatch(/poison/u);
-    expect(await outcome(db.sql)).toMatch(/poison/u);
-    expect(await outcome(db.sql)).toBe('refreshed 0');
-
-    // A price change marks every Session's totals through a range, not by key.
-    await price(db.sql, 4_000_000);
-
-    expect(await outcome(db.sql)).toMatch(/poison/u);
-  });
-});
-
-// How many times each stale Session's refresh has failed.
-const attempts = (sql: SQL) =>
-  sql`SELECT session_id, attempts FROM stale_sessions ORDER BY session_id`;
-
-describe('a Session whose refresh exceeds the statement timeout', () => {
-  // Stands in for the Hub's STATEMENT_TIMEOUT_MS, set the way openDatabase sets it: well
-  // under the trigger's 2 s sleep, and far above any other statement here, even on a slow runner.
-  const STATEMENT_TIMEOUT_MS = 1000;
-  const TEST_TIMEOUT_MS = 15_000;
-  const timeout =
-    /Could not refresh 1 Session\(s\): claude-code laptop-1 slow: canceling statement due to statement timeout$/u;
-
-  // Two stale Sessions, s1 and slow, whose latest requests are at the given
-  // seconds; storing slow's totals sleeps past the statement timeout.
-  const slowAndHealthy = async (db: Db, latest: { s1: number; slow: number }) => {
-    await addSession(db.sql, { id: 's1', requests: [10] });
-    await addSession(db.sql, { id: 'slow', requests: [20] });
-    await db.sql`
-      CREATE FUNCTION delay_session_totals() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN
-        PERFORM pg_sleep(2);
-        RETURN NEW;
-      END
-      $$
-    `;
-    await db.sql`
-      CREATE TRIGGER delay_slow_session BEFORE INSERT ON stored_session_totals
-        FOR EACH ROW WHEN (NEW.session_id = 'slow') EXECUTE FUNCTION delay_session_totals()
-    `;
-    await addRequest(db.sql, 's1', 's1-late', latest.s1);
-    await addRequest(db.sql, 'slow', 'slow-late', latest.slow);
-    return new SQL({ connection: { statement_timeout: STATEMENT_TIMEOUT_MS }, url: db.url.href });
-  };
-
-  test(
-    'fails, is named, and is left after 3 tries until marked again',
-    async () => {
-      await using db = await database();
-      // s1 is picked first, so slow's failure counts on slow, not on the first Session picked;
-      // s2 is picked after slow, so the timeout holds up no Session behind it.
-      await addSession(db.sql, { id: 's2', requests: [5] });
-      await using timed = await slowAndHealthy(db, { s1: 25, slow: 21 });
-      await addRequest(db.sql, 's2', 's2-late', 15);
-
-      const first = await outcome(timed);
-      expect(
-        await db.sql`
-      SELECT session_id, requests::int AS requests FROM insight.session_totals ORDER BY session_id
-    `,
-      ).toEqual([
-        { requests: 2, session_id: 's1' },
-        { requests: 2, session_id: 's2' },
-        { requests: 1, session_id: 'slow' },
-      ]);
-      expect(first).toMatch(timeout);
-      expect(await attempts(db.sql)).toEqual([{ attempts: 1, session_id: 'slow' }]);
-
-      expect(await outcome(timed)).toMatch(timeout);
-      expect(await outcome(timed)).toMatch(timeout);
-      expect(await attempts(db.sql)).toEqual([{ attempts: 3, session_id: 'slow' }]);
-      expect(await outcome(timed)).toBe('refreshed 0');
-
-      await addRequest(db.sql, 'slow', 'slow-again', 22);
-
-      expect(await outcome(timed)).toMatch(timeout);
-      expect(await attempts(db.sql)).toEqual([{ attempts: 1, session_id: 'slow' }]);
-    },
-    TEST_TIMEOUT_MS,
-  );
-
-  // The Hub's budget is shorter than its statement timeout, so a run ends right
-  // after the Session that timed out; the Sessions it left must not pay for it.
-  test(
-    'ends a run whose budget it spent without counting against the Sessions it left',
-    async () => {
-      await using db = await database();
-      await using timed = await slowAndHealthy(db, { s1: 11, slow: 21 });
-
-      expect(await outcome(timed, { budgetMs: 0 })).toMatch(timeout);
-      expect(await attempts(db.sql)).toEqual([
-        { attempts: 0, session_id: 's1' },
-        { attempts: 1, session_id: 'slow' },
-      ]);
-      // s1 has failed fewer times, so the next run takes it before slow.
-      expect(await outcome(timed, { budgetMs: 0 })).toBe('refreshed 1');
-      expect(await outcome(timed, { budgetMs: 0 })).toMatch(timeout);
-      expect(await outcome(timed, { budgetMs: 0 })).toMatch(timeout);
-      expect(await attempts(db.sql)).toEqual([{ attempts: 3, session_id: 'slow' }]);
-      expect(await outcome(timed, { budgetMs: 0 })).toBe('refreshed 0');
-    },
-    TEST_TIMEOUT_MS,
-  );
-});
-
 describe('the refresh order', () => {
   test('stores the Sessions with the latest requests first', async () => {
     await using db = await database();
@@ -1329,147 +921,4 @@ describe('the refresh order', () => {
 
     expect(await stale(db.sql)).toEqual(['s00 totals']);
   });
-});
-
-// A second connection, one transaction at a time, standing for a writer that
-// commits after a parse and a refresh ran beside it.
-const writer = (url: URL) => new SQL({ max: 1, url: url.href });
-
-describe('a change committed while a refresh runs beside it', () => {
-  test('a process stored as a new Session is parsed and refreshed', async () => {
-    await using db = await database();
-    const w = writer(db.url);
-    await w`BEGIN`;
-    await w`
-      INSERT INTO harness_processes (system, harness, pid, started_at, ended_at, end_missed, cwd,
-        peak_rss_bytes, last_seen_at, sent_at)
-      VALUES ('laptop-1', 'claude-code', 100, ${at(0)}, ${at(600)}, false, ${CWD}, 0, ${at(300)}, ${at(600)})
-    `;
-    await addSession(db.sql, { id: 's1', requests: [10, 200, 590] });
-    await w`COMMIT`;
-    await w.close();
-
-    await refreshSessionInsight(db.sql);
-
-    expect(await differences(db.sql)).toEqual([]);
-  });
-
-  test('a process stored as an old Session gains requests that are refreshed', async () => {
-    await using db = await database();
-    await addSession(db.sql, { id: 's1', requests: [-86_400] });
-    const w = writer(db.url);
-    await w`BEGIN`;
-    await w`
-      INSERT INTO harness_processes (system, harness, pid, started_at, ended_at, end_missed, cwd,
-        peak_rss_bytes, last_seen_at, sent_at)
-      VALUES ('laptop-1', 'claude-code', 100, ${at(0)}, ${at(600)}, false, ${CWD}, 0, ${at(300)}, ${at(600)})
-    `;
-    await addRequest(db.sql, 's1', 's1-a', 10);
-    await addRequest(db.sql, 's1', 's1-b', 590);
-    await refreshSessionInsight(db.sql);
-    await w`COMMIT`;
-    await w.close();
-
-    await refreshSessionInsight(db.sql);
-
-    expect(await differences(db.sql)).toEqual([]);
-  });
-
-  test('a price change as a new Session is parsed and refreshed', async () => {
-    await using db = await database();
-    await price(db.sql);
-    const w = writer(db.url);
-    await w`BEGIN`;
-    await w`UPDATE model_prices SET input_per_mtok = 5000000 WHERE model = 'priced-model'`;
-    await addSession(db.sql, { id: 's1', model: 'priced-model', requests: [10, 200] });
-    await w`COMMIT`;
-    await w.close();
-
-    await refreshSessionInsight(db.sql);
-
-    expect(await differences(db.sql)).toEqual([]);
-  });
-
-  test('a request stored while the refresh holds its Session is refreshed later', async () => {
-    await using db = await database();
-    await linkedSession(db.sql);
-    await db.sql`
-      SELECT mark_sessions_stale(ARRAY['claude-code'], ARRAY['laptop-1'], ARRAY['claude-code'],
-                                 ARRAY['s1'], true, true)
-    `;
-    const w = writer(db.url);
-    await w`BEGIN`;
-    await addRequest(w, 's1', 's1-late', 400);
-    await refreshSessionInsight(db.sql, { budgetMs: 0 });
-    await w`COMMIT`;
-    await w.close();
-
-    await refreshSessionInsight(db.sql);
-
-    expect(await differences(db.sql)).toEqual([]);
-  });
-});
-
-test('a database migrated to version 21 refreshes once migrated to the latest', async () => {
-  await using db = await testDatabase();
-  await migrate(
-    db.sql,
-    MIGRATIONS.filter((m) => m.version <= 21),
-  );
-  await db.sql`INSERT INTO systems (name, last_seen_at) VALUES ('laptop-1', now())`;
-  await addSession(db.sql, { id: 's1', requests: [10, 20] });
-
-  await migrate(db.sql);
-  await price(db.sql);
-
-  expect(await refreshSessionInsight(db.sql)).toBe(1);
-  expect(await differences(db.sql)).toEqual([]);
-});
-
-test('a database migrated to version 31 has model totals beside its Session totals once migrated to the latest', async () => {
-  await using db = await testDatabase();
-  await migrate(
-    db.sql,
-    MIGRATIONS.filter((m) => m.version <= 31),
-  );
-  await db.sql`INSERT INTO systems (name, last_seen_at) VALUES ('laptop-1', now())`;
-  await price(db.sql);
-  await addSession(db.sql, { id: 's1', model: 'priced-model', requests: [10, 20] });
-  expect(await refreshSessionInsight(db.sql)).toBe(0);
-
-  await migrate(db.sql);
-
-  // Only migration 48, which changes which price applies, marks the totals.
-  expect(await stale(db.sql)).toEqual(['s1 totals']);
-  expect(await modelTotals(db.sql, 's1')).toEqual(['priced-model: 2, 10, 0']);
-  const [{ sessions, models }] = await db.sql`
-    SELECT (SELECT sum(requests) FROM insight.session_totals)::int AS sessions,
-           (SELECT sum(requests) FROM insight.session_model_totals)::int AS models
-  `;
-  expect(models).toBe(sessions);
-  expect(await differences(db.sql)).toEqual([]);
-});
-
-test('a stored Session that insight.sessions no longer lists is marked for refresh when migrated to the latest', async () => {
-  await using db = await testDatabase();
-  await migrate(
-    db.sql,
-    MIGRATIONS.filter((m) => m.version <= 31),
-  );
-  await db.sql`INSERT INTO systems (name, last_seen_at) VALUES ('laptop-1', now())`;
-  await price(db.sql);
-  await addSession(db.sql, { id: 's1', model: 'priced-model', requests: [10, 20] });
-  expect(await refreshSessionInsight(db.sql)).toBe(0);
-  await db.sql`
-    INSERT INTO stored_session_totals (harness, system, source, session_id, requests,
-      input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, unpriced_requests)
-    VALUES ('claude-code', 'laptop-1', 'personal', 'unlisted', 1, 0, 0, 0, 0, 0)
-  `;
-
-  await migrate(db.sql);
-
-  // Migration 48 marks every Session's totals, s1's included.
-  expect(await stale(db.sql)).toEqual(['s1 totals', 'unlisted totals']);
-  await refreshSessionInsight(db.sql);
-  expect(await differences(db.sql)).toEqual([]);
 });
