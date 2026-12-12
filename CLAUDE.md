@@ -7,6 +7,7 @@ Cheap observability for a personal fleet and the agent work done on it: a Collec
 - [docs/decisions/](docs/decisions/): settled decisions. Anything that contradicts an ADR needs Drew's explicit agreement.
 - [docs/roadmap.md](docs/roadmap.md): milestones, v1 scope, and what is deliberately out of it.
 - [docs/spec.md](docs/spec.md): the roles and contracts any provisioner follows.
+- Before mocking, implementing, or reviewing dashboard UI, read [the dashboard design contract](packages/dashboard/DESIGN.md). Apply its signal and layout rules to the changed screens and run the relevant review checks.
 
 ## Boundaries
 

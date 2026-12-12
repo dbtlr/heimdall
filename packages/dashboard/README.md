@@ -4,6 +4,8 @@ The web app that shows the fleet. It is a TanStack Start app (React, Tailwind CS
 
 It runs under Bun, like the Hub, and uses Bun's built-in `SQL`.
 
+This README describes the dashboard as it ships. For mocks, UI changes, and reviews, follow [the dashboard design contract](DESIGN.md).
+
 ## Database URL
 
 The app reads the URL of the Hub's database from the first of these that is set:

@@ -1,0 +1,63 @@
+---
+description: "Design contract for the Heimdall dashboard: what leads on each screen, what signals mean, and how to review a change."
+---
+
+# Heimdall dashboard design contract
+
+**Show what the fleet is doing on an ordinary day.** An operator should be able to point to a System, see what is running there, tell how recent the evidence is, and recognize what needs action. When something fails, give it priority and a direct path to the evidence. When nothing needs action, give that space back to the work.
+
+Apply these rules to mocks, implementation, and review. They describe the target for new and changed UI, not a claim that every [shipping screen](README.md) already follows them. Use the [glossary](../../docs/glossary.md) for names and the [spec](../../docs/spec.md) for what the Hub knows. Following a link should add detail without changing the answer.
+
+## What leads on each screen
+
+On desktop (1024 px and wider), combine Home and Systems in one **Fleet** overview. The heading refers to the monitored fleet, regardless of provisioner. Show these in order:
+
+1. **Summary.** Show reporting and sleeping Systems, Service health, job outcomes, and running Sessions. Give counts in context: “1 of 24 Services down” or “23 up · 1 unknown”. Don't repeat the summary in a second verdict or a row of metric cards.
+2. **Exceptions, only when present.** List open alerts before warnings. Leave notes out. Name the subject, System, problem, and duration or last success. Link to the evidence: “View checks”, “View runs”, or the Condition itself. If space is short, show how many more there are and link to all of them.
+3. **Systems by default.** Use one row per paired System. Align Last seen, CPU trend and current value, memory, disk, Services, jobs, and active projects. Keep the same Systems and exceptions when switching to **Timeline**, a six-hour comparison of CPU and agent activity. This is a view of the board, not a history page.
+4. **Supporting detail.** Show today's list-price cost by project, the usual cost by this time when known, recent job outcomes, and disk growth by System and mount. Label forecasts as estimates and use the Hub's limits.
+
+On a phone, keep the short Home briefing, bottom navigation, and safe areas. Open details on demand rather than shrinking the desktop table. At every width, keep the same status, units, time window, and destination for the same fact.
+
+| Question | Where to look |
+| --- | --- |
+| What is happening on one System? | Its Vitals, processes, records, and open Conditions. Keep unpaired history distinct from the paired fleet. |
+| Is a Service up? | Services for status and installed versions. Open the Service for checks, availability, stops, and version history. |
+| Did a job run? | Jobs, directly in desktop navigation. Lead with failing or overdue jobs, then show recent outcomes and next due times. |
+| Which work coincided with load? | Agents, then the project or Session for requests, models, and cost. Overlap alone does not establish cause. |
+| What can wait? | Maintenance for available updates, pending packages, and reboots. Keep warnings and alerts visible with other actionable Conditions. |
+| What changed? | Activity for history and pinned moments, or a System's Activity tab. Keep the [old history route](src/routes/timeline.tsx) redirecting to Activity. |
+| Can I trust the data? | Show evidence age in place. Link to Hub status for intake, processing, storage, and delivery problems. |
+
+## Keep urgency, evidence, and history separate
+
+**Read the Hub's level.** Alert means act now, warning means act this week, and note means information. A System's health follows its worst open level. Notes alone leave it healthy, however many there are. Old evidence never lowers an open level. Show active silences and failed delivery. A silence holds notifications only. Delivery trouble belongs to the Hub, not to a System. See [ADR-0017](../../docs/decisions/0017-the-hub-sets-condition-levels.md) and [ADR-0020](../../docs/decisions/0020-the-hub-delivers-alerts-through-ntfy.md).
+
+**Report coverage separately.** Last seen means the Hub heard from a System, not that a check passed. Distinguish no Systems paired, no Report yet, expected sleep, stale readings, and a failed read. Show when retained readings were observed. Never substitute zero for missing data or infer “all healthy” from the absence of warnings and alerts.
+
+**Keep restarts out of attention.** An open Service down Condition wins. Otherwise, show “Up” only with fresh passing checks and “Unknown” without sufficient evidence. Label checks held during sleep as last known. Keep the restart note and filter in Services and stops in Activity. Even repeated restarts add no badge or sort priority. Don't guess whether a stop was intentional. See [ADR-0021](../../docs/decisions/0021-the-collector-logs-service-stops-and-the-hub-raises-a-note.md) and [ADR-0022](../../docs/decisions/0022-services-show-their-version-and-the-hub-checks-upstreams.md).
+
+**Name what you count.** An attention badge counts what needs action in that section. The Services badge counts down Services, not stops or Conditions. Hide a zero attention badge. Keep zero results visible in filters. Don't interchange counts of Conditions, affected Systems, and affected Services.
+
+**Separate deadlines from outcomes.** A job can be overdue before its first run or after a successful run. Show both facts: “Overdue · No run recorded” or “Overdue · Last success yesterday”. A failed backup marks the job and System, not the CPU trace.
+
+**Name the time window.** Running means a Session had a request in the last five minutes, not that a process is alive. Distinguish the Session's lifetime cost from today's cost since the viewer's local midnight. Include completed Sessions in the daily project breakdown. Use the same requests as the daily total. If any request lacks a price, say “at least”.
+
+## Use Slate consistently
+
+Reuse a shared component first. Compose it or add an option before creating another. Keep Slate's dark navy surfaces and Inter. [The stylesheet](src/styles.css) owns the values. Use its semantic tokens, not colors sampled from a mock.
+
+- **Layout.** Use [contentFrame](src/lib/layout.ts). Left-align names and right-align readings. Reserve space for failure labels so columns stay put on refresh. Separate comparable rows with spacing and rules. Use a [card](src/components/ui/card.tsx) for a distinct task such as an inspector, not for each value or inside another card.
+- **Type.** Give each desktop destination one visible page title. Start with 24 px semibold for the title, 16 px sentence-case headings, 14 px rows, and 12–13 px supporting text. Use foreground or muted foreground, not `--dim`, for essential qualifiers, times, and actions. Apply tabular figures only to aligned readings and clocks. Inter's tabular hyphen spreads names like `server-1` apart. Reserve monospace for literals such as paths and versions.
+- **Status.** Pair words with [ConditionGlyph](src/components/condition-glyph.tsx) and [MARK_COLOR](src/components/attention-status.tsx): red square for alert, orange triangle for warning, amber diamond for note, green ring for cleared, muted hollow ring for unknown. A green dot marks a healthy reporting System. A moon marks expected sleep. Neither hides an open warning or alert.
+- **Charts.** Use `--plot` for neutral measurements. Color a resource by its own Condition only. Reserve `--chart-1` through `--chart-3` for Harnesses. Use `--series-*` for other breakdowns and the dedicated review shades for seats. Match legend marks to lines and bars. Label units and scales. Distinguish the latest sample from a bucket average.
+- **Time.** Reuse the [Activity axis](src/components/activity-axis.tsx). Align ticks across lanes. Break lines at gaps. Retain the trace up to sleep and mark the known sleep interval, without shading earlier missing samples as sleep.
+- **Navigation.** Use `--link` for navigation and `--select` for choices and pins. An available update is neither a selection nor a Condition. Follow the [Services table](src/components/services-table.tsx) for a single link covering a row, with a visible action and keyboard focus. Give distinct actions separate named targets. Never rely on hover alone.
+- **Controls.** Use [segmented controls](src/components/range-picker.tsx) for exclusive choices and [filter chips](src/components/filter-sheet.tsx) for narrowing results. Give primary view and range controls a 44 px target and show selection with more than hue. Preserve shareable views, filters, and pins in the URL so Back restores context.
+
+## Review the changed paths
+
+1. Trace a failure from the summary to its evidence. Check subject, level, and time. Clear it: the action disappears and the history remains.
+2. Try a quiet fleet with several recovered restarts, then a missing check, a sleeping laptop, a job overdue before its first run, and an open alert with old evidence. Check the badge, row, and detail together.
+3. Try empty, single, and overflowing lists, long names, and three-digit counts. Reach every omitted item. Tab through the actions and identify states without color.
+4. Compare 1024 and 1440 px with 768 and 390 px. If phone behavior or layout changed, check it on a real iPhone. Verify that switching views and returning from detail preserve context.
