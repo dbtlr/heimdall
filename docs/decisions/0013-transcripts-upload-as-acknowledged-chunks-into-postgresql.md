@@ -4,7 +4,7 @@ title: ADR-0013 - Transcripts upload as acknowledged chunks into PostgreSQL, fro
 description: "A System captures transcripts only from the sources its Collector configuration lists, each a Harness with an optional directory and name. The Collector uploads each file of a Harness's session tree as gzipped chunks; the Hub checks the offset, stores the chunk in PostgreSQL, and acknowledges it in one transaction. The Collector spools what the Hub has not acknowledged, without a size limit, and nothing expires on the Hub until it is deleted on purpose."
 status: accepted
 created: 2026-10-09
-modified: 2026-10-11
+modified: 2026-12-12
 ---
 
 # Transcripts upload as acknowledged chunks into PostgreSQL, from sources each System opts into

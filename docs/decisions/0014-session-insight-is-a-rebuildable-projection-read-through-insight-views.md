@@ -4,7 +4,7 @@ title: ADR-0014 - Session insight is a rebuildable projection, read through insi
 description: "The Hub derives Session insight from the transcript archive as a projection at request and tool-call grain, built by a versioned parser per Harness and rebuilt whenever that version changes. Agents and the dashboard read it through one set of SQL views in an insight schema, which carry facts and locators but no transcript content, and which a read-only database role can query. Cost is computed in the views at API list prices, never stored."
 status: accepted
 created: 2026-10-11
-modified: 2026-11-20
+modified: 2026-12-12
 ---
 
 # Session insight is a rebuildable projection, read through insight views
