@@ -1,0 +1,1 @@
+- **The Hub records archive growth and refresh pressure** (HMD-341). It keeps individual refresh passes for 14 days and daily summaries for a year. These aggregate measurements survive transcript deletion and System purge until they expire.

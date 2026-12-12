@@ -64,9 +64,16 @@ export const refreshSessionInsight = async (
   return finish(refreshed, failed);
 };
 
+// The pass finished processing its queue but individual Sessions failed.
+export class SessionRefreshError extends Error {
+  override name = 'SessionRefreshError';
+}
+
 const finish = (refreshed: number, failed: readonly string[]): number => {
   if (failed.length > 0) {
-    throw new Error(`Could not refresh ${failed.length} Session(s): ${failed.join('; ')}`);
+    throw new SessionRefreshError(
+      `Could not refresh ${failed.length} Session(s): ${failed.join('; ')}`,
+    );
   }
   return refreshed;
 };

@@ -18,6 +18,8 @@ const FLEET_TABLES = new Set([
   'hub_listening',
   'hub_status',
   'model_prices',
+  'scale_daily',
+  'scale_passes',
   'schema_migrations',
   'upstream_checks',
   'upstream_releases',
@@ -31,6 +33,7 @@ const PAIRING_TABLES = new Set(['paired_systems', 'pairing_codes', 'silences']);
 const TRANSCRIPT_TABLES = new Set([
   'parse_progress',
   'projected_holders',
+  'projected_request_counts',
   'projected_requests',
   'projected_sessions',
   'projected_subagents',

@@ -8,6 +8,7 @@ export type HubPass =
   | 'delivery'
   | 'parse'
   | 'refresh'
+  | 'scale'
   | 'listening'
   | 'upstreams'
   | 'prices';
