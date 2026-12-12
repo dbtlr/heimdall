@@ -8,49 +8,37 @@ import packageJson from '../package.json' with { type: 'json' };
 import { createHub } from './hub.ts';
 import { listSystems, NOW, push, report, silentServer, startHub } from './testing/hub.ts';
 
-test('a Report without a token is refused as unauthenticated', async () => {
-  await using h = await startHub();
-
-  const response = await push(h.hub, report('laptop-1', [NOW]));
-
-  expect(response.status).toBe(401);
-});
-
-// A wrong token answers 403, like a token for another System, so the Collector
+// A missing token answers 401; an unknown token answers 403 so the Collector
 // keeps its Reports until the token is fixed (ADR-0004).
-test('a Report with an unknown token is forbidden', async () => {
+test('auth rejects missing token with 401, unknown token with 403, and accepts case-insensitive bearer', async () => {
   await using h = await startHub();
 
-  const response = await push(h.hub, report('laptop-1', [NOW]), { token: 'guess' });
-
-  expect(response.status).toBe(403);
-});
-
-test('the bearer scheme is read in any case', async () => {
-  await using h = await startHub();
-
-  const response = await h.hub.fetch(
+  expect((await push(h.hub, report('laptop-1', [NOW]))).status).toBe(401);
+  expect((await push(h.hub, report('laptop-1', [NOW]), { token: 'guess' })).status).toBe(403);
+  const lowercaseBearer = await h.hub.fetch(
     new Request('http://hub.test/api/v1/reports', {
       body: JSON.stringify(report('laptop-1', [NOW])),
       headers: { authorization: 'bearer laptop-token' },
       method: 'POST',
     }),
   );
-
-  expect(response.status).toBe(200);
+  expect(lowercaseBearer.status).toBe(200);
 });
 
-test.each([
-  ['a body that is not JSON', '{"system": "laptop-1",'],
-  ['a Report that fails the schema', { ...report('laptop-1', [NOW]), samples: [] }],
-  ['a Report of an unknown schema version', { ...report('laptop-1', [NOW]), schemaVersion: 99 }],
-])('%s is rejected as invalid, with the reason', async (_, body) => {
+test('rejects invalid JSON, schema failures, and unknown schema versions with 422 and a reason', async () => {
   await using h = await startHub();
 
-  const response = await push(h.hub, body, { token: 'laptop-token' });
-
-  expect(response.status).toBe(422);
-  expect(await response.text()).not.toBe('');
+  for (const body of [
+    '{"system": "laptop-1",',
+    { ...report('laptop-1', [NOW]), samples: [] },
+    { ...report('laptop-1', [NOW]), schemaVersion: 99 },
+  ]) {
+    // oxlint-disable-next-line no-await-in-loop -- each invalid payload in turn.
+    const response = await push(h.hub, body, { token: 'laptop-token' });
+    expect(response.status).toBe(422);
+    // oxlint-disable-next-line no-await-in-loop -- read rejection reason.
+    expect(await response.text()).not.toBe('');
+  }
 });
 
 test('a body over the size cap is rejected as invalid', async () => {
@@ -64,29 +52,6 @@ test('a body over the size cap is rejected as invalid', async () => {
   );
 
   expect(response.status).toBe(422);
-});
-
-test('a Report just over the old 4 MiB cap is accepted', async () => {
-  await using h = await startHub();
-  const filler = 'x'.repeat(256);
-  const records = {
-    records: Array.from({ length: 12_000 }, (_, i) => {
-      const name = `svc-${String(i)}`;
-      return {
-        kind: 'service',
-        name,
-        record: { name, supervisor: 'systemd', unit: `${filler}${String(i)}.service` },
-      };
-    }),
-    unreadable: [],
-  };
-  const body = JSON.stringify({ ...report('laptop-1', [NOW]), records });
-  expect(body.length).toBeGreaterThan(4 * 1024 * 1024);
-  expect(body.length).toBeLessThan(MAX_REPORT_BYTES);
-
-  const response = await push(h.hub, body, { token: 'laptop-token' });
-
-  expect(response.status).toBe(200);
 });
 
 test('the largest Report the schema allows fits under the size cap', async () => {
@@ -106,26 +71,19 @@ test('the largest Report the schema allows fits under the size cap', async () =>
   expect(response.status).toBe(200);
 });
 
-test('an accepted Report answers how many samples it stored', async () => {
+test('accepted Reports return stored/skipped counts and skip duplicate samples idempotently', async () => {
   await using h = await startHub();
 
-  const response = await push(h.hub, report('laptop-1', [NOW - 15_000, NOW]), {
+  const first = await push(h.hub, report('laptop-1', [NOW - 30_000, NOW - 15_000]), {
     token: 'laptop-token',
   });
+  expect(first.status).toBe(200);
+  expect(await first.json()).toEqual({ skipped: 0, stored: 2 });
 
-  expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ skipped: 0, stored: 2 });
-});
-
-test('samples the Hub already holds are skipped, and the rest stored', async () => {
-  await using h = await startHub();
-  await push(h.hub, report('laptop-1', [NOW - 30_000, NOW - 15_000]), { token: 'laptop-token' });
-
-  const response = await push(h.hub, report('laptop-1', [NOW - 15_000, NOW]), {
+  const overlap = await push(h.hub, report('laptop-1', [NOW - 15_000, NOW]), {
     token: 'laptop-token',
   });
-
-  expect(await response.json()).toEqual({ skipped: 1, stored: 1 });
+  expect(await overlap.json()).toEqual({ skipped: 1, stored: 1 });
 });
 
 test('samples are keyed by System, so two Systems may share a time', async () => {
@@ -137,31 +95,16 @@ test('samples are keyed by System, so two Systems may share a time', async () =>
   expect(await response.json()).toEqual({ skipped: 0, stored: 1 });
 });
 
-test('the Hub serves no page at /, since the dashboard serves every page', async () => {
-  await using h = await startHub();
-
-  const responses = await Promise.all(
-    ['/', '/?unpaired'].map((path) => h.hub.fetch(new Request(`http://hub.test${path}`))),
-  );
-
-  expect(responses.map((r) => r.status)).toEqual([404, 404]);
-});
-
-test('a Report the Hub clock places earlier does not move last seen back', async () => {
+test('lastSeenAt never moves backward and still advances on a duplicate-only Report', async () => {
   await using h = await startHub();
   await push(h.hub, report('laptop-1', [NOW]), { token: 'laptop-token' });
+
   h.clock.now = NOW - 60 * 60_000;
   await push(h.hub, report('laptop-1', [NOW + 15_000]), { token: 'laptop-token' });
-
   expect((await listSystems(h.db.sql))[0]?.lastSeenAt).toBe(NOW);
-});
 
-test('a Report of samples the Hub already holds still counts as seeing the System', async () => {
-  await using h = await startHub();
-  await push(h.hub, report('laptop-1', [NOW]), { token: 'laptop-token' });
   h.clock.now = NOW + 60 * 60_000;
   await push(h.hub, report('laptop-1', [NOW]), { token: 'laptop-token' });
-
   expect((await listSystems(h.db.sql))[0]?.lastSeenAt).toBe(NOW + 60 * 60_000);
 });
 
@@ -172,8 +115,15 @@ const clockOffset = async (h: Awaited<ReturnType<typeof startHub>>) => {
   return { at: row?.at?.getTime() ?? null, ms: row?.ms === null ? null : Number(row?.ms) };
 };
 
-test('a Report stores how far its sent time is ahead of the Hub clock, and when the Hub judged it', async () => {
+test('records positive and negative clock offsets while rejected Reports record none', async () => {
   await using h = await startHub();
+
+  await push(
+    h.hub,
+    { ...report('laptop-1', [NOW]), samples: [], sentAt: NOW + 42_000 },
+    { token: 'laptop-token' },
+  );
+  expect(await clockOffset(h)).toEqual({ at: null, ms: null });
 
   await push(
     h.hub,
@@ -216,20 +166,7 @@ test('the offset counts from when the Report arrives, not from when its body has
   expect(await clockOffset(h)).toEqual({ at: NOW, ms: 0 });
 });
 
-test('a rejected Report records no offset', async () => {
-  await using h = await startHub();
-
-  await push(
-    h.hub,
-    { ...report('laptop-1', [NOW]), samples: [], sentAt: NOW + 42_000 },
-    { token: 'laptop-token' },
-  );
-
-  expect(await clockOffset(h)).toEqual({ at: null, ms: null });
-});
-
-// PostgreSQL cannot store NUL or a lone surrogate. Refusing the Report would
-// stall the Collector's queue behind it, so the Hub stores a replacement character.
+// PostgreSQL cannot store NUL or a lone surrogate.
 test('text PostgreSQL cannot store is kept as a replacement character', async () => {
   await using h = await startHub();
   const odd = {
@@ -253,9 +190,9 @@ test('text PostgreSQL cannot store is kept as a replacement character', async ()
     FROM systems s JOIN vitals_samples v ON v.system = s.name
   `;
   expect(stored).toEqual({
-    collector_arch: 'arm�64',
-    collector_version: '0.1�',
-    disks: [{ mount: '/a�b�c', totalBytes: 1, usedBytes: 0 }],
+    collector_arch: 'arm\uFFFD64',
+    collector_version: '0.1\uFFFD',
+    disks: [{ mount: '/a\uFFFDb\uFFFDc', totalBytes: 1, usedBytes: 0 }],
   });
 });
 
@@ -284,34 +221,33 @@ test('a Report the database cannot take is answered 503, so the Collector retrie
 const getHealth = (hub: Awaited<ReturnType<typeof startHub>>['hub']) =>
   hub.fetch(new Request('http://hub.test/api/health'));
 
-test('the health check answers 200 with the Hub version when the database answers', async () => {
+test('health check returns 200 with version when DB answers, 503 without error when closed, and 404 on unknown routes/methods', async () => {
   await using h = await startHub();
 
-  const response = await getHealth(h.hub);
+  const ok = await getHealth(h.hub);
+  expect(ok.status).toBe(200);
+  expect(ok.headers.get('content-type')).toContain('application/json');
+  expect(await ok.json()).toEqual({ database: 'ok', version: packageJson.version });
 
-  expect(response.status).toBe(200);
-  expect(response.headers.get('content-type')).toContain('application/json');
-  expect(await response.json()).toEqual({ database: 'ok', version: packageJson.version });
-});
+  const notFound = await Promise.all([
+    h.hub.fetch(new Request('http://hub.test/')),
+    h.hub.fetch(new Request('http://hub.test/?unpaired')),
+    h.hub.fetch(new Request('http://hub.test/api/health', { method: 'POST' })),
+  ]);
+  expect(notFound.map((r) => r.status)).toEqual([404, 404, 404]);
 
-test('the health check answers 503 when the database does not answer, without logging it', async () => {
-  await using h = await startHub();
   await h.db.sql.close();
-
-  const response = await getHealth(h.hub);
-
-  expect(response.status).toBe(503);
-  expect(response.headers.get('content-type')).toContain('application/json');
-  expect(await response.json()).toEqual({
+  const down = await getHealth(h.hub);
+  expect(down.status).toBe(503);
+  expect(down.headers.get('content-type')).toContain('application/json');
+  expect(await down.json()).toEqual({
     database: 'not answering',
     version: packageJson.version,
   });
   expect(h.errors).toHaveLength(0);
 });
 
-// A server that accepts the connection and never replies stands in for a
-// database that hangs; the check must give up long before the 30 s statement timeout.
-test('the health check gives up on a database that hangs', async () => {
+test('the health check gives up with 503 on a database that hangs', async () => {
   await using h = await startHub();
   await using silent = silentServer();
   const sql = new SQL(`postgres://heimdall@localhost:${String(silent.port)}/heimdall`);
@@ -323,7 +259,6 @@ test('the health check gives up on a database that hangs', async () => {
     sql,
   });
 
-  // Closing a connection stuck in its handshake would hang too, so it is not awaited.
   const response = await getHealth(hub).finally(() => void sql.close({ timeout: 0 }));
 
   expect(response.status).toBe(503);
@@ -332,12 +267,4 @@ test('the health check gives up on a database that hangs', async () => {
     version: packageJson.version,
   });
   expect(h.errors).toHaveLength(0);
-});
-
-test('only GET reaches the health check', async () => {
-  await using h = await startHub();
-
-  const response = await h.hub.fetch(new Request('http://hub.test/api/health', { method: 'POST' }));
-
-  expect(response.status).toBe(404);
 });

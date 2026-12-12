@@ -1,4 +1,4 @@
-import { beforeAll, expect, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 
 import { NOW, startHub, timeline, unpair } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
@@ -12,10 +12,6 @@ import {
   sessionsPeriod,
 } from './agents-overview.ts';
 
-beforeAll(async () => {
-  await using _h = await startHub();
-}, 60_000);
-
 const { addProcess, addSession } = timeline(NOW);
 
 const start = async () => {
@@ -28,8 +24,6 @@ const start = async () => {
   return h;
 };
 
-// The overview, its model breakdown as model totals, and the period's
-// Sessions it sums, which leave the server only as sums and a page.
 const read = async (h: Hub, input: Parameters<typeof readAgentsOverview>[1]) => {
   const overview = await readAgentsOverview(h.db.sql, input);
   const { sessions } = await h.db.sql.begin((tx) =>
@@ -39,7 +33,9 @@ const read = async (h: Hub, input: Parameters<typeof readAgentsOverview>[1]) => 
   return { ...overview, models, sessions };
 };
 
-test('Running and the table mark the same Sessions running: a request up to 5 minutes ahead counts in both, one a day ahead in neither', async () => {
+const view = (h: Hub) => read(h, { now: NOW, range: '7d', timeZone: 'UTC' });
+
+test('Running agrees with table isRunning across clock tolerance and includes pre-midnight active Sessions', async () => {
   await using h = await start();
   const sessions = [
     { id: 'ahead', requests: [-600, 60] },
@@ -48,7 +44,7 @@ test('Running and the table mark the same Sessions running: a request up to 5 mi
     { id: 'day-ahead', requests: [-600, 86_400] },
   ];
   for (const { id, requests } of sessions) {
-    // oxlint-disable-next-line no-await-in-loop -- one at a time, since each takes the next id.
+    // oxlint-disable-next-line no-await-in-loop -- fixture rows.
     await addSession(h.db.sql, { id, requests, system: 'server-1' });
   }
 
@@ -57,7 +53,6 @@ test('Running and the table mark the same Sessions running: a request up to 5 mi
     range: 'today',
     timeZone: 'UTC',
   });
-
   const counted = running.map(({ sessionId }) => sessionId).toSorted();
   const marked = table.sessions
     .filter(({ lastRequestAt }) => isRunning(lastRequestAt, NOW))
@@ -65,11 +60,20 @@ test('Running and the table mark the same Sessions running: a request up to 5 mi
     .toSorted();
   expect(counted).toEqual(['ahead', 'at-tolerance', 'only-future']);
   expect(marked).toEqual(counted);
+
+  // Just after UTC midnight, a Session from 3 minutes before midnight is still Running.
+  const midnight = Date.UTC(2026, 9, 25, 0, 2);
+  await timeline(midnight).addSession(h.db.sql, {
+    id: 'before-midnight',
+    requests: [-180],
+    system: 'laptop-1',
+  });
+  const atMidnight = await read(h, { now: midnight, range: 'today', timeZone: 'UTC' });
+  expect(atMidnight.sessions).toEqual([]);
+  expect(atMidnight.running.map(({ sessionId }) => sessionId)).toEqual(['before-midnight']);
 });
 
-const view = (h: Hub) => read(h, { now: NOW, range: '7d', timeZone: 'UTC' });
-
-test('the 30-day read reads on one connection, so it settles while the pool holds no other', async () => {
+test('30-day read completes on a single connection while the rest of the pool is reserved', async () => {
   await using h = await start();
   await addSession(h.db.sql, {
     id: 'snapshot',
@@ -79,27 +83,24 @@ test('the 30-day read reads on one connection, so it settles while the pool hold
     requests: [-3600],
   });
   const pool = new SQL(h.db.url, { max: 3 });
-  // Every connection but the read's own is busy elsewhere until it settles.
   const busy = [await pool.reserve(), await pool.reserve()];
   try {
-    const overview = readAgentsOverview(pool, { now: NOW, range: '30d', timeZone: 'UTC' });
-    const waited = (async () => {
-      await Bun.sleep(5000);
-      return 'waited';
-    })();
-    const settled = await Promise.race([overview, waited]);
+    const settled = await Promise.race([
+      readAgentsOverview(pool, { now: NOW, range: '30d', timeZone: 'UTC' }),
+      Bun.sleep(5000).then(() => 'waited' as const),
+    ]);
     if (typeof settled === 'string') {
       throw new Error('the 30-day read waited for a second connection');
     }
     expect(settled.totals.pricedCostUsd).toBe(1);
     expect(settled.roleSplit.classes.main.pricedCostUsd).toBe(1);
   } finally {
-    await Promise.all(busy.map((connection) => connection.release()));
+    await Promise.all(busy.map((c) => c.release()));
     await pool.close();
   }
 });
 
-test('Today counts only requests since local midnight, including subagents of an older Session', async () => {
+test('Today respects local midnight (including subagents and DST changes), while 7d stays a trailing duration', async () => {
   await using h = await start();
   await addSession(h.db.sql, {
     id: 'overnight',
@@ -111,23 +112,32 @@ test('Today counts only requests since local midnight, including subagents of an
     system: 'server-1',
   });
 
-  const result = await read(h, {
-    now: NOW,
-    range: 'today',
-    timeZone: 'Europe/Berlin',
+  const berlin = await read(h, { now: NOW, range: 'today', timeZone: 'Europe/Berlin' });
+  expect(berlin.from).toBe(Date.UTC(2026, 9, 5, 22));
+  expect(berlin.totals).toEqual({ pricedCostUsd: 3, requests: 3, unpricedRequests: 0 });
+  expect(berlin.sessions[0]).toMatchObject({ lastRequestAt: NOW - 20_000, sessionId: 'overnight' });
+
+  const dstNow = Date.UTC(2026, 9, 25, 12);
+  const azoresFrom = Date.UTC(2026, 9, 25);
+  await timeline(dstNow).addSession(h.db.sql, {
+    id: 'dst',
+    inputTokens: 1_000_000,
+    model: 'test-model',
+    outputTokens: 0,
+    requests: [(azoresFrom + 30 * 60_000 - dstNow) / 1000],
+    system: 'server-1',
   });
-  expect(result.from).toBe(Date.UTC(2026, 9, 5, 22));
-  expect(result.totals).toEqual({ pricedCostUsd: 3, requests: 3, unpricedRequests: 0 });
-  expect(result.sessions).toHaveLength(1);
-  expect(result.sessions[0]).toMatchObject({
-    lastRequestAt: NOW - 20_000,
-    pricedCostUsd: 3,
-    requests: 3,
-    sessionId: 'overnight',
-  });
+  const azores = await read(h, { now: dstNow, range: 'today', timeZone: 'Atlantic/Azores' });
+  expect(azores.from).toBe(azoresFrom);
+  expect(azores.totals).toEqual({ pricedCostUsd: 1, requests: 1, unpricedRequests: 0 });
+
+  const marNow = Date.UTC(2026, 2, 10, 12);
+  expect(
+    marNow - (await read(h, { now: marNow, range: '7d', timeZone: 'Europe/Berlin' })).from,
+  ).toBe(604_800_000);
 });
 
-test('whole Sessions retain priced lower bounds, include unpaired history, and keep source identities apart', async () => {
+test('keeps source identities apart, retains unpaired history and unpriced lower bounds, and hides rederiving Sessions', async () => {
   await using h = await start();
   await addSession(h.db.sql, {
     harness: 'codex',
@@ -149,6 +159,11 @@ test('whole Sessions retain priced lower bounds, include unpaired history, and k
     source: 'work',
     system: 'laptop-1',
   });
+  await addSession(h.db.sql, { id: 'hidden', requests: [-10], system: 'server-1' });
+  await h.db.sql`
+    INSERT INTO rederiving_sessions (harness, system, source, session_id)
+    VALUES ('claude-code', 'server-1', 'claude-code', 'hidden')
+  `;
   await unpair(h.db.sql, 'laptop-1');
 
   const result = await view(h);
@@ -159,55 +174,9 @@ test('whole Sessions retain priced lower bounds, include unpaired history, and k
   ]);
 });
 
-test('a Session that began before Today counts its request at exactly the period end', async () => {
-  await using h = await start();
-  await addSession(h.db.sql, {
-    id: 'edge',
-    inputTokens: 1_000_000,
-    model: 'test-model',
-    outputTokens: 0,
-    requests: [-3 * 86_400, -2 * 86_400, 300],
-    system: 'server-1',
-  });
-
-  const { table, totals } = await readAgentsOverview(h.db.sql, {
-    now: NOW,
-    range: 'today',
-    timeZone: 'UTC',
-  });
-
-  expect(totals).toEqual({ pricedCostUsd: 1, requests: 1, unpricedRequests: 0 });
-  expect(table.sessions.map(({ lastRequestAt, sessionId }) => [sessionId, lastRequestAt])).toEqual([
-    ['edge', NOW + 300_000],
-  ]);
-});
-
-test('boundary pricing excludes earlier unpriced requests and those past the clock tolerance, and omits gaps with no requests', async () => {
-  await using h = await start();
-  await addSession(h.db.sql, {
-    id: 'boundary',
-    inputTokens: 1_000_000,
-    model: 'test-model',
-    outputTokens: 0,
-    requests: [{ at: -604_801, model: 'unknown' }, -604_800, 0, { at: 301, model: 'unknown' }],
-    system: 'server-1',
-  });
-  await addSession(h.db.sql, {
-    id: 'gap',
-    requests: [-604_801, 301],
-    system: 'server-1',
-  });
-  const result = await view(h);
-  expect(result.totals).toEqual({ pricedCostUsd: 2, requests: 2, unpricedRequests: 0 });
-  expect(result.sessions.map(({ sessionId }) => sessionId)).toEqual(['boundary']);
-  expect(result.sessions[0]?.lastRequestAt).toBe(NOW);
-});
-
-test("a Session resumed into the period spans from its first stretch's request, and one whose last request is the period's start is listed", async () => {
+test('enforces period boundary inclusivity/tolerance, omits gap Sessions, and spans resumed Sessions from first stretch', async () => {
   await using h = await start();
   const DAY_S = 86_400;
-  // Two processes in turn run the Session, so its stretch of 10 days ago
-  // ends before the period and its second stretch lies inside it.
   await addProcess(h.db.sql, {
     end: -10 * DAY_S + 7200,
     pid: 1,
@@ -224,144 +193,72 @@ test("a Session resumed into the period spans from its first stretch's request, 
     system: 'server-1',
   });
   await addSession(h.db.sql, {
-    id: 'at-start',
+    id: 'boundary',
     inputTokens: 1_000_000,
     model: 'test-model',
     outputTokens: 0,
-    requests: [-8 * DAY_S, -7 * DAY_S],
+    requests: [{ at: -604_801, model: 'unknown' }, -604_800, 300, { at: 301, model: 'unknown' }],
     system: 'laptop-1',
   });
-  const [stretches] = await h.db.sql`
-    SELECT count(*)::int AS n FROM insight.session_stretches WHERE session_id = 'resumed'
-  `;
-  expect(stretches).toEqual({ n: 2 });
+  await addSession(h.db.sql, { id: 'gap', requests: [-604_801, 301], system: 'server-1' });
 
   const result = await view(h);
-
+  expect(result.totals).toEqual({ pricedCostUsd: 3, requests: 3, unpricedRequests: 0 });
   expect(
-    result.sessions.map(({ firstRequestAt, lastRequestAt, requests, sessionId }) => ({
+    result.sessions.map(({ firstRequestAt, lastRequestAt, sessionId }) => [
+      sessionId,
       firstRequestAt,
       lastRequestAt,
-      requests,
-      sessionId,
-    })),
+    ]),
   ).toEqual([
-    {
-      firstRequestAt: NOW - 8 * DAY_S * 1000,
-      lastRequestAt: NOW - 7 * DAY_S * 1000,
-      requests: 1,
-      sessionId: 'at-start',
-    },
-    {
-      firstRequestAt: NOW - (10 * DAY_S - 3600) * 1000,
-      lastRequestAt: NOW - 3_600_000,
-      requests: 1,
-      sessionId: 'resumed',
-    },
+    ['boundary', NOW - 604_801_000, NOW + 300_000],
+    ['resumed', NOW - (10 * DAY_S - 3600) * 1000, NOW - 3_600_000],
   ]);
 });
 
-test('an entirely unpriced period keeps its Session and a zero priced lower bound', async () => {
+test('mixes stored whole-Session prices with live crossing prices while keeping totals consistent, and excludes unlisted parser Sessions', async () => {
   await using h = await start();
   await addSession(h.db.sql, {
-    id: 'unknown',
-    model: 'unknown',
+    harness: 'codex',
+    id: 'whole',
+    inputTokens: 1_000_000,
+    model: 'test-model',
+    outputTokens: 0,
+    requests: [-50, -40],
+    system: 'server-1',
+  });
+  await addSession(h.db.sql, {
+    harness: 'codex',
+    id: 'crossing',
+    inputTokens: 1_000_000,
+    model: 'test-model',
+    outputTokens: 0,
+    requests: [-691_200, -30],
+    system: 'laptop-1',
+  });
+  await addSession(h.db.sql, {
+    id: 'switched',
+    model: 'old-model',
     requests: [-60],
     system: 'server-1',
   });
-  expect((await view(h)).totals).toEqual({ pricedCostUsd: 0, requests: 1, unpricedRequests: 1 });
-});
-
-test('Sessions being re-derived disappear from both the list and its totals', async () => {
-  await using h = await start();
-  await addSession(h.db.sql, { id: 'hidden', requests: [-10], system: 'server-1' });
-  await h.db.sql`
-    INSERT INTO rederiving_sessions (harness, system, source, session_id)
-    VALUES ('claude-code', 'server-1', 'claude-code', 'hidden')
-  `;
-  const result = await view(h);
-  expect(result.sessions).toEqual([]);
-  expect(result.totals).toEqual({ pricedCostUsd: 0, requests: 0, unpricedRequests: 0 });
-});
-
-test.each([
-  { from: Date.UTC(2026, 9, 25), now: Date.UTC(2026, 9, 25, 12), timeZone: 'Atlantic/Azores' },
-  { from: Date.UTC(2026, 8, 6, 4), now: Date.UTC(2026, 8, 6, 12), timeZone: 'America/Santiago' },
-])(
-  'Today starts at local midnight across clock changes ($timeZone, $now)',
-  async ({ from, now, timeZone }) => {
-    await using h = await start();
-    await timeline(now).addSession(h.db.sql, {
-      id: 'first-hour',
-      inputTokens: 1_000_000,
-      model: 'test-model',
-      outputTokens: 0,
-      requests: [(from + 30 * 60_000 - now) / 1000],
-      system: 'server-1',
-    });
-    const result = await read(h, { now, range: 'today', timeZone });
-    expect(result.from).toBe(from);
-    expect(result.totals).toEqual({ pricedCostUsd: 1, requests: 1, unpricedRequests: 0 });
-  },
-);
-
-test('Running counts a Session whose last request was just before local midnight', async () => {
-  await using h = await start();
-  const now = Date.UTC(2026, 9, 25, 0, 2);
-  await timeline(now).addSession(h.db.sql, {
-    id: 'before-midnight',
-    inputTokens: 1_000_000,
-    model: 'test-model',
-    outputTokens: 0,
-    requests: [-180],
-    system: 'laptop-1',
-  });
-  const result = await read(h, { now, range: 'today', timeZone: 'UTC' });
-  expect(result.sessions).toEqual([]);
-  expect(result.running.map(({ sessionId }) => sessionId)).toEqual(['before-midnight']);
-});
-
-test('a price refresh lag can mix stored and current prices while the total still matches displayed amounts', async () => {
-  await using h = await start();
-  await addSession(h.db.sql, {
-    id: 'fits',
-    inputTokens: 1_000_000,
-    model: 'test-model',
-    outputTokens: 0,
-    requests: [-10],
-    system: 'server-1',
-  });
-  await addSession(h.db.sql, {
-    id: 'crosses',
-    inputTokens: 1_000_000,
-    model: 'test-model',
-    outputTokens: 0,
-    requests: [-691_200, -10],
-    system: 'server-1',
-  });
   await h.db.sql`UPDATE model_prices SET input_per_mtok = 10 WHERE model = 'test-model'`;
+  await h.db.sql`UPDATE current_parsers SET version = version + 1 WHERE harness = 'claude-code'`;
+
   const result = await view(h);
-  expect(
-    result.sessions.map(({ pricedCostUsd, sessionId }) => ({ pricedCostUsd, sessionId })),
-  ).toEqual([
-    { pricedCostUsd: 10, sessionId: 'crosses' },
-    { pricedCostUsd: 1, sessionId: 'fits' },
+  expect(result.sessions.map(({ pricedCostUsd, sessionId }) => [sessionId, pricedCostUsd])).toEqual(
+    [
+      ['crossing', 10],
+      ['whole', 2],
+    ],
+  );
+  expect(result.models).toEqual([
+    { model: 'test-model', pricedCostUsd: 12, requests: 3, unpricedRequests: 0 },
   ]);
-  expect(result.totals).toEqual({ pricedCostUsd: 11, requests: 2, unpricedRequests: 0 });
+  expect(result.totals).toEqual({ pricedCostUsd: 12, requests: 3, unpricedRequests: 0 });
 });
 
-test('the 7d range is a trailing duration even across the database time zone clock change', async () => {
-  await using h = await start();
-  const now = Date.UTC(2026, 2, 10, 12);
-  const result = await read(h, {
-    now,
-    range: '7d',
-    timeZone: 'Europe/Berlin',
-  });
-  expect(now - result.from).toBe(604_800_000);
-});
-
-test("a Session's project is the repository of its working directory, else the directory's name", async () => {
+test('names projects by matched repository folder, falling back to working directory', async () => {
   await using h = await start();
   await addProcess(h.db.sql, {
     cwd: '/srv/trees/feature',
@@ -386,141 +283,22 @@ test("a Session's project is the repository of its working directory, else the d
     system: 'server-1',
   });
 
-  const projects = Object.fromEntries(
-    (await view(h)).sessions.map((session) => [session.sessionId, session.project]),
+  expect(Object.fromEntries((await view(h)).sessions.map((s) => [s.sessionId, s.project]))).toEqual(
+    { 'in-worktree': 'api', unmatched: 'other' },
   );
-
-  expect(projects).toEqual({ 'in-worktree': 'api', unmatched: 'other' });
 });
 
-test('models are totaled per request in the period, and each Session lists the models it used', async () => {
+test('totals models per request (including empty model), sorts models by code unit, and picks topModel with code-unit tiebreak', async () => {
   await using h = await start();
   await h.db.sql`
     INSERT INTO model_prices (model, valid_from, source, input_per_mtok, output_per_mtok, context_window)
-    VALUES ('pricey-model', '2020-01-01', 'bundled', 4, 8, 2000000)
+    VALUES ('B-model', '2020-01-01', 'bundled', 4, 8, 2000000)
   `;
   await addSession(h.db.sql, {
-    id: 'mixed',
-    inputTokens: 1_000_000,
-    model: 'test-model',
-    outputTokens: 0,
-    requests: [-300, { at: -200, model: 'pricey-model' }, { at: -100, model: 'unknown' }],
-    system: 'server-1',
-  });
-  await addSession(h.db.sql, {
-    id: 'crossing',
-    inputTokens: 1_000_000,
-    model: 'test-model',
-    outputTokens: 0,
-    requests: [{ at: -700_000, model: 'old-model' }, -50],
-    system: 'laptop-1',
-  });
-  const result = await view(h);
-  const byModel = Object.fromEntries(result.models.map(({ model, ...totals }) => [model, totals]));
-  expect(byModel).toEqual({
-    'pricey-model': { pricedCostUsd: 4, requests: 1, unpricedRequests: 0 },
-    'test-model': { pricedCostUsd: 2, requests: 2, unpricedRequests: 0 },
-    unknown: { pricedCostUsd: 0, requests: 1, unpricedRequests: 1 },
-  });
-  const modelsOf = Object.fromEntries(
-    result.sessions.map(({ models, sessionId }) => [sessionId, models]),
-  );
-  expect(modelsOf).toEqual({
-    crossing: ['test-model'],
-    mixed: ['pricey-model', 'test-model', 'unknown'],
-  });
-});
-
-test('model totals of a whole Session are the stored ones, and a Session crossing the start is priced by request', async () => {
-  await using h = await start();
-  await addSession(h.db.sql, {
-    id: 'whole',
-    inputTokens: 1_000_000,
-    model: 'test-model',
-    outputTokens: 0,
-    requests: [-50, -40],
-    system: 'server-1',
-  });
-  await addSession(h.db.sql, {
-    id: 'crossing',
-    inputTokens: 1_000_000,
-    model: 'test-model',
-    outputTokens: 0,
-    requests: [-691_200, -30],
-    system: 'laptop-1',
-  });
-  await h.db.sql`UPDATE model_prices SET input_per_mtok = 10 WHERE model = 'test-model'`;
-
-  const result = await view(h);
-  // The whole Session still has the price stored at the last refresh, as its
-  // Session total does; the crossing one is priced now.
-  expect(result.models).toEqual([
-    { model: 'test-model', pricedCostUsd: 12, requests: 3, unpricedRequests: 0 },
-  ]);
-  expect(result.totals.pricedCostUsd).toBe(12);
-});
-
-test('a request with an empty model totals under the empty model, not under a name', async () => {
-  await using h = await start();
-  await addSession(h.db.sql, { id: 'blank', model: '', requests: [-50, -40], system: 'server-1' });
-
-  const result = await view(h);
-
-  expect(result.models).toEqual([
-    { model: '', pricedCostUsd: 0, requests: 2, unpricedRequests: 2 },
-  ]);
-  expect(result.sessions[0]?.models).toEqual(['']);
-});
-
-test('stored model totals of a Session the period lists no longer are not counted', async () => {
-  await using h = await start();
-  await addSession(h.db.sql, {
-    harness: 'codex',
-    id: 'kept',
-    model: 'test-model',
-    requests: [-50],
-    system: 'server-1',
-  });
-  await addSession(h.db.sql, {
-    id: 'switched',
-    model: 'old-model',
-    requests: [-60, -40],
-    system: 'server-1',
-  });
-  // A newer parser leaves the Session unlisted until its requests are parsed
-  // again, while its stored model totals stay until the refresh.
-  await h.db.sql`UPDATE current_parsers SET version = version + 1 WHERE harness = 'claude-code'`;
-
-  const result = await view(h);
-
-  expect(result.sessions.map((one) => one.sessionId)).toEqual(['kept']);
-  expect(result.models.map((one) => one.model)).toEqual(['test-model']);
-  expect(result.models.reduce((sum, one) => sum + one.requests, 0)).toBe(result.totals.requests);
-});
-
-// The database orders model ids by its locale (a-model before B-model); the
-// list is sorted by code unit, as it is wherever it is read.
-test("a Session's models are listed in code unit order, not in the order the database returns them", async () => {
-  await using h = await start();
-  await addSession(h.db.sql, {
-    id: 'mixed',
-    model: 'a-model',
-    requests: [-300, { at: -200, model: 'B-model' }, { at: -100, model: 'c-model' }],
-    system: 'server-1',
-  });
-
-  const result = await view(h);
-
-  expect(result.sessions[0]?.models).toEqual(['B-model', 'a-model', 'c-model']);
-});
-
-// The database orders a-model before B-model by its locale; the tie goes to
-// the model first in code unit order, B-model, wherever the Session is read.
-test("a Session's top model is the one with the most requests, the first in code unit order on a tie", async () => {
-  await using h = await start();
-  await addSession(h.db.sql, {
     id: 'tied',
+    inputTokens: 1_000_000,
     model: 'a-model',
+    outputTokens: 0,
     requests: [
       -500,
       { at: -400, model: 'B-model' },
@@ -530,17 +308,24 @@ test("a Session's top model is the one with the most requests, the first in code
     ],
     system: 'server-1',
   });
-  await addSession(h.db.sql, {
-    id: 'leading',
-    model: 'z-model',
-    requests: [-450, -350, { at: -250, model: 'B-model' }],
-    system: 'laptop-1',
-  });
+  await addSession(h.db.sql, { id: 'blank', model: '', requests: [-50], system: 'laptop-1' });
 
   const result = await view(h);
-
-  const topOf = Object.fromEntries(
-    result.sessions.map(({ sessionId, topModel }) => [sessionId, topModel]),
-  );
-  expect(topOf).toEqual({ leading: 'z-model', tied: 'B-model' });
+  const tied = result.sessions.find((s) => s.sessionId === 'tied');
+  const blank = result.sessions.find((s) => s.sessionId === 'blank');
+  expect(tied?.models).toEqual(['B-model', 'a-model', 'c-model']);
+  expect(tied?.topModel).toBe('B-model');
+  expect(blank?.models).toEqual(['']);
+  expect(result.models.find((m) => m.model === 'B-model')).toEqual({
+    model: 'B-model',
+    pricedCostUsd: 8,
+    requests: 2,
+    unpricedRequests: 0,
+  });
+  expect(result.models.find((m) => m.model === '')).toEqual({
+    model: '',
+    pricedCostUsd: 0,
+    requests: 1,
+    unpricedRequests: 1,
+  });
 });

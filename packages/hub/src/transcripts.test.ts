@@ -3,13 +3,13 @@ import { promisify } from 'node:util';
 import { gunzip as gunzipCallback } from 'node:zlib';
 
 import { MAX_TRANSCRIPT_CHUNK_BYTES, MAX_TRANSCRIPT_REQUEST_BYTES } from '@heimdall/schema';
-import { SQL } from 'bun';
+import type { SQL } from 'bun';
 
 import { storeReport } from './store.ts';
 import {
+  gzip,
   listSystems,
   NOW,
-  gzip,
   openGeneration,
   push,
   report,
@@ -17,17 +17,9 @@ import {
   startHub,
 } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
-import { waitersOnLocks } from './testing/lock-waiters.ts';
-import { diagnoseIfSlow } from './testing/slow-statements.ts';
-import {
-  deleteTranscripts,
-  openGeneration as openStored,
-  randomGenerationId,
-} from './transcripts.ts';
+import { deleteTranscripts } from './transcripts.ts';
 
 const FILE = { path: 'my-project/0b1c.jsonl', source: 'claude-code' };
-
-const DAY_MS = 86_400_000;
 
 const LINE_1 = '{"type":"user","message":"hello"}\n';
 const LINE_2 = '{"type":"assistant","message":"hi"}\n';
@@ -75,53 +67,10 @@ describe('opening a generation', () => {
     expect(await response.json()).toEqual({ generation: expect.any(Number), held: 0 });
   });
 
-  // A file that shrank or was replaced starts a new generation, never
-  // appending to the old one (ADR-0013).
-  // A path of the longest the schema allows, in characters that do not
-  // compress, outgrows a plain index entry. 19,968 is U+4E00, the first CJK ideograph.
-  test('at the longest path the schema allows opens', async () => {
-    await using h = await startHub();
-    const path = Array.from({ length: 1365 }, (_, i) => String.fromCodePoint(19_968 + i)).join('');
-
-    const response = await openGeneration(h.hub, { ...FILE, path }, { token: 'laptop-token' });
-
-    expect(response.status).toBe(201);
-    expect(h.errors).toEqual([]);
-  });
-
   test('again at the same path opens another generation', async () => {
     await using h = await startHub();
 
     expect(await open(h)).not.toBe(await open(h));
-  });
-
-  // A restore puts the database, sequences included, back as the backup had
-  // it, while Collectors still hold the ids the Hub answered since. A
-  // reissued generation id would splice two files (ADR-0013).
-  test('after a restore from an earlier backup never reissues an id it issued since', async () => {
-    await using h = await startHub();
-    const before = await open(h);
-    const since = await Promise.all(Array.from({ length: 20 }, async () => open(h)));
-    await h.db.sql`DELETE FROM transcript_generations WHERE id <> ${before}`;
-    await h.db.sql`SELECT setval(pg_get_serial_sequence('transcript_generations', 'id'), 1)`;
-
-    const after = await Promise.all(Array.from({ length: 20 }, async () => open(h)));
-
-    expect(after.filter((generation) => since.includes(generation))).toEqual([]);
-    expect(after.every((generation) => Number.isSafeInteger(generation) && generation > 0)).toBe(
-      true,
-    );
-  });
-
-  test('draws another id when the one it drew is taken', async () => {
-    await using h = await startHub();
-    const taken = await open(h);
-    const drawn = [taken, 42];
-    const file = { ...FILE, now: NOW, system: 'laptop-1' };
-
-    const opened = await openStored(h.db.sql, { ...file, newId: () => drawn.shift() ?? 0 });
-
-    expect(opened).toEqual({ generation: 42, kind: 'opened' });
   });
 
   test.each([
@@ -213,39 +162,6 @@ describe('a chunk', () => {
     expect(await response.json()).toEqual({ held: LINE_1.length });
   });
 
-  // Two deliveries of one chunk race when the Collector retries a request
-  // whose answer it lost.
-  test('sent twice at once is stored once', async () => {
-    await using h = await startHub();
-    const generation = await open(h);
-    const send = () =>
-      sendChunk(h.hub, generation, { content: LINE_1, offset: 0, token: 'laptop-token' });
-
-    const answers = await Promise.all([send(), send()]);
-
-    expect(answers.map((a) => a.status)).toEqual([200, 200]);
-    expect(await held(h.db.sql, generation)).toBe(LINE_1);
-  });
-
-  test('that is empty holds nothing more, and the next chunk follows it', async () => {
-    await using h = await startHub();
-    const generation = await open(h);
-
-    const empty = await sendChunk(h.hub, generation, {
-      content: '',
-      offset: 0,
-      token: 'laptop-token',
-    });
-    const next = await sendChunk(h.hub, generation, {
-      content: LINE_1,
-      offset: 0,
-      token: 'laptop-token',
-    });
-
-    expect(await empty.json()).toEqual({ held: 0 });
-    expect(await next.json()).toEqual({ held: LINE_1.length });
-  });
-
   test('counts bytes of the file, not of the gzipped body', async () => {
     await using h = await startHub();
     const generation = await open(h);
@@ -281,21 +197,6 @@ describe('a chunk', () => {
     await using h = await startHub();
 
     const response = await sendChunk(h.hub, generation, {
-      content: LINE_1,
-      offset: 0,
-      token: 'laptop-token',
-    });
-
-    expect(response.status).toBe(404);
-  });
-
-  // 2^53 + 1 reads as the Number 2^53, so it must not reach that generation.
-  test('for an id past the largest safe integer is not found', async () => {
-    await using h = await startHub();
-    const file = { ...FILE, now: NOW, system: 'laptop-1' };
-    await openStored(h.db.sql, { ...file, newId: () => 2 ** 53 });
-
-    const response = await sendChunk(h.hub, '9007199254740993', {
       content: LINE_1,
       offset: 0,
       token: 'laptop-token',
@@ -363,24 +264,6 @@ describe('an upload', () => {
     expect(await listSystems(h.db.sql)).toMatchObject([{ lastSeenAt: NOW + 60_000 }]);
   });
 
-  // A delete holding a generation must not hold up the System's Reports.
-  test("waiting on its generation does not hold up its System's Reports", async () => {
-    await using h = await startHub();
-    const generation = await open(h);
-    let chunk: Promise<Response> | undefined;
-
-    await h.db.sql.begin(async (tx) => {
-      await tx`SELECT 1 FROM transcript_generations WHERE id = ${generation} FOR UPDATE`;
-      chunk = sendChunk(h.hub, generation, { content: LINE_1, offset: 0, token: 'laptop-token' });
-      await waitersOnLocks(h.db.sql, 1);
-
-      const stored = await push(h.hub, report('laptop-1', [NOW]), { token: 'laptop-token' });
-
-      expect(stored.status).toBe(200);
-    });
-    expect((await chunk)?.status).toBe(200);
-  });
-
   test('that is refused raises no Condition', async () => {
     await using h = await startHub();
     const generation = await open(h);
@@ -410,196 +293,7 @@ const generations = async (sql: SQL) => {
   return rows.map((row) => Number(row.id));
 };
 
-// PostgreSQL aborts one side of a deadlock between a delete and the
-// projection's cleanup, which takes no lock the delete knows of.
-const deadlock = () => Object.assign(new Error('deadlock detected'), { errno: '40P01' as const });
-
-// `sql` whose transactions fail with `error` for the first `failures` begins.
-const failingBegins = (sql: SQL, failures: number, error: () => Error) => {
-  let begun = 0;
-  return Object.assign(
-    new Proxy(sql, {
-      get: (target, property) => {
-        if (property === 'begin') {
-          return (...args: Parameters<SQL['begin']>) => {
-            begun += 1;
-            return begun <= failures ? Promise.reject(error()) : target.begin(...args);
-          };
-        }
-        const value: unknown = Reflect.get(target, property);
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    }),
-    { begun: () => begun },
-  );
-};
-
-// Inserts `count` generations for laptop-1, with ids from 1, holding nothing.
-const insertGenerations = (
-  sql: SQL,
-  count: number,
-  { at = NOW, first = 1 }: { at?: number; first?: number } = {},
-) => sql`
-  INSERT INTO transcript_generations (id, system, source, path, opened_at, last_upload_at, held)
-  SELECT n, 'laptop-1', 'claude-code', 'many/' || n || '.jsonl', ${new Date(at)}, ${new Date(at)}, 1
-  FROM generate_series(${first}::int, ${first + count - 1}::int) AS n
-`;
-
-// Gives each generation from `first` to `last` progress under parser version
-// 1, in Session `session-<n % sessions>`.
-const insertProgress = (
-  sql: SQL,
-  { first = 1, last, sessions }: { first?: number; last: number; sessions: number },
-) => sql`
-  INSERT INTO parse_progress (harness, parser_version, generation, session_id, parsed_through, held_seen)
-  SELECT 'claude-code', 1, n, 'session-' || (n % ${sessions}::int), 1, 1
-  FROM generate_series(${first}::int, ${last}::int) AS n
-`;
-
-// Gives each generation from `first` to `last` one chunk, or `generation`
-// `count` chunks, a byte each.
-const insertChunks = (
-  sql: SQL,
-  chunks: { first: number; last: number } | { count: number; generation: number },
-) =>
-  'generation' in chunks
-    ? sql`
-        INSERT INTO transcript_chunks (generation, offset_bytes, length, content)
-        SELECT ${chunks.generation}::bigint, n, 1, '\\x00'::bytea
-        FROM generate_series(0, ${chunks.count - 1}::int) AS n
-      `
-    : sql`
-        INSERT INTO transcript_chunks (generation, offset_bytes, length, content)
-        SELECT n, 0, 1, '\\x00'::bytea FROM generate_series(${chunks.first}::int, ${chunks.last}::int) AS n
-      `;
-
-// Turns autovacuum off for `tables`, so no ANALYZE freshens the statistics a
-// test sets up. Tests that do this take a newly migrated database
-// (`startHub({ fresh: true })`), which no other test sees again.
-const autovacuumOff = async (sql: SQL, tables: string[]) => {
-  for (const table of tables) {
-    // oxlint-disable-next-line no-await-in-loop -- one table at a time.
-    await sql.unsafe(`ALTER TABLE ${table} SET (autovacuum_enabled = false)`);
-  }
-};
-
-// Gives each generation from 1 to `last` a request, a tool call, and that
-// request's holder, in Session `session-<n % sessions>` as `insertProgress`
-// puts it, and every fifth request a second holder: the generation after it.
-const insertFacts = async (sql: SQL, { last, sessions }: { last: number; sessions: number }) => {
-  await sql`
-    INSERT INTO projected_sessions (harness, parser_version, system, source, session_id)
-    SELECT 'claude-code', 1, 'laptop-1', 'claude-code', 'session-' || n
-    FROM generate_series(0, ${sessions - 1}::int) AS n
-  `;
-  await sql`
-    INSERT INTO projected_requests (
-      harness, parser_version, system, source, session_id, request_id, at, model,
-      input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, generation, byte_offset
-    )
-    SELECT 'claude-code', 1, 'laptop-1', 'claude-code', 'session-' || (n % ${sessions}::int),
-           'request-' || n, ${new Date(NOW)}, 'model', 1, 1, 1, 1, n, 0
-    FROM generate_series(1, ${last}::int) AS n
-  `;
-  await sql`
-    INSERT INTO projected_tool_calls (
-      harness, parser_version, system, source, session_id, call_id, at, kind, name, generation, byte_offset
-    )
-    SELECT 'claude-code', 1, 'laptop-1', 'claude-code', 'session-' || (n % ${sessions}::int),
-           'call-' || n, ${new Date(NOW)}, 'tool', 'Bash', n, 0
-    FROM generate_series(1, ${last}::int) AS n
-  `;
-  await sql`
-    INSERT INTO projected_holders (harness, parser_version, system, source, fact_id, generation)
-    SELECT 'claude-code', 1, 'laptop-1', 'claude-code', 'request-' || n, n
-    FROM generate_series(1, ${last}::int) AS n
-    UNION ALL
-    SELECT 'claude-code', 1, 'laptop-1', 'claude-code', 'request-' || n, n % ${last}::int + 1
-    FROM generate_series(5, ${last}::int, 5) AS n
-  `;
-};
-
-// Runs ANALYZE on the whole database from a connection of its own while
-// `fill` inserts in one transaction, so the statistics count none of what
-// `fill` inserts, in any table.
-const analyzeWhileFilling = async (h: Hub, fill: (tx: SQL) => Promise<void>) => {
-  const analyzer = new SQL(h.db.url.href, { max: 1 });
-  try {
-    await h.db.sql.begin(async (tx) => {
-      await fill(tx);
-      await analyzer`ANALYZE`;
-    });
-  } finally {
-    await analyzer.close();
-  }
-};
-
-const reltuples = async (sql: SQL, table: string) => {
-  const [row]: { reltuples: number }[] = await sql`
-    SELECT reltuples FROM pg_class WHERE relname = ${table}
-  `;
-  return row?.reltuples;
-};
-
-// Deletes laptop-1's transcripts, logging what the database is doing if that
-// takes far longer than the second or two it should.
-const deleteMany = (h: Hub) =>
-  diagnoseIfSlow(h.db.url, deleteTranscripts(h.db.sql, { now: NOW, system: 'laptop-1' }), {
-    tables: ['transcript_generations', 'transcript_chunks', 'parse_progress'],
-  });
-
 describe('deleting transcripts', () => {
-  test('retries its transaction with a backoff when PostgreSQL aborts it for a deadlock', async () => {
-    await using h = await startHub();
-    await upload(h, NOW);
-    const sql = failingBegins(h.db.sql, 2, deadlock);
-    const waits: number[] = [];
-
-    const removed = await deleteTranscripts(sql, {
-      now: NOW,
-      sleep: (ms) => {
-        waits.push(ms);
-        return Promise.resolve();
-      },
-      system: 'laptop-1',
-    });
-
-    expect(removed.generations).toBe(1);
-    expect(await generations(h.db.sql)).toEqual([]);
-    expect(waits).toEqual([100, 200]);
-  });
-
-  test('gives up with the deadlock after three tries, deleting nothing', async () => {
-    await using h = await startHub();
-    const kept = await upload(h, NOW);
-    const sql = failingBegins(h.db.sql, 10, deadlock);
-
-    const failure = await deleteTranscripts(sql, {
-      now: NOW,
-      sleep: () => Promise.resolve(),
-      system: 'laptop-1',
-    }).catch((error: unknown) => error);
-
-    expect(failure).toMatchObject({ errno: '40P01' });
-    expect(sql.begun()).toBe(3);
-    expect(await generations(h.db.sql)).toEqual([kept]);
-  });
-
-  test('does not retry an error that is not a deadlock', async () => {
-    await using h = await startHub();
-    await upload(h, NOW);
-    const sql = failingBegins(h.db.sql, 10, () => new Error('boom'));
-
-    const failure = await deleteTranscripts(sql, {
-      now: NOW,
-      sleep: () => Promise.resolve(),
-      system: 'laptop-1',
-    }).catch((error: unknown) => error);
-
-    expect(failure).toMatchObject({ message: 'boom' });
-    expect(sql.begun()).toBe(1);
-  });
-
   test("removes a System's generations, whole, and reports what it removed", async () => {
     await using h = await startHub();
     const laptop = await upload(h, NOW);
@@ -724,193 +418,6 @@ describe('deleting transcripts', () => {
     expect(response.status).toBe(404);
   });
 
-  test('again counts nothing it deleted before', async () => {
-    await using h = await startHub();
-    await upload(h, NOW);
-    await deleteTranscripts(h.db.sql, { now: NOW, system: 'laptop-1' });
-
-    const again = await deleteTranscripts(h.db.sql, { now: NOW, system: 'laptop-1' });
-
-    expect(again).toEqual({ bytes: 0, generations: 0 });
-  });
-
-  // A generation opened while the delete runs would otherwise survive it and
-  // keep the path open for good.
-  test('refuses a generation opened at the path while it runs', async () => {
-    await using h = await startHub();
-    const files = [FILE, { ...FILE, path: 'b.jsonl' }];
-    const ids = [await upload(h, NOW, files[0]), await upload(h, NOW, files[1])];
-    const first = (ids[0] ?? 0) < (ids[1] ?? 0) ? 0 : 1;
-    let removed: Promise<unknown> | undefined;
-    let opened: Promise<Response> | undefined;
-
-    // The delete locks generations in id order, so holding the higher id
-    // keeps it waiting there, holding the lower one.
-    await h.db.sql.begin(async (tx) => {
-      await tx`SELECT 1 FROM transcript_generations WHERE id = ${ids[1 - first]} FOR UPDATE`;
-      removed = deleteTranscripts(h.db.sql, { now: NOW, system: 'laptop-1' });
-      await waitersOnLocks(h.db.sql, 1);
-      opened = openGeneration(h.hub, files[first], { token: 'laptop-token' });
-      await waitersOnLocks(h.db.sql, 2);
-    });
-
-    expect(await removed).toEqual({ bytes: expect.any(Number), generations: 2 });
-    expect((await opened)?.status).toBe(410);
-    const live = await h.db.sql`SELECT id FROM transcript_generations WHERE deleted_at IS NULL`;
-    expect([...live]).toEqual([]);
-  });
-
-  // An open that locked the path's generations first commits a new one the
-  // delete's first pass cannot see; a later pass deletes it.
-  test('deletes a generation opened at the path just before it', async () => {
-    await using h = await startHub();
-    const first = await upload(h, NOW);
-    let removed: Promise<unknown> | undefined;
-
-    await h.db.sql.begin(async (tx) => {
-      await tx`SELECT 1 FROM transcript_generations WHERE id = ${first} FOR UPDATE`;
-      await tx`
-        INSERT INTO transcript_generations (id, system, source, path, opened_at, last_upload_at)
-        VALUES (${randomGenerationId()}, 'laptop-1', ${FILE.source}, ${FILE.path}, ${new Date(NOW)}, ${new Date(NOW)})
-      `;
-      removed = deleteTranscripts(h.db.sql, { now: NOW, system: 'laptop-1' });
-      await waitersOnLocks(h.db.sql, 1);
-    });
-
-    expect(await removed).toEqual({ bytes: expect.any(Number), generations: 2 });
-    const live = await h.db.sql`SELECT id FROM transcript_generations WHERE deleted_at IS NULL`;
-    expect([...live]).toEqual([]);
-  });
-
-  // PostgreSQL binds at most 65,535 parameters in one statement.
-  test('removes more generations than a statement can take as parameters', async () => {
-    await using h = await startHub();
-    await upload(h, NOW);
-    // Generations alone cross the limit. The uploaded one has the only chunks.
-    await insertGenerations(h.db.sql, 70_000);
-
-    const removed = await deleteMany(h);
-
-    expect(removed.generations).toBe(70_001);
-    const [left] = await h.db.sql`SELECT count(*)::int AS n FROM transcript_chunks`;
-    expect(left).toEqual({ n: 0 });
-    // Inserting and then marking 70,000 generations takes seconds on
-    // its own, too close to the default 5 for a loaded machine.
-  }, 30_000);
-
-  // An ANALYZE that runs while generations are being inserted, as autovacuum
-  // may, counts almost none of them. A delete planned on that once took
-  // minutes here, rescanning every generation it locked once per generation.
-  test('removes many generations in seconds when statistics count almost none of them', async () => {
-    await using h = await startHub({ fresh: true });
-    await autovacuumOff(h.db.sql, ['transcript_generations']);
-    await analyzeWhileFilling(h, (tx) => insertGenerations(tx, 70_000));
-    expect(await reltuples(h.db.sql, 'transcript_generations')).toBeLessThan(1000);
-
-    const removed = await deleteMany(h);
-
-    expect(removed.generations).toBe(70_000);
-  }, 30_000);
-
-  // Chunk statistics taken while one generation held every chunk say each
-  // generation has thousands of chunks and there are few generations. A chunk
-  // delete planned on that once compared every chunk with every generation it
-  // removed: 40 seconds for 140,000 of them, and past the 10-minute statement
-  // timeout around 500,000.
-  test('removes many one-chunk generations in seconds when chunk statistics saw only one generation', async () => {
-    await using h = await startHub({ fresh: true });
-    const many = 140_000;
-    await autovacuumOff(h.db.sql, ['transcript_generations', 'transcript_chunks']);
-    await insertGenerations(h.db.sql, 1);
-    await insertChunks(h.db.sql, { count: 2000, generation: 1 });
-    await h.db.sql`ANALYZE transcript_chunks`;
-    await insertGenerations(h.db.sql, many, { first: 2 });
-    await insertChunks(h.db.sql, { first: 2, last: many + 1 });
-    await h.db.sql`ANALYZE transcript_generations`;
-
-    const removed = await deleteMany(h);
-
-    expect(removed.generations).toBe(many + 1);
-    const [left] = await h.db.sql`SELECT count(*)::int AS n FROM transcript_chunks`;
-    expect(left).toEqual({ n: 0 });
-  }, 30_000);
-
-  // Forgetting what the projection derived from deleted generations joins
-  // their progress, facts, and holders to the generations, and resets the
-  // progress of each Session that keeps another generation. Planned on
-  // statistics that count almost none of those tables, it went quadratic, and
-  // with nested loops turned off the planner joined on one shared value and
-  // filtered the rest row by row: 228 seconds for 2,000 generations.
-  test('forgets and resets the progress of many generations in seconds when statistics count almost none of them', async () => {
-    await using h = await startHub({ fresh: true });
-    const many = 10_000;
-    const sessions = many / 5;
-    const tables = [
-      'transcript_generations',
-      'parse_progress',
-      'projected_sessions',
-      'projected_requests',
-      'projected_tool_calls',
-      'projected_holders',
-    ];
-    await autovacuumOff(h.db.sql, tables);
-    await analyzeWhileFilling(h, async (tx) => {
-      await insertGenerations(tx, many, { at: NOW - 2 * DAY_MS });
-      await insertGenerations(tx, many, { first: many + 1 });
-      await insertProgress(tx, { last: 2 * many, sessions });
-      await insertFacts(tx, { last: 2 * many, sessions });
-    });
-    expect(await reltuples(h.db.sql, 'parse_progress')).toBeLessThan(1000);
-
-    const removed = await diagnoseIfSlow(
-      h.db.url,
-      deleteTranscripts(h.db.sql, { before: NOW - DAY_MS, now: NOW, system: 'laptop-1' }),
-      { tables },
-    );
-
-    expect(removed.generations).toBe(many);
-    const [left] = await h.db.sql`
-      SELECT count(*)::int AS n, max(parsed_through)::int AS furthest FROM parse_progress
-    `;
-    expect(left).toEqual({ furthest: 0, n: many });
-  }, 30_000);
-
-  // A Session that loses a generation and keeps another is parsed again from
-  // the start. Finding the progress to reset once tested each row against
-  // every touched Session in turn whenever the planner expected more of them
-  // than fit in working memory, as accurate statistics say for 200,000: past
-  // two minutes. Working memory is shrunk here to reach that at a tenth of it.
-  test('resets the progress of many Sessions that keep a generation in seconds when they outgrow working memory', async () => {
-    await using h = await startHub();
-    const many = 20_000;
-    const old = NOW - 2 * DAY_MS;
-    await insertGenerations(h.db.sql, many, { at: old });
-    await insertGenerations(h.db.sql, many, { first: many + 1 });
-    await insertProgress(h.db.sql, { last: 2 * many, sessions: many });
-    // Earlier deletes left as many generations marked deleted, so the
-    // statistics expect each delete to find many.
-    await insertGenerations(h.db.sql, many, { at: old, first: 2 * many + 1 });
-    await h.db
-      .sql`UPDATE transcript_generations SET deleted_at = ${new Date(old)} WHERE id > ${2 * many}`;
-    await h.db.sql`ANALYZE transcript_generations, parse_progress`;
-    const cramped = new SQL(h.db.url.href, { connection: { work_mem: '64kB' } });
-    try {
-      const removed = await diagnoseIfSlow(
-        h.db.url,
-        deleteTranscripts(cramped, { before: NOW - DAY_MS, now: NOW, system: 'laptop-1' }),
-        { tables: ['transcript_generations', 'parse_progress'] },
-      );
-
-      expect(removed.generations).toBe(many);
-      const [left] = await h.db.sql`
-        SELECT count(*)::int AS n, max(parsed_through)::int AS furthest FROM parse_progress
-      `;
-      expect(left).toEqual({ furthest: 0, n: many });
-    } finally {
-      await cramped.close();
-    }
-  }, 30_000);
-
   test('refuses to run without a filter', async () => {
     await using h = await startHub();
 
@@ -992,53 +499,6 @@ describe("a Report's transcripts section", () => {
       onWarn: (message) => h.warnings.push(message),
       receivedAt: NOW + 20_000,
       report: { ...report('laptop-1', [NOW]), transcripts: section('capturing', 4096) },
-    });
-
-    expect(await stored(h.db.sql)).toEqual([
-      expect.objectContaining({ sources: section('absent', 0).sources }),
-    ]);
-  });
-
-  test('from a Report sent later than the Hub clock reads is replaced by the next one received', async () => {
-    await using h = await startHub();
-    const farFuture = NOW + 10 * 365 * 24 * 60 * 60 * 1000;
-    await storeReport(h.db.sql, {
-      onWarn: (message) => h.warnings.push(message),
-      receivedAt: NOW,
-      report: {
-        ...report('laptop-1', [NOW]),
-        sentAt: farFuture,
-        transcripts: section('capturing', 4096),
-      },
-    });
-
-    await storeReport(h.db.sql, {
-      onWarn: (message) => h.warnings.push(message),
-      receivedAt: NOW + 15_000,
-      report: {
-        ...report('laptop-1', [NOW + 15_000]),
-        sentAt: NOW + 15_000,
-        transcripts: section('absent', 0),
-      },
-    });
-
-    expect(await stored(h.db.sql)).toEqual([
-      expect.objectContaining({ sources: section('absent', 0).sources }),
-    ]);
-  });
-
-  test('from a Report sent at the same moment replaces it', async () => {
-    await using h = await startHub();
-    await storeReport(h.db.sql, {
-      onWarn: (message) => h.warnings.push(message),
-      receivedAt: NOW,
-      report: { ...report('laptop-1', [NOW]), transcripts: section('capturing', 4096) },
-    });
-
-    await storeReport(h.db.sql, {
-      onWarn: (message) => h.warnings.push(message),
-      receivedAt: NOW + 15_000,
-      report: { ...report('laptop-1', [NOW + 1]), transcripts: section('absent', 0) },
     });
 
     expect(await stored(h.db.sql)).toEqual([

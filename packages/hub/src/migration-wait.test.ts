@@ -50,16 +50,13 @@ const ready = async () => {
   return db;
 };
 
-test('backoff doubles from one second and stops at thirty', () => {
+test('backoff, interval throttling, and lock wait formatting follow their bounds', () => {
   expect([0, 1, 2, 3, 4, 5, 6, 20].map(backoffMs)).toEqual([
     1000, 2000, 4000, 8000, 16_000, 30_000, 30_000, 30_000,
   ]);
-});
 
-test('oncePerInterval allows the first call, then none until the interval passes', () => {
   let clock = 1_000_000;
   const allow = oncePerInterval(60_000, () => clock);
-
   const results = [allow()];
   clock += 59_999;
   results.push(allow());
@@ -67,11 +64,8 @@ test('oncePerInterval allows the first call, then none until the interval passes
   results.push(allow());
   clock += 30_000;
   results.push(allow());
-
   expect(results).toEqual([true, false, true, false]);
-});
 
-test('describeLockWait names each holder, and says so when none can be found', () => {
   const holder: LockHolder = {
     applicationName: 'pg_dump',
     locked: 'systems',
@@ -79,7 +73,6 @@ test('describeLockWait names each holder, and says so when none can be found', (
     since: new Date('2026-10-10T01:02:03.000Z'),
     state: 'idle in transaction',
   };
-
   expect(describeLockWait([holder])).toBe(
     'Waiting for a database lock. Held by pid 4242 (application_name "pg_dump", idle in transaction since 2026-10-10T01:02:03.000Z) on systems. Retrying.',
   );
@@ -88,52 +81,54 @@ test('describeLockWait names each holder, and says so when none can be found', (
   );
 });
 
-test('lockHolders finds the session holding a lock on a table, never its own', async () => {
+test('a migration waiting on a held lock logs the holder once per minute, doubles backoff, and applies once released', async () => {
   await using db = await ready();
   const holder = await holdSystems(db);
 
-  const holders = await lockHolders(db.sql);
-  await holder.release();
-
-  expect(holders.map((h) => h.pid)).toEqual([holder.pid]);
-  expect(holders[0]).toMatchObject({
+  // lockHolders finds the blocking session and never its own connection.
+  const found = await lockHolders(db.sql);
+  expect(found.map((h) => h.pid)).toEqual([holder.pid]);
+  expect(found[0]).toMatchObject({
     applicationName: 'stalled-backup',
     locked: 'systems',
     state: 'idle in transaction',
   });
-  expect(holders[0]?.since).toBeInstanceOf(Date);
-});
+  expect(found[0]?.since).toBeInstanceOf(Date);
 
-test('a migration that waits on a held lock logs the holder, then applies once it is released', async () => {
-  await using db = await ready();
-  const holder = await holdSystems(db);
-  const blocked: LockHolder[][] = [];
-  let sleeps = 0;
+  let clock = 5_000;
+  const blocked: { at: number; holders: LockHolder[] }[] = [];
+  const slept: number[] = [];
+  const steps = [59_999, 1, 1];
 
   const applied = await migrateWhenFree(db.sql, {
     lockTimeoutMs: SHORT_LOCK_TIMEOUT_MS,
     migrations: [...SYSTEMS_MIGRATIONS, ALTER_SYSTEMS],
+    now: () => clock,
     onBlocked: (holders) => {
-      blocked.push(holders);
+      blocked.push({ at: clock, holders });
     },
-    sleep: async () => {
-      sleeps += 1;
-      if (sleeps === 2) {
+    sleep: async (ms) => {
+      clock += steps[slept.length] ?? 0;
+      slept.push(ms);
+      if (slept.length === steps.length) {
         await holder.release();
       }
     },
   });
 
   expect(applied).toEqual([9999]);
-  expect(sleeps).toBe(2);
-  expect(blocked).toHaveLength(1);
-  expect(blocked[0]?.[0]).toMatchObject({ applicationName: 'stalled-backup', pid: holder.pid });
+  expect(slept).toEqual([1000, 2000, 4000]);
+  expect(blocked.map((entry) => entry.at)).toEqual([5000, 65_000]);
+  expect(blocked[0]?.holders[0]).toMatchObject({
+    applicationName: 'stalled-backup',
+    pid: holder.pid,
+  });
   const columns: { column_name: string }[] =
     await db.sql`SELECT column_name FROM information_schema.columns WHERE table_name = 'systems'`;
   expect(columns.map((c) => c.column_name)).toContain('note');
 });
 
-test('a migration error that is not a lock wait still rejects, without waiting', async () => {
+test('non-lock migration errors reject immediately and an abort during backoff runs no further attempt', async () => {
   await using db = await ready();
   let slept = false;
   let logged = false;
@@ -151,38 +146,13 @@ test('a migration error that is not a lock wait still rejects, without waiting',
       return Promise.resolve();
     },
   });
-
   expect(await failureOf(failed)).toHaveProperty('message', expect.stringContaining('nowhere'));
   expect(slept).toBe(false);
   expect(logged).toBe(false);
-});
 
-test('a wait sleeps one second, then doubles', async () => {
-  await using db = await ready();
-  const holder = await holdSystems(db);
-  const slept: number[] = [];
-
-  await migrateWhenFree(db.sql, {
-    lockTimeoutMs: SHORT_LOCK_TIMEOUT_MS,
-    migrations: [...SYSTEMS_MIGRATIONS, ALTER_SYSTEMS],
-    onBlocked: () => {},
-    sleep: async (ms) => {
-      slept.push(ms);
-      if (slept.length === 2) {
-        await holder.release();
-      }
-    },
-  });
-
-  expect(slept).toEqual([1000, 2000]);
-});
-
-test('an abort during the backoff runs no further attempt', async () => {
-  await using db = await ready();
   const holder = await holdSystems(db);
   const controller = new AbortController();
-
-  const failure = await failureOf(
+  const aborted = await failureOf(
     migrateWhenFree(db.sql, {
       lockTimeoutMs: SHORT_LOCK_TIMEOUT_MS,
       migrations: [...SYSTEMS_MIGRATIONS, ALTER_SYSTEMS],
@@ -196,37 +166,10 @@ test('an abort during the backoff runs no further attempt', async () => {
     }),
   );
 
-  expect(failure).toMatchObject({ errno: '55P03' });
+  expect(aborted).toMatchObject({ errno: '55P03' });
   const columns: { column_name: string }[] =
     await db.sql`SELECT column_name FROM information_schema.columns WHERE table_name = 'systems'`;
   expect(columns.map((c) => c.column_name)).not.toContain('note');
-});
-
-test('the holder is logged again at exactly sixty seconds, not at fifty-nine', async () => {
-  await using db = await ready();
-  const holder = await holdSystems(db);
-  let clock = 5_000;
-  const loggedAt: number[] = [];
-  const steps = [59_999, 1, 1];
-  let sleeps = 0;
-
-  await migrateWhenFree(db.sql, {
-    lockTimeoutMs: SHORT_LOCK_TIMEOUT_MS,
-    migrations: [...SYSTEMS_MIGRATIONS, ALTER_SYSTEMS],
-    now: () => clock,
-    onBlocked: () => {
-      loggedAt.push(clock);
-    },
-    sleep: async () => {
-      clock += steps[sleeps] ?? 0;
-      sleeps += 1;
-      if (sleeps === steps.length) {
-        await holder.release();
-      }
-    },
-  });
-
-  expect(loggedAt).toEqual([5000, 65_000]);
 });
 
 test('a holder lookup that fails does not end the wait', async () => {

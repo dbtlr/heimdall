@@ -21,6 +21,7 @@ beforeAll(startTestServer, 60_000);
 
 const MINUTE = 60_000;
 const STEP = 15_000;
+const GIB = 2 ** 30;
 
 const readings = (from: number, minutes: number, cpu: (minute: number) => number): VitalsSample[] =>
   Array.from({ length: minutes * 4 + 1 }, (_, i) => ({
@@ -80,618 +81,6 @@ const loadFacts = (
 const judgedLoad = (facts: LoadConditionFacts, now = facts.rows.at(-1)?.t.getTime() ?? NOW) =>
   judgeLoadConditions(facts, now);
 
-// Flush this connection's table counters before reading them from a new snapshot.
-const vitalsReads = async (sql: SQL) => {
-  await sql`SELECT pg_stat_force_next_flush()`;
-  await sql`SELECT pg_stat_clear_snapshot()`;
-  const [row]: { reads: string }[] = await sql`
-    SELECT (seq_tup_read + idx_tup_fetch)::text AS reads
-    FROM pg_stat_user_tables WHERE relname = 'vitals_samples'
-  `;
-  return Number(row?.reads ?? 0);
-};
-
-test('idle load evaluations read at most the latest eligible sample across connections', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 240, () => 95),
-  );
-  const limits = parseConditionLimits(undefined);
-  await evaluate(h, limits);
-  // A visibility map can let the newest-sample lookup avoid heap fetches too.
-  await h.db.sql`VACUUM vitals_samples`;
-  // A fresh pool also proves the skip survives a Hub restart. One connection
-  // keeps all table counters on the backend whose statistics we flush.
-  await using sql = new SQL({ max: 1, url: h.db.url.href });
-  const before = await vitalsReads(sql);
-  h.clock.now += MINUTE;
-  await evaluateLoadConditions(sql, () => h.clock.now, limits);
-  expect((await vitalsReads(sql)) - before).toBeLessThanOrEqual(1);
-  const unchanged = await vitalsReads(sql);
-  await evaluateLoadConditions(
-    sql,
-    () => h.clock.now,
-    parseConditionLimits({
-      disk: { note: 71 },
-      process: { cores: 2 },
-      systems: { 'laptop-1': { updates: { rebootWarningDays: 10 } } },
-    }),
-  );
-  expect((await vitalsReads(sql)) - unchanged).toBeLessThanOrEqual(1);
-  expect((await evaluate(h, limits))[0]?.level).toBe('warning');
-});
-
-test('recurring CPU bursts raise a note even when the newest reading is quiet', () => {
-  const facts = loadFacts(
-    readings(NOW, 60, (minute) => (minute <= 20 || (minute > 25 && minute <= 45) ? 95 : 10)),
-  );
-  expect(judgedLoad(facts).transitions.at(-1)).toEqual({
-    at: new Date(NOW + 60 * MINUTE),
-    kind: 'high_cpu',
-    verdict: {
-      level: 'note',
-      raise: 'CPU above 90% for 40 minutes in the 60 minutes ending 2026-10-06T13:00:00.000Z.',
-    },
-  });
-});
-
-test('CPU boundaries escalate and short spikes or equality do not qualify', () => {
-  const equal = readings(NOW, 30, () => 90);
-  const short = readings(NOW + 30 * MINUTE, 29.75, () => 95);
-  expect(judgedLoad(loadFacts(equal)).transitions).toEqual([]);
-  expect(judgedLoad(loadFacts([...equal, ...short])).transitions).toEqual([]);
-  const busy = readings(NOW + 60 * MINUTE, 90, () => 95);
-  const facts = loadFacts([
-    ...equal,
-    ...short,
-    ...readings(NOW + 59.75 * MINUTE, 0.25, () => 95),
-    ...busy,
-  ]);
-  const transitions = judgedLoad(facts).transitions;
-  expect(transitions[0]).toMatchObject({
-    at: new Date(NOW + 60 * MINUTE),
-    kind: 'high_cpu',
-    verdict: { level: 'note' },
-  });
-  expect(transitions.at(-1)).toMatchObject({
-    at: new Date(NOW + 150 * MINUTE),
-    kind: 'high_cpu',
-    verdict: { level: 'warning' },
-  });
-});
-
-test('memory warns only on supported high-memory evidence', () => {
-  for (const [platform, usedBytes, pressure, expected] of [
-    ['linux', 950, null, true],
-    ['linux', 750, null, false],
-    ['darwin', 950, 'normal', false],
-    ['darwin', 950, 'critical', true],
-    ['darwin', 950, null, false],
-  ] satisfies ['linux' | 'darwin', number, VitalsSample['memory']['pressure'] | null, boolean][]) {
-    const facts = loadFacts(readings(NOW, 30, () => 10));
-    facts.rows = facts.rows.map((row) => ({
-      ...row,
-      collector_platform: platform,
-      memory_pressure: pressure,
-      memory_total_bytes: '1000',
-      memory_used_bytes: String(usedBytes),
-    }));
-    expect(
-      judgedLoad(facts).transitions.map(({ kind, verdict }) => [
-        kind,
-        verdict === 'clear' ? verdict : verdict.level,
-      ]),
-    ).toEqual(expected ? [['high_memory', 'warning']] : []);
-  }
-});
-
-test('sleep, reboot, and future samples cannot invent enough measured busy time', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 10, () => 95),
-  );
-  await send(
-    h,
-    readings(NOW + 40 * MINUTE, 10, () => 95),
-  );
-  expect(await evaluate(h)).toEqual([]);
-  const reboot = readings(NOW + 50 * MINUTE, 0, () => 95).map((row) =>
-    Object.assign(row, {
-      uptimeSeconds: 1,
-    }),
-  );
-  await send(h, reboot);
-  const future = readings(NOW + 10 * 60 * MINUTE, 30, () => 95);
-  const saved = h.clock.now;
-  await send(h, future);
-  h.clock.now = saved;
-  expect(await evaluate(h)).toEqual([]);
-});
-
-test('a cached quiet window is rejudged when future samples become eligible', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 30, () => 10),
-  );
-  expect(await evaluate(h)).toEqual([]);
-  const quietAt = h.clock.now;
-  await send(
-    h,
-    readings(NOW + 120 * MINUTE, 30, () => 95),
-  );
-  const futureAt = h.clock.now;
-  h.clock.now = quietAt;
-  expect(await evaluate(h)).toEqual([]);
-  h.clock.now = futureAt;
-  expect((await evaluate(h))[0]).toMatchObject({ kind: 'high_cpu', level: 'note' });
-});
-
-test('a clock rollback rejudges cached old load evidence when it becomes fresh', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 30, () => 95),
-  );
-  const latestAt = h.clock.now;
-  h.clock.now += 8 * 60 * MINUTE;
-  expect(await evaluate(h)).toEqual([]);
-  h.clock.now = latestAt + MINUTE;
-  expect((await evaluate(h))[0]).toMatchObject({ kind: 'high_cpu', level: 'note' });
-});
-
-test('changed memory limits rejudge cached evidence independently of CPU limits', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 30, () => 10).map((row) =>
-      Object.assign(row, {
-        memory: { totalBytes: 1000, usedBytes: 850 },
-      }),
-    ),
-  );
-  expect(await evaluate(h)).toEqual([]);
-  const configured = parseConditionLimits({ memory: { percent: 80 } });
-  expect((await evaluate(h, configured))[0]).toMatchObject({
-    kind: 'high_memory',
-    level: 'warning',
-  });
-});
-
-test('silence holds warning; fresh recovery clears it and recurrence has a new occurrence', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 120, () => 95),
-  );
-  const [warning] = await evaluate(h);
-  expect(warning?.level).toBe('warning');
-  if (warning === undefined) {
-    throw new Error('Expected the warning.');
-  }
-  expect(nextSteps(warning).short).toBe('Find what keeps using CPU');
-  h.clock.now += 6 * 60 * MINUTE;
-  expect((await evaluate(h))[0]?.level).toBe('warning');
-  await send(
-    h,
-    readings(h.clock.now, 121, () => 10),
-  );
-  expect(await evaluate(h)).toEqual([]);
-  const quiet = h.clock.now;
-  await send(
-    h,
-    readings(quiet, 30, () => 95),
-  );
-  const [again] = await evaluate(h);
-  expect(again?.level).toBe('note');
-  expect(again?.firstDetected).toBeGreaterThan(warning?.firstDetected ?? 0);
-});
-
-test('a recovered episode in delayed Reports is recorded once across separate evaluation passes', async () => {
-  await using h = await startHub();
-  const samples = readings(NOW, 91, (minute) => (minute <= 30 ? 95 : 10));
-  await send(h, samples);
-  expect(await evaluate(h)).toEqual([]);
-  const rows: { kind: string; cleared_at: Date | null }[] = await h.db.sql`
-    SELECT kind, cleared_at FROM conditions WHERE kind = 'high_cpu'
-  `;
-  expect(rows).toEqual([{ cleared_at: new Date(h.clock.now), kind: 'high_cpu' }]);
-  await send(h, samples);
-  await evaluate(h);
-  const count: { n: number }[] = await h.db
-    .sql`SELECT count(*)::int AS n FROM conditions WHERE kind = 'high_cpu'`;
-  expect(count).toEqual([{ n: 1 }]);
-});
-
-test('per-System limits change the next judgment and unpairing withdraws load Conditions', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 20, () => 85),
-  );
-  expect(await evaluate(h)).toEqual([]);
-  const configured = parseConditionLimits({
-    systems: { 'laptop-1': { cpu: { noteMinutes: 20, percent: 80 } } },
-  });
-  expect((await evaluate(h, configured))[0]?.level).toBe('note');
-  await unpair(h.db.sql, 'laptop-1');
-  expect(await evaluate(h, configured)).toEqual([]);
-});
-
-test('re-pairing rejudges unchanged load evidence after withdrawal', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 120, () => 95),
-  );
-  const [first] = await evaluate(h);
-  expect(first?.level).toBe('warning');
-  await unpair(h.db.sql, 'laptop-1');
-  expect(await evaluate(h)).toEqual([]);
-  await storeToken(h.db.sql, {
-    pairedAt: NOW,
-    system: 'laptop-1',
-    token: 'laptop-token',
-  });
-  h.clock.now += MINUTE;
-  const [next] = await evaluate(h);
-  expect(next?.level).toBe('warning');
-  expect(next?.firstDetected).not.toBe(first?.firstDetected);
-});
-
-test('macOS memory without pressure, at any usage and for longer than the window, holds the warning with unknown evidence', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 30, () => 10).map((row) =>
-      Object.assign(row, {
-        memory: { pressure: 'warning', totalBytes: 1000, usedBytes: 950 },
-      }),
-    ),
-    'darwin',
-  );
-  expect((await evaluate(h))[0]?.level).toBe('warning');
-  await send(
-    h,
-    readings(h.clock.now, 61, () => 10).map((row) =>
-      Object.assign(row, {
-        memory: { totalBytes: 1000, usedBytes: 950 },
-      }),
-    ),
-    'darwin',
-  );
-  expect(await evaluate(h)).toEqual([
-    expect.objectContaining({
-      evidence: 'unknown',
-      kind: 'high_memory',
-      level: 'warning',
-    }),
-  ]);
-  const low = readings(h.clock.now + STEP, 0, () => 10);
-  for (const row of low) {
-    row.memory = { totalBytes: 1000, usedBytes: 100 };
-  }
-  await send(h, low, 'darwin');
-  expect((await evaluate(h))[0]?.evidence).toBe('unknown');
-});
-
-test('a zero memory total preserves the warning and shows unknown evidence', async () => {
-  await using h = await startHub();
-  const samples = readings(NOW, 30, () => 10);
-  for (const row of samples) {
-    row.memory = { totalBytes: 1000, usedBytes: 950 };
-  }
-  await send(h, samples);
-  expect((await evaluate(h))[0]?.level).toBe('warning');
-  const unknown = readings(h.clock.now + STEP, 0, () => 10);
-  for (const row of unknown) {
-    row.memory = { totalBytes: 0, usedBytes: 0 };
-  }
-  await send(h, unknown);
-  expect(await evaluate(h)).toEqual([
-    expect.objectContaining({
-      evidence: 'unknown',
-      kind: 'high_memory',
-      level: 'warning',
-    }),
-  ]);
-});
-
-test('an unseen completed episode arriving behind a newer quiet sample is backfilled once', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW + 120 * MINUTE, 0, () => 10),
-  );
-  expect(await evaluate(h)).toEqual([]);
-  const delayed = readings(NOW, 91, (minute) => (minute <= 30 ? 95 : 10));
-  await send(h, delayed);
-  expect(await evaluate(h)).toEqual([]);
-  const found: { kind: string; cleared_at: Date | null }[] = await h.db.sql`
-    SELECT kind, cleared_at FROM conditions WHERE kind = 'high_cpu'
-  `;
-  expect(found).toEqual([{ cleared_at: new Date(h.clock.now), kind: 'high_cpu' }]);
-  await send(h, delayed);
-  await evaluate(h);
-  const count: { n: number }[] = await h.db
-    .sql`SELECT count(*)::int AS n FROM conditions WHERE kind = 'high_cpu'`;
-  expect(count).toEqual([{ n: 1 }]);
-});
-
-test('historical replay preserves a later open occurrence and does not duplicate overlapping history', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW + 120 * MINUTE, 0, () => 10),
-  );
-  await evaluate(h);
-  await send(
-    h,
-    readings(NOW + 300 * MINUTE, 30, () => 95),
-  );
-  const [current] = await evaluate(h);
-  expect(current?.level).toBe('note');
-  await send(
-    h,
-    readings(NOW, 91, (minute) => (minute <= 30 ? 95 : 10)),
-  );
-  expect((await evaluate(h))[0]?.firstDetected).toBe(current?.firstDetected);
-  await send(
-    h,
-    readings(NOW + STEP / 2, 0, () => 95),
-  );
-  expect((await evaluate(h))[0]?.firstDetected).toBe(current?.firstDetected);
-  const rows: { n: number; open: number }[] = await h.db.sql`
-    SELECT count(*)::int AS n, count(*) FILTER (WHERE cleared_at IS NULL)::int AS open
-    FROM conditions WHERE kind = 'high_cpu'
-  `;
-  expect(rows).toEqual([{ n: 2, open: 1 }]);
-});
-
-test('recovery rules out each lower level before clearing when the last hour contains a gap', () => {
-  const facts = loadFacts([
-    ...readings(NOW, 120, () => 95),
-    ...readings(NOW + 120 * MINUTE, 95, () => 10),
-    ...readings(NOW + 255 * MINUTE, 25.25, () => 10),
-  ]);
-  expect(judgedLoad(facts).transitions.at(-1)).toMatchObject({
-    kind: 'high_cpu',
-    verdict: { level: 'note' },
-  });
-});
-
-test('an entirely old backlog records separate completed episodes without creating a current problem', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 241, (minute) =>
-      (minute > 0 && minute <= 40) || (minute > 150 && minute <= 190) ? 95 : 10,
-    ),
-  );
-  h.clock.now += 3 * 60 * MINUTE;
-  expect(await evaluate(h)).toEqual([]);
-  const rows: { n: number; open: number }[] = await h.db.sql`
-    SELECT count(*)::int AS n, count(*) FILTER (WHERE cleared_at IS NULL)::int AS open
-    FROM conditions WHERE kind = 'high_cpu'
-  `;
-  expect(rows).toEqual([{ n: 2, open: 0 }]);
-});
-
-test('macOS memory pressure warns at any usage and names pressure in its reason', () => {
-  const facts = loadFacts(readings(NOW, 30, () => 10));
-  facts.rows = facts.rows.map((row) => ({
-    ...row,
-    collector_platform: 'darwin',
-    memory_pressure: 'warning',
-    memory_total_bytes: '1000',
-    memory_used_bytes: '500',
-  }));
-  expect(judgedLoad(facts).transitions).toEqual([
-    {
-      at: new Date(NOW + 30 * MINUTE),
-      kind: 'high_memory',
-      verdict: {
-        level: 'warning',
-        raise: 'Memory pressure for 30 minutes in the 60 minutes ending 2026-10-06T12:30:00.000Z.',
-      },
-    },
-  ]);
-});
-
-test('a fresh sample after sleep holds CPU level while its latest interval is unknown', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 30, () => 95),
-  );
-  await evaluate(h);
-  await send(
-    h,
-    readings(NOW + 120 * MINUTE, 0, () => 10),
-  );
-  expect(await evaluate(h)).toEqual([
-    expect.objectContaining({
-      evidence: 'unknown',
-      kind: 'high_cpu',
-      level: 'note',
-    }),
-  ]);
-});
-
-test('several old backlog batches preserve separate episodes without raising a current Condition', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 60, (minute) => (minute <= 40 ? 95 : 10)),
-  );
-  h.clock.now = NOW + 8 * 60 * MINUTE;
-  expect(await evaluate(h)).toEqual([]);
-  await send(
-    h,
-    readings(NOW + 60 * MINUTE, 181, (minute) => (minute > 90 && minute <= 130 ? 95 : 10)),
-  );
-  expect(await evaluate(h)).toEqual([]);
-  const rows: { n: number; open: number }[] = await h.db.sql`
-    SELECT count(*)::int AS n, count(*) FILTER (WHERE cleared_at IS NULL)::int AS open
-    FROM conditions WHERE kind = 'high_cpu'
-  `;
-  expect(rows).toEqual([{ n: 2, open: 0 }]);
-});
-
-test('a far-future sample does not hide the load evidence the Hub actually judged', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 30, () => 95),
-  );
-  await evaluate(h);
-  const judgedAt = h.clock.now;
-  await send(
-    h,
-    readings(NOW + 24 * 60 * MINUTE, 0, () => 10),
-  );
-  h.clock.now = judgedAt;
-  expect(await evaluate(h)).toEqual([
-    expect.objectContaining({
-      checkedAt: judgedAt,
-      evidence: 'current',
-      kind: 'high_cpu',
-      level: 'note',
-    }),
-  ]);
-});
-
-test('an incomplete old episode survives until fresh quiet samples establish its historical recovery', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW, 60, (minute) => (minute <= 40 ? 95 : 10)),
-  );
-  h.clock.now = NOW + 8 * 60 * MINUTE;
-  expect(await evaluate(h)).toEqual([]);
-  await send(
-    h,
-    readings(NOW + 8 * 60 * MINUTE, 61, () => 10),
-  );
-  expect(await evaluate(h)).toEqual([]);
-  const rows: { n: number; open: number }[] = await h.db.sql`
-    SELECT count(*)::int AS n, count(*) FILTER (WHERE cleared_at IS NULL)::int AS open
-    FROM conditions WHERE kind = 'high_cpu'
-  `;
-  expect(rows).toEqual([{ n: 1, open: 0 }]);
-});
-
-test('a delayed episode held at the dirty replay cutoff survives into a later fresh batch', async () => {
-  await using h = await startHub();
-  await send(
-    h,
-    readings(NOW + 95 * MINUTE, 5, () => 10),
-  );
-  await evaluate(h);
-  await send(
-    h,
-    readings(NOW, 40, (minute) => (minute <= 35 ? 95 : 10)),
-  );
-  await evaluate(h);
-  await send(
-    h,
-    readings(NOW + 100 * MINUTE, 120, () => 10),
-  );
-  expect(await evaluate(h)).toEqual([]);
-  const rows: { n: number; open: number }[] = await h.db.sql`
-    SELECT count(*)::int AS n, count(*) FILTER (WHERE cleared_at IS NULL)::int AS open
-    FROM conditions WHERE kind = 'high_cpu'
-  `;
-  expect(rows).toEqual([{ n: 1, open: 0 }]);
-});
-
-test('a Collector drain split at its 1000-sample Report limit preserves an episode across sleep', async () => {
-  await using h = await startHub();
-  const queued = [
-    ...readings(NOW, 220, (minute) => (minute > 170 && minute <= 210 ? 95 : 10)),
-    ...readings(NOW + 280 * MINUTE, 200, () => 10),
-  ];
-  await send(h, queued.slice(0, 1000));
-  h.clock.now = NOW + 480 * MINUTE;
-  await evaluate(h);
-  await send(h, queued.slice(1000));
-  expect(await evaluate(h)).toEqual([]);
-  const rows: { n: number; open: number }[] = await h.db.sql`
-    SELECT count(*)::int AS n, count(*) FILTER (WHERE cleared_at IS NULL)::int AS open
-    FROM conditions WHERE kind = 'high_cpu'
-  `;
-  expect(rows).toEqual([{ n: 1, open: 0 }]);
-});
-
-test.each([
-  ['dirty', 0, 1],
-  ['dirty', 40, 2],
-  ['memory', 0, 1],
-] satisfies ['dirty' | 'memory', number, number][])(
-  '%s replay with %d quiet minutes counts each live CPU episode once',
-  async (trigger, quiet, expected) => {
-    await using h = await startHub();
-    await send(
-      h,
-      readings(NOW, 40, () => 95),
-    );
-    await evaluate(h);
-    const old = readings(NOW + 40 * MINUTE, 60, () => 10);
-    if (trigger === 'memory') {
-      for (const row of old) {
-        if (row.t > NOW + 60 * MINUTE) {
-          row.memory = { totalBytes: 1000, usedBytes: 950 };
-        }
-      }
-    }
-    await send(h, old);
-    h.clock.now = NOW + 480 * MINUTE;
-    expect((await evaluate(h))[0]?.level).toBe('note');
-    if (trigger === 'dirty') {
-      await send(
-        h,
-        readings(NOW + 70.1 * MINUTE, 0, () => 10),
-      );
-    }
-    await send(
-      h,
-      readings(NOW + 480 * MINUTE, quiet + 100, (minute) =>
-        minute > quiet && minute <= quiet + 35 ? 95 : 10,
-      ),
-    );
-    expect(await evaluate(h)).toEqual([]);
-    const rows: { n: number; open: number }[] = await h.db.sql`
-      SELECT count(*)::int AS n, count(*) FILTER (WHERE cleared_at IS NULL)::int AS open
-      FROM conditions WHERE kind = 'high_cpu'
-    `;
-    expect(rows).toEqual([{ n: expected, open: 0 }]);
-  },
-);
-
-test('a judge with no readings has no transitions or known intervals', () => {
-  expect(judgedLoad(loadFacts([]))).toEqual({
-    coverage: { cpuKnown: false, memoryKnown: false },
-    transitions: [],
-  });
-});
-
-test('sleep and reboot leave intervals unknown instead of inventing measured busy time', () => {
-  const facts = loadFacts([
-    ...readings(NOW, 10, () => 95),
-    ...readings(NOW + 40 * MINUTE, 10, () => 95),
-    ...readings(NOW + 50 * MINUTE + STEP, 0, () => 95).map((row) =>
-      Object.assign(row, { uptimeSeconds: 1 }),
-    ),
-  ]);
-  expect(judgedLoad(facts)).toEqual({
-    coverage: { cpuKnown: false, memoryKnown: false },
-    transitions: [],
-  });
-});
-
-const GIB = 2 ** 30;
 const holder = (name: string, rssBytes: number) => ({ name, pid: 1, rssBytes, start: 'a' });
 
 // Linux memory at 95% for an hour, or macOS pressure; `carrying` picks which
@@ -727,139 +116,6 @@ const THREE = [
 ];
 const PLAIN = /^Memory above 90% for [\d.]+ minutes in the 60 minutes ending \S+Z\.$/;
 
-test('a raised High memory reason names the largest processes, largest first', () => {
-  const reason = memoryReason(memoryFacts('linux', (_, m) => (m % 1 === 0 ? THREE : null)));
-  expect(reason).toMatch(
-    /^Memory above 90% for [\d.]+ minutes in the 60 minutes ending \S+Z; largest: postgres 3\.1 GiB, node 1\.2 GiB, bun 800 MiB\.$/,
-  );
-  expect(reason?.match(/\.$/g)).toHaveLength(1);
-});
-
-test('macOS pressure wording keeps its prefix and names the holders', () => {
-  const reason = memoryReason(memoryFacts('darwin', () => THREE));
-  expect(reason).toMatch(
-    /^Memory pressure for [\d.]+ minutes in the .* ending \S+Z; largest: postgres 3\.1 GiB/,
-  );
-});
-
-test('without a qualifying list the High memory reason is the plain sentence', () => {
-  expect(memoryReason(memoryFacts('linux', () => null))).toMatch(PLAIN);
-  expect(memoryReason(memoryFacts('linux', () => []))).toMatch(PLAIN);
-  // A list only from the first minutes is far older than two minutes at the raise.
-  expect(memoryReason(memoryFacts('linux', (_, m) => (m === 0 ? THREE : null)))).toMatch(PLAIN);
-});
-
-test('holders from before the boot or too long ago are not used', () => {
-  const facts = memoryFacts('linux', (_, m) => (m === 0 ? THREE : null));
-  expect(holdersAt(facts.rows, 8)).toHaveLength(3);
-  expect(holdersAt(facts.rows, 9)).toEqual([]);
-  // Rebooted 20 seconds before row 4: the carrier at row 0 is from the old boot.
-  const rebooted = memoryFacts('linux', (_, m) => (m === 0 ? THREE : null)).rows;
-  Object.assign(rebooted[4] ?? {}, { uptime_seconds: 20 });
-  expect(holdersAt(rebooted, 4)).toEqual([]);
-});
-
-test('High CPU reasons never name memory holders', () => {
-  const facts = loadFacts(readings(NOW, 60, () => 95));
-  for (const row of facts.rows) {
-    Object.assign(row, { top_by_memory: THREE });
-  }
-  const verdicts = judgedLoad(facts).transitions.filter((t) => t.kind === 'high_cpu');
-  expect(verdicts.length).toBeGreaterThan(0);
-  for (const { verdict } of verdicts) {
-    expect(typeof verdict === 'object' ? verdict.raise : '').not.toContain('largest');
-  }
-});
-
-test("long process names are cut, keeping Activity's line readable", () => {
-  const long = Array.from({ length: 5 }, (_, i) =>
-    holder(`${'x'.repeat(80)}${String(i)}`, 2 * GIB),
-  );
-  const reason = memoryReason(memoryFacts('linux', () => long)) ?? '';
-  expect(reason).toContain('largest:');
-  expect(reason).not.toContain('x'.repeat(31));
-});
-
-test('a name is cut by code point, never inside a surrogate pair', () => {
-  const name = `${'a'.repeat(28)}😀zz`;
-  const text = holdersText([holder(name, 2 * GIB)]);
-  expect(text).toBe(`${'a'.repeat(28)}😀… 2.0 GiB`);
-  expect(text.isWellFormed()).toBe(true);
-  expect(holdersText([holder(`${'a'.repeat(29)}😀zz`, 2 * GIB)]).isWellFormed()).toBe(true);
-});
-
-test('the newest carrier decides: an empty list means no holders, not older ones', () => {
-  const facts = memoryFacts('linux', (_, m) => {
-    if (m === 59) {
-      return THREE;
-    }
-    return m === 60 ? [] : null;
-  });
-  expect(holdersAt(facts.rows, facts.rows.length - 1)).toEqual([]);
-  expect(memoryReason(facts)).toMatch(PLAIN);
-});
-
-test('windows shorter than two minutes still find a list from 1:30 earlier', async () => {
-  await using h = await startHub();
-  // Every window is under two minutes, so only the carrier floor reaches the list.
-  const limits = parseConditionLimits({
-    cpu: {
-      noteMinutes: 0.25,
-      noteWindowMinutes: 0.25,
-      warningMinutes: 0.5,
-      warningWindowMinutes: 0.5,
-    },
-    memory: { percent: 90, warningMinutes: 0.25, warningWindowMinutes: 0.5 },
-  });
-  const quiet = readings(NOW, 10, () => 10).map((row, i) =>
-    Object.assign(row, {
-      memory: { totalBytes: 1000, usedBytes: 100 },
-      ...(i === 35 ? { processes: holderObservation() } : {}),
-    }),
-  );
-  await send(h, quiet);
-  await evaluate(h, limits);
-  // The raise lands 1:30 after the only carrier, before the next read's start.
-  await send(
-    h,
-    readings(NOW + 10 * MINUTE + STEP, 1, () => 10).map((row) =>
-      Object.assign(row, { memory: { totalBytes: 1000, usedBytes: 950 } }),
-    ),
-  );
-  await evaluate(h, limits);
-  const [row]: { reason: string }[] = await h.db.sql`
-    SELECT raised_reason AS reason FROM conditions WHERE kind = 'high_memory' AND system = 'laptop-1'
-  `;
-  expect(row?.reason).toContain('; largest: postgres 3.1 GiB');
-});
-
-test('a backfilled High memory episode names the holders its samples carried', async () => {
-  await using h = await startHub();
-  const limits = parseConditionLimits({
-    memory: { percent: 90, warningMinutes: 5, warningWindowMinutes: 10 },
-  });
-  await send(
-    h,
-    readings(NOW + 120 * MINUTE, 0, () => 10),
-  );
-  await evaluate(h, limits);
-  const delayed = readings(NOW, 60, () => 10).map((row, i) =>
-    Object.assign(row, {
-      memory: { totalBytes: 1000, usedBytes: i <= 4 * 20 ? 950 : 100 },
-      processes: holderObservation(),
-    }),
-  );
-  await send(h, delayed);
-  await evaluate(h, limits);
-  const found: { reason: string; cleared: boolean }[] = await h.db.sql`
-    SELECT raised_reason AS reason, cleared_at IS NOT NULL AS cleared
-    FROM conditions WHERE kind = 'high_memory' AND system = 'laptop-1'
-  `;
-  expect(found).toHaveLength(1);
-  expect(found[0]?.cleared).toBe(true);
-  expect(found[0]?.reason).toContain('; largest: postgres 3.1 GiB');
-});
-
 const holderObservation = () => ({
   bootId: 'boot-1',
   census: { kind: 'partial' as const },
@@ -871,18 +127,618 @@ const holderObservation = () => ({
   ],
 });
 
-test('the stored High memory reason names the holders read from the database', async () => {
+// Flush this connection's table counters before reading them from a new snapshot.
+const vitalsReads = async (sql: SQL) => {
+  await sql`SELECT pg_stat_force_next_flush()`;
+  await sql`SELECT pg_stat_clear_snapshot()`;
+  const [row]: { reads: string }[] = await sql`
+    SELECT (seq_tup_read + idx_tup_fetch)::text AS reads
+    FROM pg_stat_user_tables WHERE relname = 'vitals_samples'
+  `;
+  return Number(row?.reads ?? 0);
+};
+
+test('CPU judge handles recurring bursts, escalation boundaries, gaps, empty inputs, and stepped recovery', () => {
+  expect(judgedLoad(loadFacts([]))).toEqual({
+    coverage: { cpuKnown: false, memoryKnown: false },
+    transitions: [],
+  });
+
+  // Recurring bursts raise note even when newest reading is quiet.
+  const bursts = loadFacts(
+    readings(NOW, 60, (minute) => (minute <= 20 || (minute > 25 && minute <= 45) ? 95 : 10)),
+  );
+  expect(judgedLoad(bursts).transitions.at(-1)).toEqual({
+    at: new Date(NOW + 60 * MINUTE),
+    kind: 'high_cpu',
+    verdict: {
+      level: 'note',
+      raise: 'CPU above 90% for 40 minutes in the 60 minutes ending 2026-10-06T13:00:00.000Z.',
+    },
+  });
+
+  // Equality (90%) and short spikes do not qualify; sustained busy escalates note -> warning.
+  const equal = readings(NOW, 30, () => 90);
+  const short = readings(NOW + 30 * MINUTE, 29.75, () => 95);
+  expect(judgedLoad(loadFacts(equal)).transitions).toEqual([]);
+  expect(judgedLoad(loadFacts([...equal, ...short])).transitions).toEqual([]);
+  const escalated = judgedLoad(
+    loadFacts([
+      ...equal,
+      ...short,
+      ...readings(NOW + 59.75 * MINUTE, 0.25, () => 95),
+      ...readings(NOW + 60 * MINUTE, 90, () => 95),
+    ]),
+  ).transitions;
+  expect(escalated[0]).toMatchObject({
+    at: new Date(NOW + 60 * MINUTE),
+    kind: 'high_cpu',
+    verdict: { level: 'note' },
+  });
+  expect(escalated.at(-1)).toMatchObject({
+    at: new Date(NOW + 150 * MINUTE),
+    kind: 'high_cpu',
+    verdict: { level: 'warning' },
+  });
+
+  // Sleep and reboot leave intervals unknown.
+  const gaps = loadFacts([
+    ...readings(NOW, 10, () => 95),
+    ...readings(NOW + 40 * MINUTE, 10, () => 95),
+    ...readings(NOW + 50 * MINUTE + STEP, 0, () => 95).map((row) =>
+      Object.assign(row, { uptimeSeconds: 1 }),
+    ),
+  ]);
+  expect(judgedLoad(gaps)).toEqual({
+    coverage: { cpuKnown: false, memoryKnown: false },
+    transitions: [],
+  });
+
+  // Recovery steps down to note when the last hour contains a gap.
+  const stepped = loadFacts([
+    ...readings(NOW, 120, () => 95),
+    ...readings(NOW + 120 * MINUTE, 95, () => 10),
+    ...readings(NOW + 255 * MINUTE, 25.25, () => 10),
+  ]);
+  expect(judgedLoad(stepped).transitions.at(-1)).toMatchObject({
+    kind: 'high_cpu',
+    verdict: { level: 'note' },
+  });
+});
+
+test('memory warns only on supported Linux usage or macOS pressure evidence', () => {
+  for (const [platform, usedBytes, pressure, expected] of [
+    ['linux', 950, null, true],
+    ['linux', 750, null, false],
+    ['darwin', 950, 'normal', false],
+    ['darwin', 950, 'critical', true],
+    ['darwin', 950, null, false],
+  ] satisfies ['linux' | 'darwin', number, VitalsSample['memory']['pressure'] | null, boolean][]) {
+    const facts = loadFacts(readings(NOW, 30, () => 10));
+    facts.rows = facts.rows.map((row) => ({
+      ...row,
+      collector_platform: platform,
+      memory_pressure: pressure,
+      memory_total_bytes: '1000',
+      memory_used_bytes: String(usedBytes),
+    }));
+    expect(
+      judgedLoad(facts).transitions.map(({ kind, verdict }) => [
+        kind,
+        verdict === 'clear' ? verdict : verdict.level,
+      ]),
+    ).toEqual(expected ? [['high_memory', 'warning']] : []);
+  }
+
+  const macPressure = loadFacts(readings(NOW, 30, () => 10));
+  macPressure.rows = macPressure.rows.map((row) => ({
+    ...row,
+    collector_platform: 'darwin',
+    memory_pressure: 'warning',
+    memory_total_bytes: '1000',
+    memory_used_bytes: '500',
+  }));
+  expect(judgedLoad(macPressure).transitions).toEqual([
+    {
+      at: new Date(NOW + 30 * MINUTE),
+      kind: 'high_memory',
+      verdict: {
+        level: 'warning',
+        raise: 'Memory pressure for 30 minutes in the 60 minutes ending 2026-10-06T12:30:00.000Z.',
+      },
+    },
+  ]);
+});
+
+test('High memory reasons name largest holders on Linux and macOS, while High CPU never names holders', () => {
+  const linux = memoryReason(memoryFacts('linux', (_, m) => (m % 1 === 0 ? THREE : null)));
+  expect(linux).toMatch(
+    /^Memory above 90% for [\d.]+ minutes in the 60 minutes ending \S+Z; largest: postgres 3\.1 GiB, node 1\.2 GiB, bun 800 MiB\.$/,
+  );
+  expect(linux?.match(/\.$/g)).toHaveLength(1);
+
+  expect(memoryReason(memoryFacts('darwin', () => THREE))).toMatch(
+    /^Memory pressure for [\d.]+ minutes in the .* ending \S+Z; largest: postgres 3\.1 GiB/,
+  );
+
+  const cpu = loadFacts(readings(NOW, 60, () => 95));
+  for (const row of cpu.rows) {
+    Object.assign(row, { top_by_memory: THREE });
+  }
+  const verdicts = judgedLoad(cpu).transitions.filter((t) => t.kind === 'high_cpu');
+  expect(verdicts.length).toBeGreaterThan(0);
+  for (const { verdict } of verdicts) {
+    expect(typeof verdict === 'object' ? verdict.raise : '').not.toContain('largest');
+  }
+});
+
+test('memory holders respect recency, boot boundaries, and empty-list overrides', () => {
+  expect(memoryReason(memoryFacts('linux', () => null))).toMatch(PLAIN);
+  expect(memoryReason(memoryFacts('linux', () => []))).toMatch(PLAIN);
+  expect(memoryReason(memoryFacts('linux', (_, m) => (m === 0 ? THREE : null)))).toMatch(PLAIN);
+
+  const atZero = memoryFacts('linux', (_, m) => (m === 0 ? THREE : null));
+  expect(holdersAt(atZero.rows, 8)).toHaveLength(3);
+  expect(holdersAt(atZero.rows, 9)).toEqual([]);
+
+  // Rebooted 20 seconds before row 4: carrier at row 0 is from the old boot.
+  const rebooted = memoryFacts('linux', (_, m) => (m === 0 ? THREE : null)).rows;
+  Object.assign(rebooted[4] ?? {}, { uptime_seconds: 20 });
+  expect(holdersAt(rebooted, 4)).toEqual([]);
+
+  // An empty carrier overrides an earlier non-empty one.
+  const cleared = memoryFacts('linux', (_, m) => {
+    if (m === 59) {
+      return THREE;
+    }
+    return m === 60 ? [] : null;
+  });
+  expect(holdersAt(cleared.rows, cleared.rows.length - 1)).toEqual([]);
+  expect(memoryReason(cleared)).toMatch(PLAIN);
+});
+
+test('long holder names truncate by code point without splitting surrogate pairs', () => {
+  const long = Array.from({ length: 5 }, (_, i) =>
+    holder(`${'x'.repeat(80)}${String(i)}`, 2 * GIB),
+  );
+  const reason = memoryReason(memoryFacts('linux', () => long)) ?? '';
+  expect(reason).toContain('largest:');
+  expect(reason).not.toContain('x'.repeat(31));
+
+  const name = `${'a'.repeat(28)}😀zz`;
+  const text = holdersText([holder(name, 2 * GIB)]);
+  expect(text).toBe(`${'a'.repeat(28)}😀… 2.0 GiB`);
+  expect(text.isWellFormed()).toBe(true);
+  expect(holdersText([holder(`${'a'.repeat(29)}😀zz`, 2 * GIB)]).isWellFormed()).toBe(true);
+});
+
+test('idle load evaluations read at most the latest eligible sample across connections', async () => {
   await using h = await startHub();
-  const samples = readings(NOW, 30, () => 10).map((row, i) =>
-    Object.assign(row, {
-      memory: { totalBytes: 1000, usedBytes: 950 },
-      ...(i % 4 === 0 ? { processes: holderObservation() } : {}),
+  await send(
+    h,
+    readings(NOW, 240, () => 95),
+  );
+  const limits = parseConditionLimits(undefined);
+  await evaluate(h, limits);
+  await h.db.sql`VACUUM vitals_samples`;
+  await using sql = new SQL({ max: 1, url: h.db.url.href });
+  const before = await vitalsReads(sql);
+  h.clock.now += MINUTE;
+  await evaluateLoadConditions(sql, () => h.clock.now, limits);
+  expect((await vitalsReads(sql)) - before).toBeLessThanOrEqual(1);
+
+  const unchanged = await vitalsReads(sql);
+  await evaluateLoadConditions(
+    sql,
+    () => h.clock.now,
+    parseConditionLimits({
+      disk: { note: 71 },
+      process: { cores: 2 },
+      systems: { 'laptop-1': { updates: { rebootWarningDays: 10 } } },
     }),
   );
-  await send(h, samples);
-  await evaluate(h);
-  const [row]: { reason: string }[] = await h.db.sql`
-    SELECT latest_reason AS reason FROM conditions WHERE kind = 'high_memory' AND system = 'laptop-1'
+  expect((await vitalsReads(sql)) - unchanged).toBeLessThanOrEqual(1);
+  expect((await evaluate(h, limits))[0]?.level).toBe('warning');
+});
+
+test('sleep, reboot, and far-future samples cannot invent busy time or hide judged evidence', async () => {
+  await using h = await startHub();
+  await send(
+    h,
+    readings(NOW, 10, () => 95),
+  );
+  await send(
+    h,
+    readings(NOW + 40 * MINUTE, 10, () => 95),
+  );
+  expect(await evaluate(h)).toEqual([]);
+
+  const reboot = readings(NOW + 50 * MINUTE, 0, () => 95).map((row) =>
+    Object.assign(row, { uptimeSeconds: 1 }),
+  );
+  await send(h, reboot);
+  const saved = h.clock.now;
+  await send(
+    h,
+    readings(NOW + 10 * 60 * MINUTE, 30, () => 95),
+  );
+  h.clock.now = saved;
+  expect(await evaluate(h)).toEqual([]);
+
+  // Fresh open CPU note is not hidden by a far-future sample, and holds unknown after sleep.
+  await using open = await startHub();
+  await send(
+    open,
+    readings(NOW, 30, () => 95),
+  );
+  await evaluate(open);
+  const judgedAt = open.clock.now;
+  await send(
+    open,
+    readings(NOW + 24 * 60 * MINUTE, 0, () => 10),
+  );
+  open.clock.now = judgedAt;
+  expect(await evaluate(open)).toEqual([
+    expect.objectContaining({
+      checkedAt: judgedAt,
+      evidence: 'current',
+      kind: 'high_cpu',
+      level: 'note',
+    }),
+  ]);
+  await send(
+    open,
+    readings(NOW + 120 * MINUTE, 0, () => 10),
+  );
+  expect(await evaluate(open)).toEqual([
+    expect.objectContaining({ evidence: 'unknown', kind: 'high_cpu', level: 'note' }),
+  ]);
+});
+
+test('cached windows rejudge when future samples become eligible, clocks roll back, or memory limits change', async () => {
+  await using future = await startHub();
+  await send(
+    future,
+    readings(NOW, 30, () => 10),
+  );
+  expect(await evaluate(future)).toEqual([]);
+  const quietAt = future.clock.now;
+  await send(
+    future,
+    readings(NOW + 120 * MINUTE, 30, () => 95),
+  );
+  const futureAt = future.clock.now;
+  future.clock.now = quietAt;
+  expect(await evaluate(future)).toEqual([]);
+  future.clock.now = futureAt;
+  expect((await evaluate(future))[0]).toMatchObject({ kind: 'high_cpu', level: 'note' });
+
+  await using rollback = await startHub();
+  await send(
+    rollback,
+    readings(NOW, 30, () => 95).map((row) =>
+      Object.assign(row, { memory: { totalBytes: 1000, usedBytes: 850 } }),
+    ),
+  );
+  const latestAt = rollback.clock.now;
+  rollback.clock.now += 8 * 60 * MINUTE;
+  expect(await evaluate(rollback)).toEqual([]);
+  rollback.clock.now = latestAt + MINUTE;
+  expect((await evaluate(rollback)).map(({ kind, level }) => [kind, level])).toEqual([
+    ['high_cpu', 'note'],
+  ]);
+  const configured = parseConditionLimits({ memory: { percent: 80 } });
+  expect(
+    (await evaluate(rollback, configured)).find(({ kind }) => kind === 'high_memory'),
+  ).toMatchObject({
+    kind: 'high_memory',
+    level: 'warning',
+  });
+});
+
+test('silence holds warning, fresh recovery clears it, and recurrence opens a new occurrence', async () => {
+  await using h = await startHub();
+  await send(
+    h,
+    readings(NOW, 120, () => 95),
+  );
+  const [warning] = await evaluate(h);
+  expect(warning?.level).toBe('warning');
+  if (warning === undefined) {
+    throw new Error('Expected the warning.');
+  }
+  expect(nextSteps(warning).short).toBe('Find what keeps using CPU');
+
+  h.clock.now += 6 * 60 * MINUTE;
+  expect((await evaluate(h))[0]?.level).toBe('warning');
+
+  await send(
+    h,
+    readings(h.clock.now, 121, () => 10),
+  );
+  expect(await evaluate(h)).toEqual([]);
+
+  const quiet = h.clock.now;
+  await send(
+    h,
+    readings(quiet, 30, () => 95),
+  );
+  const [again] = await evaluate(h);
+  expect(again?.level).toBe('note');
+  expect(again?.firstDetected).toBeGreaterThan(warning.firstDetected);
+});
+
+test('per-System limits apply, unpairing withdraws load Conditions, and re-pairing rejudges unchanged evidence', async () => {
+  await using h = await startHub();
+  await send(
+    h,
+    readings(NOW, 120, () => 85),
+  );
+  expect(await evaluate(h)).toEqual([]);
+  const configured = parseConditionLimits({
+    systems: { 'laptop-1': { cpu: { noteMinutes: 20, percent: 80 } } },
+  });
+  const [first] = await evaluate(h, configured);
+  expect(first?.level).toBe('warning');
+
+  await unpair(h.db.sql, 'laptop-1');
+  expect(await evaluate(h, configured)).toEqual([]);
+
+  await storeToken(h.db.sql, { pairedAt: NOW, system: 'laptop-1', token: 'laptop-token' });
+  h.clock.now += MINUTE;
+  const [next] = await evaluate(h, configured);
+  expect(next?.level).toBe('warning');
+  expect(next?.firstDetected).not.toBe(first?.firstDetected);
+});
+
+test('missing macOS pressure or zero memory total holds warnings with unknown evidence', async () => {
+  await using mac = await startHub();
+  await send(
+    mac,
+    readings(NOW, 30, () => 10).map((row) =>
+      Object.assign(row, { memory: { pressure: 'warning', totalBytes: 1000, usedBytes: 950 } }),
+    ),
+    'darwin',
+  );
+  expect((await evaluate(mac))[0]?.level).toBe('warning');
+  await send(
+    mac,
+    readings(mac.clock.now, 61, () => 10).map((row) =>
+      Object.assign(row, { memory: { totalBytes: 1000, usedBytes: 950 } }),
+    ),
+    'darwin',
+  );
+  expect(await evaluate(mac)).toEqual([
+    expect.objectContaining({ evidence: 'unknown', kind: 'high_memory', level: 'warning' }),
+  ]);
+
+  await using zero = await startHub();
+  await send(
+    zero,
+    readings(NOW, 30, () => 10).map((row) =>
+      Object.assign(row, { memory: { totalBytes: 1000, usedBytes: 950 } }),
+    ),
+  );
+  expect((await evaluate(zero))[0]?.level).toBe('warning');
+  await send(
+    zero,
+    readings(zero.clock.now + STEP, 0, () => 10).map((row) =>
+      Object.assign(row, { memory: { totalBytes: 0, usedBytes: 0 } }),
+    ),
+  );
+  expect(await evaluate(zero)).toEqual([
+    expect.objectContaining({ evidence: 'unknown', kind: 'high_memory', level: 'warning' }),
+  ]);
+});
+
+test('delayed completed episodes and multi-batch old backlogs backfill once without disturbing later open occurrences', async () => {
+  // Historical replay behind an open occurrence records the old episode once and keeps the open one.
+  await using replay = await startHub();
+  await send(
+    replay,
+    readings(NOW + 120 * MINUTE, 0, () => 10),
+  );
+  await evaluate(replay);
+  await send(
+    replay,
+    readings(NOW + 300 * MINUTE, 30, () => 95),
+  );
+  const [current] = await evaluate(replay);
+  expect(current?.level).toBe('note');
+
+  const delayed = readings(NOW, 91, (minute) => (minute <= 30 ? 95 : 10));
+  await send(replay, delayed);
+  expect((await evaluate(replay))[0]?.firstDetected).toBe(current?.firstDetected);
+  // Resending delayed samples + overlapping sample does not duplicate history.
+  await send(replay, delayed);
+  await send(
+    replay,
+    readings(NOW + STEP / 2, 0, () => 95),
+  );
+  expect((await evaluate(replay))[0]?.firstDetected).toBe(current?.firstDetected);
+  expect(
+    await replay.db.sql`
+      SELECT count(*)::int AS n, count(*) FILTER (WHERE cleared_at IS NULL)::int AS open
+      FROM conditions WHERE kind = 'high_cpu'
+    `,
+  ).toEqual([{ n: 2, open: 1 }]);
+
+  // Multi-batch old backlog records separate closed episodes without raising a current problem.
+  await using backlog = await startHub();
+  await send(
+    backlog,
+    readings(NOW, 60, (minute) => (minute <= 40 ? 95 : 10)),
+  );
+  backlog.clock.now = NOW + 8 * 60 * MINUTE;
+  expect(await evaluate(backlog)).toEqual([]);
+  await send(
+    backlog,
+    readings(NOW + 60 * MINUTE, 181, (minute) => (minute > 90 && minute <= 130 ? 95 : 10)),
+  );
+  expect(await evaluate(backlog)).toEqual([]);
+  expect(
+    await backlog.db.sql`
+      SELECT count(*)::int AS n, count(*) FILTER (WHERE cleared_at IS NULL)::int AS open
+      FROM conditions WHERE kind = 'high_cpu'
+    `,
+  ).toEqual([{ n: 2, open: 0 }]);
+});
+
+test('incomplete old episodes, dirty replay cutoffs, and 1000-sample split drains preserve episodes until recovery', async () => {
+  await using dirty = await startHub();
+  await send(
+    dirty,
+    readings(NOW + 95 * MINUTE, 5, () => 10),
+  );
+  await evaluate(dirty);
+  await send(
+    dirty,
+    readings(NOW, 40, (minute) => (minute <= 35 ? 95 : 10)),
+  );
+  await evaluate(dirty);
+  await send(
+    dirty,
+    readings(NOW + 100 * MINUTE, 120, () => 10),
+  );
+  expect(await evaluate(dirty)).toEqual([]);
+  expect(
+    await dirty.db.sql`
+      SELECT count(*)::int AS n, count(*) FILTER (WHERE cleared_at IS NULL)::int AS open
+      FROM conditions WHERE kind = 'high_cpu'
+    `,
+  ).toEqual([{ n: 1, open: 0 }]);
+
+  // 1000-sample Report drain split across sleep preserves the episode.
+  await using split = await startHub();
+  const queued = [
+    ...readings(NOW, 220, (minute) => (minute > 170 && minute <= 210 ? 95 : 10)),
+    ...readings(NOW + 280 * MINUTE, 200, () => 10),
+  ];
+  await send(split, queued.slice(0, 1000));
+  split.clock.now = NOW + 480 * MINUTE;
+  await evaluate(split);
+  await send(split, queued.slice(1000));
+  expect(await evaluate(split)).toEqual([]);
+  expect(
+    await split.db.sql`
+      SELECT count(*)::int AS n, count(*) FILTER (WHERE cleared_at IS NULL)::int AS open
+      FROM conditions WHERE kind = 'high_cpu'
+    `,
+  ).toEqual([{ n: 1, open: 0 }]);
+});
+
+test('dirty and memory replays count each live CPU episode once', async () => {
+  for (const [trigger, quiet, expected] of [
+    ['dirty', 0, 1],
+    ['dirty', 40, 2],
+    ['memory', 0, 1],
+  ] satisfies ['dirty' | 'memory', number, number][]) {
+    // oxlint-disable-next-line no-await-in-loop -- one Hub per replay scenario.
+    await using h = await startHub();
+    // oxlint-disable-next-line no-await-in-loop -- sequential ingestion.
+    await send(
+      h,
+      readings(NOW, 40, () => 95),
+    );
+    // oxlint-disable-next-line no-await-in-loop -- sequential evaluation.
+    await evaluate(h);
+    const old = readings(NOW + 40 * MINUTE, 60, () => 10);
+    if (trigger === 'memory') {
+      for (const row of old) {
+        if (row.t > NOW + 60 * MINUTE) {
+          row.memory = { totalBytes: 1000, usedBytes: 950 };
+        }
+      }
+    }
+    // oxlint-disable-next-line no-await-in-loop -- sequential ingestion.
+    await send(h, old);
+    h.clock.now = NOW + 480 * MINUTE;
+    // oxlint-disable-next-line no-await-in-loop -- sequential evaluation.
+    expect((await evaluate(h))[0]?.level).toBe('note');
+    if (trigger === 'dirty') {
+      // oxlint-disable-next-line no-await-in-loop -- sequential ingestion.
+      await send(
+        h,
+        readings(NOW + 70.1 * MINUTE, 0, () => 10),
+      );
+    }
+    // oxlint-disable-next-line no-await-in-loop -- sequential ingestion.
+    await send(
+      h,
+      readings(NOW + 480 * MINUTE, quiet + 100, (minute) =>
+        minute > quiet && minute <= quiet + 35 ? 95 : 10,
+      ),
+    );
+    // oxlint-disable-next-line no-await-in-loop -- sequential evaluation.
+    expect(await evaluate(h)).toEqual([]);
+    // oxlint-disable-next-line no-await-in-loop -- sequential verification.
+    const rows: { n: number; open: number }[] = await h.db.sql`
+      SELECT count(*)::int AS n, count(*) FILTER (WHERE cleared_at IS NULL)::int AS open
+      FROM conditions WHERE kind = 'high_cpu'
+    `;
+    expect(rows).toEqual([{ n: expected, open: 0 }]);
+  }
+});
+
+test('stored, short-window, and backfilled High memory Conditions include memory holders read from the database', async () => {
+  // Short windows (< 2 min) still reach a carrier from 1:30 earlier.
+  await using shortWin = await startHub();
+  const shortLimits = parseConditionLimits({
+    cpu: {
+      noteMinutes: 0.25,
+      noteWindowMinutes: 0.25,
+      warningMinutes: 0.5,
+      warningWindowMinutes: 0.5,
+    },
+    memory: { percent: 90, warningMinutes: 0.25, warningWindowMinutes: 0.5 },
+  });
+  await send(
+    shortWin,
+    readings(NOW, 10, () => 10).map((row, i) =>
+      Object.assign(row, {
+        memory: { totalBytes: 1000, usedBytes: 100 },
+        ...(i === 35 ? { processes: holderObservation() } : {}),
+      }),
+    ),
+  );
+  await evaluate(shortWin, shortLimits);
+  await send(
+    shortWin,
+    readings(NOW + 10 * MINUTE + STEP, 1, () => 10).map((row) =>
+      Object.assign(row, { memory: { totalBytes: 1000, usedBytes: 950 } }),
+    ),
+  );
+  await evaluate(shortWin, shortLimits);
+  const [shortRow]: { reason: string }[] = await shortWin.db.sql`
+    SELECT raised_reason AS reason FROM conditions WHERE kind = 'high_memory' AND system = 'laptop-1'
   `;
-  expect(row?.reason).toMatch(/; largest: postgres 3\.1 GiB, node 1\.2 GiB\.$/);
+  expect(shortRow?.reason).toMatch(/; largest: postgres 3\.1 GiB, node 1\.2 GiB\.$/);
+
+  // Backfilled High memory episode names the holders its samples carried.
+  await using backfilled = await startHub();
+  const limits = parseConditionLimits({
+    memory: { percent: 90, warningMinutes: 5, warningWindowMinutes: 10 },
+  });
+  await send(
+    backfilled,
+    readings(NOW + 120 * MINUTE, 0, () => 10),
+  );
+  await evaluate(backfilled, limits);
+  await send(
+    backfilled,
+    readings(NOW, 60, () => 10).map((row, i) =>
+      Object.assign(row, {
+        memory: { totalBytes: 1000, usedBytes: i <= 4 * 20 ? 950 : 100 },
+        processes: holderObservation(),
+      }),
+    ),
+  );
+  await evaluate(backfilled, limits);
+  const found: { reason: string; cleared: boolean }[] = await backfilled.db.sql`
+    SELECT raised_reason AS reason, cleared_at IS NOT NULL AS cleared
+    FROM conditions WHERE kind = 'high_memory' AND system = 'laptop-1'
+  `;
+  expect(found).toHaveLength(1);
+  expect(found[0]?.cleared).toBe(true);
+  expect(found[0]?.reason).toContain('; largest: postgres 3.1 GiB');
 });

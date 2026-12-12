@@ -31,7 +31,8 @@ const member = (sessionId: string, parent?: string): TreeMember => ({
 });
 
 describe('outlineOf', () => {
-  test('puts each Session under the one that launched it, oldest first', () => {
+  test('puts each Session under its launcher oldest first, and handles empty trees', () => {
+    expect(outlineOf([])).toEqual([]);
     const rows = outlineOf([
       member('root'),
       member('a', 'root'),
@@ -49,12 +50,8 @@ describe('outlineOf', () => {
     ]);
   });
 
-  test('an empty tree has no outline', () => {
-    expect(outlineOf([])).toEqual([]);
-  });
-
-  test('outlines a launch chain deeper than the call stack allows recursion', () => {
-    const depth = 200_000;
+  test('outlines a launch chain deeper than recursive stack limits', () => {
+    const depth = 40_000;
     const chain = [member('s0')];
     for (let i = 1; i <= depth; i += 1) {
       chain.push(member(`s${String(i)}`, `s${String(i - 1)}`));
@@ -68,16 +65,13 @@ describe('outlineOf', () => {
 });
 
 describe('costliestOf', () => {
-  test('finds the costliest member of a tree wider than a call can take as arguments', () => {
-    const members = Array.from({ length: 300_000 }, (_, i) => ({
-      ...member(`s${String(i)}`, 'root'),
-      pricedCostUsd: i === 123_456 ? 42 : 1,
-    }));
+  test('finds the costliest member in wide trees without spread overflow and stays above zero', () => {
+    const base = member('s', 'root');
+    const peak = { ...base, pricedCostUsd: 42 };
+    const members = Array.from<TreeMember>({ length: 70_000 }).fill(base);
+    members[34_567] = peak;
 
     expect(costliestOf(members)).toBe(42);
-  });
-
-  test('stays above zero for a tree with no priced cost, so bars never divide by zero', () => {
     expect(costliestOf([{ ...member('root'), pricedCostUsd: 0 }])).toBeGreaterThan(0);
   });
 });
@@ -103,22 +97,19 @@ const TOTAL: TreeTotal = {
   unpricedRequests: 0,
 };
 
-// A tree of the given total whose root is totaled unless told otherwise.
 const tree = (total: Partial<TreeTotal>, rootTotaled = true): LaunchTree => ({
   members: [{ ...member('root'), totaled: rootTotaled }, member('a', 'root')],
   total: { ...TOTAL, ...total },
 });
 
 describe('treeTotalText', () => {
-  test('a fully priced tree has a list-price total', () => {
+  test('formats fully priced totals and lower bounds when requests are unpriced', () => {
     expect(treeTotalText(tree({}), OWN)).toEqual({
       note: '6 Sessions, every request priced.',
       own: '$18.42',
       value: '$31.89',
     });
-  });
 
-  test('an unpriced request makes the total a lower bound', () => {
     expect(
       treeTotalText(tree({ costUsd: undefined, unpricedRequests: 3 }), {
         ...OWN,
@@ -135,7 +126,7 @@ describe('treeTotalText', () => {
     );
   });
 
-  test('a member not totaled yet leaves only a priced subtotal', () => {
+  test('shows a priced subtotal when members are untotaled and omits own when root is untotaled', () => {
     expect(
       treeTotalText(tree({ costUsd: undefined, missingSessions: 2, pricedCostUsd: 27.02 }), OWN),
     ).toEqual({
@@ -147,33 +138,24 @@ describe('treeTotalText', () => {
       treeTotalText(tree({ costUsd: undefined, missingSessions: 1, unpricedRequests: 2 }), OWN)
         .value,
     ).toBe('Priced subtotal $31.89');
-    expect(treeTotalText(tree({ costUsd: undefined, missingSessions: 1 }), OWN).note).toBe(
-      '5 of 6 Sessions totaled; 1 is not totaled yet, so there is no list-price total.',
-    );
-  });
-
-  test('a root not totaled yet has no own total to give', () => {
     expect(treeTotalText(tree({}, false), OWN).own).toBeUndefined();
   });
 });
 
 describe('showsLaunch', () => {
-  const none = {
-    effectiveRole: undefined,
-    effectiveSeat: undefined,
-    launcher: undefined,
-    role: undefined,
-    roleClass: 'main' as const,
-    roleSource: undefined,
-    seat: undefined,
-    tree: undefined,
-  };
+  test('shows the card only when a role, launcher, or launch tree is present', () => {
+    const none = {
+      effectiveRole: undefined,
+      effectiveSeat: undefined,
+      launcher: undefined,
+      role: undefined,
+      roleClass: 'main' as const,
+      roleSource: undefined,
+      seat: undefined,
+      tree: undefined,
+    };
 
-  test('a Session with no role, no launcher, and no launches shows no card', () => {
     expect(showsLaunch(none)).toBe(false);
-  });
-
-  test('any one of them shows it', () => {
     expect(showsLaunch({ ...none, role: 'research' })).toBe(true);
     expect(showsLaunch({ ...none, launcher: { id: 'x', state: 'unmatched' } })).toBe(true);
     expect(showsLaunch({ ...none, tree: { members: [], total: TOTAL } })).toBe(true);

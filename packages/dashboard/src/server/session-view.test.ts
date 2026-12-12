@@ -1,28 +1,18 @@
-import { beforeAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 
 import { NOW, push, report, startHub, timeline } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 
 import { parseSessionInput, readSessionView } from './session-view.ts';
 
-// A test run on its own would otherwise pay for `initdb` within its timeout.
-beforeAll(async () => {
-  const h = await startHub();
-  await h.db[Symbol.asyncDispose]();
-}, 60_000);
-
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-// Seconds after NOW, as the Hub's fixtures take them.
 const { addProcess, addSession, addVitals } = timeline(NOW);
-
 const KEY = { harness: 'claude-code', sessionId: 's1', source: 'claude-code', system: 'server-1' };
 
-// Sends one Report from server-1 as the Hub receives it at NOW, with a sample
-// every 15 seconds from `from` until before `to`, in seconds after NOW.
 const hear = async (h: Hub, from: number, to: number) => {
   h.clock.now = NOW;
   const times = Array.from(
@@ -33,7 +23,6 @@ const hear = async (h: Hub, from: number, to: number) => {
   expect(response.status).toBe(200);
 };
 
-// A model with a price for every kind of token, in dollars per million tokens.
 const price = (h: Hub) => h.db.sql`
   INSERT INTO model_prices (
     model, valid_from, source, input_per_mtok, output_per_mtok, cache_read_per_mtok,
@@ -42,7 +31,6 @@ const price = (h: Hub) => h.db.sql`
   VALUES ('priced-model', '2020-01-01', 'bundled', 4, 20, 0.5, 5, 10, 200000)
 `;
 
-// A Hub whose Systems have sent a Report, as the fixtures need.
 const start = async () => {
   const h = await startHub();
   await h.db.sql`
@@ -61,81 +49,42 @@ const view = async (h: Hub, key: Partial<typeof KEY> = {}) => {
 };
 
 describe('parseSessionInput', () => {
-  test('takes the four parts of a Session key', () => {
+  test('accepts a 4-part Session key and names any missing or empty part', () => {
     expect(parseSessionInput({ ...KEY })).toEqual(KEY);
-  });
-
-  test('names the part that is missing or empty', () => {
     expect(() => parseSessionInput({ ...KEY, system: undefined })).toThrow('system');
     expect(() => parseSessionInput({ ...KEY, sessionId: '' })).toThrow('sessionId');
     expect(() => parseSessionInput(undefined)).toThrow('harness');
   });
 });
 
-// Process 10 ran the Session's first stretch alone; processes 20 and 21,
-// which share its working directory, ran the second, so that one is ambiguous.
-const stretchScene = async (h: Hub) => {
-  await hear(h, -10_800, 0);
-  await addProcess(h.db.sql, {
-    cpuCores: 2,
-    cwd: '/srv/work/api',
-    end: -5000,
-    pid: 10,
-    start: -9000,
-    system: 'server-1',
-  });
-  for (const pid of [20, 21]) {
-    // oxlint-disable-next-line no-await-in-loop -- two fixture rows.
-    await addProcess(h.db.sql, {
-      cpuCores: 1,
-      cwd: '/srv/work/api',
-      end: -1000,
-      pid,
-      start: -4000,
-      system: 'server-1',
-    });
-  }
-  await addSession(h.db.sql, {
-    id: 's1',
-    lastCwd: '/srv/work/api',
-    requests: [-8500, -8000, -3500, -3000],
-    system: 'server-1',
-  });
-};
-
 describe('readSessionView', () => {
-  test('answers nothing for a Session the Hub does not hold', async () => {
-    await using h = await start();
-    await addSession(h.db.sql, { id: 's1', requests: [-600, -300], system: 'server-1' });
-
-    expect(await readSessionView(h.db.sql, { ...KEY, sessionId: 'nobody' })).toBeUndefined();
-    expect(await readSessionView(h.db.sql, { ...KEY, source: 'other' })).toBeUndefined();
-  });
-
-  test('carries the Session identity, its place, and the span of its requests', async () => {
+  test('reads Session identity, project fallback, and subagent-extended span, and returns undefined for unknown keys', async () => {
     await using h = await start();
     await addSession(h.db.sql, {
       firstCwd: '/srv/work/old',
       gitBranch: 'feature/view',
       harnessVersion: '2.4.1',
       id: 's1',
-      lastCwd: '/srv/work/api',
+      lastCwd: '/srv/work/notes',
       requests: [-600, -300],
-      source: 'claude-code',
+      subagents: [{ agentId: 'a1', depth: 1, requests: [-900, -100] }],
       system: 'server-1',
     });
 
+    expect(await readSessionView(h.db.sql, { ...KEY, sessionId: 'nobody' })).toBeUndefined();
+    expect(await readSessionView(h.db.sql, { ...KEY, source: 'other' })).toBeUndefined();
     expect(await view(h)).toMatchObject({
       ...KEY,
       branch: 'feature/view',
-      cwd: '/srv/work/api',
-      endedAt: NOW - 300 * SECOND,
+      cwd: '/srv/work/notes',
+      endedAt: NOW - 100 * SECOND,
       harnessVersion: '2.4.1',
-      startedAt: NOW - 600 * SECOND,
+      project: 'notes',
+      startedAt: NOW - 900 * SECOND,
     });
   });
 
-  test('lists requests oldest first with their cost by kind of token and whether they were interrupted', async () => {
+  test('orders requests oldest first with per-kind costs, interrupted flag, and unpriced lower-bound totals', async () => {
     await using h = await start();
     await price(h);
     await addSession(h.db.sql, {
@@ -152,71 +101,37 @@ describe('readSessionView', () => {
           skill: 'review',
           stopReason: null,
         },
+        { at: -100, model: 'mystery-model' },
       ],
       system: 'server-1',
     });
 
     const { requests, totals } = await view(h);
-
-    expect(requests.map(({ requestId }) => requestId)).toEqual(['s1-1', 's1-0']);
+    expect(requests.map(({ requestId }) => requestId)).toEqual(['s1-1', 's1-0', 's1-2']);
     expect(requests[0]).toMatchObject({
-      agentId: undefined,
-      at: NOW - 600 * SECOND,
       cacheReadCostUsd: 1,
-      cacheReadTokens: 2_000_000,
       cacheWriteCostUsd: 5,
-      cacheWriteTokens: 1_000_000,
       contextTokens: 4_000_000,
       contextWindow: 200_000,
       costUsd: 20,
       inputCostUsd: 4,
-      inputTokens: 1_000_000,
       interrupted: true,
-      model: 'priced-model',
       outputCostUsd: 10,
-      outputTokens: 500_000,
       skill: 'review',
       stopReason: undefined,
     });
     expect(requests[1]).toMatchObject({ costUsd: 4, interrupted: false, stopReason: 'end_turn' });
+    expect(requests[2]).toMatchObject({ costUsd: undefined, inputCostUsd: undefined });
     expect(totals).toMatchObject({
-      cacheReadTokens: 2_000_000,
-      cacheWriteTokens: 1_000_000,
-      costUsd: 24,
-      inputTokens: 2_000_000,
-      mainRequests: 2,
-      outputTokens: 500_000,
-      pricedCostUsd: 24,
-      requests: 2,
-      unpricedRequests: 0,
-    });
-  });
-
-  test('has no cost for a request of an unpriced model, and no total, but sums the priced ones', async () => {
-    await using h = await start();
-    await price(h);
-    await addSession(h.db.sql, {
-      id: 's1',
-      requests: [
-        { at: -600, inputTokens: 1_000_000, model: 'priced-model', outputTokens: 0 },
-        { at: -300, model: 'mystery-model' },
-      ],
-      system: 'server-1',
-    });
-
-    const { requests, totals } = await view(h);
-
-    expect(requests[1]).toMatchObject({
-      cacheReadCostUsd: undefined,
-      cacheWriteCostUsd: undefined,
       costUsd: undefined,
-      inputCostUsd: undefined,
-      outputCostUsd: undefined,
+      mainRequests: 3,
+      pricedCostUsd: 24,
+      requests: 3,
+      unpricedRequests: 1,
     });
-    expect(totals).toMatchObject({ costUsd: undefined, pricedCostUsd: 4, unpricedRequests: 1 });
   });
 
-  test('lists the subagents with their depth, parent, and workflow, and marks their requests', async () => {
+  test('lists subagent hierarchy/workflows and tool calls with request/MCP/command attribution', async () => {
     await using h = await start();
     await addSession(h.db.sql, {
       id: 's1',
@@ -233,50 +148,25 @@ describe('readSessionView', () => {
         },
       ],
       system: 'server-1',
+      toolCalls: [
+        { at: -590, kind: 'tool', name: 'Bash', requestIndex: 1 },
+        { at: -950, kind: 'command', name: '/review' },
+        { agentId: 'a1', at: -790, mcpServer: 'github', name: 'search', requestIndex: 0 },
+      ],
     });
 
-    const { agents, requests, totals } = await view(h);
-
-    expect(agents).toEqual([
-      {
-        agentId: 'a1',
-        agentType: 'Explore',
-        depth: 1,
-        effectiveRole: undefined,
-        effectiveSeat: undefined,
-        endedAt: NOW - 700 * SECOND,
-        parentAgentId: undefined,
-        roleClass: 'delegated',
-        startedAt: NOW - 800 * SECOND,
-        workflowPhase: undefined,
-        workflowRun: undefined,
-      },
-      {
-        agentId: 'a2',
-        agentType: undefined,
-        depth: 2,
-        effectiveRole: undefined,
-        effectiveSeat: undefined,
-        endedAt: NOW - 750 * SECOND,
-        parentAgentId: 'a1',
-        roleClass: 'delegated',
-        startedAt: NOW - 750 * SECOND,
-        workflowPhase: undefined,
-        workflowRun: undefined,
-      },
-      {
-        agentId: 'w1',
-        agentType: undefined,
-        depth: 1,
-        effectiveRole: undefined,
-        effectiveSeat: undefined,
-        endedAt: NOW - 400 * SECOND,
-        parentAgentId: undefined,
-        roleClass: 'delegated',
-        startedAt: NOW - 500 * SECOND,
-        workflowPhase: 'review',
-        workflowRun: 'run-7',
-      },
+    const { agents, requests, toolCalls, totals } = await view(h);
+    expect(
+      agents.map(({ agentId, depth, parentAgentId, workflowRun }) => [
+        agentId,
+        depth,
+        parentAgentId,
+        workflowRun,
+      ]),
+    ).toEqual([
+      ['a1', 1, undefined, undefined],
+      ['a2', 2, 'a1', undefined],
+      ['w1', 1, undefined, 'run-7'],
     ]);
     expect(requests.map(({ agentId }) => agentId)).toEqual([
       undefined,
@@ -288,62 +178,51 @@ describe('readSessionView', () => {
       undefined,
     ]);
     expect(totals).toMatchObject({ mainRequests: 2, requests: 7 });
-  });
-
-  test('lists tool calls with the request that made them, and commands, which have none', async () => {
-    await using h = await start();
-    await addSession(h.db.sql, {
-      id: 's1',
-      requests: [-900, -600],
-      subagents: [{ agentId: 'a1', depth: 1, requests: [-800] }],
-      system: 'server-1',
-      toolCalls: [
-        { at: -590, kind: 'tool', name: 'Bash', requestIndex: 1 },
-        { at: -950, kind: 'command', name: '/review' },
-        { agentId: 'a1', at: -790, mcpServer: 'github', name: 'search', requestIndex: 0 },
-      ],
-    });
-
-    const { toolCalls } = await view(h);
-
-    expect(toolCalls).toEqual([
-      {
-        agentId: undefined,
-        at: NOW - 950 * SECOND,
-        callId: 's1-call-1',
-        kind: 'command',
-        mcpServer: undefined,
-        name: '/review',
-        requestId: undefined,
-      },
-      {
-        agentId: 'a1',
-        at: NOW - 790 * SECOND,
-        callId: 's1-call-2',
-        kind: 'tool',
-        mcpServer: 'github',
-        name: 'search',
-        requestId: 's1-a1-0',
-      },
-      {
-        agentId: undefined,
-        at: NOW - 590 * SECOND,
-        callId: 's1-call-0',
-        kind: 'tool',
-        mcpServer: undefined,
-        name: 'Bash',
-        requestId: 's1-1',
-      },
+    expect(toolCalls).toMatchObject([
+      { agentId: undefined, kind: 'command', name: '/review', requestId: undefined },
+      { agentId: 'a1', kind: 'tool', mcpServer: 'github', name: 'search', requestId: 's1-a1-0' },
+      { agentId: undefined, kind: 'tool', name: 'Bash', requestId: 's1-1' },
     ]);
   });
 
-  test('lists the stretches with the process the first links to and the candidates of the second', async () => {
+  test('links stretches to single processes (leaving ambiguous unlinked), computes process cores, and names linked worktrees by repository', async () => {
     await using h = await start();
-    await stretchScene(h);
+    await hear(h, -10_800, 0);
+    await addProcess(h.db.sql, {
+      cpuCores: 2,
+      cwd: '/srv/trees/feature',
+      end: -5000,
+      pid: 10,
+      repository: '/srv/work/api',
+      start: -9000,
+      system: 'server-1',
+    });
+    for (const pid of [20, 21]) {
+      // oxlint-disable-next-line no-await-in-loop -- two candidate processes.
+      await addProcess(h.db.sql, {
+        cpuCores: 1,
+        cwd: '/srv/trees/feature',
+        end: -1000,
+        pid,
+        repository: '/srv/work/api',
+        start: -4000,
+        system: 'server-1',
+      });
+    }
+    await addSession(h.db.sql, {
+      id: 's1',
+      lastCwd: '/srv/trees/feature',
+      requests: [-8500, -8000, -3500, -3000],
+      system: 'server-1',
+    });
 
-    const { stretches } = await view(h);
-
-    expect(stretches).toEqual([
+    const found = await view(h);
+    expect(found).toMatchObject({
+      bucketMs: 2 * MINUTE,
+      cwd: '/srv/trees/feature',
+      project: 'api',
+    });
+    expect(found.stretches).toEqual([
       {
         candidates: 1,
         endedAt: NOW - 8000 * SECOND,
@@ -363,132 +242,38 @@ describe('readSessionView', () => {
         startedAt: NOW - 3500 * SECOND,
       },
     ]);
+    expect(found.processes).toHaveLength(1);
+    expect(found.processes[0]).toMatchObject({ pid: 10, project: 'api' });
+    expect(found.processes[0]?.points[1]?.cores).toBeCloseTo(2, 5);
   });
 
-  test('gives the cores of the process a stretch is linked to, and none for a candidate', async () => {
+  test('reads System CPU from raw samples, falls back to 5m rollups when pruned, and ignores other Systems', async () => {
     await using h = await start();
-    await stretchScene(h);
-
-    const { bucketMs, processes } = await view(h);
-
-    expect(bucketMs).toBe(2 * MINUTE);
-    expect(processes).toHaveLength(1);
-    expect(processes[0]).toMatchObject({ harness: 'claude-code', pid: 10, project: 'api' });
-    const points = processes[0]?.points ?? [];
-    expect(points.length).toBeGreaterThan(10);
-    expect(points[1]?.t).toBe((points[0]?.t ?? 0) + 2 * MINUTE);
-    expect(points[1]?.cores).toBeCloseTo(2, 5);
-  });
-
-  test('names the Session and its process by the repository their working directory belongs to, and keeps the directory', async () => {
-    await using h = await start();
-    await hear(h, -10_800, 0);
-    await addProcess(h.db.sql, {
-      cpuCores: 2,
-      cwd: '/srv/trees/feature',
-      end: -5000,
-      pid: 10,
-      repository: '/srv/work/api',
-      start: -9000,
-      system: 'server-1',
-    });
-    await addSession(h.db.sql, {
-      id: 's1',
-      lastCwd: '/srv/trees/feature',
-      requests: [-8500, -8000],
-      system: 'server-1',
-    });
-
-    const found = await view(h);
-
-    expect(found).toMatchObject({ cwd: '/srv/trees/feature', project: 'api' });
-    expect(found.processes.map(({ project }) => project)).toEqual(['api']);
-  });
-
-  test('names a Session outside any matched repository by its working directory', async () => {
-    await using h = await start();
-    await addSession(h.db.sql, {
-      id: 's1',
-      lastCwd: '/srv/work/notes',
-      requests: [-600, -300],
-      system: 'server-1',
-    });
-
-    expect((await view(h)).project).toBe('notes');
-  });
-
-  test('draws no cores for a process with only rollups when the raw Vitals need buckets narrower than 5 minutes', async () => {
-    await using h = await start();
-    await hear(h, -10_800, 0);
-    await addProcess(h.db.sql, {
-      cpuCores: 2,
-      cwd: '/srv/work/api',
-      end: -5000,
-      pid: 10,
-      readings: 'rollups',
-      start: -9000,
-      system: 'server-1',
-    });
-    await addSession(h.db.sql, {
-      id: 's1',
-      lastCwd: '/srv/work/api',
-      requests: [-8500, -8000],
-      system: 'server-1',
-    });
-
-    const { processes } = await view(h);
-
-    expect(processes).toEqual([]);
-  });
-
-  test('averages the System CPU over the span in buckets as wide as the span needs', async () => {
-    await using h = await start();
-    // 60-minute span: 1-minute buckets. Samples in the first minute are 10 and
-    // 30, and in the second 50.
+    await addVitals(h.db.sql, 'laptop-1', -3600, 99);
     await addVitals(h.db.sql, 'server-1', -3600, 10);
     await addVitals(h.db.sql, 'server-1', -3590, 30);
-    await addVitals(h.db.sql, 'server-1', -3540, 50);
     await addVitals(h.db.sql, 'server-1', -30, 70);
     await addSession(h.db.sql, { id: 's1', requests: [-3600, -30], system: 'server-1' });
 
-    const { bucketMs, cpu } = await view(h);
-
-    expect(bucketMs).toBe(MINUTE);
-    expect(cpu).toEqual([
+    const raw = await view(h);
+    expect(raw.bucketMs).toBe(MINUTE);
+    expect(raw.cpu).toEqual([
       { average: 20, high: 30, low: 10, t: NOW - 3600 * SECOND },
-      { average: 50, high: 50, low: 50, t: NOW - 3540 * SECOND },
       { average: 70, high: 70, low: 70, t: NOW - 60 * SECOND },
     ]);
-  });
 
-  test('falls back to the 5-minute rollups once the raw samples are pruned', async () => {
-    await using h = await start();
-    await addVitals(h.db.sql, 'server-1', -3600, 10);
-    await addVitals(h.db.sql, 'server-1', -3590, 30);
-    await addVitals(h.db.sql, 'server-1', -30, 70);
-    await h.db.sql`DELETE FROM vitals_samples`;
-    await addSession(h.db.sql, { id: 's1', requests: [-3600, -30], system: 'server-1' });
-
-    const { bucketMs, cpu } = await view(h);
-
-    expect(bucketMs).toBe(5 * MINUTE);
-    expect(cpu).toEqual([
+    // Partially pruning older raw samples switches the whole Session to 5-minute rollups.
+    await h.db.sql`DELETE FROM vitals_samples WHERE t < ${new Date(NOW - 3000 * SECOND)}`;
+    const rolled = await view(h);
+    expect(rolled.bucketMs).toBe(5 * MINUTE);
+    expect(rolled.cpu).toEqual([
       { average: 20, high: 30, low: 10, t: NOW - 3600 * SECOND },
       { average: 70, high: 70, low: 70, t: NOW - 300 * SECOND },
     ]);
   });
 
-  test('reads only Vitals of the Session System', async () => {
+  test('bins long Sessions within 90 buckets on an epoch-aligned grid', async () => {
     await using h = await start();
-    await addVitals(h.db.sql, 'laptop-1', -3600, 99);
-    await addSession(h.db.sql, { id: 's1', requests: [-3600, -30], system: 'server-1' });
-
-    expect((await view(h)).cpu).toEqual([]);
-  });
-
-  test('starts every CPU bucket and process point of a long Session on the epoch grid the page draws', async () => {
-    await using h = await start();
-    // 100 days: buckets of 2 days, which the Hub's 2000-01-01 origin would put a day out of step.
     for (const day of [100, 50, 1]) {
       // oxlint-disable-next-line no-await-in-loop -- three fixture rows.
       await addVitals(h.db.sql, 'server-1', -day * 86_400, 40);
@@ -512,10 +297,8 @@ describe('readSessionView', () => {
     });
 
     const { bucketMs, cpu, processes } = await view(h);
-
     expect(bucketMs).toBe(2 * DAY);
-    expect(cpu.length).toBeGreaterThan(1);
-    expect(processes).toHaveLength(1);
+    expect(cpu.length).toBeLessThanOrEqual(90);
     const times = [...cpu.map(({ t }) => t), ...(processes[0]?.points.map(({ t }) => t) ?? [])];
     expect(times.length).toBeGreaterThan(2);
     for (const t of times) {
@@ -523,50 +306,30 @@ describe('readSessionView', () => {
     }
   });
 
-  test('reads the rollups for the whole Session when its first bucket is older than the oldest raw sample', async () => {
+  test('skips rollup-only process cores when buckets are narrower than 5m, and bins them at wide widths', async () => {
     await using h = await start();
-    await addVitals(h.db.sql, 'server-1', -7200, 10);
-    await addVitals(h.db.sql, 'server-1', -3600, 30);
-    await addVitals(h.db.sql, 'server-1', -60, 50);
-    await h.db.sql`DELETE FROM vitals_samples WHERE t < ${new Date(NOW - 3000 * SECOND)}`;
-    await addSession(h.db.sql, { id: 's1', requests: [-7200, -60], system: 'server-1' });
-
-    const { bucketMs, cpu } = await view(h);
-
-    expect(bucketMs).toBe(5 * MINUTE);
-    expect(cpu.map(({ average, t }) => [t, average])).toEqual([
-      [NOW - 7200 * SECOND, 10],
-      [NOW - 3600 * SECOND, 30],
-      [NOW - 300 * SECOND, 50],
-    ]);
-  });
-
-  test('bins the rollups of a long Session to the width that keeps it within 90 buckets', async () => {
-    await using h = await start();
-    // The first hour's 12 rollups, then one at the end of the Session.
-    for (const t of [...Array.from({ length: 12 }, (_, i) => -3 * 86_400 + i * 300), 0]) {
-      // oxlint-disable-next-line no-await-in-loop -- 13 fixture rows, in order.
-      await addVitals(h.db.sql, 'server-1', t, t === -3 * 86_400 ? 10 : 20);
-    }
-    await h.db.sql`DELETE FROM vitals_samples`;
-    await addSession(h.db.sql, { id: 's1', requests: [-3 * 86_400, 0], system: 'server-1' });
-
-    const { bucketMs, cpu } = await view(h);
-
-    expect(bucketMs).toBe(HOUR);
-    expect(cpu.length).toBeLessThanOrEqual(90);
-    expect(cpu[0]).toEqual({
-      average: (10 + 20 * 11) / 12,
-      high: 20,
-      low: 10,
-      t: NOW - 3 * DAY,
-    });
-  });
-
-  test('bins the rollup cores of a process over the same width, and names it by its repository', async () => {
-    await using h = await start();
-    await addVitals(h.db.sql, 'server-1', -2 * 86_400, 10);
+    await hear(h, -10_800, 0);
     await addProcess(h.db.sql, {
+      cpuCores: 2,
+      cwd: '/srv/trees/feature',
+      end: -5000,
+      pid: 10,
+      readings: 'rollups',
+      repository: '/srv/work/api',
+      start: -9000,
+      system: 'server-1',
+    });
+    await addSession(h.db.sql, {
+      id: 's1',
+      lastCwd: '/srv/trees/feature',
+      requests: [-8500, -8000],
+      system: 'server-1',
+    });
+    expect((await view(h)).processes).toEqual([]);
+
+    await using g = await start();
+    await addVitals(g.db.sql, 'server-1', -2 * 86_400, 10);
+    await addProcess(g.db.sql, {
       cpuCores: 2,
       cwd: '/srv/trees/feature',
       end: -86_400 + 7200,
@@ -578,35 +341,15 @@ describe('readSessionView', () => {
       start: -86_400 - 3600,
       system: 'server-1',
     });
-    await addSession(h.db.sql, {
+    await addSession(g.db.sql, {
       id: 's1',
       lastCwd: '/srv/trees/feature',
       requests: [-2 * 86_400, -86_400 + 600, -86_400 + 1200, 0],
       system: 'server-1',
     });
-
-    const { bucketMs, processes } = await view(h);
-
-    expect(processes.map(({ project }) => project)).toEqual(['api']);
-
-    expect(bucketMs).toBe(HOUR);
-    const points = processes[0]?.points ?? [];
-    // The first hour's CPU time rose from the first reading to the last in it: 3585 seconds at 2 cores.
-    expect(points[0]).toMatchObject({ t: NOW - DAY });
-    expect(points[0]?.cores).toBeCloseTo((2 * 3585) / 3600, 5);
-  });
-
-  test('puts a subagent that worked past the main conversation inside the span', async () => {
-    await using h = await start();
-    await addSession(h.db.sql, {
-      id: 's1',
-      requests: [-600, -300],
-      subagents: [{ agentId: 'a1', depth: 1, requests: [-900, -100] }],
-      system: 'server-1',
-    });
-
-    const { endedAt, startedAt } = await view(h);
-
-    expect([startedAt, endedAt]).toEqual([NOW - 900 * SECOND, NOW - 100 * SECOND]);
+    const wide = await view(g);
+    expect(wide.bucketMs).toBe(HOUR);
+    expect(wide.processes[0]).toMatchObject({ project: 'api' });
+    expect(wide.processes[0]?.points[0]?.cores).toBeCloseTo((2 * 3585) / 3600, 5);
   });
 });

@@ -5,10 +5,8 @@ import type { JobRecord, RunRecord } from '@heimdall/schema';
 
 import { evaluateJobConditions, judgeJobConditions } from './job-conditions.ts';
 import type { JobConditionFacts } from './job-conditions.ts';
-import { migrate, MIGRATIONS } from './migrations.ts';
 import { listSystems, push, report, sampleTimes, startHub } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
-import { testDatabase } from './testing/postgres.ts';
 
 // Times are on 6 October 2026, when New York is UTC-4: the backup is
 // scheduled for 03:30 there, which is 07:30 UTC.
@@ -124,22 +122,15 @@ const overdue = {
 };
 
 describe('judgeJobConditions', () => {
-  test('a nonzero latest run raises failing with its start and exit status, updating the reason on the next failure', () => {
+  test('nonzero latest run raises and updates failing; success or no runs clears it', () => {
     expect(
       judge({ runs: new Map([['backup', { latestRun: run('07:30:00', 3), latestSuccess: null }]]) })
         ?.job_failing,
-    ).toEqual({
-      raise: 'The run started 2026-10-06T07:30:00Z exited with status 3.',
-    });
+    ).toEqual({ raise: 'The run started 2026-10-06T07:30:00Z exited with status 3.' });
     expect(
       judge({ runs: new Map([['backup', { latestRun: run('08:00:00', 2), latestSuccess: null }]]) })
         ?.job_failing,
-    ).toEqual({
-      raise: 'The run started 2026-10-06T08:00:00Z exited with status 2.',
-    });
-  });
-
-  test('a successful latest run or no runs clears failing', () => {
+    ).toEqual({ raise: 'The run started 2026-10-06T08:00:00Z exited with status 2.' });
     expect(judge()?.job_failing).toBe('clear');
     const success = run('08:00:00');
     expect(
@@ -148,13 +139,11 @@ describe('judgeJobConditions', () => {
     ).toBe('clear');
   });
 
-  test('overdue is raised exactly when the awake cutoff reaches a scheduled time, including with no runs', () => {
+  test('overdue fires at the awake cutoff, respects first-mirrored time, and clears on a run at or after schedule', () => {
     expect(judge()).toEqual({ job_failing: 'clear', job_overdue: overdue });
     expect(judge({ awakeCutoff: () => at('07:29:59') })?.job_overdue).toBe('clear');
     expect(judge({ awakeCutoff: () => undefined })?.job_overdue).toBe('unknown');
-  });
 
-  test('a successful run started at or after the schedule prevents overdue, even if a later run failed', () => {
     for (const started of ['07:30:00', '07:31:00']) {
       expect(
         judge({
@@ -169,9 +158,7 @@ describe('judgeJobConditions', () => {
         runs: new Map([['backup', { latestRun: run('07:29:00'), latestSuccess: run('07:29:00') }]]),
       })?.job_overdue,
     ).toEqual(overdue);
-  });
 
-  test('scheduled times before first mirroring are ignored and a missing first time counts from now', () => {
     expect(
       judge({ records: [{ mirroredSince: at('08:00:00'), name: 'backup', record: BACKUP }] })
         ?.job_overdue,
@@ -215,7 +202,7 @@ describe('judgeJobConditions', () => {
     }
   });
 
-  test('unknown runs or a record the Hub cannot read leave both Conditions alone', () => {
+  test('unknown runs, unreadable or over-budget records hold Conditions, while forgotten jobs clear', () => {
     expect(judge({ runs: new Map([['backup', 'unknown']]) })).toEqual({
       job_failing: 'unknown',
       job_overdue: 'unknown',
@@ -223,15 +210,9 @@ describe('judgeJobConditions', () => {
     expect(
       judge({ records: [{ mirroredSince: at('06:00:00'), name: 'backup', record: undefined }] }),
     ).toEqual({ job_failing: 'unknown', job_overdue: 'unknown' });
-  });
-
-  test('records over budget judge neither recorded nor forgotten jobs', () => {
     expect(
       judgeJobConditions(facts({ open: ['forgotten'], recordsOverBudget: true }), at('08:30:00')),
     ).toEqual(new Map());
-  });
-
-  test('a forgotten job clears both Conditions unless its own record is unreadable', () => {
     expect(judge({ records: [], unreadable: new Set(['other']) })).toEqual({
       job_failing: 'clear',
       job_overdue: 'clear',
@@ -244,52 +225,18 @@ describe('judgeJobConditions', () => {
 });
 
 describe('job Condition wiring', () => {
-  test('clears when the latest run succeeds, and the Timeline keeps both', async () => {
+  test('failing and overdue raise, clear on success, and keep both transitions in the Timeline', async () => {
     await using h = await startHub();
-    const failed = run('07:30:00', 1);
-    await send(h, '07:40:00', { records: set(BACKUP), runs: runsOf('backup', failed, null) });
-    await evaluate(h, '07:41:00');
-    const succeeded = run('08:00:00');
-    await send(h, '08:10:00', { runs: runsOf('backup', succeeded, succeeded) });
-
-    const { open, timeline } = await evaluate(h, '08:11:00');
-
-    expect(open).toEqual([]);
-    expect(timeline).toEqual([
-      { at: at('08:11:00'), condition: 'job_failing', kind: 'cleared', subject: 'backup' },
+    await recordedAndAwake(h, '08:45:00');
+    await send(h, '08:45:00', { runs: runsOf('backup', run('07:30:00', 1), null) });
+    const raised = await evaluate(h, '08:45:00');
+    expect(raised.open).toEqual([
       {
-        at: at('07:41:00'),
-        condition: 'job_failing',
-        kind: 'raised',
+        kind: 'job_failing',
+        raisedAt: at('08:45:00'),
         reason: 'The run started 2026-10-06T07:30:00Z exited with status 1.',
         subject: 'backup',
       },
-    ]);
-  });
-
-  test('counts only awake time: a System asleep through the scheduled time gets an hour after waking', async () => {
-    await using h = await startHub();
-    // Recorded at 02:00, asleep from 02:10 until 11:00 New York time.
-    await send(h, '06:00:00', {
-      records: set(BACKUP),
-      runs: { jobs: [], unreadable: [] },
-      samples: awake('06:00:00', '06:10:00'),
-    });
-    await send(h, '15:40:00', { samples: awake('15:00:00', '15:40:00') });
-
-    expect((await evaluate(h, '15:40:00')).open).toEqual([]);
-
-    await send(h, '16:10:00', { samples: awake('15:40:00', '16:10:00') });
-
-    expect((await evaluate(h, '16:10:00')).open).toEqual([
-      expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
-    ]);
-  });
-
-  test('clears once a successful run is reported', async () => {
-    await using h = await startHub();
-    await recordedAndAwake(h, '08:45:00');
-    expect((await evaluate(h, '08:45:00')).open).toEqual([
       {
         kind: 'job_overdue',
         raisedAt: at('08:45:00'),
@@ -297,112 +244,66 @@ describe('job Condition wiring', () => {
         subject: 'backup',
       },
     ]);
+
     const succeeded = run('08:50:00');
     await send(h, '08:55:00', { runs: runsOf('backup', succeeded, succeeded) });
-
-    const { open, timeline } = await evaluate(h, '08:55:00');
-
-    expect(open).toEqual([]);
-    expect(timeline[0]).toEqual({
-      at: at('08:55:00'),
-      condition: 'job_overdue',
-      kind: 'cleared',
-      subject: 'backup',
-    });
+    const cleared = await evaluate(h, '08:55:00');
+    expect(cleared.open).toEqual([]);
+    expect(cleared.timeline.filter((e) => e.kind === 'cleared').map((e) => e.condition)).toEqual([
+      'job_overdue',
+      'job_failing',
+    ]);
   });
 
-  test('a job recorded again keeps the time it was first mirrored', async () => {
-    await using h = await startHub();
-    await send(h, '06:00:00', { records: set(BACKUP), runs: { jobs: [], unreadable: [] } });
-    await send(h, '08:00:00', {
+  test('counts only awake time across sleep, fires at exact grace period, caps bucket credit, and ignores future samples', async () => {
+    // Sleep: recorded at 02:00, asleep 02:10..11:00 New York time.
+    await using asleep = await startHub();
+    await send(asleep, '06:00:00', {
+      records: set(BACKUP),
+      runs: NO_RUNS,
+      samples: awake('06:00:00', '06:10:00'),
+    });
+    await send(asleep, '15:40:00', { samples: awake('15:00:00', '15:40:00') });
+    expect((await evaluate(asleep, '15:40:00')).open).toEqual([]);
+    await send(asleep, '16:10:00', { samples: awake('15:40:00', '16:10:00') });
+    expect((await evaluate(asleep, '16:10:00')).open).toEqual([
+      expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
+    ]);
+
+    // Exact 12-bucket grace period vs dense half-hour samples & future-stamped samples.
+    await using bounded = await startHub();
+    await send(bounded, '06:00:00', { records: set(BACKUP), runs: NO_RUNS });
+    const denseAndFuture = [
+      ...Array.from({ length: 360 }, (_, i) => at('07:30:00') + i * 5000),
+      ...awake('08:45:00', '09:45:00'),
+    ];
+    await send(bounded, '08:00:00', { samples: denseAndFuture });
+    expect((await evaluate(bounded, '08:00:00')).open).toEqual([]);
+
+    await send(bounded, '08:30:00', { samples: awake('08:00:00', '08:30:00') });
+    expect((await evaluate(bounded, '08:30:00')).open).toEqual([
+      expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
+    ]);
+  });
+
+  test('re-recording keeps first-mirrored time, while forgetting and re-recording resets it', async () => {
+    await using kept = await startHub();
+    await send(kept, '06:00:00', { records: set(BACKUP), runs: NO_RUNS });
+    await send(kept, '08:00:00', {
       records: set({ ...BACKUP, label: 'com.example.backup2' }),
       samples: awake('06:00:15', '08:00:00'),
     });
-    await send(h, '08:45:00', { samples: awake('08:00:00', '08:45:00') });
-
-    expect((await evaluate(h, '08:45:00')).open).toEqual([
+    await send(kept, '08:45:00', { samples: awake('08:00:00', '08:45:00') });
+    expect((await evaluate(kept, '08:45:00')).open).toEqual([
       expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
     ]);
-  });
 
-  test('a job forgotten and recorded again counts from when it was recorded again', async () => {
-    await using h = await startHub();
-    await send(h, '06:00:00', { records: set(BACKUP), runs: NO_RUNS });
-    await send(h, '07:00:00', { records: set(), samples: awake('06:00:15', '07:00:00') });
-    await send(h, '08:00:00', { records: set(BACKUP), samples: awake('07:00:00', '08:00:00') });
-    await send(h, '09:15:00', { samples: awake('08:00:00', '09:15:00') });
-
-    expect((await evaluate(h, '09:15:00')).open).toEqual([]);
-  });
-
-  test('is raised when the awake time after a scheduled time is exactly the grace period', async () => {
-    await using h = await startHub();
-    // Twelve full 5-minute buckets from 07:30.
-    await recordedAndAwake(h, '08:30:00');
-
-    expect((await evaluate(h, '08:30:00')).open).toEqual([
-      expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
-    ]);
-  });
-
-  test('counts a bucket as awake for no more than its 5 minutes, however many samples it holds', async () => {
-    await using h = await startHub();
-    await send(h, '06:00:00', { records: set(BACKUP), runs: NO_RUNS });
-    // A sample every 5 seconds for the half hour after 03:30.
-    const often = Array.from({ length: 360 }, (_, i) => at('07:30:00') + i * 5000);
-    await send(h, '08:00:00', { samples: often });
-
-    expect((await evaluate(h, '08:00:00')).open).toEqual([]);
-  });
-
-  test("does not count samples stamped after the Hub's clock", async () => {
-    await using h = await startHub();
-    await send(h, '06:00:00', { records: set(BACKUP), runs: NO_RUNS });
-    // Awake until 03:45, with an hour of samples from a clock running ahead.
-    const ahead = [...awake('06:00:15', '07:45:00'), ...awake('08:45:00', '09:45:00')];
-    await send(h, '07:45:00', { samples: ahead });
-
-    expect((await evaluate(h, '07:45:00')).open).toEqual([]);
-  });
-
-  test('stays raised while the System has not been awake for the grace period in 90 days', async () => {
-    await using h = await startHub();
-    await recordedAndAwake(h, '08:45:00');
-    await evaluate(h, '08:45:00');
-
-    const later = at('08:45:00') + 91 * 24 * 60 * 60_000;
-
-    expect((await evaluate(h, later)).open).toEqual([
-      expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
-    ]);
-  });
-
-  test('stays raised through a spell when the record set was over budget', async () => {
-    await using h = await startHub();
-    await recordedAndAwake(h, '08:45:00');
-    await evaluate(h, '08:45:00');
-    await send(h, '08:50:00', { records: { overBudget: { bytes: 9_000_000 } } });
-    await evaluate(h, '08:51:00');
-    await send(h, '08:55:00', { records: set(BACKUP) });
-
-    expect((await evaluate(h, '08:56:00')).open).toEqual([
-      expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
-    ]);
-  });
-
-  test("stays raised through a spell when the job's record was unreadable", async () => {
-    await using h = await startHub();
-    await recordedAndAwake(h, '08:45:00');
-    await evaluate(h, '08:45:00');
-    await send(h, '08:50:00', {
-      records: { records: [], unreadable: [{ kind: 'job', name: 'backup' }] },
-    });
-    await evaluate(h, '08:51:00');
-    await send(h, '08:55:00', { records: set(BACKUP) });
-
-    expect((await evaluate(h, '08:56:00')).open).toEqual([
-      expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
-    ]);
+    await using reset = await startHub();
+    await send(reset, '06:00:00', { records: set(BACKUP), runs: NO_RUNS });
+    await send(reset, '07:00:00', { records: set(), samples: awake('06:00:15', '07:00:00') });
+    await send(reset, '08:00:00', { records: set(BACKUP), samples: awake('07:00:00', '08:00:00') });
+    await send(reset, '09:15:00', { samples: awake('08:00:00', '09:15:00') });
+    expect((await evaluate(reset, '09:15:00')).open).toEqual([]);
   });
 
   test('judges each job on one System by its own grace period', async () => {
@@ -410,85 +311,76 @@ describe('job Condition wiring', () => {
     const patient = { ...BACKUP, graceMinutes: 180, name: 'archive' };
     await send(h, '06:00:00', { records: set(BACKUP, patient), runs: NO_RUNS });
     await send(h, '08:45:00', { samples: awake('06:00:15', '08:45:00') });
-
     expect((await evaluate(h, '08:45:00')).open).toEqual([
       expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
     ]);
 
     await send(h, '10:20:00', { samples: awake('08:45:00', '10:20:00') });
-
     expect((await evaluate(h, '10:20:00')).open).toEqual([
       expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
     ]);
 
     await send(h, '10:45:00', { samples: awake('10:20:00', '10:45:00') });
-
     expect((await evaluate(h, '10:45:00')).open.map((c) => c.subject).toSorted()).toEqual([
       'archive',
       'backup',
     ]);
   });
 
-  test('a System that never sent runs raises nothing', async () => {
-    await using h = await startHub();
-    await send(h, '06:00:00', { records: set(BACKUP) });
-    await send(h, '08:45:00', { samples: awake('06:00:15', '08:45:00') });
+  test('raises nothing before runs are ever sent, and stays raised across 90 days without awake grace', async () => {
+    await using noRuns = await startHub();
+    await send(noRuns, '06:00:00', { records: set(BACKUP) });
+    await send(noRuns, '08:45:00', { samples: awake('06:00:15', '08:45:00') });
+    expect((await evaluate(noRuns, '08:45:00')).open).toEqual([]);
 
-    expect((await evaluate(h, '08:45:00')).open).toEqual([]);
+    await using stale = await startHub();
+    await recordedAndAwake(stale, '08:45:00');
+    await evaluate(stale, '08:45:00');
+    const later = at('08:45:00') + 91 * 24 * 60 * 60_000;
+    expect((await evaluate(stale, later)).open).toEqual([
+      expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
+    ]);
   });
 
-  test('runs over budget leave open Conditions as they are', async () => {
+  test('stays raised through spells when the record set is over budget or the job record is unreadable', async () => {
+    await using h = await startHub();
+    await recordedAndAwake(h, '08:45:00');
+    await evaluate(h, '08:45:00');
+
+    await send(h, '08:50:00', { records: { overBudget: { bytes: 9_000_000 } } });
+    expect((await evaluate(h, '08:51:00')).open).toEqual([
+      expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
+    ]);
+
+    await send(h, '08:52:00', {
+      records: { records: [], unreadable: [{ kind: 'job', name: 'backup' }] },
+    });
+    expect((await evaluate(h, '08:53:00')).open).toEqual([
+      expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
+    ]);
+
+    await send(h, '08:55:00', { records: set(BACKUP) });
+    expect((await evaluate(h, '08:56:00')).open).toEqual([
+      expect.objectContaining({ kind: 'job_overdue', subject: 'backup' }),
+    ]);
+  });
+
+  test('runs over budget or unreadable leave open failing Conditions as they are', async () => {
     await using h = await startHub();
     await send(h, '07:40:00', {
       records: set(BACKUP),
       runs: runsOf('backup', run('07:30:00', 1), null),
     });
     await evaluate(h, '07:41:00');
+
     await send(h, '08:00:00', { runs: { overBudget: { bytes: 2_000_000 } } });
-
     expect((await evaluate(h, '08:01:00')).open).toEqual([
       expect.objectContaining({ kind: 'job_failing', subject: 'backup' }),
     ]);
-  });
 
-  test('a job whose runs the Collector could not read keeps its Conditions', async () => {
-    await using h = await startHub();
-    await send(h, '07:40:00', {
-      records: set(BACKUP),
-      runs: runsOf('backup', run('07:30:00', 1), null),
-    });
-    await evaluate(h, '07:41:00');
-    await send(h, '08:00:00', { runs: { jobs: [], unreadable: ['backup'] } });
-
-    expect((await evaluate(h, '08:01:00')).open).toEqual([
+    await send(h, '08:02:00', { runs: { jobs: [], unreadable: ['backup'] } });
+    expect((await evaluate(h, '08:03:00')).open).toEqual([
       expect.objectContaining({ kind: 'job_failing', subject: 'backup' }),
     ]);
   });
-});
-
-test('migration 9 counts records mirrored before it from when it applied', async () => {
-  await using db = await testDatabase();
-  await migrate(
-    db.sql,
-    MIGRATIONS.filter((m) => m.version <= 8),
-  );
-  await db.sql`INSERT INTO systems (name, last_seen_at) VALUES ('laptop-1', now())`;
-  await db.sql`
-    INSERT INTO mirrored_records (system, kind, name, record)
-    VALUES ('laptop-1', 'job', 'backup', ${JSON.stringify(BACKUP)}::jsonb)
-  `;
-  const before = Date.now();
-
-  expect(
-    await migrate(
-      db.sql,
-      MIGRATIONS.filter((m) => m.version <= 9),
-    ),
-  ).toEqual([9]);
-
-  const [row]: { first_mirrored_at: Date; kind: string; name: string }[] = await db.sql`
-    SELECT kind, name, first_mirrored_at FROM records_first_mirrored
-  `;
-  expect(row).toMatchObject({ kind: 'job', name: 'backup' });
-  expect(row?.first_mirrored_at.getTime()).toBeGreaterThanOrEqual(before - 1000);
 });

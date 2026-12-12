@@ -7,130 +7,69 @@ import { sample } from '@heimdall/schema/testing';
 import { countWaiting, openQueue } from './queue.ts';
 import { tempStateDir } from './testing/fixtures.ts';
 
-test('hands back samples oldest first, at most the limit', async () => {
+test('returns samples oldest first, deduplicates timestamps, removes through a time, and creates nested stateDir', async () => {
   await using dir = await tempStateDir();
-  const queue = await openQueue({ capacity: 10, stateDir: dir.path });
+  const stateDir = join(dir.path, 'nested', 'heimdall');
+  const queue = await openQueue({ capacity: 10, stateDir });
   queue.append(sample(3000));
   queue.append(sample(1000));
+  queue.append({ ...sample(1000), uptimeSeconds: 1 });
   queue.append(sample(2000));
 
   expect(queue.oldest(2)).toEqual([sample(1000), sample(2000)]);
-  queue.close();
-});
-
-test('removes delivered samples through a time', async () => {
-  await using dir = await tempStateDir();
-  const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-  for (const t of [1000, 2000, 3000]) {
-    queue.append(sample(t));
-  }
+  expect(queue.oldest(10)).toEqual([sample(1000), sample(2000), sample(3000)]);
 
   queue.removeThrough(2000);
-
   expect(queue.oldest(10)).toEqual([sample(3000)]);
   queue.close();
 });
 
-test('keeps one sample per time', async () => {
+test('enforces capacity by evicting oldest arrivals even after clock step-back', async () => {
   await using dir = await tempStateDir();
-  const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-  queue.append(sample(1000));
-  queue.append({ ...sample(1000), uptimeSeconds: 1 });
-
-  expect(queue.oldest(10)).toEqual([sample(1000)]);
-  queue.close();
-});
-
-test('drops the oldest samples beyond its capacity', async () => {
-  await using dir = await tempStateDir();
-  const queue = await openQueue({ capacity: 2, stateDir: dir.path });
+  const q1 = await openQueue({ capacity: 2, stateDir: join(dir.path, 'a') });
   for (const t of [1000, 2000, 3000]) {
-    queue.append(sample(t));
+    q1.append(sample(t));
   }
+  expect(q1.oldest(10)).toEqual([sample(2000), sample(3000)]);
+  q1.close();
 
-  expect(queue.oldest(10)).toEqual([sample(2000), sample(3000)]);
-  queue.close();
+  const q2 = await openQueue({ capacity: 2, stateDir: join(dir.path, 'b') });
+  q2.append(sample(5000));
+  q2.append(sample(6000));
+  q2.append(sample(1000));
+  expect(q2.oldest(10)).toEqual([sample(1000), sample(6000)]);
+  q2.close();
 });
 
-test('survives the Collector restarting', async () => {
+test('persists across restarts and discards unreadable or corrupt JSON rows', async () => {
   await using dir = await tempStateDir();
   const first = await openQueue({ capacity: 10, stateDir: dir.path });
-  first.append(sample(1000));
+  first.append({ ...sample(1000), disks: [] });
+  first.append(sample(2000));
+  first.append(sample(3000));
   first.close();
 
-  const second = await openQueue({ capacity: 10, stateDir: dir.path });
+  using raw = new Database(join(dir.path, 'queue.sqlite'));
+  raw.run("UPDATE samples SET sample = '{truncated' WHERE t = 2000");
 
-  expect(second.oldest(10)).toEqual([sample(1000)]);
+  const second = await openQueue({ capacity: 10, stateDir: dir.path });
+  expect(second.oldest(10)).toEqual([sample(3000)]);
+  expect(second.oldest(10)).toEqual([sample(3000)]);
   second.close();
 });
 
-test('creates its state directory', async () => {
+test('countWaiting counts open and closed queues without blocking, and creates nothing when absent', async () => {
   await using dir = await tempStateDir();
-  const queue = await openQueue({ capacity: 10, stateDir: join(dir.path, 'nested', 'heimdall') });
-  queue.append(sample(1000));
+  expect(await countWaiting(join(dir.path, 'absent'))).toBeUndefined();
+  expect(await Bun.file(join(dir.path, 'absent')).exists()).toBe(false);
 
-  expect(queue.oldest(10)).toHaveLength(1);
-  queue.close();
-});
-
-test('discards a stored sample this build cannot read', async () => {
-  await using dir = await tempStateDir();
-  const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-  queue.append({ ...sample(1000), disks: [] });
-  queue.append(sample(2000));
-
-  expect(queue.oldest(10)).toEqual([sample(2000)]);
-  expect(queue.oldest(10)).toEqual([sample(2000)]);
-  queue.close();
-});
-
-test('keeps the newest arrivals when full, even after the clock steps back', async () => {
-  await using dir = await tempStateDir();
-  const queue = await openQueue({ capacity: 2, stateDir: dir.path });
-  queue.append(sample(5000));
-  queue.append(sample(6000));
-  queue.append(sample(1000));
-
-  expect(queue.oldest(10)).toEqual([sample(1000), sample(6000)]);
-  queue.close();
-});
-
-test('discards a stored row that is not JSON', async () => {
-  await using dir = await tempStateDir();
-  const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-  queue.append(sample(2000));
-  using raw = new Database(join(dir.path, 'queue.sqlite'));
-  raw.run("UPDATE samples SET sample = '{truncated' WHERE t = 2000");
-  queue.append(sample(3000));
-
-  expect(queue.oldest(10)).toEqual([sample(3000)]);
-  queue.close();
-});
-
-test('counts the samples waiting without blocking the open queue', async () => {
-  await using dir = await tempStateDir();
   const queue = await openQueue({ capacity: 10, stateDir: dir.path });
   queue.append(sample(1000));
   queue.append(sample(2000));
-
   expect(await countWaiting(dir.path)).toBe(2);
   queue.append(sample(3000));
   expect(await countWaiting(dir.path)).toBe(3);
   queue.close();
-});
 
-test('counts the samples of a queue that is closed', async () => {
-  await using dir = await tempStateDir();
-  const queue = await openQueue({ capacity: 10, stateDir: dir.path });
-  queue.append(sample(1000));
-  queue.close();
-
-  expect(await countWaiting(dir.path)).toBe(1);
-});
-
-test('counts nothing, and creates nothing, when there is no queue yet', async () => {
-  await using dir = await tempStateDir();
-
-  expect(await countWaiting(join(dir.path, 'state'))).toBeUndefined();
-  expect(await Bun.file(join(dir.path, 'state')).exists()).toBe(false);
+  expect(await countWaiting(dir.path)).toBe(3);
 });

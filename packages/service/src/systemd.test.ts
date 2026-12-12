@@ -12,8 +12,6 @@ import { renderSystemdUnit } from './unit.ts';
 const UNIT = 'com.dbtlr.heimdall.hub.service';
 const ok = (stdout = ''): CommandResult => ({ code: 0, stderr: '', stdout });
 
-// A command runner that records every command and answers from `answer`,
-// which sees the command and returns its result. Nothing reaches a real systemctl.
 const fakeRunner = (answer: (argv: readonly string[]) => CommandResult = () => ok()) => {
   const calls: string[] = [];
   return {
@@ -27,16 +25,11 @@ const fakeRunner = (answer: (argv: readonly string[]) => CommandResult = () => o
 
 const hubDefinition = (home: string, executable = '/opt/heimdall/heimdall-hub') =>
   serviceDefinition({ binary: 'hub', executable, home });
-
 const supervisorIn = (home: string, runner: ReturnType<typeof fakeRunner>['runner']) =>
   systemdSupervisor({ home, label: 'com.dbtlr.heimdall.hub', runner, user: '1000' });
-
 const unitPath = (home: string) => join(home, '.config', 'systemd', 'user', UNIT);
-
-// A runner on a host with no systemctl or loginctl at all.
 const noManager = () => Promise.reject(new Error('Executable not found in $PATH: "systemctl"'));
 
-// What `promise` rejected with; a test fails when it resolves instead.
 const rejection = async (promise: Promise<unknown>) => {
   try {
     await promise;
@@ -46,87 +39,93 @@ const rejection = async (promise: Promise<unknown>) => {
   throw new Error('expected a rejection');
 };
 
-test('install writes the unit, reloads the manager, enables it, and restarts it', async () => {
+const manager =
+  ({ linger = 'yes', show }: { linger?: string; show: string }) =>
+  (argv: readonly string[]) =>
+    argv[0] === 'loginctl' ? ok(`Linger=${linger}\n`) : ok(show);
+
+test('install writes first unit, skips reload when unchanged unless NeedDaemonReload=yes, and reloads on change', async () => {
   await using home = await tempHome();
-  const fake = fakeRunner();
 
-  const outcome = await supervisorIn(home.path, fake.runner).install(hubDefinition(home.path));
-
-  expect(outcome).toEqual({ unitWritten: true });
+  const first = fakeRunner();
+  expect(await supervisorIn(home.path, first.runner).install(hubDefinition(home.path))).toEqual({
+    unitWritten: true,
+  });
   expect(await readFile(unitPath(home.path), 'utf8')).toBe(
     renderSystemdUnit(hubDefinition(home.path)),
   );
-  expect(fake.calls).toEqual([
+  expect(first.calls).toEqual([
     'systemctl --user daemon-reload',
     `systemctl --user enable ${UNIT}`,
     `systemctl --user restart ${UNIT}`,
   ]);
-});
 
-test('install with an unchanged unit rewrites nothing and reloads nothing, but still restarts', async () => {
-  await using home = await tempHome();
-  await supervisorIn(home.path, fakeRunner().runner).install(hubDefinition(home.path));
   const before = await stat(unitPath(home.path));
-  const fake = fakeRunner();
-
-  const outcome = await supervisorIn(home.path, fake.runner).install(hubDefinition(home.path));
-
-  expect(outcome).toEqual({ unitWritten: false });
+  const unchanged = fakeRunner();
+  expect(await supervisorIn(home.path, unchanged.runner).install(hubDefinition(home.path))).toEqual(
+    { unitWritten: false },
+  );
   expect((await stat(unitPath(home.path))).mtimeMs).toBe(before.mtimeMs);
-  expect(fake.calls).toEqual([
+  expect(unchanged.calls).toEqual([
     `systemctl --user show ${UNIT} --property=NeedDaemonReload`,
     `systemctl --user enable ${UNIT}`,
     `systemctl --user restart ${UNIT}`,
   ]);
-});
 
-test('install with a changed unit rewrites it and reloads before restarting', async () => {
-  await using home = await tempHome();
-  await supervisorIn(home.path, fakeRunner().runner).install(hubDefinition(home.path));
-  const fake = fakeRunner();
+  const needsReload = fakeRunner((argv) =>
+    argv.includes('--property=NeedDaemonReload') ? ok('NeedDaemonReload=yes\n') : ok(),
+  );
+  expect(
+    await supervisorIn(home.path, needsReload.runner).install(hubDefinition(home.path)),
+  ).toEqual({ unitWritten: false });
+  expect(needsReload.calls).toEqual([
+    `systemctl --user show ${UNIT} --property=NeedDaemonReload`,
+    'systemctl --user daemon-reload',
+    `systemctl --user enable ${UNIT}`,
+    `systemctl --user restart ${UNIT}`,
+  ]);
+
+  const changed = fakeRunner();
   const moved = hubDefinition(home.path, '/opt/heimdall-0.2.0/heimdall-hub');
-
-  const outcome = await supervisorIn(home.path, fake.runner).install(moved);
-
-  expect(outcome).toEqual({ unitWritten: true });
+  expect(await supervisorIn(home.path, changed.runner).install(moved)).toEqual({
+    unitWritten: true,
+  });
   expect(await readFile(unitPath(home.path), 'utf8')).toContain('/opt/heimdall-0.2.0/heimdall-hub');
-  expect(fake.calls).toEqual([
+  expect(changed.calls).toEqual([
     'systemctl --user daemon-reload',
     `systemctl --user enable ${UNIT}`,
     `systemctl --user restart ${UNIT}`,
   ]);
 });
 
-test('a failing systemctl command fails install with its message', async () => {
+test('install surfaces failing or missing systemctl as SupervisorError', async () => {
   await using home = await tempHome();
   const fake = fakeRunner((argv) =>
     argv[2] === 'restart'
       ? { code: 1, stderr: 'Job for com.dbtlr.heimdall.hub.service failed.\n', stdout: '' }
       : ok(),
   );
-
-  const error = await rejection(
+  const failedErr = await rejection(
     supervisorIn(home.path, fake.runner).install(hubDefinition(home.path)),
   );
-
-  expect(error).toBeInstanceOf(SupervisorError);
-  expect(error).toHaveProperty(
+  expect(failedErr).toBeInstanceOf(SupervisorError);
+  expect(failedErr).toHaveProperty(
     'message',
     'systemctl --user restart failed (exit 1): Job for com.dbtlr.heimdall.hub.service failed.',
   );
-});
 
-test('a missing systemctl fails install with a message rather than a crash', async () => {
-  await using home = await tempHome();
-  const error = await rejection(
+  const missingErr = await rejection(
     supervisorIn(home.path, noManager).install(hubDefinition(home.path)),
   );
-
-  expect(String(error)).toContain('systemctl is not available');
+  expect(String(missingErr)).toContain('systemctl is not available');
 });
 
-test('uninstall stops and disables the unit, removes its file, and reloads, keeping logs and config', async () => {
+test('uninstall stops, disables before deleting unit, reloads, preserves logs/config, and no-ops when absent', async () => {
   await using home = await tempHome();
+  const absent = fakeRunner();
+  expect(await supervisorIn(home.path, absent.runner).uninstall()).toEqual({ removed: false });
+  expect(absent.calls).toEqual([]);
+
   await supervisorIn(home.path, fakeRunner().runner).install(hubDefinition(home.path));
   const log = join(home.path, '.local', 'state', 'heimdall', 'hub.log');
   const config = join(home.path, '.config', 'heimdall', 'hub.toml');
@@ -143,9 +142,7 @@ test('uninstall stops and disables the unit, removes its file, and reloads, keep
     return fake.runner(argv);
   };
 
-  const outcome = await supervisorIn(home.path, watching).uninstall();
-
-  expect(outcome).toEqual({ removed: true });
+  expect(await supervisorIn(home.path, watching).uninstall()).toEqual({ removed: true });
   expect(fake.calls).toEqual([
     `systemctl --user stop ${UNIT}`,
     `systemctl --user disable ${UNIT}`,
@@ -157,96 +154,32 @@ test('uninstall stops and disables the unit, removes its file, and reloads, keep
   expect(await readFile(config, 'utf8')).toBe('port = 8080\n');
 });
 
-test('uninstall with no unit installed does nothing', async () => {
+test('start, stop, and restart invoke systemctl when installed and reject when not installed', async () => {
   await using home = await tempHome();
-  const fake = fakeRunner();
-
-  const outcome = await supervisorIn(home.path, fake.runner).uninstall();
-
-  expect(outcome).toEqual({ removed: false });
-  expect(fake.calls).toEqual([]);
-});
-
-test.each(['start', 'stop', 'restart'] as const)(
-  '%s runs the matching systemctl command on the installed unit',
-  async (verb) => {
-    await using home = await tempHome();
-    await supervisorIn(home.path, fakeRunner().runner).install(hubDefinition(home.path));
-    const fake = fakeRunner();
-
-    await supervisorIn(home.path, fake.runner)[verb]();
-
-    expect(fake.calls).toEqual([`systemctl --user ${verb} ${UNIT}`]);
-  },
-);
-
-test.each(['start', 'stop', 'restart'] as const)(
-  '%s with no unit installed fails without calling systemctl',
-  async (verb) => {
-    await using home = await tempHome();
-    const fake = fakeRunner();
-
-    const error = await rejection(supervisorIn(home.path, fake.runner)[verb]());
-
-    expect(error).toBeInstanceOf(UnitNotInstalledError);
-    expect(fake.calls).toEqual([]);
-  },
-);
-
-// The answers of a manager whose unit is in `show` state and whose user has `linger`.
-const manager =
-  ({ linger = 'yes', show }: { linger?: string; show: string }) =>
-  (argv: readonly string[]) =>
-    argv[0] === 'loginctl' ? ok(`Linger=${linger}\n`) : ok(show);
-
-test('status of a running unit names its pid', async () => {
-  await using home = await tempHome();
-  await supervisorIn(home.path, fakeRunner().runner).install(hubDefinition(home.path));
-  const fake = fakeRunner(
-    manager({ show: 'MainPID=4182\nLoadState=loaded\nActiveState=active\nSubState=running\n' }),
+  await Promise.all(
+    (['start', 'stop', 'restart'] as const).map(async (verb) => {
+      const fake = fakeRunner();
+      expect(await rejection(supervisorIn(home.path, fake.runner)[verb]())).toBeInstanceOf(
+        UnitNotInstalledError,
+      );
+      expect(fake.calls).toEqual([]);
+    }),
   );
 
-  const status = await supervisorIn(home.path, fake.runner).status();
-
-  expect(status).toEqual({
-    installed: true,
-    notes: [],
-    running: true,
-    stateKnown: true,
-    summary: 'loaded, running (pid 4182)',
-    unit: unitPath(home.path),
-  });
-  expect(fake.calls).toEqual([
-    `systemctl --user show ${UNIT} --property=LoadState,ActiveState,SubState,MainPID`,
-    'loginctl show-user 1000 --property=Linger',
-  ]);
-});
-
-test.each([
-  ['MainPID=0\nLoadState=loaded\nActiveState=inactive\nSubState=dead\n', 'loaded, stopped'],
-  ['MainPID=0\nLoadState=loaded\nActiveState=failed\nSubState=failed\n', 'loaded, failed'],
-  [
-    'MainPID=0\nLoadState=loaded\nActiveState=activating\nSubState=auto-restart\n',
-    'loaded, activating (auto-restart)',
-  ],
-  ['MainPID=0\nLoadState=not-found\nActiveState=inactive\nSubState=dead\n', 'not-found, stopped'],
-])('status reads the manager state %#', async (show, summary) => {
-  await using home = await tempHome();
   await supervisorIn(home.path, fakeRunner().runner).install(hubDefinition(home.path));
-
-  const status = await supervisorIn(home.path, fakeRunner(manager({ show })).runner).status();
-
-  expect(status.summary).toBe(summary);
-  expect(status.running).toBe(false);
+  await Promise.all(
+    (['start', 'stop', 'restart'] as const).map(async (verb) => {
+      const fake = fakeRunner();
+      await supervisorIn(home.path, fake.runner)[verb]();
+      expect(fake.calls).toEqual([`systemctl --user ${verb} ${UNIT}`]);
+    }),
+  );
 });
 
-test('status with no unit installed says so without asking systemctl', async () => {
+test('status reports running pid, inactive/failed/activating/not-found states, and not-installed', async () => {
   await using home = await tempHome();
-  const fake = fakeRunner(manager({ show: '' }));
-
-  const status = await supervisorIn(home.path, fake.runner).status();
-
-  expect(status).toEqual({
+  const absent = fakeRunner(manager({ show: '' }));
+  expect(await supervisorIn(home.path, absent.runner).status()).toEqual({
     installed: false,
     notes: [],
     running: false,
@@ -254,45 +187,61 @@ test('status with no unit installed says so without asking systemctl', async () 
     summary: 'not installed',
     unit: unitPath(home.path),
   });
-  expect(fake.calls).toEqual(['loginctl show-user 1000 --property=Linger']);
-});
+  expect(absent.calls).toEqual(['loginctl show-user 1000 --property=Linger']);
 
-test('status notes when linger is off, and never turns it on', async () => {
-  await using home = await tempHome();
-  const fake = fakeRunner(manager({ linger: 'no', show: '' }));
-
-  const status = await supervisorIn(home.path, fake.runner).status();
-
-  expect(status.notes).toEqual(['linger is off; the unit stops at logout']);
-  expect(fake.calls.filter((call) => call.includes('enable-linger'))).toEqual([]);
-});
-
-test('status reports an unreachable manager as an unknown state rather than failing', async () => {
-  await using home = await tempHome();
   await supervisorIn(home.path, fakeRunner().runner).install(hubDefinition(home.path));
-  const status = await supervisorIn(home.path, noManager).status();
-
-  expect(status.installed).toBe(true);
-  expect(status.running).toBe(false);
-  expect(status.stateKnown).toBe(false);
-  expect(status.summary).toBe('state unknown (systemctl is not available)');
-  expect(status.notes).toEqual([]);
-});
-
-test('install reloads an unchanged unit the manager says needs a reload', async () => {
-  await using home = await tempHome();
-  await supervisorIn(home.path, fakeRunner().runner).install(hubDefinition(home.path));
-  const fake = fakeRunner((argv) =>
-    argv.includes('--property=NeedDaemonReload') ? ok('NeedDaemonReload=yes\n') : ok(),
+  const running = fakeRunner(
+    manager({ show: 'MainPID=4182\nLoadState=loaded\nActiveState=active\nSubState=running\n' }),
   );
-
-  const outcome = await supervisorIn(home.path, fake.runner).install(hubDefinition(home.path));
-
-  expect(outcome).toEqual({ unitWritten: false });
-  expect(fake.calls).toEqual([
-    `systemctl --user show ${UNIT} --property=NeedDaemonReload`,
-    'systemctl --user daemon-reload',
-    `systemctl --user enable ${UNIT}`,
-    `systemctl --user restart ${UNIT}`,
+  expect(await supervisorIn(home.path, running.runner).status()).toEqual({
+    installed: true,
+    notes: [],
+    running: true,
+    stateKnown: true,
+    summary: 'loaded, running (pid 4182)',
+    unit: unitPath(home.path),
+  });
+  expect(running.calls).toEqual([
+    `systemctl --user show ${UNIT} --property=LoadState,ActiveState,SubState,MainPID`,
+    'loginctl show-user 1000 --property=Linger',
   ]);
+
+  await Promise.all(
+    (
+      [
+        ['MainPID=0\nLoadState=loaded\nActiveState=inactive\nSubState=dead\n', 'loaded, stopped'],
+        ['MainPID=0\nLoadState=loaded\nActiveState=failed\nSubState=failed\n', 'loaded, failed'],
+        [
+          'MainPID=0\nLoadState=loaded\nActiveState=activating\nSubState=auto-restart\n',
+          'loaded, activating (auto-restart)',
+        ],
+        [
+          'MainPID=0\nLoadState=not-found\nActiveState=inactive\nSubState=dead\n',
+          'not-found, stopped',
+        ],
+      ] as const
+    ).map(async ([show, summary]) => {
+      const st = await supervisorIn(home.path, fakeRunner(manager({ show })).runner).status();
+      expect(st.summary).toBe(summary);
+      expect(st.running).toBe(false);
+    }),
+  );
+});
+
+test('status notes when linger is off without enabling it, and reports unreachable manager as unknown', async () => {
+  await using home = await tempHome();
+  const noLinger = fakeRunner(manager({ linger: 'no', show: '' }));
+  const lingered = await supervisorIn(home.path, noLinger.runner).status();
+  expect(lingered.notes).toEqual(['linger is off; the unit stops at logout']);
+  expect(noLinger.calls.filter((call) => call.includes('enable-linger'))).toEqual([]);
+
+  await supervisorIn(home.path, fakeRunner().runner).install(hubDefinition(home.path));
+  const unreachable = await supervisorIn(home.path, noManager).status();
+  expect(unreachable).toMatchObject({
+    installed: true,
+    notes: [],
+    running: false,
+    stateKnown: false,
+    summary: 'state unknown (systemctl is not available)',
+  });
 });

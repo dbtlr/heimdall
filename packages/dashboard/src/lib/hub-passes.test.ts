@@ -19,38 +19,26 @@ const OVERDUE_AFTER = {
   upstreams: [{ budget_ms: 30_000, interval_ms: 300_000 }, 630_000],
 } as const;
 
-test.each(Object.entries(OVERDUE_AFTER))(
-  'the %s pass is overdue only once no run has started within twice its interval plus its budget',
-  (_, [schedule, limit]) => {
+test('isOverdue triggers past twice interval plus budget, or two intervals after a slow finish', () => {
+  for (const [, [schedule, limit]] of Object.entries(OVERDUE_AFTER)) {
     const run = { ...schedule, finished_at: T, started_at: T };
     expect(isOverdue(run, T + limit, T)).toBe(false);
     expect(isOverdue(run, T + limit + 1, T)).toBe(true);
-  },
-);
+  }
 
-test('a run that took longer than its budget is not overdue until two intervals after it finished', () => {
-  const run = { budget_ms: 30_000, finished_at: T + 200_000, interval_ms: 15_000, started_at: T };
-  expect(isOverdue(run, T + 230_000, T)).toBe(false);
-  expect(isOverdue(run, T + 230_001, T)).toBe(true);
+  const slow = { budget_ms: 30_000, finished_at: T + 200_000, interval_ms: 15_000, started_at: T };
+  expect(isOverdue(slow, T + 230_000, T)).toBe(false);
+  expect(isOverdue(slow, T + 230_001, T)).toBe(true);
 });
 
-test('a pass still running is never overdue, and says how long it has run', () => {
-  const run = { budget_ms: 30_000, finished_at: T, interval_ms: 15_000, started_at: T + 1000 };
-  const now = T + 86_400_000;
-  expect(isOverdue(run, now, T)).toBe(false);
-  const judged = judgePass({
-    down: false,
-    hubStartedAt: T,
-    label: 'Parse pass',
-    now: T + 41_000,
-    run,
-  });
-  expect(judged).toEqual({ phrase: ['Parse pass running for 40 s'], state: 'ok', stuck: false });
-});
+test('a running pass is never overdue, and becomes hung only past its schedule limit', () => {
+  const running = { budget_ms: 30_000, finished_at: T, interval_ms: 15_000, started_at: T + 1000 };
+  expect(isOverdue(running, T + 86_400_000, T)).toBe(false);
+  expect(
+    judgePass({ down: false, hubStartedAt: T, label: 'Parse pass', now: T + 41_000, run: running }),
+  ).toEqual({ phrase: ['Parse pass running for 40 s'], state: 'ok', stuck: false });
 
-test.each(Object.entries(OVERDUE_AFTER))(
-  'a run of the %s pass reads as hung only once it has run longer than twice its interval plus its budget',
-  (_, [schedule, limit]) => {
+  for (const [, [schedule, limit]] of Object.entries(OVERDUE_AFTER)) {
     const run = { ...schedule, finished_at: T - 1000, started_at: T };
     const judge = (now: number) =>
       judgePass({ down: false, hubStartedAt: T - 60_000, label: 'Pass', now, run });
@@ -60,47 +48,64 @@ test.each(Object.entries(OVERDUE_AFTER))(
     expect(phraseText(hung.phrase, ZONE)).toMatch(
       /^Pass running for .+, longer than its usual most$/u,
     );
-  },
-);
+  }
 
-test('a first run that never finishes reads as hung past its limit', () => {
-  const run = { budget_ms: 30_000, interval_ms: 15_000, started_at: T };
-  const judged = judgePass({
-    down: false,
-    hubStartedAt: T,
-    label: 'Parse pass',
-    now: T + 3 * 60_000,
-    run,
-  });
-  expect(judged).toEqual({
+  const firstNeverFinished = { budget_ms: 30_000, interval_ms: 15_000, started_at: T };
+  expect(
+    judgePass({
+      down: false,
+      hubStartedAt: T,
+      label: 'Parse pass',
+      now: T + 3 * 60_000,
+      run: firstNeverFinished,
+    }),
+  ).toEqual({
     phrase: ['Parse pass running for 3 min, longer than its usual most'],
     state: 'warning',
     stuck: true,
   });
 });
 
-test('a failing pass reads as failing while it runs again, and says for how long', () => {
-  const run = {
-    budget_ms: 30_000,
-    failing_since: T - 5 * 60_000,
-    finished_at: T - 10_000,
-    interval_ms: 60_000,
-    started_at: T - 3000,
-  };
-  const judged = judgePass({
+test('a failing pass reports its first failure time whether finished or running again', () => {
+  const runningAgain = judgePass({
     down: false,
     hubStartedAt: T - 86_400_000,
     label: 'Condition evaluation',
     now: T,
-    run,
+    run: {
+      budget_ms: 30_000,
+      failing_since: T - 5 * 60_000,
+      finished_at: T - 10_000,
+      interval_ms: 60_000,
+      started_at: T - 3000,
+    },
   });
-  expect(judged).toMatchObject({ state: 'warning', stuck: true });
-  expect(phraseText(judged.phrase, ZONE)).toBe(
+  expect(runningAgain).toMatchObject({ state: 'warning', stuck: true });
+  expect(phraseText(runningAgain.phrase, ZONE)).toBe(
     'Condition evaluation failing since 07:55 (5 min); running again for 3 s',
+  );
+
+  const finishedFailing = judgePass({
+    down: false,
+    hubStartedAt: T - 86_400_000,
+    label: 'Condition evaluation',
+    now: T,
+    run: {
+      budget_ms: 30_000,
+      failing_since: T - 18 * 60_000,
+      finished_at: T - 1000,
+      interval_ms: 60_000,
+      started_at: T - 2000,
+      succeeded_at: T - 3_600_000,
+    },
+  });
+  expect(finishedFailing.state).toBe('warning');
+  expect(phraseText(finishedFailing.phrase, ZONE)).toBe(
+    'Condition evaluation failing since 07:42 (18 min)',
   );
 });
 
-test('limits are judged as of `asOf`, while ages are told from now', () => {
+test('limits are judged as of `asOf`, while ages are told from `now`', () => {
   const run = { budget_ms: 30_000, finished_at: T, interval_ms: 15_000, started_at: T - 100 };
   const judge = (asOf: number) =>
     judgePass({
@@ -117,7 +122,6 @@ test('limits are judged as of `asOf`, while ages are told from now', () => {
     stuck: false,
   });
   expect(judge(T + 65_000).state).toBe('warning');
-  const running = { ...run, started_at: T + 1000 };
   expect(
     judgePass({
       asOf: T + 30_000,
@@ -125,29 +129,9 @@ test('limits are judged as of `asOf`, while ages are told from now', () => {
       hubStartedAt: T - 60_000,
       label: 'Parse pass',
       now: T + 3 * 60_000,
-      run: running,
+      run: { ...run, started_at: T + 1000 },
     }),
   ).toEqual({ phrase: ['Parse pass running for 2 min'], state: 'ok', stuck: false });
-});
-
-test('a pass that keeps failing reads as failing since its first failure, however recent its last run', () => {
-  const run = {
-    budget_ms: 30_000,
-    failing_since: T - 18 * 60_000,
-    finished_at: T - 1000,
-    interval_ms: 60_000,
-    started_at: T - 2000,
-    succeeded_at: T - 3_600_000,
-  };
-  const judged = judgePass({
-    down: false,
-    hubStartedAt: T - 86_400_000,
-    label: 'Condition evaluation',
-    now: T,
-    run,
-  });
-  expect(judged.state).toBe('warning');
-  expect(phraseText(judged.phrase, ZONE)).toBe('Condition evaluation failing since 07:42 (18 min)');
 });
 
 test('a pass that never started counts from when the Hub started', () => {
@@ -160,29 +144,25 @@ test('a pass that never started counts from when the Hub started', () => {
   );
 });
 
-test('a current pass says how long ago it ran; a Hub that is down judges nothing late', () => {
+test('a current pass reports its age, while a down Hub or missing start time yields unknown', () => {
   const run = {
     budget_ms: 30_000,
     finished_at: T - 12_000,
     interval_ms: 15_000,
     started_at: T - 13_000,
   };
-  const current = judgePass({
-    down: false,
-    hubStartedAt: T - 60_000,
-    label: 'Parse pass',
-    now: T,
-    run,
-  });
-  expect(current).toEqual({ phrase: ['Parse pass ran 12 s ago'], state: 'ok', stuck: false });
-  const down = judgePass({
-    down: true,
-    hubStartedAt: T - 60_000,
-    label: 'Parse pass',
-    now: T + 3 * 3_600_000,
-    run,
-  });
-  expect(down).toEqual({ phrase: ['Parse pass last ran 3 h ago'], state: 'unknown', stuck: false });
+  expect(
+    judgePass({ down: false, hubStartedAt: T - 60_000, label: 'Parse pass', now: T, run }),
+  ).toEqual({ phrase: ['Parse pass ran 12 s ago'], state: 'ok', stuck: false });
+  expect(
+    judgePass({
+      down: true,
+      hubStartedAt: T - 60_000,
+      label: 'Parse pass',
+      now: T + 3 * 3_600_000,
+      run,
+    }),
+  ).toEqual({ phrase: ['Parse pass last ran 3 h ago'], state: 'unknown', stuck: false });
   expect(
     judgePass({ down: false, hubStartedAt: undefined, label: 'Parse pass', now: T, run }).state,
   ).toBe('unknown');

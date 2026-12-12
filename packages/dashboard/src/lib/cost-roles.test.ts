@@ -10,60 +10,51 @@ import {
   shadeSeats,
 } from './cost-roles.ts';
 
-describe('roleClassOf', () => {
-  test('takes a class the dashboard knows and refuses any other by name', () => {
+describe('role classes and labels', () => {
+  test('validates role classes, labels, and colors', () => {
     expect(roleClassOf('review')).toBe('review');
     expect(() => roleClassOf('audit')).toThrow(
       'The Hub holds a role class audit, which the dashboard does not know.',
     );
+    expect([costClassLabel('main'), costClassLabel('review'), costClassLabel('delegated')]).toEqual(
+      ['Main', 'Review', 'Delegated'],
+    );
+    expect([costClassColor('main'), costClassColor('delegated'), costClassColor('review')]).toEqual(
+      ['var(--plot)', 'var(--series-1)', 'var(--review-1)'],
+    );
   });
-});
 
-describe('costClassLabel', () => {
-  test('names each class of the split', () => {
-    expect(costClassLabel('main')).toBe('Main');
-    expect(costClassLabel('review')).toBe('Review');
-    expect(costClassLabel('delegated')).toBe('Delegated');
-  });
-});
-
-describe('costClassColor', () => {
-  test('gives main the plot color and delegated the first series color', () => {
-    expect(costClassColor('main')).toBe('var(--plot)');
-    expect(costClassColor('delegated')).toBe('var(--series-1)');
-    expect(costClassColor('review')).toBe('var(--review-1)');
-  });
-});
-
-describe('roleText', () => {
-  test('joins a review role and its seat with a middle dot', () => {
+  test('formats roleText for review seats, unknown seats, other roles, and none', () => {
     expect(roleText('review', 'breaker')).toBe('review · breaker');
-  });
-
-  test('names an unknown seat on a review role', () => {
     expect(roleText('review', null)).toBe('review · seat unknown');
-  });
-
-  test('shows any other role alone', () => {
     expect(roleText('implementation', null)).toBe('implementation');
-  });
-
-  test('gives no text for a conversation with no role', () => {
     expect(roleText(null, null)).toBeNull();
   });
 });
 
 describe('shadeSeats', () => {
-  test('orders known seats by cost, then puts the unknown seat last', () => {
+  test('orders known seats by cost with alphabetical tiebreak, unknown seat last with hatch, and preserves extra fields', () => {
     const shaded = shadeSeats([
       { cost: 500, seat: null },
-      { cost: 96.4, seat: 'architect' },
-      { cost: 121.85, seat: 'breaker' },
+      { cost: 2, requests: 1, seat: 'verifier' },
+      { cost: 2, requests: 2, seat: 'architect' },
+      { cost: 121.85, requests: 12, seat: 'breaker' },
     ]);
-    expect(shaded.map((row) => row.seat)).toEqual(['breaker', 'architect', null]);
+    expect(shaded.map((row) => [row.seat, row.shade])).toEqual([
+      ['breaker', 'var(--review-1)'],
+      ['architect', 'var(--review-2)'],
+      ['verifier', 'var(--review-3)'],
+      [null, 'var(--review-unknown)'],
+    ]);
+    expect(shaded[0]).toEqual({
+      cost: 121.85,
+      requests: 12,
+      seat: 'breaker',
+      shade: 'var(--review-1)',
+    });
   });
 
-  test('gives the three costliest seats their own shade and the rest one shared shade', () => {
+  test('uses shared shade after the three costliest seats', () => {
     const shaded = shadeSeats([
       { cost: 5, seat: 'breaker' },
       { cost: 4, seat: 'architect' },
@@ -79,24 +70,6 @@ describe('shadeSeats', () => {
       'var(--review-other)',
     ]);
   });
-
-  test('hatches the unknown seat whatever its rank', () => {
-    const [unknown] = shadeSeats([{ cost: 1, seat: null }]);
-    expect(unknown?.shade).toBe('var(--review-unknown)');
-  });
-
-  test('breaks a cost tie by seat name, so the order is stable', () => {
-    const shaded = shadeSeats([
-      { cost: 2, seat: 'verifier' },
-      { cost: 2, seat: 'architect' },
-    ]);
-    expect(shaded.map((row) => row.seat)).toEqual(['architect', 'verifier']);
-  });
-
-  test('keeps the fields of each row it is given', () => {
-    const [row] = shadeSeats([{ cost: 3, requests: 12, seat: 'breaker' }]);
-    expect(row).toEqual({ cost: 3, requests: 12, seat: 'breaker', shade: 'var(--review-1)' });
-  });
 });
 
 const seats = (count: number) =>
@@ -106,7 +79,7 @@ const seats = (count: number) =>
   }));
 
 describe('listSeats', () => {
-  test('lists six known seats in full, the unknown seat last', () => {
+  test('lists up to SEATS_LISTED known seats in full, with unknown seat last', () => {
     const lines = listSeats([{ cost: 500, seat: null }, ...seats(SEATS_LISTED)]);
     expect(lines.map(({ key }) => key)).toEqual([
       'seat:seat-0',

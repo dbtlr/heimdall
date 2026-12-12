@@ -8,25 +8,17 @@ import type { CommandResult } from '../subprocess.ts';
 import { checkService, findSystemctl } from './services.ts';
 
 const SYSTEMCTL = '/usr/bin/systemctl';
-
-// A Docker endpoint these tests never reach: a Docker Service is tested apart.
 const UNREACHABLE_DOCKER = { host: 'tcp://127.0.0.1:1', kind: 'unsupported' } as const;
-
 const WEB: ServiceRecord = { name: 'web', supervisor: 'systemd', unit: 'web.service' };
 const WEB_USER: ServiceRecord = { name: 'web', supervisor: 'systemd-user', unit: 'web.service' };
 
-// What `systemctl show` prints for a unit in the given states, in the order
-// systemd prints them.
 const shown = (states: { active: string; load?: string; sub?: string }): CommandResult => ({
   exitCode: 0,
   kind: 'exited',
   stderr: '',
   stdout: `LoadState=${states.load ?? 'loaded'}\nActiveState=${states.active}\nSubState=${states.sub ?? 'running'}\n`,
 });
-
-// One unit's block of `systemctl show` output.
 const block = (active: string) => `LoadState=loaded\nActiveState=${active}\nSubState=running\n`;
-
 const failed = (exitCode: number, stderr: string): CommandResult => ({
   exitCode,
   kind: 'exited',
@@ -34,8 +26,6 @@ const failed = (exitCode: number, stderr: string): CommandResult => ({
   stdout: '',
 });
 
-// Checks `record` with a fake systemctl that answers `result`, and answers what
-// the check found and the commands it ran.
 const check = async (
   record: ServiceRecord,
   result: CommandResult | Error,
@@ -54,42 +44,13 @@ const check = async (
   return { outcomes, ran };
 };
 
-describe('a systemd Service', () => {
-  test('is up when its unit is active', async () => {
-    const { outcomes } = await check(WEB, shown({ active: 'active' }));
-
-    expect(outcomes).toEqual([{ check: 'supervisor', detail: 'ActiveState=active', state: 'up' }]);
-  });
-
-  test('is up when its unit is active but exited, as a oneshot that remains after exit is', async () => {
-    const { outcomes } = await check(WEB, shown({ active: 'active', sub: 'exited' }));
-
-    expect(outcomes).toMatchObject([{ state: 'up' }]);
-  });
-
-  test.each(['failed', 'reloading'])('is stopped when its unit is %s', async (active) => {
-    const { outcomes } = await check(WEB, shown({ active, sub: 'dead' }));
-
-    expect(outcomes).toEqual([
-      { check: 'supervisor', detail: `ActiveState=${active}`, state: 'stopped' },
+describe('systemd and systemd-user Services', () => {
+  test('maps active, oneshot exited, failed, reloading, and not-found states and passes exact systemctl args', async () => {
+    const active = await check(WEB, shown({ active: 'active' }));
+    expect(active.outcomes).toEqual([
+      { check: 'supervisor', detail: 'ActiveState=active', state: 'up' },
     ]);
-  });
-
-  test('is stopped when systemd does not know the unit', async () => {
-    const { outcomes } = await check(
-      WEB,
-      shown({ active: 'inactive', load: 'not-found', sub: 'dead' }),
-    );
-
-    expect(outcomes).toEqual([
-      { check: 'supervisor', detail: 'LoadState=not-found', state: 'stopped' },
-    ]);
-  });
-
-  test('asks the system manager for the unit by the absolute path of systemctl', async () => {
-    const { ran } = await check(WEB, shown({ active: 'active' }));
-
-    expect(ran).toEqual([
+    expect(active.ran).toEqual([
       [
         SYSTEMCTL,
         'show',
@@ -99,10 +60,36 @@ describe('a systemd Service', () => {
         'web.service',
       ],
     ]);
+
+    expect((await check(WEB, shown({ active: 'active', sub: 'exited' }))).outcomes).toMatchObject([
+      { state: 'up' },
+    ]);
+    await Promise.all(
+      ['failed', 'reloading'].map(async (st) => {
+        expect((await check(WEB, shown({ active: st, sub: 'dead' }))).outcomes).toEqual([
+          { check: 'supervisor', detail: `ActiveState=${st}`, state: 'stopped' },
+        ]);
+      }),
+    );
+    expect(
+      (await check(WEB, shown({ active: 'inactive', load: 'not-found', sub: 'dead' }))).outcomes,
+    ).toEqual([{ check: 'supervisor', detail: 'LoadState=not-found', state: 'stopped' }]);
+
+    const user = await check(WEB_USER, shown({ active: 'active' }));
+    expect(user.outcomes).toMatchObject([{ state: 'up' }]);
+    expect(user.ran[0]).toEqual([
+      SYSTEMCTL,
+      '--user',
+      'show',
+      '--timestamp=us+utc',
+      '--property=ActiveState,SubState,LoadState,NRestarts,ActiveEnterTimestamp,ActiveExitTimestamp,Result,ExecMainStatus',
+      '--',
+      'web.service',
+    ]);
   });
 
-  test('carries the facts the stop log compares, as systemd holds them', async () => {
-    const { outcomes } = await check(WEB, {
+  test('extracts systemd stopFacts, handles empty exit/result, and drops stopFacts on non-UTC timestamps', async () => {
+    const full = await check(WEB, {
       exitCode: 0,
       kind: 'exited',
       stderr: '',
@@ -118,8 +105,7 @@ describe('a systemd Service', () => {
         '',
       ].join('\n'),
     });
-
-    expect(outcomes).toEqual([
+    expect(full.outcomes).toEqual([
       {
         check: 'supervisor',
         detail: 'ActiveState=activating',
@@ -134,10 +120,8 @@ describe('a systemd Service', () => {
         },
       },
     ]);
-  });
 
-  test('carries no exit status when systemd holds none', async () => {
-    const { outcomes } = await check(WEB, {
+    const emptyExit = await check(WEB, {
       exitCode: 0,
       kind: 'exited',
       stderr: '',
@@ -153,12 +137,9 @@ describe('a systemd Service', () => {
         '',
       ].join('\n'),
     });
+    expect(emptyExit.outcomes[0]?.stopFacts).toMatchObject({ exitStatus: null, result: null });
 
-    expect(outcomes[0]?.stopFacts).toMatchObject({ exitStatus: null, result: null });
-  });
-
-  test('carries no stop facts when a time is not in the form asked for, so nothing is inferred from them', async () => {
-    const { outcomes } = await check(WEB, {
+    const nonUtc = await check(WEB, {
       exitCode: 0,
       kind: 'exited',
       stderr: '',
@@ -172,254 +153,173 @@ describe('a systemd Service', () => {
         '',
       ].join('\n'),
     });
-
-    expect(outcomes).toEqual([{ check: 'supervisor', detail: 'ActiveState=active', state: 'up' }]);
+    expect(nonUtc.outcomes).toEqual([
+      { check: 'supervisor', detail: 'ActiveState=active', state: 'up' },
+    ]);
   });
 
-  test('is unknown when systemctl cannot reach systemd, and the detail says so', async () => {
-    const { outcomes } = await check(
-      WEB,
-      failed(1, 'System has not been booted with systemd as init system (PID 1). Cannot operate.'),
+  test('reports unknown on systemd/bus/timeout/spawn/missing/malformed output errors and caps detail length', async () => {
+    await Promise.all(
+      (
+        [
+          [
+            failed(
+              1,
+              'System has not been booted with systemd as init system (PID 1). Cannot operate.',
+            ),
+            'systemd not running',
+          ],
+          [failed(4, 'Access denied'), 'systemctl exited 4'],
+          [
+            failed(1, 'Failed to get properties: Access denied for unit dbus@.service'),
+            'systemctl exited 1',
+          ],
+          [{ kind: 'timed out' } as CommandResult, 'systemctl timed out'],
+          [
+            {
+              exitCode: 0,
+              kind: 'exited',
+              stderr: '',
+              stdout: 'LoadState=loaded\nActiveState=active\n',
+            },
+            'unexpected systemctl output',
+          ],
+          [
+            {
+              exitCode: 0,
+              kind: 'exited',
+              stderr: '',
+              stdout: `${block('failed')}\n${block('active')}`,
+            },
+            'systemctl answered for more than one unit',
+          ],
+          [
+            { exitCode: 0, kind: 'exited', stderr: '', stdout: '' },
+            'systemctl answered for no unit',
+          ],
+          [new Error('ENOENT'), 'systemctl could not run'],
+        ] as const
+      ).map(async ([input, detail]) => {
+        expect((await check(WEB, input)).outcomes).toEqual([
+          { check: 'supervisor', detail, state: 'unknown' },
+        ]);
+      }),
     );
 
-    expect(outcomes).toEqual([
-      { check: 'supervisor', detail: 'systemd not running', state: 'unknown' },
-    ]);
-  });
-
-  test('is unknown when systemctl exits non-zero for a reason that is not a unit state', async () => {
-    const { outcomes } = await check(WEB, failed(4, 'Access denied'));
-
-    expect(outcomes).toEqual([
-      { check: 'supervisor', detail: 'systemctl exited 4', state: 'unknown' },
-    ]);
-  });
-
-  test('is unknown when systemctl times out', async () => {
-    const { outcomes } = await check(WEB, { kind: 'timed out' });
-
-    expect(outcomes).toEqual([
-      { check: 'supervisor', detail: 'systemctl timed out', state: 'unknown' },
-    ]);
-  });
-
-  test.each([['SubState', 'LoadState=loaded\nActiveState=active\n']])(
-    'is unknown when systemctl answers without %s',
-    async (_, stdout) => {
-      const { outcomes } = await check(WEB, { exitCode: 0, kind: 'exited', stderr: '', stdout });
-
-      expect(outcomes).toEqual([
-        { check: 'supervisor', detail: 'unexpected systemctl output', state: 'unknown' },
-      ]);
-    },
-  );
-
-  test('is unknown when systemctl answers for more than one unit, as it does for a name that matches several', async () => {
-    const { outcomes } = await check(WEB, {
-      exitCode: 0,
-      kind: 'exited',
-      stderr: '',
-      stdout: `${block('failed')}\n${block('active')}`,
-    });
-
-    expect(outcomes).toEqual([
-      {
-        check: 'supervisor',
-        detail: 'systemctl answered for more than one unit',
-        state: 'unknown',
-      },
-    ]);
-  });
-
-  test('is unknown when systemctl answers for no unit, as it does for a name that matches none', async () => {
-    const { outcomes } = await check(WEB, { exitCode: 0, kind: 'exited', stderr: '', stdout: '' });
-
-    expect(outcomes).toEqual([
-      { check: 'supervisor', detail: 'systemctl answered for no unit', state: 'unknown' },
-    ]);
-  });
-
-  test('is not read as a bus failure because a unit name echoed by systemctl contains "bus"', async () => {
-    const { outcomes } = await check(
-      WEB,
-      failed(1, 'Failed to get properties: Access denied for unit dbus@.service'),
-    );
-
-    expect(outcomes).toEqual([
-      { check: 'supervisor', detail: 'systemctl exited 1', state: 'unknown' },
-    ]);
-  });
-
-  test('keeps its detail within what the Hub takes', async () => {
-    const { outcomes } = await check(WEB, shown({ active: 'x'.repeat(500) }));
-
-    expect(outcomes).toMatchObject([{ state: 'stopped' }]);
-    expect(outcomes[0]?.detail).toHaveLength(MAX_CHECK_DETAIL_LENGTH);
-    expect(outcomes[0]?.detail.startsWith('ActiveState=xxx')).toBe(true);
-  });
-
-  test('is unknown when systemctl cannot be started', async () => {
-    const { outcomes } = await check(WEB, new Error('ENOENT'));
-
-    expect(outcomes).toEqual([
-      { check: 'supervisor', detail: 'systemctl could not run', state: 'unknown' },
-    ]);
-  });
-
-  test('is unknown when there is no systemctl to run', async () => {
-    const { outcomes, ran } = await check(WEB, shown({ active: 'active' }), {
-      systemctl: undefined,
-    });
-
-    expect(outcomes).toEqual([
+    const noBin = await check(WEB, shown({ active: 'active' }), { systemctl: undefined });
+    expect(noBin.outcomes).toEqual([
       { check: 'supervisor', detail: 'systemctl not found', state: 'unknown' },
     ]);
-    expect(ran).toEqual([]);
-  });
-});
+    expect(noBin.ran).toEqual([]);
 
-describe('a systemd-user Service', () => {
-  test('is asked of the user manager', async () => {
-    const { outcomes, ran } = await check(WEB_USER, shown({ active: 'active' }));
-
-    expect(outcomes).toMatchObject([{ state: 'up' }]);
-    expect(ran).toEqual([
+    await Promise.all(
       [
-        SYSTEMCTL,
-        '--user',
-        'show',
-        '--timestamp=us+utc',
-        '--property=ActiveState,SubState,LoadState,NRestarts,ActiveEnterTimestamp,ActiveExitTimestamp,Result,ExecMainStatus',
-        '--',
-        'web.service',
-      ],
-    ]);
-  });
+        'Failed to connect to bus: No medium found',
+        'Failed to connect to user scope bus via local transport: No such file or directory',
+        'Failed to get D-Bus connection: No such file or directory',
+      ].map(async (stderr) => {
+        expect((await check(WEB_USER, failed(1, stderr))).outcomes).toEqual([
+          { check: 'supervisor', detail: 'bus unavailable', state: 'unknown' },
+        ]);
+      }),
+    );
 
-  test.each([
-    'Failed to connect to bus: No medium found',
-    'Failed to connect to user scope bus via local transport: No such file or directory',
-    'Failed to get D-Bus connection: No such file or directory',
-  ])('is unknown, not stopped, when the account has no user bus (%s)', async (stderr) => {
-    const { outcomes } = await check(WEB_USER, failed(1, stderr));
-
-    expect(outcomes).toEqual([
-      { check: 'supervisor', detail: 'bus unavailable', state: 'unknown' },
-    ]);
+    const longDetail = (await check(WEB, shown({ active: 'x'.repeat(500) }))).outcomes;
+    expect(longDetail).toMatchObject([{ state: 'stopped' }]);
+    expect(longDetail[0]?.detail).toHaveLength(MAX_CHECK_DETAIL_LENGTH);
+    expect(longDetail[0]?.detail.startsWith('ActiveState=xxx')).toBe(true);
   });
 });
 
-describe('a Service whose supervisor this Collector does not check yet', () => {
-  test.each([['none', { name: 'web', supervisor: 'none' }]] as const)(
-    'is unchecked under %s, not down, and nothing is run',
-    async (supervisor, record) => {
-      const { outcomes, ran } = await check(record, shown({ active: 'failed' }));
+describe('none, docker, and findSystemctl', () => {
+  test('none is unchecked, docker uses HTTP endpoint without spawning, sanitizes details, and findSystemctl picks first existing', async () => {
+    const noneRes = await check({ name: 'web', supervisor: 'none' }, shown({ active: 'failed' }));
+    expect(noneRes.outcomes).toEqual([
+      { check: 'supervisor', detail: 'none is not checked', state: 'unchecked' },
+    ]);
+    expect(noneRes.ran).toEqual([]);
 
-      expect(outcomes).toEqual([
-        { check: 'supervisor', detail: `${supervisor} is not checked`, state: 'unchecked' },
-      ]);
-      expect(ran).toEqual([]);
-    },
-  );
-});
-
-describe('a docker Service', () => {
-  const WEB_CONTAINER: ServiceRecord = { container: 'web', name: 'web', supervisor: 'docker' };
-
-  test('is checked through the Docker endpoint, and runs no command', async () => {
-    const ran: string[][] = [];
-    const outcomes = await checkService(WEB_CONTAINER, {
-      docker: { endpoint: UNREACHABLE_DOCKER },
-      httpGet,
-      run: (cmd) => {
-        ran.push([...cmd]);
-        return Promise.reject(new Error('no command expected'));
+    const dockerRan: string[][] = [];
+    const dockerOut = await checkService(
+      { container: 'web', name: 'web', supervisor: 'docker' },
+      {
+        docker: { endpoint: UNREACHABLE_DOCKER },
+        httpGet,
+        run: (cmd) => {
+          dockerRan.push([...cmd]);
+          return Promise.reject(new Error('no command expected'));
+        },
+        systemctl: SYSTEMCTL,
       },
-      systemctl: SYSTEMCTL,
-    });
-
-    expect(outcomes).toEqual([
+    );
+    expect(dockerOut).toEqual([
       { check: 'supervisor', detail: 'DOCKER_HOST is not a unix socket', state: 'unknown' },
     ]);
-    expect(ran).toEqual([]);
-  });
-});
+    expect(dockerRan).toEqual([]);
 
-test("a docker Service's detail is cleaned and cut like every supervisor detail", async () => {
-  const status = `ex\u0007ited${'x'.repeat(500)}`;
-  const outcomes = await checkService(
-    { container: 'web', name: 'web', supervisor: 'docker' },
-    {
-      docker: { endpoint: { kind: 'unix', path: '/run/user/1/docker.sock' } },
-      httpGet: () =>
-        Promise.resolve({
-          body: JSON.stringify({ Name: '/web', State: { Running: false, Status: status } }),
-          kind: 'response',
-          status: 200,
-          truncated: false,
-        }),
-      run: () => Promise.reject(new Error('no command expected')),
-      systemctl: undefined,
-    },
-  );
+    const status = `ex\u0007ited${'x'.repeat(500)}`;
+    const sanitized = await checkService(
+      { container: 'web', name: 'web', supervisor: 'docker' },
+      {
+        docker: { endpoint: { kind: 'unix', path: '/run/user/1/docker.sock' } },
+        httpGet: () =>
+          Promise.resolve({
+            body: JSON.stringify({ Name: '/web', State: { Running: false, Status: status } }),
+            kind: 'response',
+            status: 200,
+            truncated: false,
+          }),
+        run: () => Promise.reject(new Error('no command expected')),
+        systemctl: undefined,
+      },
+    );
+    expect(sanitized).toEqual([
+      {
+        check: 'supervisor',
+        detail: `status exited${'x'.repeat(MAX_CHECK_DETAIL_LENGTH - 'status exited'.length)}`,
+        state: 'stopped',
+      },
+    ]);
 
-  expect(outcomes).toEqual([
-    {
-      check: 'supervisor',
-      detail: `status exited${'x'.repeat(MAX_CHECK_DETAIL_LENGTH - 'status exited'.length)}`,
-      state: 'stopped',
-    },
-  ]);
-});
-
-describe('finding systemctl', () => {
-  test('is the first candidate that exists', async () => {
-    const found = await findSystemctl((path) => Promise.resolve(path === '/bin/systemctl'));
-
-    expect(found).toBe('/bin/systemctl');
-  });
-
-  test('is undefined when none exists', async () => {
+    expect(await findSystemctl((path) => Promise.resolve(path === '/bin/systemctl'))).toBe(
+      '/bin/systemctl',
+    );
     expect(await findSystemctl(() => Promise.resolve(false))).toBeUndefined();
   });
 });
 
 describe('a Service with a health URL', () => {
   const servers: { stop: (force: boolean) => unknown }[] = [];
-
   afterEach(() => {
     for (const server of servers.splice(0)) {
       void server.stop(true);
     }
   });
-
   const serve = (handler: () => Response | Promise<Response>) => {
     const server = Bun.serve({ fetch: handler, hostname: '127.0.0.1', port: 0 });
     servers.push(server);
     return `http://127.0.0.1:${String(server.port)}/healthz`;
   };
 
-  test('is checked beside its supervisor, which can pass while the health check fails', async () => {
-    const health = serve(() => new Response('down', { status: 503 }));
-
-    const { outcomes } = await check({ ...WEB, health }, shown({ active: 'active' }));
-
-    expect(outcomes).toEqual([
+  test('checks health concurrently beside systemd/docker supervisors, and alone under none', async () => {
+    const unhealthy = serve(() => new Response('down', { status: 503 }));
+    expect(
+      (await check({ ...WEB, health: unhealthy }, shown({ active: 'active' }))).outcomes,
+    ).toEqual([
       { check: 'supervisor', detail: 'ActiveState=active', state: 'up' },
       { check: 'health', detail: 'HTTP 503', state: 'unhealthy' },
     ]);
-  });
 
-  test('is checked while the supervisor check runs, not after it', async () => {
+    // Concurrency proof: both sides wait on each other's latch.
     const requested = Promise.withResolvers<void>();
     const asked = Promise.withResolvers<void>();
-    const health = serve(async () => {
+    const concurrent = serve(async () => {
       requested.resolve();
       await asked.promise;
       return new Response('ok');
     });
-    const outcomes = await checkService(
-      { ...WEB, health },
+    const both = await checkService(
+      { ...WEB, health: concurrent },
       {
         httpGet,
         run: async () => {
@@ -430,33 +330,26 @@ describe('a Service with a health URL', () => {
         systemctl: SYSTEMCTL,
       },
     );
+    expect(both.map(({ state }) => state)).toEqual(['up', 'up']);
 
-    expect(outcomes.map(({ state }) => state)).toEqual(['up', 'up']);
-  });
-
-  test('under docker has its URL checked beside the container, each check on its own', async () => {
-    const health = serve(() => new Response('ok'));
-
-    const { outcomes } = await check(
-      { container: 'web', health, name: 'web', supervisor: 'docker' },
-      shown({ active: 'failed' }),
-    );
-
-    expect(outcomes).toEqual([
+    const ok = serve(() => new Response('ok'));
+    expect(
+      (
+        await check(
+          { container: 'web', health: ok, name: 'web', supervisor: 'docker' },
+          shown({ active: 'failed' }),
+        )
+      ).outcomes,
+    ).toEqual([
       { check: 'supervisor', detail: 'DOCKER_HOST is not a unix socket', state: 'unknown' },
       { check: 'health', detail: 'HTTP 200', state: 'up' },
     ]);
-  });
 
-  test('under none has the URL as its only check, with no supervisor check', async () => {
-    const health = serve(() => new Response('ok'));
-
-    const { outcomes, ran } = await check(
-      { health, name: 'web', supervisor: 'none' },
+    const noneHealth = await check(
+      { health: ok, name: 'web', supervisor: 'none' },
       shown({ active: 'failed' }),
     );
-
-    expect(outcomes).toEqual([{ check: 'health', detail: 'HTTP 200', state: 'up' }]);
-    expect(ran).toEqual([]);
+    expect(noneHealth.outcomes).toEqual([{ check: 'health', detail: 'HTTP 200', state: 'up' }]);
+    expect(noneHealth.ran).toEqual([]);
   });
 });

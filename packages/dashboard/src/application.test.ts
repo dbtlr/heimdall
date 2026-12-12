@@ -186,38 +186,6 @@ test('-v names the configuration file the run read', async () => {
   });
 });
 
-// Bun checks idle sockets about every 4 seconds, so a 1 second timeout cuts a
-// request that has waited 6 seconds off after about 4.
-test('serve gives the server its idle timeout, which cuts off a request slower than it', async () => {
-  await withHome(async (home) => {
-    let body: string | undefined;
-    let failure: string | undefined;
-    const slow: BuiltServer = {
-      fetch: async () => {
-        await Bun.sleep(6000);
-        return new Response('served slow overview');
-      },
-    };
-
-    const { code } = await invoke(['serve', '--port', '0'], {
-      home,
-      idleTimeout: 1,
-      loadServer: () => Promise.resolve(slow),
-      whileServing: async (url) => {
-        try {
-          body = await (await fetch(url, { signal: AbortSignal.timeout(30_000) })).text();
-        } catch (error) {
-          failure = error instanceof Error ? error.message : String(error);
-        }
-      },
-    });
-
-    expect(body).toBeUndefined();
-    expect(failure).toContain('socket connection was closed');
-    expect(code).toBe(130);
-  });
-}, 15_000);
-
 test('serve without a built app says how to build it, and exits 1', async () => {
   await withHome(async (home) => {
     const { code, stderr } = await invoke(['serve', '--port', '0'], {

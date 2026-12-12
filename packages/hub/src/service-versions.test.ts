@@ -30,32 +30,37 @@ const CENSUS = {
   withdrawn: false,
 };
 
-test.each([
-  ['nginx', null, 'oci:docker.io/library/nginx'],
-  ['nginx:1.27', '1.27', 'oci:docker.io/library/nginx'],
-  ['docker.io/library/nginx:1.27', '1.27', 'oci:docker.io/library/nginx'],
-  ['index.docker.io/nginx:1.27', '1.27', 'oci:docker.io/library/nginx'],
-  ['team/app:2', '2', 'oci:docker.io/team/app'],
-  ['ghcr.io/team/app:2', '2', 'oci:ghcr.io/team/app'],
-  ['localhost/app', null, 'oci:localhost/app'],
-  ['localhost:5000/app:1', '1', 'oci:localhost:5000/app'],
-  ['localhost:5000/app', null, 'oci:localhost:5000/app'],
-  ['registry:5000/app:1', '1', 'oci:registry:5000/app'],
-  ['nginx@sha256:abc', null, 'oci:docker.io/library/nginx'],
-  ['nginx:1.27@sha256:abc', '1.27', 'oci:docker.io/library/nginx'],
-  ['sha256:abc', null, null],
-  ['a'.repeat(64), null, null],
-])('Docker image %s has version %s and upstream %s', (image, version, upstream) => {
-  expect(parseDockerImage(image)).toEqual({ upstream, version });
+test('parseDockerImage normalizes official, registry, port, tag, and digest references', () => {
+  const cases: [string, string | null, string | null][] = [
+    ['nginx', null, 'oci:docker.io/library/nginx'],
+    ['nginx:1.27', '1.27', 'oci:docker.io/library/nginx'],
+    ['docker.io/library/nginx:1.27', '1.27', 'oci:docker.io/library/nginx'],
+    ['index.docker.io/nginx:1.27', '1.27', 'oci:docker.io/library/nginx'],
+    ['team/app:2', '2', 'oci:docker.io/team/app'],
+    ['ghcr.io/team/app:2', '2', 'oci:ghcr.io/team/app'],
+    ['localhost/app', null, 'oci:localhost/app'],
+    ['localhost:5000/app:1', '1', 'oci:localhost:5000/app'],
+    ['localhost:5000/app', null, 'oci:localhost:5000/app'],
+    ['registry:5000/app:1', '1', 'oci:registry:5000/app'],
+    ['nginx@sha256:abc', null, 'oci:docker.io/library/nginx'],
+    ['nginx:1.27@sha256:abc', '1.27', 'oci:docker.io/library/nginx'],
+  ];
+  for (const [image, version, upstream] of cases) {
+    expect(parseDockerImage(image)).toEqual({ upstream, version });
+  }
 });
 
-test('a Docker Service takes the image tag and its normalized upstream', () => {
+test('parseDockerImage returns null for bare digests and hex image IDs', () => {
+  for (const image of ['sha256:abc', 'a'.repeat(64), '4f2a1b3c9d8e']) {
+    expect(parseDockerImage(image)).toEqual({ upstream: null, version: null });
+  }
+});
+
+test('Docker Service derives tag from image and upstream from Application when named, else normalized image', () => {
   expect(
     deriveServiceVersion({ applications: [], image: 'nginx:1.27', now: NOW, service: DOCKER }),
   ).toEqual({ censusLapsed: false, upstream: 'oci:docker.io/library/nginx', version: '1.27' });
-});
 
-test('a Docker Service naming an Application keeps its image tag and takes that upstream', () => {
   expect(
     deriveServiceVersion({
       applications: [APPLICATION],
@@ -66,7 +71,7 @@ test('a Docker Service naming an Application keeps its image tag and takes that 
   ).toEqual({ censusLapsed: false, upstream: 'github:nginx/nginx', version: '1.27' });
 });
 
-test('a missing Application leaves a Docker image tag known but its upstream unknown', () => {
+test('Docker Service never falls back to recorded version or image upstream when Application is missing or lacks upstream', () => {
   expect(
     deriveServiceVersion({
       applications: [],
@@ -75,9 +80,7 @@ test('a missing Application leaves a Docker image tag known but its upstream unk
       service: { ...DOCKER, application: 'missing' },
     }),
   ).toEqual({ censusLapsed: false, upstream: null, version: '1.27' });
-});
 
-test('a Docker Service without an image never falls back to the recorded version', () => {
   expect(
     deriveServiceVersion({
       applications: [APPLICATION],
@@ -85,9 +88,7 @@ test('a Docker Service without an image never falls back to the recorded version
       service: { ...DOCKER, application: 'nginx' },
     }),
   ).toEqual({ censusLapsed: false, upstream: 'github:nginx/nginx', version: null });
-});
 
-test('a Docker Service naming an Application without an upstream never uses its image upstream', () => {
   expect(
     deriveServiceVersion({
       applications: [{ name: 'nginx', version: '1.26' }],
@@ -98,9 +99,8 @@ test('a Docker Service naming an Application without an upstream never uses its 
   ).toEqual({ censusLapsed: false, upstream: null, version: '1.27' });
 });
 
-test.each(['custom:anything', undefined])(
-  'a non-Docker Service takes its Application version and verbatim upstream %s',
-  (upstream) => {
+test('non-Docker Service takes Application version and verbatim upstream, ignoring Docker image', () => {
+  for (const upstream of ['custom:anything', undefined]) {
     expect(
       deriveServiceVersion({
         applications: [{ ...APPLICATION, source: upstream }],
@@ -109,8 +109,18 @@ test.each(['custom:anything', undefined])(
         service: SERVICE,
       }),
     ).toEqual({ censusLapsed: false, upstream: upstream ?? null, version: '1.26' });
-  },
-);
+  }
+});
+
+test('Service without a recorded Application has unknown version and upstream', () => {
+  for (const service of [SERVICE, { name: 'web', supervisor: 'none' } satisfies ServiceRecord]) {
+    expect(deriveServiceVersion({ applications: [], now: NOW, service })).toEqual({
+      censusLapsed: false,
+      upstream: null,
+      version: null,
+    });
+  }
+});
 
 test('APT matches any architecture and takes the first confirmed version in census order', () => {
   expect(
@@ -123,7 +133,7 @@ test('APT matches any architecture and takes the first confirmed version in cens
   ).toEqual({ censusLapsed: false, upstream: 'apt:nginx', version: '1.28' });
 });
 
-test('census freshness uses the installed observation time, including the freshness boundary', () => {
+test('census freshness uses the installed observation time, including the 24-hour boundary', () => {
   expect(
     deriveServiceVersion({
       applications: [{ ...APPLICATION, source: 'apt:nginx' }],
@@ -132,8 +142,8 @@ test('census freshness uses the installed observation time, including the freshn
           ...CENSUS,
           observation: {
             ...CENSUS.observation,
-            installed: { ...CENSUS.observation.installed, observedAt: NOW - 86400000 },
-            observedAt: NOW - 2 * 86400000,
+            installed: { ...CENSUS.observation.installed, observedAt: NOW - 86_400_000 },
+            observedAt: NOW - 2 * 86_400_000,
           },
         },
       ],
@@ -143,9 +153,8 @@ test('census freshness uses the installed observation time, including the freshn
   ).toEqual({ censusLapsed: false, upstream: 'apt:nginx', version: '1.28' });
 });
 
-test.each(['formula:nginx', 'cask:nginx'])(
-  'Homebrew matches %s from any installation and takes the first matching census',
-  (name) => {
+test('Homebrew matches formula and cask from any installation and takes the first matching census', () => {
+  for (const name of ['formula:nginx', 'cask:nginx']) {
     const observation: UpdateManager = {
       ...CENSUS.observation,
       installation: '/opt/other-brew',
@@ -171,8 +180,8 @@ test.each(['formula:nginx', 'cask:nginx'])(
         service: SERVICE,
       }),
     ).toEqual({ censusLapsed: false, upstream: 'brew:nginx', version: '1.30' });
-  },
-);
+  }
+});
 
 test('a package census never replaces a Docker image tag', () => {
   expect(
@@ -186,30 +195,40 @@ test('a package census never replaces a Docker image tag', () => {
   ).toEqual({ censusLapsed: false, upstream: 'apt:nginx', version: '1.27' });
 });
 
-test.each([
-  ['withdrawn', { ...CENSUS, withdrawn: true }],
-  [
-    'stale',
+test('withdrawn, stale, future-dated, and missing-installed censuses lapse and keep recorded version', () => {
+  const lapsed: { observation: UpdateManager; withdrawn: boolean }[] = [
+    { ...CENSUS, withdrawn: true },
     {
       ...CENSUS,
       observation: {
         ...CENSUS.observation,
-        installed: { ...CENSUS.observation.installed, observedAt: NOW - 86400001 },
+        installed: { ...CENSUS.observation.installed, observedAt: NOW - 86_400_001 },
       },
     },
-  ],
-  [
-    'future-dated',
     {
       ...CENSUS,
       observation: {
         ...CENSUS.observation,
-        installed: { ...CENSUS.observation.installed, observedAt: NOW + 86400000 },
+        installed: { ...CENSUS.observation.installed, observedAt: NOW + 86_400_000 },
       },
     },
-  ],
-  [
-    'names without versions',
+    { ...CENSUS, observation: { ...CENSUS.observation, installed: undefined } },
+  ];
+
+  for (const census of lapsed) {
+    expect(
+      deriveServiceVersion({
+        applications: [{ ...APPLICATION, source: 'apt:nginx' }],
+        censuses: [census],
+        now: NOW,
+        service: SERVICE,
+      }),
+    ).toEqual({ censusLapsed: true, upstream: 'apt:nginx', version: '1.26' });
+  }
+});
+
+test('fresh censuses lacking package versions or matching another package do not lapse and keep recorded version', () => {
+  const fresh: { observation: UpdateManager; withdrawn: boolean }[] = [
     {
       ...CENSUS,
       observation: {
@@ -217,13 +236,6 @@ test.each([
         installed: { names: ['nginx:amd64'], observedAt: NOW },
       },
     },
-  ],
-  [
-    'missing installed census',
-    { ...CENSUS, observation: { ...CENSUS.observation, installed: undefined } },
-  ],
-  [
-    'another package',
     {
       ...CENSUS,
       observation: {
@@ -235,10 +247,9 @@ test.each([
         },
       },
     },
-  ],
-] satisfies [string, { observation: UpdateManager; withdrawn: boolean }][])(
-  'a %s census leaves the Application version as recorded',
-  (kind, census) => {
+  ];
+
+  for (const census of fresh) {
     expect(
       deriveServiceVersion({
         applications: [{ ...APPLICATION, source: 'apt:nginx' }],
@@ -246,26 +257,6 @@ test.each([
         now: NOW,
         service: SERVICE,
       }),
-    ).toEqual({
-      // A fresh census covers the package even when it lacks its version.
-      censusLapsed: kind !== 'another package' && kind !== 'names without versions',
-      upstream: 'apt:nginx',
-      version: '1.26',
-    });
-  },
-);
-
-test.each([SERVICE, { name: 'web', supervisor: 'none' } satisfies ServiceRecord])(
-  'a Service without a recorded Application has unknown version and upstream: %j',
-  (service) => {
-    expect(deriveServiceVersion({ applications: [], now: NOW, service })).toEqual({
-      censusLapsed: false,
-      upstream: null,
-      version: null,
-    });
-  },
-);
-
-test('a short image ID names no repository', () => {
-  expect(parseDockerImage('4f2a1b3c9d8e')).toEqual({ upstream: null, version: null });
+    ).toEqual({ censusLapsed: false, upstream: 'apt:nginx', version: '1.26' });
+  }
 });

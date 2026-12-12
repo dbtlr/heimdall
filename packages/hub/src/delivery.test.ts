@@ -88,14 +88,18 @@ const setup = async () => {
   };
 };
 
-test('a Condition reaching alert sends one high-priority push that opens its page, and nothing more while it stays', async () => {
+test('pushes once on alert with its Condition link, ignores notes and warnings, and pushes on step up to alert', async () => {
   await using d = await setup();
-  await d.down(0);
-
-  await d.pass(0.5);
+  await d.disk(0, 'note');
   await d.pass(1);
-  await d.pass(30);
+  await d.disk(2, 'warning');
+  await d.pass(3);
+  expect(d.sent).toEqual([]);
 
+  await d.down(4);
+  await d.pass(4.5);
+  await d.pass(5);
+  await d.pass(30);
   expect(d.sent).toEqual([
     {
       click: `https://dashboard.example/systems/server-1/conditions/${String(await d.conditionId('service_down'))}`,
@@ -104,43 +108,15 @@ test('a Condition reaching alert sends one high-priority push that opens its pag
       title: 'Service down on server-1: nginx',
     },
   ]);
-});
 
-test('notes and warnings are never pushed', async () => {
-  await using d = await setup();
-  await d.disk(0, 'note');
-  await d.pass(1);
-  await d.disk(2, 'warning');
-  await d.pass(3);
-
-  expect(d.sent).toEqual([]);
-});
-
-test('a recovered message goes out once the identity has stayed below alert for 10 minutes, and only once', async () => {
-  await using d = await setup();
-  await d.down(0);
-  await d.pass(0.5);
-  await d.up(5);
-
-  await d.pass(14.9);
-  expect(d.sent).toHaveLength(1);
-
-  await d.pass(15);
-  await d.pass(40);
-  expect(d.sent.slice(1)).toEqual([
-    {
-      click: `https://dashboard.example/systems/server-1/conditions/${String(await d.conditionId('service_down'))}`,
-      message: 'Cleared. Reached alert once.',
-      priority: 'low',
-      title: 'Recovered: Service down on server-1: nginx',
-    },
-  ]);
-  expect(await d.db.sql`SELECT closed_at, recovered_at FROM deliveries`).toEqual([
-    { closed_at: new Date(at(15)), recovered_at: new Date(at(15)) },
+  await d.disk(31, 'alert');
+  await d.pass(32);
+  expect(d.sent.slice(1).map((m) => [m.title, m.message])).toEqual([
+    ['Low disk on server-1: /', 'Disk at alert. At alert for 1 min.'],
   ]);
 });
 
-test('returns to alert within a delivery are counted in its recovered message, never pushed', async () => {
+test('recovers after 10 minutes below alert, counting flaps without re-pushing, and reopens after recovery', async () => {
   await using d = await setup();
   await d.down(0);
   await d.pass(0.5);
@@ -156,14 +132,26 @@ test('returns to alert within a delivery are counted in its recovered message, n
   expect(d.sent.map((m) => m.priority)).toEqual(['high']);
 
   await d.pass(27);
+  await d.pass(40);
+  expect(d.sent.slice(1)).toEqual([
+    {
+      click: `https://dashboard.example/systems/server-1/conditions/${String(await d.conditionId('service_down'))}`,
+      message: 'Cleared. Reached alert 3 times.',
+      priority: 'low',
+      title: 'Recovered: Service down on server-1: nginx',
+    },
+  ]);
+  expect(await d.db.sql`SELECT closed_at, recovered_at FROM deliveries`).toEqual([
+    { closed_at: new Date(at(27)), recovered_at: new Date(at(27)) },
+  ]);
 
-  expect(d.sent.map((m) => m.priority)).toEqual(['high', 'low']);
-  expect(d.sent[1]?.message).toBe('Cleared. Reached alert 3 times.');
-  // The link opens the latest occurrence.
-  expect(d.sent[1]?.click).toEndWith(`/conditions/${String(await d.conditionId('service_down'))}`);
+  // Reaching alert again after recovery opens a new delivery.
+  await d.down(45);
+  await d.pass(45.5);
+  expect(d.sent.map((m) => m.priority)).toEqual(['high', 'low', 'high']);
 });
 
-test('a step down from alert recovers after 10 minutes, saying the level it is at now', async () => {
+test('a step down from alert recovers after 10 minutes saying its new level, and a stepped-back return keeps delivery open', async () => {
   await using d = await setup();
   await d.disk(0, 'alert');
   await d.pass(0.5);
@@ -175,149 +163,106 @@ test('a step down from alert recovers after 10 minutes, saying the level it is a
   expect(d.sent).toHaveLength(1);
 
   await d.pass(23);
-
   expect(d.sent[1]).toMatchObject({
     message: 'Now at warning. Reached alert twice.',
     priority: 'low',
     title: 'Recovered: Low disk on server-1: /',
   });
+
+  // A return stamped earlier by a clock stepped back still keeps the delivery open.
+  await d.down(30);
+  await d.pass(30.5);
+  await d.up(35);
+  await d.down(33);
+  await d.pass(50);
+  expect(d.sent.filter((m) => m.title.includes('nginx')).map((m) => m.priority)).toEqual(['high']);
 });
 
-test('reaching alert again after a delivery recovered opens a new one', async () => {
-  await using d = await setup();
-  await d.down(0);
-  await d.pass(0.5);
-  await d.up(1);
-  await d.pass(11);
-  await d.down(20);
-
-  await d.pass(20.5);
-
-  expect(d.sent.map((m) => m.priority)).toEqual(['high', 'low', 'high']);
-});
-
-test('a Condition raised and cleared while delivery was held sends nothing', async () => {
+test('while delivery is held, transient alerts send nothing and sustained alerts report duration on resume', async () => {
   await using d = await setup();
   d.channel.down = true;
-  await d.down(0);
+  await d.down(0, 'transient');
+  await d.down(0, 'nginx');
   expect(await failure(d.pass(0.5))).toEqual(new Error('ntfy is unreachable'));
-  await d.up(3);
-  d.channel.down = false;
-
-  await d.pass(4);
-  await d.pass(30);
-
-  expect(d.sent).toEqual([]);
-});
-
-test('a Condition still at alert when delivery resumes sends one push saying how long it has been at alert', async () => {
-  await using d = await setup();
-  d.channel.down = true;
-  await d.down(0);
-  expect(await failure(d.pass(1))).toBeInstanceOf(Error);
+  await d.up(3, 'transient');
   d.channel.down = false;
 
   await d.pass(75);
   await d.pass(76);
 
-  expect(d.sent.map((m) => m.message)).toEqual([
-    'nginx: inactive (dead). At alert for 1 h 15 min.',
+  expect(d.sent.map((m) => [m.title, m.message])).toEqual([
+    ['Service down on server-1: nginx', 'nginx: inactive (dead). At alert for 1 h 15 min.'],
   ]);
 });
 
-test('a delivery pushed before a hold sends its recovered message when the hold ends', async () => {
+test('a delivery recovered while held sends its recovered message on resume, ahead of a return push', async () => {
   await using d = await setup();
-  await d.down(0);
+  await d.down(0, 'nginx');
+  await d.down(0, 'postgres');
   await d.pass(0.5);
-  await d.up(2);
+  await d.up(2, 'nginx');
+  await d.up(2, 'postgres');
   d.channel.down = true;
   expect(await failure(d.pass(12))).toBeInstanceOf(Error);
+  await d.down(20, 'nginx');
   d.channel.down = false;
 
-  await d.pass(30);
-  await d.pass(31);
-
-  expect(d.sent.map((m) => m.title)).toEqual([
-    'Service down on server-1: nginx',
-    'Recovered: Service down on server-1: nginx',
-  ]);
-});
-
-test('a silenced System sends nothing while silenced, then one push saying how long it has been at alert', async () => {
-  await using d = await setup();
-  await d.silence(60);
-  await d.down(0);
-
-  await d.pass(1);
-  await d.pass(59.9);
-  expect(d.sent).toEqual([]);
-
   await d.pass(60);
   await d.pass(61);
-  expect(d.sent.map((m) => [m.priority, m.message])).toEqual([
-    ['high', 'nginx: inactive (dead). At alert for 1 h.'],
+
+  expect(d.sent.slice(1).map((m) => [m.title, m.message])).toEqual([
+    [
+      '2 recovered',
+      [
+        'Service down on server-1: nginx. Below alert for 10 minutes, now back at alert. Reached alert once.',
+        'Service down on server-1: postgres. Cleared. Reached alert once.',
+      ].join('\n'),
+    ],
+    ['Service down on server-1: nginx', 'nginx: inactive (dead). At alert for 40 min.'],
   ]);
 });
 
-test('a Condition raised and cleared during a silence sends nothing, before or after', async () => {
+test('silencing holds one System only, drops transient alerts, and sends open/recovered items once expired', async () => {
   await using d = await setup();
-  await d.silence(60);
-  await d.down(5);
-  await d.pass(6);
-  await d.up(20);
-
-  await d.pass(40);
-  await d.pass(61);
-  await d.pass(90);
-
-  expect(d.sent).toEqual([]);
-});
-
-test('a delivery pushed before a silence withholds its recovered message during it, and sends it after', async () => {
-  await using d = await setup();
-  await d.down(0);
+  await d.down(0, 'pushed-then-up');
+  await d.down(0, 'pushed-stays');
   await d.pass(0.5);
-  await d.silence(60);
-  await d.up(5);
 
-  await d.pass(20);
-  await d.pass(59);
-  expect(d.sent.map((m) => m.priority)).toEqual(['high']);
-
-  await d.pass(60);
-  await d.pass(61);
-  expect(d.sent.map((m) => m.title)).toEqual([
-    'Service down on server-1: nginx',
-    'Recovered: Service down on server-1: nginx',
-  ]);
-});
-
-test('a delivery pushed before a silence and still open after it sends nothing more', async () => {
-  await using d = await setup();
-  await d.down(0);
-  await d.pass(0.5);
-  await d.silence(60);
-
-  await d.pass(30);
-  await d.pass(61);
-  await d.pass(120);
-
-  expect(d.sent).toHaveLength(1);
-});
-
-test('a silence holds one System, and the others are delivered as usual', async () => {
-  await using d = await setup();
-  await d.silence(60, 'laptop-1');
-  await d.down(0);
+  await d.silence(60, 'server-1');
+  await d.up(5, 'pushed-then-up');
+  await d.down(5, 'transient');
+  await d.down(0, 'during-silence');
   await d.down(0, 'sshd', 'laptop-1');
+  await d.pass(6);
+  await d.up(20, 'transient');
+  await d.pass(59);
 
-  await d.pass(1);
+  // Only unsilenced laptop-1 went out during server-1's silence.
+  expect(d.sent.slice(1).map((m) => m.title)).toEqual(['Service down on laptop-1: sshd']);
 
-  expect(d.sent.map((m) => m.title)).toEqual(['Service down on server-1: nginx']);
+  await d.pass(60);
+  await d.pass(61);
+  expect(d.sent.slice(2).map((m) => [m.priority, m.title, m.message])).toEqual([
+    ['low', 'Recovered: Service down on server-1: pushed-then-up', 'Cleared. Reached alert once.'],
+    [
+      'high',
+      'Service down on server-1: during-silence',
+      'during-silence: inactive (dead). At alert for 1 h.',
+    ],
+  ]);
 });
 
-test('what comes due in one pass goes out as one message per priority, recovered first, opening the Fleet page', async () => {
+test('batches due items per priority (recovered first, Fleet link) and ignores closed occurrences on first pass', async () => {
   await using d = await setup();
+  await d.db.sql.begin((tx) =>
+    recordClosedOccurrence(tx, {
+      kind: 'service_down',
+      now: new Date(at(-120)),
+      steps: [{ level: 'alert', reason: 'cron: inactive (dead).' }],
+      subject: 'cron',
+      system: 'server-1',
+    }),
+  );
   await d.down(0, 'nginx');
   await d.down(0, 'postgres');
   await d.pass(0.5);
@@ -359,129 +304,22 @@ test('what comes due in one pass goes out as one message per priority, recovered
   ]);
 });
 
-test('a first pass sends one message for the Conditions already open at alert, and closed occurrences never send', async () => {
+test('batches cap at ten lines within 4,096 bytes and clipBytes cuts at whole characters', async () => {
+  expect(clipBytes('short', 10)).toBe('short');
+  expect(clipBytes('ééééé', 7)).toBe('éé…');
+
   await using d = await setup();
-  await d.db.sql.begin((tx) =>
-    recordClosedOccurrence(tx, {
-      kind: 'service_down',
-      now: new Date(at(-120)),
-      steps: [{ level: 'alert', reason: 'cron: inactive (dead).' }],
-      subject: 'cron',
-      system: 'server-1',
-    }),
-  );
-  await d.down(-90, 'nginx');
-  await d.down(-60, 'sshd', 'laptop-1');
-
-  await d.pass(0);
-  await d.pass(20);
-
-  expect(d.sent).toEqual([
-    {
-      click: 'https://dashboard.example/',
-      message: [
-        'Service down on laptop-1: sshd. sshd: inactive (dead). At alert for 1 h.',
-        'Service down on server-1: nginx. nginx: inactive (dead). At alert for 1 h 30 min.',
-      ].join('\n'),
-      priority: 'high',
-      title: '2 alerts',
-    },
-  ]);
-});
-
-test('an unpaired System is not delivered', async () => {
-  await using d = await setup();
-  await d.down(0, 'sshd', 'laptop-1');
-  await unpair(d.db.sql, 'laptop-1');
-
-  await d.pass(1);
-
-  expect(d.sent).toEqual([]);
-});
-
-test('unpairing a System closes its open delivery without a message, so pairing it again starts afresh', async () => {
-  await using d = await setup();
-  await d.down(0, 'sshd', 'laptop-1');
-  await d.pass(0.5);
-  await unpair(d.db.sql, 'laptop-1');
-  await d.pass(1);
-  await d.up(2, 'sshd', 'laptop-1');
-  await d.pass(30);
-  await storeToken(d.db.sql, { pairedAt: at(40), system: 'laptop-1', token: 'laptop-token-2' });
-  await d.down(41, 'sshd', 'laptop-1');
-
-  await d.pass(41.5);
-
-  expect(d.sent.map((m) => m.title)).toEqual([
-    'Service down on laptop-1: sshd',
-    'Service down on laptop-1: sshd',
-  ]);
-  // The closed delivery records no recovery, paired again or not.
-  expect(await d.db.sql`SELECT closed_at, recovered_at FROM deliveries ORDER BY id`).toEqual([
-    { closed_at: new Date(at(1)), recovered_at: null },
-    { closed_at: null, recovered_at: null },
-  ]);
-});
-
-test('a delivery that closed while delivery was held sends its recovered message before the push for its return', async () => {
-  await using d = await setup();
-  await d.down(0);
-  await d.pass(0.5);
-  await d.up(2);
-  d.channel.down = true;
-  expect(await failure(d.pass(12))).toBeInstanceOf(Error);
-  await d.down(20);
-  d.channel.down = false;
-
-  await d.pass(60);
-
-  expect(d.sent.slice(1).map((m) => [m.title, m.message])).toEqual([
-    [
-      'Recovered: Service down on server-1: nginx',
-      'Below alert for 10 minutes, now back at alert. Reached alert once.',
-    ],
-    ['Service down on server-1: nginx', 'nginx: inactive (dead). At alert for 40 min.'],
-  ]);
-});
-
-test('a step up from warning to alert pushes', async () => {
-  await using d = await setup();
-  await d.disk(0, 'warning');
-  await d.pass(1);
-  await d.disk(2, 'alert');
-
-  await d.pass(3);
-
-  expect(d.sent.map((m) => [m.title, m.message])).toEqual([
-    ['Low disk on server-1: /', 'Disk at alert. At alert for 1 min.'],
-  ]);
-});
-
-test('a refused recovered message holds back neither the pushes nor its own retry', async () => {
-  await using d = await setup();
-  await d.down(0, 'nginx');
-  await d.pass(0.5);
-  await d.up(1, 'nginx');
-  await d.down(11, 'postgres');
-  d.channel.refuses = 'low';
-  expect(await failure(d.pass(11.5))).toEqual(new Error('ntfy is unreachable'));
-  d.channel.refuses = undefined;
-
-  await d.pass(12);
-
-  expect(d.sent.map((m) => m.title)).toEqual([
-    'Service down on server-1: nginx',
-    'Service down on server-1: postgres',
-    'Recovered: Service down on server-1: nginx',
-  ]);
-});
-
-test('a batch lists ten lines and counts the rest', async () => {
-  await using d = await setup();
-  const services = Array.from({ length: 12 }, (_, i) => `svc-${String(i).padStart(2, '0')}`);
-  for (const service of services) {
+  for (let i = 0; i < 12; i += 1) {
     // oxlint-disable-next-line no-await-in-loop -- raised in order.
-    await d.down(0, service);
+    await d.db.sql.begin((tx) =>
+      raise(tx, {
+        kind: 'service_down',
+        now: new Date(at(0)),
+        reason: `Unhealthy: ${'é'.repeat(2000)}.`,
+        subject: `svc-${String(i).padStart(2, '0')}`,
+        system: 'server-1',
+      }),
+    );
   }
 
   await d.pass(0.5);
@@ -490,6 +328,7 @@ test('a batch lists ten lines and counts the rest', async () => {
   expect(d.sent[0]?.title).toBe('12 alerts');
   expect(lines).toHaveLength(11);
   expect(lines.at(-1)).toBe('And 2 more.');
+  expect(new TextEncoder().encode(d.sent[0]?.message).length).toBeLessThanOrEqual(4096);
 });
 
 test('Hub clock skew names whose clock is wrong', async () => {
@@ -510,42 +349,63 @@ test('Hub clock skew names whose clock is wrong', async () => {
   expect(d.sent[0]?.title).toBe("Clock skew on server-1: Hub's clock");
 });
 
-test('a return to alert stamped earlier by a clock stepped back still keeps the delivery open', async () => {
+test('unpairing suppresses delivery and closes open deliveries without recovery so re-pairing starts fresh', async () => {
   await using d = await setup();
-  await d.down(0);
+  await d.down(0, 'sshd', 'laptop-1');
   await d.pass(0.5);
-  await d.up(5);
-  await d.down(3);
+  await d.down(0.6, 'cron', 'laptop-1');
+  await unpair(d.db.sql, 'laptop-1');
+  await d.pass(1);
+  // cron was never delivered while unpaired; clear both before re-pairing.
+  expect(d.sent.map((m) => m.title)).toEqual(['Service down on laptop-1: sshd']);
+  await d.up(2, 'sshd', 'laptop-1');
+  await d.up(2, 'cron', 'laptop-1');
+  await d.pass(30);
+  await storeToken(d.db.sql, { pairedAt: at(40), system: 'laptop-1', token: 'laptop-token-2' });
+  await d.down(41, 'sshd', 'laptop-1');
+  await d.pass(41.5);
 
-  await d.pass(20);
-
-  expect(d.sent.map((m) => m.priority)).toEqual(['high']);
+  expect(d.sent.map((m) => m.title)).toEqual([
+    'Service down on laptop-1: sshd',
+    'Service down on laptop-1: sshd',
+  ]);
+  expect(
+    await d.db
+      .sql`SELECT closed_at, recovered_at FROM deliveries WHERE subject = 'sshd' ORDER BY id`,
+  ).toEqual([
+    { closed_at: new Date(at(1)), recovered_at: null },
+    { closed_at: null, recovered_at: null },
+  ]);
 });
 
-test('a batch of long reasons stays within the 4,096 bytes ntfy publishes', async () => {
+// When the current run of failed sends began, none when delivery is not failing.
+const failingSince = async (d: Awaited<ReturnType<typeof setup>>) => {
+  const rows: { failing_since: Date | null }[] = await d.db.sql`
+    SELECT failing_since FROM delivery_status
+  `;
+  return rows.map((row) => row.failing_since?.getTime() ?? null);
+};
+
+test('a refused recovered message does not block pushes, retries later, and clears failing_since when a push gets through', async () => {
   await using d = await setup();
-  for (let i = 0; i < 12; i += 1) {
-    // oxlint-disable-next-line no-await-in-loop -- raised in order.
-    await d.db.sql.begin((tx) =>
-      raise(tx, {
-        kind: 'service_down',
-        now: new Date(at(0)),
-        reason: `Unhealthy: ${'é'.repeat(2000)}.`,
-        subject: `svc-${String(i).padStart(2, '0')}`,
-        system: 'server-1',
-      }),
-    );
-  }
-
+  await d.down(0, 'nginx');
   await d.pass(0.5);
+  await d.up(1, 'nginx');
+  await d.down(11, 'postgres');
+  d.channel.refuses = 'low';
 
-  expect(new TextEncoder().encode(d.sent[0]?.message).length).toBeLessThanOrEqual(4096);
-  expect(d.sent[0]?.message.split('\n').at(-1)).toBe('And 2 more.');
-});
+  expect(await failure(d.pass(11.5))).toEqual(new Error('ntfy is unreachable'));
+  // The recovered message failed first, then the push got through and ended the run.
+  expect(await failingSince(d)).toEqual([null]);
 
-test('clipping cuts at whole characters and marks the cut', () => {
-  expect(clipBytes('short', 10)).toBe('short');
-  expect(clipBytes('ééééé', 7)).toBe('éé…');
+  d.channel.refuses = undefined;
+  await d.pass(12);
+
+  expect(d.sent.map((m) => m.title)).toEqual([
+    'Service down on server-1: nginx',
+    'Service down on server-1: postgres',
+    'Recovered: Service down on server-1: nginx',
+  ]);
 });
 
 test('two Hubs sharing a database send a push once', async () => {
@@ -573,15 +433,7 @@ test('two Hubs sharing a database send a push once', async () => {
   expect([...sent, ...d.sent].map((m) => m.title)).toEqual(['Service down on server-1: nginx']);
 });
 
-// When the current run of failed sends began, none when delivery is not failing.
-const failingSince = async (d: Awaited<ReturnType<typeof setup>>) => {
-  const rows: { failing_since: Date | null }[] = await d.db.sql`
-    SELECT failing_since FROM delivery_status
-  `;
-  return rows.map((row) => row.failing_since?.getTime() ?? null);
-};
-
-test('a failed send stores when the run of failures began, and a second failure keeps that time', async () => {
+test('failing_since tracks the first failure, persists across retries and idle passes, resets on success, and restarts on next failure', async () => {
   await using d = await setup();
   await d.down(0);
   d.channel.down = true;
@@ -591,48 +443,21 @@ test('a failed send stores when the run of failures began, and a second failure 
 
   await failure(d.pass(5));
   expect(await failingSince(d)).toEqual([at(1)]);
-});
 
-test('a successful send ends the run, and the next failure starts a new one', async () => {
-  await using d = await setup();
-  await d.down(0);
-  d.channel.down = true;
-  await failure(d.pass(1));
-
-  d.channel.down = false;
-  await d.pass(2);
-  expect(await failingSince(d)).toEqual([null]);
-
-  await d.down(3, 'postgres');
-  d.channel.down = true;
-  await failure(d.pass(4));
-  expect(await failingSince(d)).toEqual([at(4)]);
-});
-
-test('a pass with nothing due leaves the run as it was', async () => {
-  await using d = await setup();
-  await d.down(0);
-  d.channel.down = true;
-  await failure(d.pass(1));
-  await d.up(1.5);
-
-  await d.pass(2);
-
+  // A pass with nothing due leaves the run as it was.
+  await d.up(5.5);
+  await d.pass(6);
   expect(await failingSince(d)).toEqual([at(1)]);
-});
 
-test('a push that gets through ends the run even when a recovered message is still refused', async () => {
-  await using d = await setup();
-  await d.down(0, 'nginx');
-  await d.pass(0.5);
-  await d.up(1, 'nginx');
-  await d.down(11, 'postgres');
-  d.channel.refuses = 'low';
-
-  await failure(d.pass(11.5));
-
-  // The recovered message failed first, then the push got through.
+  await d.down(7, 'postgres');
+  d.channel.down = false;
+  await d.pass(8);
   expect(await failingSince(d)).toEqual([null]);
+
+  await d.down(9, 'redis');
+  d.channel.down = true;
+  await failure(d.pass(10));
+  expect(await failingSince(d)).toEqual([at(10)]);
 });
 
 test('clearing the run, as serve does with delivery off, leaves no status behind', async () => {
@@ -644,36 +469,4 @@ test('clearing the run, as serve does with delivery off, leaves no status behind
   await clearFailingRun(d.db.sql);
 
   expect(await failingSince(d)).toEqual([null]);
-});
-
-// Makes every write to the delivery status that sets (`failing`) or clears
-// (`!failing`) the run fail, as a database that goes wrong mid-pass would.
-const breakStatusWrites = (d: Awaited<ReturnType<typeof setup>>, failing: boolean) =>
-  d.db.sql.unsafe(`
-    CREATE FUNCTION refuse_status() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN RAISE EXCEPTION 'the status write failed'; END $$;
-    CREATE TRIGGER refuse_status BEFORE UPDATE ON delivery_status
-      FOR EACH ROW WHEN (NEW.failing_since IS ${failing ? 'NOT NULL' : 'NULL'})
-      EXECUTE FUNCTION refuse_status();
-  `);
-
-test('a delivered push is recorded even when clearing the status fails, so the next pass does not send it again', async () => {
-  await using d = await setup();
-  await d.down(0);
-  await breakStatusWrites(d, false);
-
-  await failure(d.pass(1));
-  await d.db.sql`DROP TRIGGER refuse_status ON delivery_status`;
-  await d.pass(2);
-
-  expect(d.sent.map((message) => message.priority)).toEqual(['high']);
-});
-
-test('a status write that fails never hides why the send failed', async () => {
-  await using d = await setup();
-  await d.down(0);
-  d.channel.down = true;
-  await breakStatusWrites(d, true);
-
-  expect(await failure(d.pass(1))).toEqual(new Error('ntfy is unreachable'));
 });

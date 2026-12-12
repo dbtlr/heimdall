@@ -11,15 +11,12 @@ afterEach(() => {
   }
 });
 
-// A loopback HTTP server answering with `handler`; it is stopped after the test.
 const serve = (handler: (request: Request) => Response | Promise<Response>) => {
   const server = Bun.serve({ fetch: handler, hostname: '127.0.0.1', port: 0 });
   stoppers.push(() => server.stop(true));
   return { host: '127.0.0.1', port: server.port ?? 0 };
 };
 
-// A TCP listener that handles a connection with `onConnect`, for answers no
-// HTTP server would give.
 const listen = (
   onConnect: (socket: {
     end: (data?: string) => unknown;
@@ -38,7 +35,6 @@ const listen = (
 
 const OPTIONS = { maxBodyBytes: 1024, timeoutMs: 2000 };
 
-// A body that never ends, sending a kilobyte every few milliseconds.
 const endless = () => {
   const state = { cancelled: false };
   const body = new ReadableStream({
@@ -54,48 +50,37 @@ const endless = () => {
 };
 
 describe('httpGet', () => {
-  test('answers the status and body of a GET', async () => {
-    const target = serve((request) => new Response(`hello ${new URL(request.url).pathname}`));
-
-    expect(await httpGet({ ...target, path: '/hi?a=1' }, OPTIONS)).toEqual({
+  test('reads 200, non-2xx, unfollowed redirects, and unix sockets', async () => {
+    const ok = serve((request) => new Response(`hello ${new URL(request.url).pathname}`));
+    expect(await httpGet({ ...ok, path: '/hi?a=1' }, OPTIONS)).toEqual({
       body: 'hello /hi',
       kind: 'response',
       status: 200,
       truncated: false,
     });
-  });
 
-  test('answers a non-2xx status as a response, not a failure', async () => {
-    const target = serve(() => new Response('no', { status: 503 }));
-
-    expect(await httpGet({ ...target, path: '/' }, OPTIONS)).toMatchObject({
+    const err = serve(() => new Response('no', { status: 503 }));
+    expect(await httpGet({ ...err, path: '/' }, OPTIONS)).toMatchObject({
       kind: 'response',
       status: 503,
     });
-  });
 
-  test('does not follow a redirect', async () => {
     const elsewhere = serve(() => new Response('elsewhere'));
-    const seen: number[] = [];
-    const target = serve(() => {
-      seen.push(1);
-      return new Response(null, {
-        headers: { location: `http://${elsewhere.host}:${String(elsewhere.port)}/away` },
-        status: 302,
-      });
-    });
-
-    expect(await httpGet({ ...target, path: '/' }, OPTIONS)).toMatchObject({
+    const redir = serve(
+      () =>
+        new Response(null, {
+          headers: { location: `http://${elsewhere.host}:${String(elsewhere.port)}/away` },
+          status: 302,
+        }),
+    );
+    expect(await httpGet({ ...redir, path: '/' }, OPTIONS)).toMatchObject({
       kind: 'response',
       status: 302,
     });
-  });
 
-  test('reads from a unix socket', async () => {
     const socketPath = `/tmp/heimdall-http-get-${String(process.pid)}-${String(Date.now())}.sock`;
-    const server = Bun.serve({ fetch: () => new Response('over a socket'), unix: socketPath });
-    stoppers.push(() => server.stop(true));
-
+    const unixServer = Bun.serve({ fetch: () => new Response('over a socket'), unix: socketPath });
+    stoppers.push(() => unixServer.stop(true));
     expect(await httpGet({ path: '/v1/x', socketPath }, OPTIONS)).toMatchObject({
       body: 'over a socket',
       kind: 'response',
@@ -103,55 +88,44 @@ describe('httpGet', () => {
     });
   });
 
-  test('reads no body when the cap is zero, and closes the connection', async () => {
-    const { body, state } = endless();
-    const target = serve(() => new Response(body));
-
-    expect(await httpGet({ ...target, path: '/' }, { ...OPTIONS, maxBodyBytes: 0 })).toEqual({
+  test('enforces zero and positive body caps on endless streams and closes the connection', async () => {
+    const zero = endless();
+    const zeroTarget = serve(() => new Response(zero.body));
+    expect(await httpGet({ ...zeroTarget, path: '/' }, { ...OPTIONS, maxBodyBytes: 0 })).toEqual({
       body: '',
       kind: 'response',
       status: 200,
       truncated: true,
     });
-    await Bun.sleep(50);
-    expect(state.cancelled).toBe(true);
-  });
 
-  test('stops reading an endless body at the cap and closes the connection', async () => {
-    const { body, state } = endless();
-    const target = serve(() => new Response(body));
-
-    const result = await httpGet({ ...target, path: '/' }, { ...OPTIONS, maxBodyBytes: 100 });
-
+    const capped = endless();
+    const cappedTarget = serve(() => new Response(capped.body));
+    const result = await httpGet({ ...cappedTarget, path: '/' }, { ...OPTIONS, maxBodyBytes: 100 });
     expect(result).toMatchObject({ kind: 'response', status: 200, truncated: true });
     expect(result.kind === 'response' && result.body.length).toBe(100);
+
     await Bun.sleep(50);
-    expect(state.cancelled).toBe(true);
+    expect(zero.state.cancelled).toBe(true);
+    expect(capped.state.cancelled).toBe(true);
   });
 
-  test('fails as a timeout when the handler does not answer in time', async () => {
-    const target = serve(() => Promise.withResolvers<Response>().promise);
+  test('times out when the handler hangs or an endless body stalls', async () => {
+    const hung = serve(() => Promise.withResolvers<Response>().promise);
+    const { body } = endless();
+    const slow = serve(() => new Response(body));
     const started = performance.now();
 
-    const result = await httpGet({ ...target, path: '/' }, { ...OPTIONS, timeoutMs: 100 });
+    const [r1, r2] = await Promise.all([
+      httpGet({ ...hung, path: '/' }, { ...OPTIONS, timeoutMs: 100 }),
+      httpGet({ ...slow, path: '/' }, { maxBodyBytes: 10_000_000, timeoutMs: 120 }),
+    ]);
 
-    expect(result).toMatchObject({ kind: 'failed', reason: 'timeout' });
+    expect(r1).toMatchObject({ kind: 'failed', reason: 'timeout' });
+    expect(r2).toMatchObject({ kind: 'failed', reason: 'timeout' });
     expect(performance.now() - started).toBeLessThan(1000);
   });
 
-  test('fails as a timeout when the body does not end in time, and not at the cap', async () => {
-    const { body } = endless();
-    const target = serve(() => new Response(body));
-
-    const result = await httpGet(
-      { ...target, path: '/' },
-      { maxBodyBytes: 10_000_000, timeoutMs: 150 },
-    );
-
-    expect(result).toMatchObject({ kind: 'failed', reason: 'timeout' });
-  });
-
-  test('fails as refused when nothing listens on the port', async () => {
+  test('classifies refused ports, missing sockets, and local request errors', async () => {
     const server = Bun.serve({ fetch: () => new Response(''), hostname: '127.0.0.1', port: 0 });
     const port = server.port ?? 0;
     await server.stop(true);
@@ -160,93 +134,75 @@ describe('httpGet', () => {
       kind: 'failed',
       reason: 'refused',
     });
-  });
-
-  test('fails as refused when no socket exists at the path', async () => {
     expect(
       await httpGet({ path: '/', socketPath: '/tmp/heimdall-no-such.sock' }, OPTIONS),
     ).toMatchObject({ kind: 'failed', reason: 'refused' });
-  });
-
-  test('fails as reset when the connection is reset before an answer', async () => {
-    const target = listen((socket) => {
-      socket.terminate();
-    });
-
-    expect(await httpGet({ ...target, path: '/' }, OPTIONS)).toMatchObject({
-      kind: 'failed',
-      reason: 'reset',
-    });
-  });
-
-  test('fails as reset when the connection closes in the middle of the body', async () => {
-    const target = listen((socket) => {
-      socket.write('HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nshort');
-      socket.end();
-    });
-
-    expect(await httpGet({ ...target, path: '/' }, OPTIONS)).toMatchObject({
-      kind: 'failed',
-      reason: 'reset',
-    });
-  });
-
-  test('fails as an invalid response when the answer is not HTTP', async () => {
-    const target = listen((socket) => {
-      socket.end('this is not http\r\n\r\n');
-    });
-
-    expect(await httpGet({ ...target, path: '/' }, OPTIONS)).toMatchObject({
-      kind: 'failed',
-      reason: 'invalid response',
-    });
-  });
-
-  test('fails as an invalid response when the server switches protocols', async () => {
-    const target = listen((socket) => {
-      socket.write(
-        'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n',
-      );
-    });
-
-    expect(await httpGet({ ...target, path: '/' }, OPTIONS)).toMatchObject({
-      kind: 'failed',
-      reason: 'invalid response',
-    });
-  });
-
-  test('fails as a local error, not a connection failure, when the request cannot be made', async () => {
     expect(await httpGet({ host: '127.0.0.1', path: '/', port: 70_000 }, OPTIONS)).toMatchObject({
       kind: 'failed',
       reason: 'error',
     });
   });
 
-  test.each(['HTTP_PROXY', 'http_proxy'] as const)(
-    'ignores a proxy in %s: the request reaches the target directly',
-    async (variable) => {
-      const proxied: string[] = [];
-      const proxy = serve((request) => {
-        proxied.push(request.url);
-        return new Response('from the proxy');
-      });
-      const target = serve(() => new Response('from the target'));
+  test('classifies connection resets and invalid HTTP responses', async () => {
+    const resetEarly = listen((socket) => {
+      socket.terminate();
+    });
+    const resetMid = listen((socket) => {
+      socket.write('HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\nshort');
+      socket.end();
+    });
+    const garbage = listen((socket) => {
+      socket.end('this is not http\r\n\r\n');
+    });
+    const switching = listen((socket) => {
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n\r\n',
+      );
+    });
 
-      const printed = await runWithProxy({
-        proxy: `http://user:secret@${proxy.host}:${String(proxy.port)}`,
-        script: `
-          const { httpGet } = await import(${JSON.stringify(`${import.meta.dir}/http-get.ts`)});
-          const result = await httpGet(
-            { host: '127.0.0.1', path: '/', port: ${String(target.port)} },
-            { maxBodyBytes: 100, timeoutMs: 2000 },
-          );
-          console.log(JSON.stringify(result));
-        `,
-        variable,
-      });
+    expect(await httpGet({ ...resetEarly, path: '/' }, OPTIONS)).toMatchObject({
+      kind: 'failed',
+      reason: 'reset',
+    });
+    expect(await httpGet({ ...resetMid, path: '/' }, OPTIONS)).toMatchObject({
+      kind: 'failed',
+      reason: 'reset',
+    });
+    expect(await httpGet({ ...garbage, path: '/' }, OPTIONS)).toMatchObject({
+      kind: 'failed',
+      reason: 'invalid response',
+    });
+    expect(await httpGet({ ...switching, path: '/' }, OPTIONS)).toMatchObject({
+      kind: 'failed',
+      reason: 'invalid response',
+    });
+  });
 
-      expect(JSON.parse(printed)).toMatchObject({ body: 'from the target', status: 200 });
-      expect(proxied).toEqual([]);
-    },
-  );
+  test('ignores HTTP_PROXY and http_proxy so requests reach the target directly', async () => {
+    const proxied: string[] = [];
+    const proxy = serve((request) => {
+      proxied.push(request.url);
+      return new Response('from the proxy');
+    });
+    const target = serve(() => new Response('from the target'));
+
+    await Promise.all(
+      (['HTTP_PROXY', 'http_proxy'] as const).map(async (variable) => {
+        const printed = await runWithProxy({
+          proxy: `http://user:secret@${proxy.host}:${String(proxy.port)}`,
+          script: `
+            const { httpGet } = await import(${JSON.stringify(`${import.meta.dir}/http-get.ts`)});
+            const result = await httpGet(
+              { host: '127.0.0.1', path: '/', port: ${String(target.port)} },
+              { maxBodyBytes: 100, timeoutMs: 2000 },
+            );
+            console.log(JSON.stringify(result));
+          `,
+          variable,
+        });
+        expect(JSON.parse(printed)).toMatchObject({ body: 'from the target', status: 200 });
+      }),
+    );
+    expect(proxied).toEqual([]);
+  });
 });

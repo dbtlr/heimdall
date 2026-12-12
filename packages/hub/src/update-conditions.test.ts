@@ -13,19 +13,32 @@ import { evaluateUpdateConditions, judgeUpdateConditions } from './update-condit
 import type { UpdateConditionFacts } from './update-conditions.ts';
 
 beforeAll(startTestServer, 60_000);
-const DAY = 86400000;
+const DAY = 86_400_000;
 const pending: PendingUpdate = {
   available: '1.1',
   installed: '1.0',
   name: 'openssl:amd64',
   security: true,
 };
+const wget: PendingUpdate = { available: '2.0', installed: '1.0', name: 'wget', security: false };
+const curl: PendingUpdate = { available: '8.1', installed: '8.0', name: 'curl', security: null };
+const sourceSubject = JSON.stringify(['apt', '/usr/bin/apt']);
+
 const manager = (at: number, updates = [pending]): UpdateManager => ({
   installation: '/usr/bin/apt',
   manager: 'apt',
   observedAt: at,
   result: { kind: 'available', metadataAt: at, updates },
 });
+
+const brew = (at: number, updates = [wget]): UpdateManager => ({
+  installation: '/opt/homebrew',
+  manager: 'homebrew',
+  observedAt: at,
+  result: { kind: 'available', metadataAt: at, updates },
+});
+const brewSubject = JSON.stringify(['homebrew', '/opt/homebrew']);
+
 // Hub-confirmed package age and Collector observations, without a database.
 const updateFacts = (
   updates: PendingUpdate[] = [pending],
@@ -73,6 +86,7 @@ const send = async (
     ).status,
   ).toBe(200);
 };
+
 const evaluate = async (h: Hub, limits = parseConditionLimits(undefined)) => {
   await evaluateUpdateConditions(h.db.sql, () => h.clock.now, limits);
   return (
@@ -83,27 +97,67 @@ const evaluate = async (h: Hub, limits = parseConditionLimits(undefined)) => {
   ).filter(({ kind }) => kind === 'pending_update' || kind === 'reboot_required');
 };
 
-test('a pending security update ages from Hub confirmation and candidate changes retain one occurrence', async () => {
-  await using h = await startHub();
-  await send(h, [manager(NOW)]);
-  const [note] = await evaluate(h);
-  expect(note).toMatchObject({ firstDetected: NOW, kind: 'pending_update', level: 'note' });
-  h.clock.now += 3 * DAY + 1;
-  await send(h, [manager(h.clock.now, [{ ...pending, available: '1.2' }])]);
-  const [warning] = await evaluate(h);
-  expect(warning).toMatchObject({ firstDetected: NOW, level: 'warning', subject: note?.subject });
+type ConditionRow = {
+  actions: string[];
+  cleared_at: Date | null;
+  id: string;
+  latest_reason: string;
+};
+
+const rows = (h: Hub, where: string): Promise<ConditionRow[]> =>
+  h.db.sql.unsafe(
+    `SELECT c.id, c.level, c.subject, c.latest_reason, c.cleared_at,
+            array(SELECT action FROM condition_transitions WHERE condition = c.id ORDER BY id) AS actions
+     FROM conditions c WHERE c.kind = 'pending_update' AND ${where} ORDER BY c.id`,
+  );
+
+const brewState = async (h: Hub) => {
+  const [stored]: { observed_at: Date; withdrawn: boolean }[] = await h.db.sql`
+    SELECT observed_at, withdrawn FROM update_managers
+    WHERE system = 'laptop-1' AND manager = 'homebrew'
+  `;
+  const [held]: { count: number }[] = await h.db.sql`
+    SELECT count(*)::int AS count FROM update_subjects
+    WHERE system = 'laptop-1' AND manager = 'homebrew'
+  `;
+  return { held: held?.count, withdrawn: stored?.withdrawn };
+};
+
+test('security and reboot ages warn strictly past limits, missing reboot holds, and fresh absence clears', () => {
+  expect(judge(updateFacts(), NOW + 3 * DAY).pending.get(sourceSubject)?.level).toBe('note');
+  expect(judge(updateFacts(), NOW + 3 * DAY + 1).pending.get(sourceSubject)?.level).toBe('warning');
+
+  expect(judge(updateFacts([])).reboot).toBe('hold');
+  const rebootFacts = updateFacts([], {
+    reboot: {
+      first_required_at: null,
+      observation: { kind: 'unavailable', observedAt: NOW, reason: 'unsupported' },
+    },
+  });
+  expect(judge(rebootFacts).reboot).toBe('hold');
+
+  rebootFacts.reboot = {
+    first_required_at: new Date(NOW),
+    observation: { kind: 'available', observedAt: NOW, required: true },
+  };
+  expect(judge(rebootFacts, NOW + 7 * DAY).reboot).toMatchObject({ level: 'note' });
+  expect(judge(rebootFacts, NOW + 7 * DAY + 1).reboot).toEqual({
+    level: 'warning',
+    raise: 'A reboot is required; confirmed by the local reboot-required marker.',
+  });
+
+  rebootFacts.reboot = {
+    first_required_at: new Date(NOW),
+    observation: { kind: 'available', observedAt: NOW, required: false },
+  };
+  expect(judge(rebootFacts).reboot).toBe('clear');
+  expect(judge(rebootFacts, NOW + 2 * DAY).reboot).toMatchObject({ level: 'note' });
 });
 
-test('stale and failed checks preserve a warning, while fresh known non-security evidence can lower it', () => {
-  const now = NOW + 4 * DAY;
+test('stale, failed, metadata-less, or unknown-security checks preserve open sources and warnings until fresh evidence covers all packages', () => {
+  const now = NOW + 4 * DAY + 1;
   const base = updateFacts([{ ...pending, security: false }], {
-    open: [
-      {
-        kind: 'pending_update',
-        level: 'warning',
-        subject: JSON.stringify(['apt', '/usr/bin/apt']),
-      },
-    ],
+    open: [{ kind: 'pending_update', level: 'warning', subject: sourceSubject }],
   });
   for (const observation of [
     manager(NOW),
@@ -112,231 +166,120 @@ test('stale and failed checks preserve a warning, while fresh known non-security
     { ...manager(now), result: { kind: 'available', metadataAt: null, updates: [] } },
     undefined,
   ]) {
-    const facts = {
-      ...base,
-      managers: [{ installation: '/usr/bin/apt', manager: 'apt', observation }],
-    };
-    expect(judge(facts, now).pending.get(JSON.stringify(['apt', '/usr/bin/apt']))?.level).toBe(
-      'warning',
-    );
-  }
-  expect(
-    judge(
-      {
-        ...base,
-        managers: [
-          {
-            installation: '/usr/bin/apt',
-            manager: 'apt',
-            observation: manager(now, [{ ...pending, security: false }]),
-          },
-        ],
-      },
+    const judged = judge(
+      { ...base, managers: [{ installation: '/usr/bin/apt', manager: 'apt', observation }] },
       now,
-    ).pending.get(JSON.stringify(['apt', '/usr/bin/apt']))?.level,
-  ).toBe('note');
-});
-
-test('reboot age survives missing evidence and only a fresh marker absence clears it', async () => {
-  await using h = await startHub();
-  await send(h, [], { kind: 'available', observedAt: NOW, required: true });
-  expect((await evaluate(h))[0]).toMatchObject({ kind: 'reboot_required', level: 'note' });
-  h.clock.now += 7 * DAY + 1;
-  expect((await evaluate(h))[0]?.level).toBe('warning');
-  await send(h, [], { kind: 'unavailable', observedAt: h.clock.now, reason: 'disabled' });
-  const longer = parseConditionLimits({ updates: { rebootWarningDays: 30 } });
-  expect((await evaluate(h, longer))[0]?.level).toBe('warning');
-  h.clock.now += 1;
-  await send(h, [], { kind: 'available', observedAt: h.clock.now, required: false });
-  expect(await evaluate(h)).toEqual([]);
-  h.clock.now += 1;
-  await send(h, [], { kind: 'available', observedAt: h.clock.now, required: true });
-  expect((await evaluate(h))[0]).toMatchObject({ firstDetected: h.clock.now, level: 'note' });
-});
-
-test('only fresh recovery or a complete fresh census proves a pending package is gone', async () => {
-  await using h = await startHub();
-  await send(h, [manager(NOW)]);
-  const [first] = await evaluate(h);
-  h.clock.now += 1;
-  const unknown = manager(h.clock.now, []);
-  if (unknown.result.kind === 'available') {
-    unknown.result.metadataAt = null;
+    );
+    expect(judged.emptySources).toEqual([]);
+    expect(judged.pending.get(sourceSubject)?.level).toBe('warning');
   }
-  await send(h, [unknown]);
-  expect((await evaluate(h))[0]?.firstDetected).toBe(first?.firstDetected);
-  h.clock.now += 1;
-  await send(h, [
-    { ...unknown, installed: { names: [], observedAt: NOW - 2 * DAY }, observedAt: h.clock.now },
-  ]);
-  expect(await evaluate(h)).toHaveLength(1);
-  h.clock.now += 1;
-  await send(h, [
-    { ...unknown, installed: { names: [], observedAt: h.clock.now }, observedAt: h.clock.now },
-  ]);
-  expect(await evaluate(h)).toEqual([]);
-  h.clock.now += 1;
-  await send(h, [manager(h.clock.now)]);
-  expect((await evaluate(h))[0]).toMatchObject({ firstDetected: h.clock.now, level: 'note' });
-  h.clock.now += 1;
-  await send(h, [manager(h.clock.now, [])]);
-  expect(await evaluate(h)).toEqual([]);
-});
 
-test('cached replay and older success cannot refresh evidence or recover a later pending update', async () => {
-  await using h = await startHub();
-  const cached = manager(NOW);
-  await send(h, [cached]);
-  await evaluate(h);
-  h.clock.now += 4 * DAY;
-  await send(h, [cached]);
-  expect((await evaluate(h))[0]).toMatchObject({
-    checkedAt: NOW,
-    evidence: 'old',
-    level: 'warning',
-  });
-  await send(h, [manager(NOW - 1, [])]);
-  expect((await evaluate(h))[0]?.level).toBe('warning');
-  // A section from an earlier pass that lists nothing retires nothing.
-  await send(h, [], { kind: 'unavailable', observedAt: NOW - 1, reason: 'unsupported' });
-  expect(await evaluate(h)).toHaveLength(1);
-});
+  // Fresh known non-security evidence lowers the warning, unless any package still has unknown security (in any order).
+  for (const updates of [
+    [
+      { ...curl, name: 'a-unknown' },
+      { ...pending, security: false },
+    ],
+    [
+      { ...pending, security: false },
+      { ...curl, name: 'z-unknown' },
+    ],
+  ]) {
+    const held = updateFacts(updates, {
+      managers: [
+        { installation: '/usr/bin/apt', manager: 'apt', observation: manager(now, updates) },
+      ],
+      open: [{ kind: 'pending_update', level: 'warning', subject: sourceSubject }],
+    });
+    expect(judge(held, now).pending.get(sourceSubject)?.level).toBe('warning');
+  }
 
-test('package identities include the installation and unknown security never inherits another package age', async () => {
-  await using h = await startHub();
-  await send(h, [
-    manager(NOW, [{ ...pending, security: null }]),
-    { ...manager(NOW), installation: '/other/apt' },
-  ]);
-  expect(await evaluate(h)).toHaveLength(2);
-  h.clock.now += 4 * DAY;
-  const conditions = await evaluate(h);
-  expect(
-    conditions.map(({ level }) => level).toSorted((a, b) => String(a).localeCompare(String(b))),
-  ).toEqual(['note', 'warning']);
-  await send(h, [manager(h.clock.now)]);
-  expect((await evaluate(h)).find(({ subject }) => subject.includes('/usr/bin/apt'))?.level).toBe(
-    'note',
-  );
-});
-
-test('future evidence is ignored and backlogged security evidence starts aging at Hub confirmation', async () => {
-  await using h = await startHub();
-  await send(h, [manager(NOW + DAY)]);
-  expect(await evaluate(h)).toEqual([]);
-  await send(h, [manager(NOW - 10 * DAY)]);
-  expect((await evaluate(h))[0]).toMatchObject({ firstDetected: NOW, level: 'note' });
-  h.clock.now += 1;
-  await send(h, [manager(h.clock.now, [])]);
-  expect(await evaluate(h)).toEqual([]);
-});
-
-test('security limit overrides apply per System and unpairing clears update Conditions', async () => {
-  await using h = await startHub();
-  await send(h, [manager(NOW)], { kind: 'available', observedAt: NOW, required: true });
-  await evaluate(h);
-  h.clock.now += 2 * DAY;
-  const limits = parseConditionLimits({
-    systems: { 'laptop-1': { updates: { securityWarningDays: 1 } } },
-    updates: { securityWarningDays: 10 },
-  });
-  expect((await evaluate(h, limits)).find(({ kind }) => kind === 'pending_update')?.level).toBe(
-    'warning',
-  );
-  await unpair(h.db.sql, 'laptop-1');
-  expect(await evaluate(h)).toEqual([]);
-  const occurrences: { cleared_at: Date | null; kind: string }[] = await h.db.sql`
-    SELECT kind, cleared_at FROM conditions ORDER BY kind
-  `;
-  expect(occurrences.map(({ kind, cleared_at }) => [kind, cleared_at?.getTime()])).toEqual([
-    ['pending_update', h.clock.now],
-    ['reboot_required', h.clock.now],
-  ]);
-});
-
-test('schema-permitted NUL text is normalized without blocking Report delivery or package identity', async () => {
-  await using h = await startHub();
-  await send(h, [
+  const allNonSecurity = updateFacts(
+    [
+      { ...pending, security: false },
+      { ...curl, security: false },
+    ],
     {
-      ...manager(NOW, [{ ...pending, available: '2\0', name: 'package\0name' }]),
-      installation: '/mock\0apt',
+      managers: [
+        {
+          installation: '/usr/bin/apt',
+          manager: 'apt',
+          observation: manager(now, [
+            { ...pending, security: false },
+            { ...curl, security: false },
+          ]),
+        },
+      ],
+      open: [{ kind: 'pending_update', level: 'warning', subject: sourceSubject }],
     },
-  ]);
-  const [condition] = await evaluate(h);
-  expect(condition?.subject).toBe(JSON.stringify(['apt', '/mock�apt']));
-  h.clock.now += 1;
-  await send(h, [{ ...manager(h.clock.now, []), installation: '/mock\0apt' }]);
-  expect(await evaluate(h)).toEqual([]);
-});
-
-test('fresh recoveries received between judgments end both occurrences before a recurrence starts', async () => {
-  await using h = await startHub();
-  await send(h, [manager(NOW)], { kind: 'available', observedAt: NOW, required: true });
-  await evaluate(h);
-  h.clock.now += 8 * DAY;
-  expect((await evaluate(h)).map(({ level }) => level)).toEqual(['warning', 'warning']);
-  const recoveredAt = h.clock.now;
-  await send(h, [manager(recoveredAt, [])], {
-    kind: 'available',
-    observedAt: recoveredAt,
-    required: false,
-  });
-  h.clock.now += 1;
-  await send(h, [manager(h.clock.now)], {
-    kind: 'available',
-    observedAt: h.clock.now,
-    required: true,
-  });
-  expect((await evaluate(h)).map(({ firstDetected, level }) => ({ firstDetected, level }))).toEqual(
-    [
-      { firstDetected: h.clock.now, level: 'note' },
-      { firstDetected: h.clock.now, level: 'note' },
-    ],
   );
-  const cleared: { id: string }[] = await h.db.sql`
-    SELECT id FROM conditions WHERE cleared_at = ${new Date(recoveredAt)}
-  `;
-  expect(cleared).toHaveLength(2);
+  expect(judge(allNonSecurity, now).pending.get(sourceSubject)?.level).toBe('note');
 });
 
-test('a re-paired System can reconfirm cached positive evidence with a new occurrence and age', async () => {
-  await using h = await startHub();
-  await send(h, [manager(NOW)], { kind: 'available', observedAt: NOW, required: true });
-  await evaluate(h);
-  h.clock.now += DAY;
-  await unpair(h.db.sql, 'laptop-1');
-  expect(await evaluate(h)).toEqual([]);
-  await storeToken(h.db.sql, { pairedAt: h.clock.now, system: 'laptop-1', token: 'laptop-token' });
-  await send(h, [manager(NOW)], { kind: 'available', observedAt: NOW, required: true });
-  expect((await evaluate(h)).map(({ firstDetected, level }) => ({ firstDetected, level }))).toEqual(
-    [
-      { firstDetected: h.clock.now, level: 'note' },
-      { firstDetected: h.clock.now, level: 'note' },
-    ],
+test('source-level aggregation updates counts, escalates on one aged security package, and updates reason on partial recovery', () => {
+  const now = NOW + 8 * DAY;
+  expect(judge(updateFacts([wget, curl]), now).pending.get(sourceSubject)?.level).toBe('note');
+
+  const aged = updateFacts([wget, curl, pending]);
+  aged.subjects = aged.subjects.map((subject) =>
+    subject.name === pending.name
+      ? { ...subject, security_since: new Date(NOW + 4 * DAY) }
+      : subject,
   );
+  expect(judge(aged, now).pending.get(sourceSubject)?.level).toBe('warning');
+
+  const joined = updateFacts([pending, { ...pending, name: 'newer' }]);
+  joined.subjects = joined.subjects.map((subject) =>
+    subject.name === 'newer' ? { ...subject, security_since: new Date(NOW + 4 * DAY) } : subject,
+  );
+  expect(judge(joined, NOW + 4 * DAY).pending.get(sourceSubject)).toEqual({
+    level: 'warning',
+    raise: '2 APT packages are out of date, 2 of them are security updates.',
+  });
+
+  // Partial recovery updates only the reason while other packages remain.
+  const partial = updateFacts([wget, curl], {
+    open: [{ kind: 'pending_update', level: 'note', subject: sourceSubject }],
+  });
+  partial.managers = [
+    { installation: '/usr/bin/apt', manager: 'apt', observation: manager(NOW + 1, [curl]) },
+  ];
+  expect(judge(partial, NOW + 1)).toMatchObject({
+    emptySources: [],
+    recoveredSubjects: [JSON.stringify(['apt', '/usr/bin/apt', 'wget'])],
+  });
+  expect(judge(partial, NOW + 1).pending.get(sourceSubject)).toEqual({
+    level: 'note',
+    raise: '1 APT package is out of date.',
+  });
 });
 
-test('fresh fully installed candidate evidence clears an update despite old repository metadata', () => {
+test('fresh installed-version proof clears a known candidate despite stale or failed metadata', () => {
   const now = NOW + 4 * DAY;
-  const observation = {
-    ...manager(now, []),
-    installed: {
-      names: [pending.name],
-      observedAt: now,
-      versions: [{ name: pending.name, version: '1.1' }],
-    },
-    result: { kind: 'available', metadataAt: NOW - 365 * DAY, updates: [] },
-  };
-  const facts = updateFacts([pending], {
-    managers: [{ installation: '/usr/bin/apt', manager: 'apt', observation }],
-  });
-  expect(judge(facts, now).recoveredSubjects).toEqual([
-    JSON.stringify(['apt', '/usr/bin/apt', 'openssl:amd64']),
-  ]);
-  expect(judge(facts, now).pending.size).toBe(0);
+  for (const result of [
+    { kind: 'available' as const, metadataAt: NOW - 365 * DAY, updates: [] },
+    { kind: 'unavailable' as const, reason: 'APT timed out' },
+  ]) {
+    const observation: UpdateManager = {
+      ...manager(now, []),
+      installed: {
+        names: [pending.name],
+        observedAt: now,
+        versions: [{ name: pending.name, version: '1.1' }],
+      },
+      result,
+    };
+    const facts = updateFacts([pending], {
+      managers: [{ installation: '/usr/bin/apt', manager: 'apt', observation }],
+    });
+    expect(judge(facts, now).recoveredSubjects).toEqual([
+      JSON.stringify(['apt', '/usr/bin/apt', 'openssl:amd64']),
+    ]);
+    expect(judge(facts, now).pending.size).toBe(0);
+  }
 });
 
-test('installed-version proof preserves a warning without fresh matching proof or while a newer update remains pending', () => {
+test('installed-version proof holds without fresh matching proof, while a newer update is pending, or with unknown candidate version', () => {
   const now = NOW + 4 * DAY + 1;
   for (const [censusOffset, version, stillPending] of [
     [-2 * DAY, '1.1', false],
@@ -369,24 +312,20 @@ test('installed-version proof preserves a warning without fresh matching proof o
       },
     ];
     expect(judge(facts, now).recoveredSubjects).toEqual([]);
-    expect(judge(facts, now).pending.get(JSON.stringify(['apt', '/usr/bin/apt']))?.level).toBe(
-      'warning',
-    );
+    expect(judge(facts, now).pending.get(sourceSubject)?.level).toBe('warning');
   }
-});
 
-test('fresh fully installed candidate evidence can recover independently of a failed metadata check', () => {
-  const now = NOW + 1;
-  const facts = updateFacts([pending], {
+  // Unknown candidate version cannot be established as applied locally.
+  const unknownCandidate = updateFacts([{ ...pending, available: null }], {
     managers: [
       {
         installation: '/usr/bin/apt',
         manager: 'apt',
         observation: {
-          ...manager(now, []),
+          ...manager(NOW + 1, []),
           installed: {
             names: [pending.name],
-            observedAt: now,
+            observedAt: NOW + 1,
             versions: [{ name: pending.name, version: '1.1' }],
           },
           result: { kind: 'unavailable', reason: 'APT timed out' },
@@ -394,202 +333,131 @@ test('fresh fully installed candidate evidence can recover independently of a fa
       },
     ],
   });
-  expect(judge(facts, now).recoveredSubjects).toEqual([
-    JSON.stringify(['apt', '/usr/bin/apt', 'openssl:amd64']),
-  ]);
-  expect(judge(facts, now).pending.size).toBe(0);
+  expect(judge(unknownCandidate, NOW + 1).recoveredSubjects).toEqual([]);
+  expect(judge(unknownCandidate, NOW + 1).pending.size).toBe(1);
 });
 
-test('an unknown candidate version cannot be established as applied by local installed-version evidence', () => {
-  const now = NOW + 1;
-  const facts = updateFacts([{ ...pending, available: null }], {
-    managers: [
-      {
-        installation: '/usr/bin/apt',
-        manager: 'apt',
-        observation: {
-          ...manager(now, []),
-          installed: {
-            names: [pending.name],
-            observedAt: now,
-            versions: [{ name: pending.name, version: '1.1' }],
-          },
-          result: { kind: 'unavailable', reason: 'APT timed out' },
-        },
-      },
-    ],
-  });
-  expect(judge(facts, now).recoveredSubjects).toEqual([]);
-  expect(judge(facts, now).pending.size).toBe(1);
-});
-
-const wget: PendingUpdate = { available: '2.0', installed: '1.0', name: 'wget', security: false };
-const curl: PendingUpdate = { available: '8.1', installed: '8.0', name: 'curl', security: null };
-const sourceSubject = JSON.stringify(['apt', '/usr/bin/apt']);
-type ConditionRow = {
-  actions: string[];
-  cleared_at: Date | null;
-  id: string;
-  latest_reason: string;
-};
-const rows = (h: Hub, where: string): Promise<ConditionRow[]> =>
-  h.db.sql.unsafe(
-    `SELECT c.id, c.level, c.subject, c.latest_reason, c.cleared_at,
-            array(SELECT action FROM condition_transitions WHERE condition = c.id ORDER BY id) AS actions
-     FROM conditions c WHERE c.kind = 'pending_update' AND ${where} ORDER BY c.id`,
-  );
-
-test('pending updates in one package source share one Condition that counts them', async () => {
+test('pending updates group per source and installation, age across candidate changes, and clear when the last package recovers', async () => {
   await using h = await startHub();
-  await send(h, [manager(NOW, [pending, wget, curl])]);
-  const items = await evaluate(h);
-  expect(items).toHaveLength(1);
-  expect(items[0]).toMatchObject({ level: 'note', subject: sourceSubject });
-  expect(items[0]?.kind === 'pending_update' ? items[0].reason : undefined).toBe(
+  await send(h, [
+    manager(NOW, [{ ...pending, security: null }, wget, curl]),
+    { ...manager(NOW), installation: '/other/apt' },
+  ]);
+  const initial = await evaluate(h);
+  expect(initial).toHaveLength(2);
+  const mainNote = initial.find(({ subject }) => subject === sourceSubject);
+  expect(mainNote).toMatchObject({ firstDetected: NOW, kind: 'pending_update', level: 'note' });
+
+  h.clock.now += 3 * DAY + 1;
+  // Candidate change on /other/apt keeps one occurrence; main installation now gets security=true fresh.
+  await send(h, [
+    manager(h.clock.now, [pending, wget, curl]),
+    { ...manager(h.clock.now, [{ ...pending, available: '1.2' }]), installation: '/other/apt' },
+  ]);
+  const aged = await evaluate(h);
+  expect(aged.find(({ subject }) => subject.includes('/other/apt'))).toMatchObject({
+    firstDetected: NOW,
+    level: 'warning',
+  });
+  const mainUpdated = aged.find(({ subject }) => subject === sourceSubject);
+  expect(mainUpdated?.level).toBe('note');
+  expect(mainUpdated?.kind === 'pending_update' ? mainUpdated.reason : undefined).toBe(
     '3 APT packages are out of date, 1 of them is a security update.',
   );
-  expect(await rows(h, 'true')).toHaveLength(1);
-});
 
-test('one aged security package makes the whole source a warning', () => {
-  const now = NOW + 8 * DAY;
-  expect(judge(updateFacts([wget, curl]), now).pending.get(sourceSubject)?.level).toBe('note');
-  const facts = updateFacts([wget, curl, pending]);
-  facts.subjects = facts.subjects.map((subject) =>
-    subject.name === pending.name
-      ? { ...subject, security_since: new Date(NOW + 4 * DAY) }
-      : subject,
-  );
-  expect(judge(facts, now).pending.get(sourceSubject)?.level).toBe('warning');
-});
-
-test('a warning source stays a warning until fresh evidence covers every package', () => {
-  const now = NOW + 4 * DAY;
-  const facts = updateFacts([{ ...pending, security: false }, curl], {
-    open: [{ kind: 'pending_update', level: 'warning', subject: sourceSubject }],
-  });
-  facts.managers = [
-    {
-      installation: '/usr/bin/apt',
-      manager: 'apt',
-      observation: manager(now, [{ ...pending, security: false }, curl]),
-    },
-  ];
-  expect(judge(facts, now).pending.get(sourceSubject)?.level).toBe('warning');
-  facts.managers = [
-    {
-      installation: '/usr/bin/apt',
-      manager: 'apt',
-      observation: manager(now, [
-        { ...pending, security: false },
-        { ...curl, security: false },
-      ]),
-    },
-  ];
-  expect(judge(facts, now).pending.get(sourceSubject)?.level).toBe('note');
-});
-
-test('a package recovering while others remain changes only the Condition reason', () => {
-  const facts = updateFacts([wget, curl], {
-    open: [{ kind: 'pending_update', level: 'note', subject: sourceSubject }],
-  });
-  expect(judge(facts).pending.get(sourceSubject)).toEqual({
-    level: 'note',
-    raise: '2 APT packages are out of date.',
-  });
-  facts.managers = [
-    { installation: '/usr/bin/apt', manager: 'apt', observation: manager(NOW + 1, [curl]) },
-  ];
-  expect(judge(facts, NOW + 1)).toMatchObject({
-    emptySources: [],
-    recoveredSubjects: [JSON.stringify(['apt', '/usr/bin/apt', 'wget'])],
-  });
-  expect(judge(facts, NOW + 1).pending.get(sourceSubject)).toEqual({
-    level: 'note',
-    raise: '1 APT package is out of date.',
-  });
-});
-
-test('stale, failed, or metadata-less checks never clear a source that still has packages', () => {
-  const now = NOW + 9 * DAY;
-  for (const observation of [
-    manager(NOW, [wget]),
-    { ...manager(now), result: { kind: 'unavailable', reason: 'permission denied' } },
-    { ...manager(now), result: { kind: 'available', metadataAt: null, updates: [] } },
-  ]) {
-    const facts = updateFacts([wget], {
-      managers: [{ installation: '/usr/bin/apt', manager: 'apt', observation }],
-      open: [{ kind: 'pending_update', level: 'note', subject: sourceSubject }],
-    });
-    expect(judge(facts, now).emptySources).toEqual([]);
-    expect(judge(facts, now).pending.get(sourceSubject)).toEqual({
-      level: 'note',
-      raise: '1 APT package is out of date.',
-    });
-  }
-});
-
-test('the Condition clears when the last package recovers', async () => {
-  await using h = await startHub();
-  await send(h, [manager(NOW, [wget, curl])]);
-  await evaluate(h);
+  // Clearing all packages ends the Condition.
   h.clock.now += 1;
-  await send(h, [manager(h.clock.now, [curl])]);
-  h.clock.now += 1;
-  await send(h, [manager(h.clock.now, [])]);
-  const [source] = await rows(h, 'true');
-  expect(source).toMatchObject({ actions: ['raised', 'cleared'] });
-  expect(source?.cleared_at).toEqual(new Date(h.clock.now));
+  await send(h, [
+    manager(h.clock.now, []),
+    { ...manager(h.clock.now, []), installation: '/other/apt' },
+  ]);
+  const clearedRows = await rows(h, `c.subject = '${sourceSubject}'`);
+  expect(clearedRows[0]).toMatchObject({ actions: ['raised', 'cleared'] });
+  expect(clearedRows[0]?.cleared_at).toEqual(new Date(h.clock.now));
   expect(await evaluate(h)).toEqual([]);
 });
 
-test('a package joining an open source retains its level and updates the count', () => {
-  const facts = updateFacts([wget, curl], {
-    open: [{ kind: 'pending_update', level: 'note', subject: sourceSubject }],
-  });
-  expect(judge(facts).pending).toEqual(
-    new Map([[sourceSubject, { level: 'note', raise: '2 APT packages are out of date.' }]]),
-  );
-});
-
-test('an aged security package keeps the source a warning when a newer one joins', () => {
-  const now = NOW + 4 * DAY;
-  const facts = updateFacts([pending, { ...pending, name: 'newer' }]);
-  facts.subjects = facts.subjects.map((subject) =>
-    subject.name === 'newer' ? { ...subject, security_since: new Date(now) } : subject,
-  );
-  expect(judge(facts, now).pending.get(sourceSubject)).toEqual({
-    level: 'warning',
-    raise: '2 APT packages are out of date, 2 of them are security updates.',
-  });
-});
-
-test('a held warning stays while any package has unknown security, whatever its order', () => {
-  const now = NOW + 4 * DAY + 1;
-  for (const updates of [
-    [
-      { ...curl, name: 'a-unknown' },
-      { ...pending, security: false },
-    ],
-    [
-      { ...pending, security: false },
-      { ...curl, name: 'z-unknown' },
-    ],
-  ]) {
-    const facts = updateFacts(updates, {
-      managers: [
-        { installation: '/usr/bin/apt', manager: 'apt', observation: manager(now, updates) },
-      ],
-      open: [{ kind: 'pending_update', level: 'warning', subject: sourceSubject }],
-    });
-    expect(judge(facts, now).pending.get(sourceSubject)?.level).toBe('warning');
-  }
-});
-
-test('local proof that the last package is gone ends the Condition in its Report', async () => {
+test('reboot age survives unavailable evidence, and between-judgment recoveries end both occurrences before recurrence', async () => {
   await using h = await startHub();
-  await send(h, [manager(NOW, [wget])]);
-  await evaluate(h);
+  await send(h, [manager(NOW)], { kind: 'available', observedAt: NOW, required: true });
+  expect((await evaluate(h)).map(({ kind, level }) => [kind, level])).toEqual([
+    ['pending_update', 'note'],
+    ['reboot_required', 'note'],
+  ]);
+
+  h.clock.now += 8 * DAY;
+  expect((await evaluate(h)).map(({ level }) => level)).toEqual(['warning', 'warning']);
+
+  // Unavailable reboot evidence holds the warning even under a longer limit.
+  await send(h, [manager(NOW)], {
+    kind: 'unavailable',
+    observedAt: h.clock.now,
+    reason: 'disabled',
+  });
+  const longer = parseConditionLimits({ updates: { rebootWarningDays: 30 } });
+  expect((await evaluate(h, longer)).find(({ kind }) => kind === 'reboot_required')?.level).toBe(
+    'warning',
+  );
+
+  // Recovery and recurrence between judgments close the old occurrences and start fresh notes.
+  h.clock.now += 1;
+  const recoveredAt = h.clock.now;
+  await send(h, [manager(recoveredAt, [])], {
+    kind: 'available',
+    observedAt: recoveredAt,
+    required: false,
+  });
+  h.clock.now += 1;
+  await send(h, [manager(h.clock.now)], {
+    kind: 'available',
+    observedAt: h.clock.now,
+    required: true,
+  });
+  expect((await evaluate(h)).map(({ firstDetected, level }) => ({ firstDetected, level }))).toEqual(
+    [
+      { firstDetected: h.clock.now, level: 'note' },
+      { firstDetected: h.clock.now, level: 'note' },
+    ],
+  );
+  const cleared: { id: string }[] = await h.db.sql`
+    SELECT id FROM conditions WHERE cleared_at = ${new Date(recoveredAt)}
+  `;
+  expect(cleared).toHaveLength(2);
+});
+
+test('fresh census or local proof clears packages while cached replays and older passes cannot refresh or recover', async () => {
+  await using h = await startHub();
+  await send(h, [manager(NOW)]);
+  const [first] = await evaluate(h);
+
+  // Cached replay keeps old checkedAt; older empty pass retires nothing.
+  h.clock.now += 4 * DAY;
+  await send(h, [manager(NOW)]);
+  expect((await evaluate(h))[0]).toMatchObject({
+    checkedAt: NOW,
+    evidence: 'old',
+    level: 'warning',
+  });
+  await send(h, [manager(NOW - 1, [])]);
+  expect((await evaluate(h))[0]?.level).toBe('warning');
+  await send(h, [], { kind: 'unavailable', observedAt: NOW - 1, reason: 'unsupported' });
+  expect(await evaluate(h)).toHaveLength(1);
+
+  // Metadata-less empty list and stale installed census hold; fresh empty census clears.
+  h.clock.now += 1;
+  const unknown = manager(h.clock.now, []);
+  if (unknown.result.kind === 'available') {
+    unknown.result.metadataAt = null;
+  }
+  await send(h, [unknown]);
+  expect((await evaluate(h))[0]?.firstDetected).toBe(first?.firstDetected);
+
+  h.clock.now += 1;
+  await send(h, [
+    { ...unknown, installed: { names: [], observedAt: NOW - 2 * DAY }, observedAt: h.clock.now },
+  ]);
+  expect(await evaluate(h)).toHaveLength(1);
+
   h.clock.now += 1;
   await send(h, [
     {
@@ -598,68 +466,81 @@ test('local proof that the last package is gone ends the Condition in its Report
       result: { kind: 'unavailable', reason: 'APT timed out' },
     },
   ]);
+  expect(await evaluate(h)).toEqual([]);
+
+  // Recurrence starts a second occurrence.
   h.clock.now += 1;
-  await send(h, [manager(h.clock.now, [wget])]);
+  await send(h, [manager(h.clock.now)]);
   await evaluate(h);
   expect((await rows(h, 'true')).map(({ actions }) => actions)).toEqual([
-    ['raised', 'cleared'],
+    ['raised', 'level_changed', 'cleared'],
     ['raised'],
   ]);
 });
 
-test('security and reboot ages warn strictly past their limits', () => {
-  expect(judge(updateFacts(), NOW + 3 * DAY).pending.get(sourceSubject)?.level).toBe('note');
-  expect(judge(updateFacts(), NOW + 3 * DAY + 1).pending.get(sourceSubject)?.level).toBe('warning');
-  const facts = updateFacts([], {
-    reboot: {
-      first_required_at: new Date(NOW),
-      observation: { kind: 'available', observedAt: NOW, required: true },
+test('future evidence is ignored, backlogged evidence ages from Hub confirmation, and NUL text is normalized', async () => {
+  await using h = await startHub();
+  await send(h, [manager(NOW + DAY)]);
+  expect(await evaluate(h)).toEqual([]);
+
+  await send(h, [manager(NOW - 10 * DAY)]);
+  expect((await evaluate(h))[0]).toMatchObject({ firstDetected: NOW, level: 'note' });
+
+  h.clock.now += 1;
+  await send(h, [
+    manager(h.clock.now, []),
+    {
+      ...manager(h.clock.now, [{ ...pending, available: '2\0', name: 'package\0name' }]),
+      installation: '/mock\0apt',
     },
-  });
-  expect(judge(facts, NOW + 7 * DAY).reboot).toMatchObject({ level: 'note' });
-  expect(judge(facts, NOW + 7 * DAY + 1).reboot).toEqual({
-    level: 'warning',
-    raise: 'A reboot is required; confirmed by the local reboot-required marker.',
-  });
+  ]);
+  const [normalized] = await evaluate(h);
+  expect(normalized?.subject).toBe(JSON.stringify(['apt', '/mock\uFFFDapt']));
+
+  h.clock.now += 1;
+  await send(h, [
+    manager(h.clock.now, []),
+    { ...manager(h.clock.now, []), installation: '/mock\0apt' },
+  ]);
+  expect(await evaluate(h)).toEqual([]);
 });
 
-test('missing reboot evidence holds, and fresh absence clears only that marker', () => {
-  expect(judge(updateFacts([])).reboot).toBe('hold');
-  const facts = updateFacts([], {
-    reboot: {
-      first_required_at: null,
-      observation: { kind: 'unavailable', observedAt: NOW, reason: 'unsupported' },
-    },
-  });
-  expect(judge(facts).reboot).toBe('hold');
-  facts.reboot = {
-    first_required_at: new Date(NOW),
-    observation: { kind: 'available', observedAt: NOW, required: false },
-  };
-  expect(judge(facts).reboot).toBe('clear');
-  expect(judge(facts, NOW + 2 * DAY).reboot).toMatchObject({ level: 'note' });
-});
+test('per-System limits override defaults, unpairing clears update Conditions, and re-pairing starts fresh occurrences', async () => {
+  await using h = await startHub();
+  await send(h, [manager(NOW)], { kind: 'available', observedAt: NOW, required: true });
+  await evaluate(h);
 
-const brew = (at: number, updates = [wget]): UpdateManager => ({
-  installation: '/opt/homebrew',
-  manager: 'homebrew',
-  observedAt: at,
-  result: { kind: 'available', metadataAt: at, updates },
-});
-const brewSubject = JSON.stringify(['homebrew', '/opt/homebrew']);
-const brewState = async (h: Hub) => {
-  const [stored]: { observed_at: Date; withdrawn: boolean }[] = await h.db.sql`
-    SELECT observed_at, withdrawn FROM update_managers
-    WHERE system = 'laptop-1' AND manager = 'homebrew'
+  h.clock.now += 2 * DAY;
+  const limits = parseConditionLimits({
+    systems: { 'laptop-1': { updates: { securityWarningDays: 1 } } },
+    updates: { securityWarningDays: 10 },
+  });
+  expect((await evaluate(h, limits)).find(({ kind }) => kind === 'pending_update')?.level).toBe(
+    'warning',
+  );
+
+  await unpair(h.db.sql, 'laptop-1');
+  expect(await evaluate(h)).toEqual([]);
+  const occurrences: { cleared_at: Date | null; kind: string }[] = await h.db.sql`
+    SELECT kind, cleared_at FROM conditions ORDER BY kind
   `;
-  const [held]: { count: number }[] = await h.db.sql`
-    SELECT count(*)::int AS count FROM update_subjects
-    WHERE system = 'laptop-1' AND manager = 'homebrew'
-  `;
-  return { held: held?.count, withdrawn: stored?.withdrawn };
-};
+  expect(occurrences.map(({ kind, cleared_at }) => [kind, cleared_at?.getTime()])).toEqual([
+    ['pending_update', h.clock.now],
+    ['reboot_required', h.clock.now],
+  ]);
 
-test('a package source a newer section leaves out is retired with its packages and its Condition', async () => {
+  // Re-pairing allows cached positive evidence to open fresh note occurrences.
+  await storeToken(h.db.sql, { pairedAt: h.clock.now, system: 'laptop-1', token: 'laptop-token' });
+  await send(h, [manager(NOW)], { kind: 'available', observedAt: NOW, required: true });
+  expect((await evaluate(h)).map(({ firstDetected, level }) => ({ firstDetected, level }))).toEqual(
+    [
+      { firstDetected: h.clock.now, level: 'note' },
+      { firstDetected: h.clock.now, level: 'note' },
+    ],
+  );
+});
+
+test('a package source a newer section leaves out is retired with its packages and Condition', async () => {
   await using h = await startHub();
   await send(h, [manager(NOW, [curl]), brew(NOW)]);
   await evaluate(h);
@@ -669,46 +550,34 @@ test('a package source a newer section leaves out is retired with its packages a
   const [retired] = await rows(h, `c.subject = '${brewSubject}'`);
   expect(retired).toMatchObject({ actions: ['raised', 'cleared'] });
   expect(retired?.cleared_at).toEqual(new Date(h.clock.now));
-  // The APT source it kept is untouched.
   expect(await evaluate(h)).toMatchObject([{ subject: sourceSubject }]);
 });
 
-test('a late Report from an earlier pass cannot bring a retired package source back, and a newer one does', async () => {
-  await using h = await startHub();
-  await send(h, [manager(NOW), brew(NOW)]);
-  h.clock.now = NOW + 2;
-  await send(h, [manager(NOW + 2)]);
-  // The pass at NOW + 1 listed Homebrew, and its Report arrives last.
-  await send(h, [manager(NOW + 1), brew(NOW + 1)]);
-  expect(await brewState(h)).toEqual({ held: 0, withdrawn: true });
-  expect(await evaluate(h)).toMatchObject([{ subject: sourceSubject }]);
-  h.clock.now = NOW + 3;
-  await send(h, [manager(NOW + 3), brew(NOW + 3)]);
-  expect(await brewState(h)).toEqual({ held: 1, withdrawn: false });
-});
-
-test('a late Report from a pass after retiring cannot restore a package source a still newer pass left out', async () => {
+test('late earlier Reports cannot restore a retired source, while a newer pass restores it and repeats retire late arrivals', async () => {
   await using h = await startHub();
   await send(h, [manager(NOW), brew(NOW)]);
   h.clock.now = NOW + 2;
   await send(h, [manager(NOW + 2)]);
   h.clock.now = NOW + 4;
   await send(h, [manager(NOW + 4)]);
-  // The pass at NOW + 3 listed Homebrew, and its Report arrives last.
+  // Earlier passes (before and after first retirement) cannot revive Homebrew.
+  await send(h, [manager(NOW + 1), brew(NOW + 1)]);
   await send(h, [manager(NOW + 3), brew(NOW + 3)]);
   expect(await brewState(h)).toEqual({ held: 0, withdrawn: true });
-});
 
-test('a package source a late earlier Report stores is retired by the next repeat of the newer pass', async () => {
-  await using h = await startHub();
-  h.clock.now = NOW + 2;
-  await send(h, [manager(NOW + 2)]);
-  // The earlier pass, which listed Homebrew, arrives after the newer one.
-  await send(h, [manager(NOW + 1), brew(NOW + 1)]);
+  // A strictly newer pass brings it back.
+  h.clock.now = NOW + 5;
+  await send(h, [manager(NOW + 5), brew(NOW + 5)]);
   expect(await brewState(h)).toEqual({ held: 1, withdrawn: false });
-  // The Collector repeats its latest section, which leaves Homebrew out.
-  await send(h, [manager(NOW + 2)]);
-  expect(await brewState(h)).toEqual({ held: 0, withdrawn: true });
+
+  // A source stored from a late Report before retirement is retired by a repeat of the newer pass.
+  await using repeat = await startHub();
+  repeat.clock.now = NOW + 2;
+  await send(repeat, [manager(NOW + 2)]);
+  await send(repeat, [manager(NOW + 1), brew(NOW + 1)]);
+  expect(await brewState(repeat)).toEqual({ held: 1, withdrawn: false });
+  await send(repeat, [manager(NOW + 2)]);
+  expect(await brewState(repeat)).toEqual({ held: 0, withdrawn: true });
 });
 
 test('a retired package source stays retired through unpairing, returns only with a newer pass, and can retire again', async () => {
@@ -719,81 +588,61 @@ test('a retired package source stays retired through unpairing, returns only wit
   await unpair(h.db.sql, 'laptop-1');
   await evaluate(h);
   await storeToken(h.db.sql, { pairedAt: h.clock.now, system: 'laptop-1', token: 'laptop-token' });
-  // Re-pairing accepts an identical cached observation again, but not one of
-  // a package source retired at that pass's time.
+
   await send(h, [manager(NOW + 2), brew(NOW + 2)]);
   expect(await brewState(h)).toEqual({ held: 0, withdrawn: true });
   h.clock.now = NOW + 3;
   await send(h, [manager(NOW + 3), brew(NOW + 3)]);
   expect(await brewState(h)).toEqual({ held: 1, withdrawn: false });
-  // Restored, it can be retired again by the next pass that leaves it out.
   h.clock.now = NOW + 4;
   await send(h, [manager(NOW + 4)]);
   expect(await brewState(h)).toEqual({ held: 0, withdrawn: true });
 });
 
-test('a Hub clock that steps back lets an earlier pass replace a package source stored ahead of it', async () => {
-  await using h = await startHub();
-  // Accepted within the five-minute tolerance, then the Hub's clock steps back.
-  await send(h, [manager(NOW), brew(NOW + 4 * 60_000, [wget])]);
-  h.clock.now = NOW - 10 * 60_000;
+test('future sections over 5 minutes ahead retire nothing, and Hub clock rollbacks allow updates and retirements without reviving retired sources', async () => {
+  // Future section > 5 min ahead retires nothing; clock rollback lets earlier pass replace or retire ahead source.
+  await using ahead = await startHub();
+  await send(ahead, [manager(NOW), brew(NOW + 4 * 60_000, [wget])]);
+  const tooFar = NOW + 6 * 60_000;
+  await send(ahead, [manager(tooFar)], {
+    kind: 'unavailable',
+    observedAt: tooFar,
+    reason: 'unsupported',
+  });
+  expect(await brewState(ahead)).toEqual({ held: 1, withdrawn: false });
+
+  ahead.clock.now = NOW - 10 * 60_000;
   const earlier = NOW - 15 * 60_000;
-  await send(h, [manager(earlier), brew(earlier, [wget, curl])], {
+  await send(ahead, [manager(earlier), brew(earlier, [wget, curl])], {
     kind: 'unavailable',
     observedAt: earlier,
     reason: 'unsupported',
   });
-  expect(await brewState(h)).toEqual({ held: 2, withdrawn: false });
-});
+  expect(await brewState(ahead)).toEqual({ held: 2, withdrawn: false });
 
-test('a Hub clock that steps back does not let a pass before retiring restore the package source', async () => {
-  await using h = await startHub();
-  await send(h, [manager(NOW), brew(NOW)]);
-  // Retired by a pass four minutes ahead, within the future tolerance.
-  const retiredAt = NOW + 4 * 60_000;
-  await send(h, [manager(retiredAt)]);
-  // The Hub's clock steps back, so the retiring time now reads as ahead of it.
-  h.clock.now = NOW - 10 * 60_000;
-  const earlier = NOW - 15 * 60_000;
-  await send(h, [manager(earlier), brew(earlier)], {
+  await send(ahead, [manager(ahead.clock.now)]);
+  expect(await brewState(ahead)).toEqual({ held: 0, withdrawn: true });
+
+  // A Hub clock rollback does not let a pass dated before retiring revive a retired source.
+  await using retired = await startHub();
+  await send(retired, [manager(NOW), brew(NOW)]);
+  await send(retired, [manager(NOW + 4 * 60_000)]);
+  retired.clock.now = NOW - 10 * 60_000;
+  await send(retired, [manager(earlier), brew(earlier)], {
     kind: 'unavailable',
     observedAt: earlier,
     reason: 'unsupported',
   });
-  expect(await brewState(h)).toEqual({ held: 0, withdrawn: true });
-  // An earlier pass that leaves it out never moves its time back, so a pass
-  // just after that one, still before retiring, cannot restore it either.
-  await send(h, [manager(earlier)], {
+  expect(await brewState(retired)).toEqual({ held: 0, withdrawn: true });
+  await send(retired, [manager(earlier)], {
     kind: 'unavailable',
     observedAt: earlier,
     reason: 'unsupported',
   });
-  const later = earlier + 60_000;
-  await send(h, [manager(later), brew(later)], {
+  await send(retired, [manager(earlier + 60_000), brew(earlier + 60_000)], {
     kind: 'unavailable',
-    observedAt: later,
+    observedAt: earlier + 60_000,
     reason: 'unsupported',
   });
-  expect(await brewState(h)).toEqual({ held: 0, withdrawn: true });
-});
-
-test('a section dated more than five minutes ahead of the Hub retires nothing', async () => {
-  await using h = await startHub();
-  await send(h, [manager(NOW), brew(NOW)]);
-  const ahead = NOW + 6 * 60_000;
-  await send(h, [manager(ahead)], {
-    kind: 'unavailable',
-    observedAt: ahead,
-    reason: 'unsupported',
-  });
-  expect(await brewState(h)).toEqual({ held: 1, withdrawn: false });
-});
-
-test('a package source stored ahead of the Hub clock is retired by a section that leaves it out', async () => {
-  await using h = await startHub();
-  // Accepted within the five-minute tolerance, then the Hub's clock steps back.
-  await send(h, [manager(NOW), brew(NOW + 4 * 60_000)]);
-  h.clock.now = NOW - 10 * 60_000;
-  await send(h, [manager(h.clock.now)]);
-  expect(await brewState(h)).toEqual({ held: 0, withdrawn: true });
+  expect(await brewState(retired)).toEqual({ held: 0, withdrawn: true });
 });

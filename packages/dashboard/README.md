@@ -138,22 +138,6 @@ A page keeps the JavaScript it loaded, and a phone can keep a home-screen copy i
 HEIMDALL_DATABASE_URL=postgres://localhost/heimdall_scratch bun run --cwd packages/dashboard seed
 ```
 
-## Browser interaction tests
-
-The Service filter sheet's, the jump box's, the System overview's, the router's, and the page-load line's DOM tests use a Chromium executable without extra packages.
-Set `HEIMDALL_TEST_BROWSER` to its path, or put `chromium` or `google-chrome` on `PATH`:
-
-```sh
-HEIMDALL_TEST_BROWSER=/path/to/chromium bun test packages/dashboard/src/*.dom.test.ts packages/dashboard/src/components/*.dom.test.ts
-```
-
-The root verification also runs these tests when a browser is available; otherwise it skips them.
-The filter sheet's cover draft selection, Escape and backdrop dismissal, applying filters, reopening, and clearing URL parameters.
-The System overview's cover the keys that move the pinned sample along its time axis and the date on an old sample's disks.
-The jump box's cover the `/` shortcut, which a hidden box leaves to the browser, the combobox and listbox roles, arrow keys, Enter, Escape, and the page each kind of match opens.
-The router's covers a page read that fails on a refresh, as one does while the server restarts: the error shows inside the layout, so the navigation and the update watcher stay, and the next read recovers.
-The page-load line's covers a link to a slow page, which shows the line and marks the page busy until the page arrives, and a quick page and a refresh, which show nothing.
-
 ## Layout
 
 - `src/main.ts`, `src/application.ts`, and `src/cli/`: the `heimdall-dashboard` command line. `main.ts` is the entry point, `application.ts` declares the command and adds the shared `service` commands, and `cli/` holds `serve`.

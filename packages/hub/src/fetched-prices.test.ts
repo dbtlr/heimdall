@@ -11,14 +11,11 @@ import { refreshSessionInsight } from './stored-insight.ts';
 import { migratedDatabase, startTestServer } from './testing/postgres.ts';
 import { seedRequests } from './testing/requests.ts';
 
-// A test run on its own would otherwise pay for `initdb` within its timeout.
 beforeAll(startTestServer, 60_000);
 
 const MODEL = 'test-model';
 const DAY_MS = 86_400_000;
 
-// The fetch's day and the day before it, in UTC, as the database's clock has
-// them.
 const days = async (sql: SQL) => {
   const [row]: { today: string }[] =
     await sql`SELECT to_char((now() AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS today`;
@@ -27,8 +24,6 @@ const days = async (sql: SQL) => {
   return { today, yesterday };
 };
 
-// A model's entry as the list gives it: dollars per million tokens, and the
-// list's window.
 const LISTED: ListedEntry = {
   cacheRead: 0.3,
   cacheWrite5m: 3.75,
@@ -42,7 +37,6 @@ const listed = (...entries: Partial<ListedEntry>[]): ListedModel => ({
   model: entries[0]?.model ?? MODEL,
 });
 
-// The same prices as a table entry, with the table's own window.
 const TABLED: PriceEntry = {
   cacheRead: 0.3,
   cacheWrite5m: 3.75,
@@ -60,7 +54,6 @@ const prepared = async (prices: { bundled?: PriceEntry[]; configured?: PriceEntr
   return db;
 };
 
-// Applies `models` as a fetch that starts now and answers at once.
 const appliedNow = async (sql: SQL, models: readonly ListedModel[]) =>
   applyFetchedPrices(sql, models, await startFetch(sql));
 
@@ -100,7 +93,7 @@ const costs = async (sql: SQL) => {
 };
 
 describe('a model the table has never priced', () => {
-  test('is priced from 2020-01-01 at the list price and window, so its earlier requests are priced after a refresh', async () => {
+  test('is priced from 2020-01-01 at the list price and window, so earlier requests are priced after refresh', async () => {
     await using db = await prepared();
     await seedRequests(db.sql, [{ at: '2024-05-01T00:00:00Z', id: 'old', input: 100_000 }]);
     await refreshSessionInsight(db.sql);
@@ -126,151 +119,105 @@ describe('a model the table has never priced', () => {
 });
 
 describe('a model the table already prices', () => {
-  test('takes a changed price from the fetch day, keeping the table window, and earlier days keep the old price', async () => {
+  test('applies changed prices from today keeping the table window, replaces same-day entries, and skips unchanged lists', async () => {
     await using db = await prepared({ bundled: [{ ...TABLED, input: 4 }] });
     const { today, yesterday } = await days(db.sql);
     await seedRequests(db.sql, [
       { at: `${yesterday}T23:59:59Z`, id: 'a-yesterday', input: 1_000_000 },
       { at: `${today}T00:00:00Z`, id: 'b-today', input: 1_000_000 },
     ]);
-
-    const applied = await appliedNow(db.sql, [listed({})]);
-
-    expect(applied.added).toEqual([{ from: today, model: MODEL, tiers: [0] }]);
-    expect(await fetchedRows(db.sql)).toEqual([
-      `test-model ${today} over -1: 3/15/0.3 window 200000`,
-    ]);
-    expect(await costs(db.sql)).toEqual({ 'a-yesterday': 4, 'b-today': 3 });
-  });
-
-  test('an unchanged list writes nothing and marks no totals', async () => {
-    await using db = await prepared({ bundled: [TABLED] });
-
-    const applied = await appliedNow(db.sql, [listed({ contextWindow: 5 })]);
-
-    expect(applied).toEqual({ added: [], skipped: [] });
-    expect(await fetchedRows(db.sql)).toEqual([]);
-    expect(await staleMarks(db.sql)).toBe(0);
-  });
-
-  test('an absent price matches only an absent one', async () => {
-    const { cacheRead: _absent, ...withoutCacheRead } = LISTED;
-    await using db = await prepared({ bundled: [TABLED] });
-
-    const applied = await appliedNow(db.sql, [{ entries: [withoutCacheRead], model: MODEL }]);
-
-    expect(applied.added.map((a) => a.model)).toEqual([MODEL]);
-  });
-
-  test('a second fetch of the same list adds nothing, after a new model, a change, or a dropped tier', async () => {
-    await using db = await prepared({
-      bundled: [TABLED, { ...TABLED, input: 6, promptOver: 100_000 }],
-    });
-    const list = [listed({ input: 2 }), listed({ model: 'new-model' })];
-    expect((await appliedNow(db.sql, list)).added).toHaveLength(2);
     await db.sql`DELETE FROM stale_ranges`;
 
-    expect(await appliedNow(db.sql, list)).toEqual({ added: [], skipped: [] });
+    expect(await appliedNow(db.sql, [listed({ contextWindow: 5, input: 4 })])).toEqual({
+      added: [],
+      skipped: [],
+    });
     expect(await staleMarks(db.sql)).toBe(0);
-  });
 
-  test('a second fetch the same day that finds a different price replaces that day entry', async () => {
-    await using db = await prepared({ bundled: [{ ...TABLED, input: 4 }] });
-    const { today } = await days(db.sql);
+    const applied = await appliedNow(db.sql, [listed({ input: 3 })]);
+    expect(applied.added).toEqual([{ from: today, model: MODEL, tiers: [0] }]);
+    expect(await costs(db.sql)).toEqual({ 'a-yesterday': 4, 'b-today': 3 });
 
-    await appliedNow(db.sql, [listed({ input: 3 })]);
+    await db.sql`DELETE FROM stale_ranges`;
+    expect(await appliedNow(db.sql, [listed({ input: 3 })])).toEqual({ added: [], skipped: [] });
+    expect(await staleMarks(db.sql)).toBe(0);
+
     await appliedNow(db.sql, [listed({ input: 2 })]);
-
     expect(await fetchedRows(db.sql)).toEqual([
       `test-model ${today} over -1: 2/15/0.3 window 200000`,
     ]);
   });
 
-  test('a new tier takes the window of the base entry in force today', async () => {
-    await using db = await prepared({ bundled: [TABLED] });
+  test('detects cache-write (5m/1h) and absent-vs-present price changes', async () => {
+    const { cacheRead: _absent, ...withoutCacheRead } = LISTED;
+    await using db = await prepared({
+      bundled: [
+        { ...TABLED, cacheWrite1h: 6, model: 'm-5m' },
+        { ...TABLED, cacheWrite1h: 6, model: 'm-1h' },
+        { ...TABLED, model: 'm-absent' },
+      ],
+    });
     const { today } = await days(db.sql);
 
-    await appliedNow(db.sql, [listed({}, { input: 6, promptOver: 272_000 })]);
+    const applied = await appliedNow(db.sql, [
+      listed({ cacheWrite1h: 6, cacheWrite5m: 4, model: 'm-5m' }),
+      listed({ cacheWrite1h: 7.5, model: 'm-1h' }),
+      { entries: [{ ...withoutCacheRead, model: 'm-absent' }], model: 'm-absent' },
+    ]);
 
-    expect(await fetchedRows(db.sql)).toEqual([
-      `test-model ${today} over 272000: 6/15/0.3 window 200000`,
+    expect(applied.added).toEqual([
+      { from: today, model: 'm-5m', tiers: [0] },
+      { from: today, model: 'm-1h', tiers: [0] },
+      { from: today, model: 'm-absent', tiers: [0] },
     ]);
   });
 
-  test('a new tier is written even at the prices a lower tier gives', async () => {
-    await using db = await prepared({ bundled: [TABLED] });
+  test('writes new tiers with the base window (even at base price), uses list window if only future bundled exists, and keeps dropped models', async () => {
+    await using db = await prepared({
+      bundled: [TABLED, { ...TABLED, model: 'future-only', validFrom: '2999-01-01' }],
+    });
     const { today } = await days(db.sql);
 
-    await appliedNow(db.sql, [listed({}, { promptOver: 100_000 })]);
-
-    expect(await fetchedRows(db.sql)).toEqual([
-      `test-model ${today} over 100000: 3/15/0.3 window 200000`,
+    await appliedNow(db.sql, [
+      listed({}, { promptOver: 100_000 }, { input: 6, promptOver: 272_000 }),
+      listed({ model: 'future-only' }),
+      listed({ model: 'other-model' }),
     ]);
-  });
-
-  test.each([
-    ['5-minute', { cacheWrite5m: 4 }],
-    ['1-hour', { cacheWrite1h: 7.5 }],
-  ])('a change only to the %s cache-write price adds an entry', async (_name, change) => {
-    await using db = await prepared({ bundled: [{ ...TABLED, cacheWrite1h: 6 }] });
-    const { today } = await days(db.sql);
-
-    const applied = await appliedNow(db.sql, [listed({ cacheWrite1h: 6, ...change })]);
-
-    expect(applied.added).toEqual([{ from: today, model: MODEL, tiers: [0] }]);
-  });
-
-  test('takes the list window when the table has no entry in force today', async () => {
-    await using db = await prepared({ bundled: [{ ...TABLED, validFrom: '2999-01-01' }] });
-    const { today } = await days(db.sql);
-
-    await appliedNow(db.sql, [listed({})]);
-
-    expect(await fetchedRows(db.sql)).toEqual([
-      `test-model ${today} over -1: 3/15/0.3 window 1000000`,
-    ]);
-  });
-
-  test('keeps the entries of a model the list drops', async () => {
-    await using db = await prepared();
-    await appliedNow(db.sql, [listed({}), listed({ model: 'other-model' })]);
-
     await appliedNow(db.sql, [listed({ model: 'other-model' })]);
 
-    expect(await fetchedRows(db.sql)).toHaveLength(2);
+    expect(await fetchedRows(db.sql)).toEqual([
+      `future-only ${today} over -1: 3/15/0.3 window 1000000`,
+      'other-model 2020-01-01 over -1: 3/15/0.3 window 1000000',
+      `test-model ${today} over 100000: 3/15/0.3 window 200000`,
+      `test-model ${today} over 272000: 6/15/0.3 window 200000`,
+    ]);
   });
 });
 
 describe('the entry a tier is compared with is the one the views price it by', () => {
-  test('an older configured entry wins over a newer bundled one, so the tier gets nothing', async () => {
+  test('compares against older configured or fetched entries over newer bundled ones, and against newer fetched entries', async () => {
     await using db = await prepared({
-      bundled: [{ ...TABLED, validFrom: '2026-06-01' }],
-      configured: [{ ...TABLED, input: 5, validFrom: '2026-01-01' }],
+      bundled: [{ ...TABLED, model: 'cfg-model', validFrom: '2026-06-01' }],
+      configured: [{ ...TABLED, input: 5, model: 'cfg-model', validFrom: '2026-01-01' }],
     });
-
-    expect(await appliedNow(db.sql, [listed({ input: 2 })])).toEqual({
-      added: [],
-      skipped: [],
-    });
-  });
-
-  test('an older fetched entry wins over a newer bundled one', async () => {
-    await using db = await prepared();
-    await appliedNow(db.sql, [listed({})]);
+    await appliedNow(db.sql, [listed({ model: 'fetch-model' })]);
     await syncPrices(db.sql, {
-      bundled: [{ ...TABLED, input: 4, validFrom: '2026-06-01' }],
-      configured: [],
+      bundled: [
+        { ...TABLED, model: 'cfg-model', validFrom: '2026-06-01' },
+        { ...TABLED, input: 4, model: 'fetch-model', validFrom: '2026-06-01' },
+      ],
+      configured: [{ ...TABLED, input: 5, model: 'cfg-model', validFrom: '2026-01-01' }],
     });
 
-    expect(await appliedNow(db.sql, [listed({})])).toEqual({ added: [], skipped: [] });
-  });
+    expect(
+      await appliedNow(db.sql, [
+        listed({ input: 2, model: 'cfg-model' }),
+        listed({ model: 'fetch-model' }),
+      ]),
+    ).toEqual({ added: [], skipped: [] });
 
-  test('of two fetched entries, the newer wins', async () => {
-    await using db = await prepared();
-    await appliedNow(db.sql, [listed({})]);
-    await appliedNow(db.sql, [listed({ input: 4 })]);
-
-    expect(await appliedNow(db.sql, [listed({ input: 4 })])).toEqual({
+    await appliedNow(db.sql, [listed({ input: 4, model: 'fetch-model' })]);
+    expect(await appliedNow(db.sql, [listed({ input: 4, model: 'fetch-model' })])).toEqual({
       added: [],
       skipped: [],
     });
@@ -278,45 +225,49 @@ describe('the entry a tier is compared with is the one the views price it by', (
 });
 
 describe('a tier the list no longer gives stops applying from the fetch day', () => {
-  test('a dropped tier takes the base price', async () => {
+  test('drops a removed tier to base price from today and reprices a moved threshold', async () => {
     await using db = await prepared({
-      bundled: [TABLED, { ...TABLED, input: 6, promptOver: 100_000 }],
+      bundled: [
+        TABLED,
+        { ...TABLED, input: 6, promptOver: 100_000 },
+        { ...TABLED, model: 'moved' },
+        { ...TABLED, input: 6, model: 'moved', promptOver: 100_000 },
+      ],
     });
     const { today, yesterday } = await days(db.sql);
     await seedRequests(db.sql, [
       { at: `${yesterday}T12:00:00Z`, id: 'a-yesterday', input: 200_000 },
       { at: `${today}T00:00:00Z`, id: 'b-today', input: 200_000 },
+      { at: `${today}T00:00:00Z`, id: 'c-between', input: 150_000, model: 'moved' },
+      { at: `${today}T00:00:00Z`, id: 'd-over', input: 250_000, model: 'moved' },
     ]);
 
-    const applied = await appliedNow(db.sql, [listed({})]);
+    const applied = await appliedNow(db.sql, [
+      listed({}),
+      listed({ model: 'moved' }, { input: 10, model: 'moved', promptOver: 200_000 }),
+    ]);
 
-    expect(applied.added).toEqual([{ from: today, model: MODEL, tiers: [100_000] }]);
-    expect(await costs(db.sql)).toEqual({ 'a-yesterday': 1.2, 'b-today': 0.6 });
-  });
-
-  test('a moved threshold takes the price the list now gives there', async () => {
-    await using db = await prepared({
-      bundled: [TABLED, { ...TABLED, input: 6, promptOver: 100_000 }],
+    expect(applied.added).toContainEqual({ from: today, model: MODEL, tiers: [100_000] });
+    expect(await costs(db.sql)).toEqual({
+      'a-yesterday': 1.2,
+      'b-today': 0.6,
+      'c-between': 0.45,
+      'd-over': 2.5,
     });
-    const { today } = await days(db.sql);
-    await seedRequests(db.sql, [
-      { at: `${today}T00:00:00Z`, id: 'a-between', input: 150_000 },
-      { at: `${today}T00:00:00Z`, id: 'b-over', input: 250_000 },
-    ]);
-
-    await appliedNow(db.sql, [listed({}, { input: 10, promptOver: 200_000 })]);
-
-    expect(await costs(db.sql)).toEqual({ 'a-between': 0.45, 'b-over': 2.5 });
   });
 });
 
 describe('a configured entry belongs to the operator', () => {
-  test('a configured tier gets nothing, and the other tiers still change', async () => {
+  test('leaves a configured tier untouched while updating other tiers, and keeps configured precedence in views', async () => {
     await using db = await prepared({
       bundled: [TABLED, { ...TABLED, input: 6, promptOver: 100_000 }],
-      configured: [{ ...TABLED, input: 5, validFrom: '2026-06-01' }],
+      configured: [{ ...TABLED, input: 5, validFrom: '2026-01-01' }],
     });
     const { today } = await days(db.sql);
+    await seedRequests(db.sql, [
+      { at: `${today}T00:00:00Z`, id: 'a-base', input: 10_000 },
+      { at: `${today}T00:00:00Z`, id: 'b-high', input: 200_000 },
+    ]);
 
     const applied = await appliedNow(db.sql, [
       listed({ input: 2 }, { input: 7, promptOver: 100_000 }),
@@ -326,181 +277,141 @@ describe('a configured entry belongs to the operator', () => {
     expect(await fetchedRows(db.sql)).toEqual([
       `test-model ${today} over 100000: 7/15/0.3 window 200000`,
     ]);
-  });
-
-  test('a configured entry wins in its tier over the fetched entry it was compared with', async () => {
-    await using db = await prepared({ configured: [{ ...TABLED, input: 5 }] });
-    await seedRequests(db.sql, [{ at: '2026-06-01T00:00:00Z', id: 'r', input: 1_000_000 }]);
-
-    await appliedNow(db.sql, [listed({ input: 2 })]);
-
-    expect(await costs(db.sql)).toEqual({ r: 5 });
+    expect(await costs(db.sql)).toEqual({ 'a-base': 0.05, 'b-high': 1.4 });
   });
 });
 
 describe('a price that looks like a unit error', () => {
-  test.each([
-    ['more than 100 times', 3 * 101],
-    ['less than a hundredth of', 3 / 101],
-  ])('a price %s the one in force skips the model, and says so', async (_name, input) => {
-    await using db = await prepared({ bundled: [TABLED] });
-
-    const applied = await appliedNow(db.sql, [listed({ input }), listed({ model: 'other' })]);
-
-    expect(applied.added.map((a) => a.model)).toEqual(['other']);
-    expect(applied.skipped).toEqual([
-      { kind: 'suspect', model: MODEL, reason: expect.stringContaining('input') },
-    ]);
-    expect(await fetchedRows(db.sql)).toEqual([
-      'other 2020-01-01 over -1: 3/15/0.3 window 1000000',
-    ]);
-  });
-
-  test.each([
-    ['exactly 100 times is taken', 3, 300, []],
-    ['exactly 100 times is taken where division rounds over 100', 0.57, 57, []],
-    ['just over 100 times is skipped', 3, 300.000_001, [MODEL]],
-  ])('a price %s', async (_name, inForce, input, skipped) => {
-    await using db = await prepared({ bundled: [{ ...TABLED, input: inForce }] });
-
-    const applied = await appliedNow(db.sql, [listed({ input })]);
-
-    expect(applied.skipped.map((s) => s.model)).toEqual(skipped);
-  });
-
-  test('is judged against the price a request in the tier gets today, from a lower tier when the table has none there', async () => {
-    await using db = await prepared({ bundled: [TABLED] });
-
-    const applied = await appliedNow(db.sql, [listed({}, { input: 3000, promptOver: 100_000 })]);
-
-    expect(applied.skipped.map((s) => s.model)).toEqual([MODEL]);
-  });
-
-  test('a tier whose entry in force today is configured is not compared, so the other tiers still change', async () => {
+  test('enforces the 100x / 1/100x ratio boundary while applying unaffected models', async () => {
     await using db = await prepared({
-      bundled: [TABLED, { ...TABLED, input: 6, promptOver: 100_000 }],
-      configured: [{ ...TABLED, input: 900 }],
+      bundled: [
+        { ...TABLED, input: 3, model: 'm-high' },
+        { ...TABLED, input: 3, model: 'm-low' },
+        { ...TABLED, input: 3, model: 'm-just-over' },
+        { ...TABLED, input: 3, model: 'm-exact' },
+        { ...TABLED, input: 0.57, model: 'm-round' },
+      ],
+    });
+
+    const applied = await appliedNow(db.sql, [
+      listed({ input: 3 * 101, model: 'm-high' }),
+      listed({ input: 3 / 101, model: 'm-low' }),
+      listed({ input: 300.000_001, model: 'm-just-over' }),
+      listed({ input: 300, model: 'm-exact' }),
+      listed({ input: 57, model: 'm-round' }),
+      listed({ model: 'other' }),
+    ]);
+
+    expect(applied.added.map((a) => a.model)).toEqual(['m-exact', 'm-round', 'other']);
+    expect(applied.skipped.map((s) => [s.model, s.kind])).toEqual([
+      ['m-high', 'suspect'],
+      ['m-low', 'suspect'],
+      ['m-just-over', 'suspect'],
+    ]);
+  });
+
+  test('judges new tiers against the lower tier in force, exempts configured tiers only at their exact threshold, and skips comparing zero/absent prices', async () => {
+    const { cacheRead: _absent, ...withoutCacheRead } = TABLED;
+    await using db = await prepared({
+      bundled: [
+        { ...TABLED, model: 'm-lower-tier' },
+        { ...TABLED, model: 'm-cfg-base' },
+        { ...TABLED, input: 6, model: 'm-cfg-base', promptOver: 100_000 },
+        { ...TABLED, model: 'm-cfg-new-tier' },
+        { ...withoutCacheRead, model: 'm-zero', output: 0 },
+      ],
+      configured: [
+        { ...TABLED, input: 900, model: 'm-cfg-base' },
+        { ...TABLED, input: 3, model: 'm-cfg-new-tier' },
+      ],
     });
     const { today } = await days(db.sql);
 
-    const applied = await appliedNow(db.sql, [listed({}, { input: 7, promptOver: 100_000 })]);
-
-    expect(applied).toEqual({
-      added: [{ from: today, model: MODEL, tiers: [100_000] }],
-      skipped: [],
-    });
-    expect(await fetchedRows(db.sql)).toEqual([
-      `test-model ${today} over 100000: 7/15/0.3 window 200000`,
-    ]);
-  });
-
-  test('only a tier configured at exactly its threshold escapes the 100 times check', async () => {
-    await using db = await prepared({ bundled: [TABLED], configured: [{ ...TABLED, input: 3 }] });
-
     const applied = await appliedNow(db.sql, [
-      listed({ input: 3 }, { input: 600, promptOver: 100_000 }),
+      listed(
+        { model: 'm-lower-tier' },
+        { input: 3000, model: 'm-lower-tier', promptOver: 100_000 },
+      ),
+      listed({ model: 'm-cfg-base' }, { input: 7, model: 'm-cfg-base', promptOver: 100_000 }),
+      listed(
+        { input: 3, model: 'm-cfg-new-tier' },
+        { input: 600, model: 'm-cfg-new-tier', promptOver: 100_000 },
+      ),
+      listed({ cacheRead: 300, model: 'm-zero', output: 3000 }),
     ]);
 
-    expect(applied.added).toEqual([]);
-    expect(applied.skipped.map((s) => [s.model, s.kind])).toEqual([[MODEL, 'suspect']]);
-  });
-
-  test('zero or absent prices are not compared', async () => {
-    const { cacheRead: _absent, ...withoutCacheRead } = TABLED;
-    await using db = await prepared({ bundled: [{ ...withoutCacheRead, output: 0 }] });
-
-    const applied = await appliedNow(db.sql, [listed({ cacheRead: 300, output: 3000 })]);
-
-    expect(applied.skipped).toEqual([]);
-    expect(applied.added.map((a) => a.model)).toEqual([MODEL]);
+    expect(applied.added).toEqual([
+      { from: today, model: 'm-cfg-base', tiers: [100_000] },
+      { from: today, model: 'm-zero', tiers: [0] },
+    ]);
+    expect(applied.skipped.map((s) => [s.model, s.kind])).toEqual([
+      ['m-lower-tier', 'suspect'],
+      ['m-cfg-new-tier', 'suspect'],
+    ]);
   });
 });
 
 describe('a price over $10,000 per million tokens is implausible', () => {
-  test('skips a model the table has never priced, so a corrected list later prices its history', async () => {
-    await using db = await prepared();
-
-    const applied = await appliedNow(db.sql, [listed({ input: 2_000_000 })]);
-
-    expect(applied).toEqual({
-      added: [],
-      skipped: [
-        {
-          kind: 'suspect',
-          model: MODEL,
-          reason:
-            'Its input price, 2000000 a million tokens, is over the ceiling of 10000 a million tokens, as a unit error would be.',
-        },
-      ],
+  test('accepts exactly $10,000, rejects higher prices for new and existing models in any tier, and accepts later corrections', async () => {
+    await using db = await prepared({
+      bundled: [{ ...TABLED, cacheWrite5m: 200, model: 'existing-tier' }],
     });
-    expect(await fetchedRows(db.sql)).toEqual([]);
-    expect((await appliedNow(db.sql, [listed({ input: 2 })])).added).toEqual([
-      { from: '2020-01-01', model: MODEL, tiers: [0] },
-    ]);
-  });
-
-  test('skips a model the table prices, in any tier and kind, even within 100 times of the price in force', async () => {
-    await using db = await prepared({ bundled: [{ ...TABLED, cacheWrite5m: 200 }] });
 
     const applied = await appliedNow(db.sql, [
-      listed({ cacheWrite5m: 200 }, { cacheWrite5m: 10_001, promptOver: 100_000 }),
+      listed({ input: 2_000_000, model: 'new-over' }),
+      listed({ model: 'exact-ceiling', output: 10_000 }),
+      listed(
+        { cacheWrite5m: 200, model: 'existing-tier' },
+        { cacheWrite5m: 10_001, model: 'existing-tier', promptOver: 100_000 },
+      ),
     ]);
 
+    expect(applied.added.map((a) => a.model)).toEqual(['exact-ceiling']);
     expect(applied.skipped).toEqual([
       {
         kind: 'suspect',
-        model: MODEL,
+        model: 'new-over',
+        reason:
+          'Its input price, 2000000 a million tokens, is over the ceiling of 10000 a million tokens, as a unit error would be.',
+      },
+      {
+        kind: 'suspect',
+        model: 'existing-tier',
         reason:
           'Its cacheWrite5m price over 100,000 prompt tokens, 10001 a million tokens, is over the ceiling of 10000 a million tokens, as a unit error would be.',
       },
     ]);
-    expect(await fetchedRows(db.sql)).toEqual([]);
-  });
-
-  test('takes a price of exactly $10,000 per million tokens', async () => {
-    await using db = await prepared();
-
-    const applied = await appliedNow(db.sql, [listed({ output: 10_000 })]);
-
-    expect(applied.skipped).toEqual([]);
-    expect(applied.added.map((a) => a.model)).toEqual([MODEL]);
+    expect((await appliedNow(db.sql, [listed({ input: 2, model: 'new-over' })])).added).toEqual([
+      { from: '2020-01-01', model: 'new-over', tiers: [0] },
+    ]);
   });
 });
 
-test('waits for the lock migrations and price loads take', async () => {
-  await using db = await prepared();
+test('waits for MIGRATION_LOCK and keeps fetched entries intact when bundled/configured prices re-sync', async () => {
+  await using db = await prepared({ bundled: [{ ...TABLED, input: 4 }] });
   const holder = await db.sql.reserve();
   try {
     await holder`BEGIN`;
     await holder`SELECT pg_advisory_xact_lock(hashtext(${MIGRATION_LOCK}))`;
     let done = false;
     const applying = (async () => {
-      await appliedNow(db.sql, [listed({})]);
+      await appliedNow(db.sql, [listed({}), listed({ model: 'new-model' })]);
       done = true;
     })();
-    await Bun.sleep(200);
+    await Bun.sleep(150);
     expect(done).toBe(false);
     await holder`COMMIT`;
     await applying;
-    expect(await fetchedRows(db.sql)).toHaveLength(1);
   } finally {
     await holder.release();
   }
-});
 
-test('loading the bundled and configured prices again leaves the fetched entries alone', async () => {
-  await using db = await prepared({ bundled: [{ ...TABLED, input: 4 }] });
-  await appliedNow(db.sql, [listed({}), listed({ model: 'new-model' })]);
   const fetched = await fetchedRows(db.sql);
-
-  await syncPrices(db.sql, { bundled: [], configured: [{ ...TABLED, input: 9 }] });
-
-  expect(await fetchedRows(db.sql)).toEqual(fetched);
   expect(fetched).toHaveLength(2);
+  await syncPrices(db.sql, { bundled: [], configured: [{ ...TABLED, input: 9 }] });
+  expect(await fetchedRows(db.sql)).toEqual(fetched);
 });
 
-// A price list serving MODEL at `input` dollars per million input tokens and
-// otherwise the table's prices and window.
 const servedList = (input: number) =>
   Response.json({
     [MODEL]: {

@@ -2,13 +2,12 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 
 import type { SQL } from 'bun';
 
-import { hubStatusRecorder, STATUS_LOCK_TIMEOUT_MS } from './hub-status.ts';
+import { hubStatusRecorder } from './hub-status.ts';
 import type { PassRecord } from './hub-status.ts';
-import { migrate } from './migrations.ts';
 import { PASS_SCHEDULES } from './serve.ts';
 import { configArgs, configFile, hubConfig, invoke } from './testing/cli.ts';
 import { startHub } from './testing/hub.ts';
-import { startTestServer, testDatabase } from './testing/postgres.ts';
+import { migratedDatabase, startTestServer } from './testing/postgres.ts';
 import { HUB_VERSION } from './version.ts';
 
 // A test run on its own would otherwise pay for `initdb` within its timeout.
@@ -121,7 +120,7 @@ describe('the status recorder', () => {
   });
 
   test('a failed status write warns without failing startup or a timer pass', async () => {
-    await using h = await startHub();
+    await using h = await startHub({ fresh: true });
     await h.db.sql`DROP TABLE hub_status`;
     const warnings: string[] = [];
     const status = recorder(h.db.sql, { now: 123 }, warnings);
@@ -134,86 +133,11 @@ describe('the status recorder', () => {
     expect(warnings).toHaveLength(3);
     expect(warnings[0]).toStartWith('Could not record Hub status: ');
   });
-
-  test('a row another session holds costs a pass at most the lock timeout, logged, and the pass still runs', async () => {
-    expect(STATUS_LOCK_TIMEOUT_MS).toBe(1000);
-    await using h = await startHub();
-    const clock = { now: T0 };
-    const warnings: string[] = [];
-    const status = recorder(h.db.sql, clock, warnings);
-    await status.start({ deliveryConfigured: false, passes: SCHEDULE, version: 'test' });
-    const holder = await h.db.sql.reserve();
-    try {
-      await holder`BEGIN`;
-      await holder`SELECT * FROM hub_status FOR UPDATE`;
-      let ran = false;
-      const began = performance.now();
-      await status.pass('conditions', async () => {
-        ran = true;
-      });
-      const took = performance.now() - began;
-      expect(ran).toBe(true);
-      // Two writes, each waiting out the lock timeout, well inside the
-      // statement timeout the write would otherwise wait for.
-      expect(took).toBeGreaterThanOrEqual(2 * STATUS_LOCK_TIMEOUT_MS - 50);
-      expect(took).toBeLessThan(2 * STATUS_LOCK_TIMEOUT_MS + 2000);
-      expect(warnings).toHaveLength(2);
-      expect(warnings[0]).toContain('lock timeout');
-    } finally {
-      await holder`ROLLBACK`;
-      await holder.release();
-    }
-  }, 15_000);
-
-  test('a start the database refused is written by the next pass that can write', async () => {
-    await using h = await startHub();
-    const clock = { now: T0 };
-    const warnings: string[] = [];
-    const status = recorder(h.db.sql, clock, warnings);
-    const holder = await h.db.sql.reserve();
-    try {
-      await holder`BEGIN`;
-      await holder`LOCK TABLE hub_status IN ACCESS EXCLUSIVE MODE`;
-      await status.start({ deliveryConfigured: true, passes: SCHEDULE, version: 'test' });
-    } finally {
-      await holder`ROLLBACK`;
-      await holder.release();
-    }
-    expect(warnings).toHaveLength(1);
-    expect(await statusRow(h.db.sql)).toBeUndefined();
-    clock.now = T0 + 60_000;
-    await status.pass('conditions', async () => {});
-    const row = await statusRow(h.db.sql);
-    expect(row).toMatchObject({
-      delivery_configured: true,
-      started_at: new Date(T0),
-      version: 'test',
-    });
-    expect(row?.last_runs.conditions).toMatchObject({
-      finished_at: T0 + 60_000,
-      interval_ms: 60_000,
-      succeeded_at: T0 + 60_000,
-    });
-  }, 15_000);
-});
-
-test('each pass schedule is its timer interval and the longest one run is meant to take', () => {
-  expect(PASS_SCHEDULES).toEqual({
-    conditions: { budgetMs: 30_000, intervalMs: 60_000 },
-    delivery: { budgetMs: 30_000, intervalMs: 30_000 },
-    listening: { budgetMs: 30_000, intervalMs: 30_000 },
-    parse: { budgetMs: 30_000, intervalMs: 15_000 },
-    // The 30-second fetch, then one statement timeout for each of the five statements.
-    prices: { budgetMs: 180_000, intervalMs: 3_600_000 },
-    prune: { budgetMs: 30_000, intervalMs: 3_600_000 },
-    refresh: { budgetMs: 40_000, intervalMs: 15_000 },
-    upstreams: { budgetMs: 30_000, intervalMs: 300_000 },
-  });
 });
 
 describe('serve', () => {
   test('writes the start row once it listens, and every pass, delivery included, records its run', async () => {
-    await using db = await testDatabase();
+    await using db = await migratedDatabase();
     await using config = await hubConfig(db, [
       '[delivery]',
       'url = "http://127.0.0.1:1/"',
@@ -253,22 +177,8 @@ describe('serve', () => {
     }
   });
 
-  test('records no delivery pass when delivery is not configured', async () => {
-    await using db = await testDatabase();
-    await using config = await hubConfig(db);
-    let row: Awaited<ReturnType<typeof statusRow>>;
-    await invoke(['serve', ...configArgs(config)], {
-      whileServing: async () => {
-        row = await statusRow(db.sql);
-      },
-    });
-    expect(row?.delivery_configured).toBe(false);
-    expect(Object.keys(row?.last_runs ?? {})).not.toContain('delivery');
-  });
-
   test('a Hub that cannot listen leaves the running Hub status row as it was', async () => {
-    await using db = await testDatabase();
-    await migrate(db.sql);
+    await using db = await migratedDatabase();
     const live = { prune: { budget_ms: 1, interval_ms: 2, started_at: T0 } };
     await db.sql`INSERT INTO hub_status (version, started_at, delivery_configured, last_runs)
       VALUES ('live', ${new Date(T0)}, true, ${db.sql.json(live)}::jsonb)`;

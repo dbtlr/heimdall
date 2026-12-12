@@ -73,3 +73,30 @@ test('a fragment that is a symbolic link is refused without being read', async (
     await rm(root, { force: true, recursive: true });
   }
 });
+
+test('plainTextProblems rejects control characters, invisible marks, and invalid UTF-8', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'heimdall-fragments-'));
+  try {
+    await mkdir(join(root, '.changes'));
+    const badContents = [
+      '- \u001b[31mred\n',
+      '- a\u0000b\n',
+      '- ok\r\n',
+      '- a\u202eb\n',
+      '- a\u200bb\n',
+    ];
+    await Promise.all(
+      badContents.map(async (content, index) => {
+        const name = `.changes/feature.x-${String(index)}.md`;
+        await writeFile(join(root, name), content);
+        const problems = await plainTextProblems(root, [name]);
+        expect(problems.join('\n')).toContain('control character or invisible mark');
+      }),
+    );
+    await writeFile(join(root, '.changes', 'feature.x.md'), Buffer.from([45, 32, 255, 10]));
+    const utf8Problems = await plainTextProblems(root, ['.changes/feature.x.md']);
+    expect(utf8Problems.join('\n')).toContain('not valid UTF-8');
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});

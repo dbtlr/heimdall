@@ -19,16 +19,18 @@ describe('judgeChanges', () => {
     });
   });
 
-  test.each([
-    'packages/hub/src/hub.ts',
-    'package.json',
-    'bun.lock',
-    'bunfig.toml',
-    'mise.toml',
-    'install-hub.sh',
-    '.github/workflows/release.yml',
-  ])('fails a change to %s without a fragment', (path) => {
-    expect(judge([modified(path)]).verdict).toBe('fail');
+  test('fails a change to any shipped path without a fragment', () => {
+    for (const path of [
+      'packages/hub/src/hub.ts',
+      'package.json',
+      'bun.lock',
+      'bunfig.toml',
+      'mise.toml',
+      'install-hub.sh',
+      '.github/workflows/release.yml',
+    ]) {
+      expect(judge([modified(path)]).verdict).toBe('fail');
+    }
   });
 
   test('passes a shipped change with an added or edited fragment, and names it for parsing', () => {
@@ -55,24 +57,20 @@ describe('judgeChanges', () => {
     expect(judge([modified('package.json'), added('.changes/old/x.md')]).verdict).toBe('fail');
   });
 
-  test.each(['.changes/feature.md', '.changes/breaking.md'])(
-    'fails the bare kind %s as a fragment name',
-    (path) => {
+  test('fails bare kinds and invalid fragment names, and accepts valid fragment names', () => {
+    for (const path of ['.changes/feature.md', '.changes/breaking.md']) {
       expect(judge([modified('package.json'), added(path)]).verdict).toBe('fail');
-    },
-  );
-
-  test.each(['.changes/feature.hmd-1.md', '.changes/breaking.hmd-1.md', '.changes/hmd-1.md'])(
-    'accepts %s as a fragment name',
-    (path) => {
+    }
+    const invalid = judge([modified('package.json'), added('.changes/bäd name.md')]);
+    expect(invalid.verdict).toBe('fail');
+    expect(invalid.reason).toContain('.changes/bäd name.md');
+    for (const path of [
+      '.changes/feature.hmd-1.md',
+      '.changes/breaking.hmd-1.md',
+      '.changes/hmd-1.md',
+    ]) {
       expect(judge([modified('package.json'), added(path)]).verdict).toBe('pass');
-    },
-  );
-
-  test('fails a fragment whose name Loom or the workflow would not take', () => {
-    const verdict = judge([modified('package.json'), added('.changes/bäd name.md')]);
-    expect(verdict.verdict).toBe('fail');
-    expect(verdict.reason).toContain('.changes/bäd name.md');
+    }
   });
 
   test('passes a shipped change with the skip-changelog label', () => {

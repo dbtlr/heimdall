@@ -25,11 +25,13 @@ const expectFailure = async (response: Response) => {
   expect(await response.text()).toBe(JSON.stringify(FAILURE));
 };
 
-test('a code redeems for its System and a new token, which authenticates Reports', async () => {
+test('a code has a 10-minute expiry, redeems normalized with no-store, and authenticates Reports without listing early', async () => {
   await using h = await startHub();
-  const code = await issue(h, 'desktop-1');
+  const issued = await issueCode(h.db.sql, { now: NOW, system: 'desktop-1' });
+  expect(issued.expiresAt).toBe(NOW + 10 * MINUTE);
 
-  const response = await redeem(h.hub, { code });
+  const normalized = ` ${issued.code.slice(0, 4).toLowerCase()}-${issued.code.slice(4)}\n`;
+  const response = await redeem(h.hub, { code: normalized });
 
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('no-store');
@@ -37,15 +39,8 @@ test('a code redeems for its System and a new token, which authenticates Reports
   expect(system).toBe('desktop-1');
   // 32 random bytes, base64url without padding.
   expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+  expect(await listSystems(h.db.sql)).toEqual([]);
   expect((await push(h.hub, report('desktop-1', [NOW]), { token })).status).toBe(200);
-});
-
-test('issuing answers when the code expires, 10 minutes later', async () => {
-  await using h = await startHub();
-
-  const issued = await issueCode(h.db.sql, { now: NOW, system: 'desktop-1' });
-
-  expect(issued.expiresAt).toBe(NOW + 10 * MINUTE);
 });
 
 test('the Hub keeps only the hashes of codes and tokens', async () => {
@@ -64,21 +59,17 @@ test('the Hub keeps only the hashes of codes and tokens', async () => {
   expect(Buffer.from(paired[0].token_hash)).toEqual(sha256(token));
 });
 
-test('a code redeems in any case, with or without its dash, inside whitespace', async () => {
+test("a code redeems once, and a later code replaces only that System's earlier code", async () => {
   await using h = await startHub();
-  const code = await issue(h, 'desktop-1');
+  const first = await issue(h, 'desktop-1');
+  const other = await issue(h, 'desktop-2');
+  const second = await issue(h, 'desktop-1');
 
-  const { system } = await pairWith(h, ` ${code.slice(0, 4).toLowerCase()}-${code.slice(4)}\n`);
-
-  expect(system).toBe('desktop-1');
-});
-
-test('a code redeems once', async () => {
-  await using h = await startHub();
-  const code = await issue(h, 'desktop-1');
-  await pairWith(h, code);
-
-  await expectFailure(await redeem(h.hub, { code }));
+  await expectFailure(await redeem(h.hub, { code: first }));
+  expect((await pairWith(h, second)).system).toBe('desktop-1');
+  // Single-use: a second redemption of the same code fails.
+  await expectFailure(await redeem(h.hub, { code: second }));
+  expect((await pairWith(h, other)).system).toBe('desktop-2');
 });
 
 test('a code redeems until 10 minutes after it was issued, and not from then on', async () => {
@@ -93,64 +84,46 @@ test('a code redeems until 10 minutes after it was issued, and not from then on'
   await expectFailure(await redeem(h.hub, { code: late }));
 });
 
-test("a later code replaces the System's earlier one, and leaves other Systems' codes", async () => {
+test('malformed, unknown, and non-JSON redemption bodies all fail with the uniform response', async () => {
   await using h = await startHub();
-  const first = await issue(h, 'desktop-1');
-  const other = await issue(h, 'desktop-2');
-  const second = await issue(h, 'desktop-1');
+  const bodies: unknown[] = [
+    { code: 'not-a-code' },
+    { code: 'ZZZZ-ZZZZ' },
+    {},
+    '{"code":',
+    '',
+    '["ZZZZ-ZZZZ"]',
+    'null',
+  ];
 
-  await expectFailure(await redeem(h.hub, { code: first }));
-  expect((await pairWith(h, second)).system).toBe('desktop-1');
-  expect((await pairWith(h, other)).system).toBe('desktop-2');
+  for (const body of bodies) {
+    // oxlint-disable-next-line no-await-in-loop -- 7 failures stay under the 10/min cap.
+    await expectFailure(await redeem(h.hub, body));
+  }
 });
 
-test('a System pairs before the Hub has heard from it, and is not listed until it reports', async () => {
-  await using h = await startHub();
-
-  await pairWith(h, await issue(h, 'desktop-1'));
-
-  expect(await listSystems(h.db.sql)).toEqual([]);
-});
-
-test.each([
-  ['a malformed code', { code: 'not-a-code' }],
-  ['an unknown code', { code: 'ZZZZ-ZZZZ' }],
-  ['a body without a code', {}],
-  ['a body that is not JSON', '{"code":'],
-  ['an empty body', ''],
-  ['a JSON array', '["ZZZZ-ZZZZ"]'],
-  ['JSON null', 'null'],
-])('%s fails like any other failed redemption', async (_, body) => {
-  await using h = await startHub();
-
-  await expectFailure(await redeem(h.hub, body));
-});
-
-test('a body over the size cap fails like any other, even around a live code', async () => {
+test('oversized bodies and mismatched Content-Length headers fail uniformly without spending a live code', async () => {
   await using h = await startHub();
   const code = await issue(h, 'desktop-1');
+  const oversized = { code, padding: 'x'.repeat(2048) };
 
-  await expectFailure(await redeem(h.hub, { code, padding: 'x'.repeat(2048) }));
+  await expectFailure(await redeem(h.hub, oversized));
+
+  const body = JSON.stringify(oversized);
+  for (const length of ['999999', '4']) {
+    // oxlint-disable-next-line no-await-in-loop -- one request at a time.
+    const response = await h.hub.fetch(
+      new Request('http://hub.test/api/v1/pair', {
+        body,
+        headers: { 'content-length': length, 'content-type': 'application/json' },
+        method: 'POST',
+      }),
+    );
+    // oxlint-disable-next-line no-await-in-loop -- one request at a time.
+    await expectFailure(response);
+  }
+
   expect((await pairWith(h, code)).system).toBe('desktop-1');
-});
-
-test.each([
-  ['overstates', '999999'],
-  ['understates', '4'],
-])('a body whose Content-Length %s its size fails like any other', async (_, length) => {
-  await using h = await startHub();
-  const code = await issue(h, 'desktop-1');
-  const body = JSON.stringify({ code, padding: 'x'.repeat(2048) });
-
-  const response = await h.hub.fetch(
-    new Request('http://hub.test/api/v1/pair', {
-      body,
-      headers: { 'content-length': length, 'content-type': 'application/json' },
-      method: 'POST',
-    }),
-  );
-
-  await expectFailure(response);
 });
 
 // Fails `n` redemptions with a code no System holds.
@@ -161,7 +134,7 @@ const failTimes = async (h: Hub, n: number) => {
   }
 };
 
-test('after 10 failed redemptions in a minute, the Hub refuses even a good code', async () => {
+test('after 10 failed redemptions in a minute, the Hub refuses even a good code without spending it', async () => {
   await using h = await startHub();
   const code = await issue(h, 'desktop-1');
   await failTimes(h, 10);
@@ -171,14 +144,17 @@ test('after 10 failed redemptions in a minute, the Hub refuses even a good code'
   expect(refused.status).toBe(429);
   expect(refused.headers.get('retry-after')).toBe('60');
   expect(await refused.json()).toEqual({ error: 'too many failed codes; try again later' });
-  // The refusal did not spend the code.
   h.clock.elapsed += MINUTE;
   expect((await pairWith(h, code)).system).toBe('desktop-1');
 });
 
-test('the failure cap rolls: each failure stops counting a minute after it', async () => {
+test('the failure cap rolls per failure and excludes successful redemptions', async () => {
   await using h = await startHub();
   await failTimes(h, 5);
+  for (const system of ['desktop-1', 'desktop-2']) {
+    // oxlint-disable-next-line no-await-in-loop -- one pairing at a time.
+    await pairWith(h, await issue(h, system));
+  }
   h.clock.elapsed = 30_000;
   await failTimes(h, 5);
   expect((await redeem(h.hub, { code: 'ZZZZ-ZZZZ' })).status).toBe(429);
@@ -191,39 +167,19 @@ test('the failure cap rolls: each failure stops counting a minute after it', asy
   expect(refused.headers.get('retry-after')).toBe('30');
 });
 
-// The window runs on a monotonic clock, so a wall clock stepped back by NTP or
-// an operator neither extends nor shortens a lockout. Codes still expire by the wall clock.
-test('a wall clock stepped back does not extend the lockout', async () => {
+// The window runs on a monotonic clock, so a wall clock stepped by NTP or an
+// operator neither extends nor shortens a lockout.
+test('wall-clock jumps forward or backward neither shorten nor extend the lockout', async () => {
   await using h = await startHub();
   const code = await issue(h, 'desktop-1');
   await failTimes(h, 10);
 
+  h.clock.now = NOW + 60 * MINUTE;
+  expect((await redeem(h.hub, { code: 'ZZZZ-ZZZZ' })).status).toBe(429);
+
   h.clock.now = NOW - 60 * MINUTE;
   h.clock.elapsed += MINUTE;
-
   expect((await pairWith(h, code)).system).toBe('desktop-1');
-});
-
-test('a wall clock stepped forward does not end the lockout early', async () => {
-  await using h = await startHub();
-  await failTimes(h, 10);
-
-  h.clock.now = NOW + 60 * MINUTE;
-
-  expect((await redeem(h.hub, { code: 'ZZZZ-ZZZZ' })).status).toBe(429);
-});
-
-test('successful redemptions do not count against the cap', async () => {
-  await using h = await startHub();
-  await failTimes(h, 9);
-  for (const system of ['desktop-1', 'desktop-2', 'desktop-3']) {
-    // oxlint-disable-next-line no-await-in-loop -- one pairing at a time.
-    await pairWith(h, await issue(h, system));
-  }
-
-  await failTimes(h, 1);
-
-  expect((await redeem(h.hub, { code: 'ZZZZ-ZZZZ' })).status).toBe(429);
 });
 
 test('redemptions in flight at once count against the cap together', async () => {
@@ -252,7 +208,7 @@ test('pairing again rotates the token: the old one works until the new code is r
   expect((await push(h.hub, report('laptop-1', [NOW + 15_000]), { token })).status).toBe(200);
 });
 
-test("unpairing revokes the System's token and keeps its history", async () => {
+test("unpairing revokes only that System's token and keeps its history", async () => {
   await using h = await startHub();
   await push(h.hub, report('laptop-1', [NOW]), { token: 'laptop-token' });
 
@@ -270,18 +226,12 @@ test("unpairing revokes the System's token and keeps its history", async () => {
   );
 });
 
-test("unpairing withdraws the System's pending code", async () => {
+test('unpairing withdraws a pending code and is a no-op for an unpaired System', async () => {
   await using h = await startHub();
   const code = await issue(h, 'desktop-1');
 
   expect(await unpair(h.db.sql, 'desktop-1')).toEqual({ revoked: false, withdrawn: true });
-
   await expectFailure(await redeem(h.hub, { code }));
-});
-
-test('unpairing a System that is not paired changes nothing', async () => {
-  await using h = await startHub();
-
   expect(await unpair(h.db.sql, 'desktop-1')).toEqual({ revoked: false, withdrawn: false });
 });
 

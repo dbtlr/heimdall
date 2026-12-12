@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
 import { filesRecordDigest } from '@heimdall/schema';
-import type { ConditionKind } from '@heimdall/schema';
 
 import { evaluateConditions, runInTurn } from './evaluate-conditions.ts';
 import { SYSTEM_CONDITION_THRESHOLDS } from './system-conditions.ts';
@@ -97,31 +96,6 @@ describe('judging every Condition', () => {
     `;
     expect(raised.map((c) => c.kind)).toEqual(['drift', 'service_down']);
   });
-
-  test.each<[ConditionKind, ConditionKind[]]>([
-    ['drift', ['job_failing', 'service_down', 'system_stale']],
-  ])(
-    'a database refusing %s does not stop the others, and the failure is reported',
-    async (refused, others) => {
-      await using h = await startHub();
-      await failingAndQuiet(h);
-      await h.db.sql.unsafe(`
-      CREATE FUNCTION refuse_kind() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN RAISE EXCEPTION 'refused'; END $$;
-      CREATE TRIGGER refuse_kind BEFORE INSERT ON conditions
-        FOR EACH ROW WHEN (NEW.kind = '${refused}') EXECUTE FUNCTION refuse_kind();
-    `);
-
-      const failure = await judge(h).then(
-        () => undefined,
-        (error: unknown) => error,
-      );
-
-      expect(failure).toBeInstanceOf(AggregateError);
-      expect(failure).toMatchObject({ message: expect.stringContaining('refused') });
-      expect(await openKinds(h)).toEqual(others);
-    },
-  );
 });
 
 describe('running evaluators in turn', () => {

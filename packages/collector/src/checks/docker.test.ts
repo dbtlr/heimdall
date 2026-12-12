@@ -16,9 +16,6 @@ type Answer = {
   status?: number;
 };
 
-// A fake Docker Engine on a unix socket in a temporary directory. `answers`
-// maps a request path to what the Engine says; any other path is a 404 like
-// the Engine's own.
 const stoppers: (() => Promise<void>)[] = [];
 afterEach(async () => {
   await Promise.all(stoppers.splice(0).map((stop) => stop()));
@@ -57,112 +54,118 @@ const fakeEngine = async (answers: Record<string, Answer>) => {
 };
 
 const engineAt = (path: string) => ({ endpoint: { kind: 'unix', path } as const, get: httpGet });
-
-// What the Engine answers for `docker inspect` of a container in the given state.
 const inspected = (state: Record<string, unknown>, name = 'web') => ({
   Id: 'abc123',
   Name: `/${name}`,
   State: { Error: '', ExitCode: 0, ...state },
 });
 
-describe('a container the Engine reports', () => {
-  test.each([true, false])('carries Config.Image while running is %s', async (running) => {
-    const { requested, socket } = await fakeEngine({
-      '/containers/web/json': {
-        body: {
-          ...inspected({ Running: running, Status: running ? 'running' : 'exited' }),
-          Config: { Image: 'ghcr.io/example/web:1.2.3' },
-          Image: 'sha256:resolved-image-id',
-        },
-      },
-    });
+describe('checkContainer states and images', () => {
+  test('maps running, exited, dead, paused, restarting, created, missing Status, and ignores healthcheck', async () => {
+    const cases: [string, Record<string, unknown>, { detail: string; state: ServiceCheckState }][] =
+      [
+        [
+          'running',
+          { Paused: false, Restarting: false, Running: true, Status: 'running' },
+          { detail: 'status running', state: 'up' },
+        ],
+        [
+          'exited',
+          { ExitCode: 137, Running: false, Status: 'exited' },
+          { detail: 'status exited, exit code 137', state: 'stopped' },
+        ],
+        [
+          'dead',
+          { ExitCode: 2, Running: false, Status: 'dead' },
+          { detail: 'status dead, exit code 2', state: 'stopped' },
+        ],
+        [
+          'paused',
+          { ExitCode: 1, Running: true, Status: 'paused' },
+          { detail: 'status paused', state: 'stopped' },
+        ],
+        [
+          'restarting',
+          { ExitCode: 1, Running: true, Status: 'restarting' },
+          { detail: 'status restarting', state: 'stopped' },
+        ],
+        [
+          'unhealthy-running',
+          { Health: { Status: 'unhealthy' }, Running: true, Status: 'running' },
+          { detail: 'status running', state: 'up' },
+        ],
+        [
+          'not-running-override',
+          { Running: false, Status: 'running' },
+          { detail: 'status running', state: 'stopped' },
+        ],
+        ['no-status-up', { Running: true }, { detail: 'status running', state: 'up' }],
+        ['no-status-down', { Running: false }, { detail: 'status not running', state: 'stopped' }],
+        [
+          'created',
+          { ExitCode: 3, Running: false, Status: 'created' },
+          { detail: 'status created', state: 'stopped' },
+        ],
+      ];
+    const answers = Object.fromEntries(
+      cases.map(([name, state]) => [`/containers/${name}/json`, { body: inspected(state, name) }]),
+    );
+    const { socket } = await fakeEngine(answers);
 
-    expect(await checkContainer('web', engineAt(socket))).toMatchObject({
-      image: 'ghcr.io/example/web:1.2.3',
-      state: running ? 'up' : 'stopped',
-    });
-    expect(requested).toEqual(['GET /containers/web/json']);
+    await Promise.all(
+      cases.map(async ([name, , expected]) => {
+        expect(await checkContainer(name, engineAt(socket))).toEqual(expected);
+      }),
+    );
   });
 
-  test.each([undefined, { Image: 'web:1\n' }])(
-    'omits an unusable Config.Image in %j without losing the check',
-    async (config) => {
-      const { socket } = await fakeEngine({
-        '/containers/web/json': {
-          body: { ...inspected({ Running: true, Status: 'running' }), Config: config },
+  test('carries Config.Image on running/stopped and omits absent or unusable images', async () => {
+    const { requested, socket } = await fakeEngine({
+      '/containers/badimg/json': {
+        body: {
+          ...inspected({ Running: true, Status: 'running' }, 'badimg'),
+          Config: { Image: 'web:1\n' },
         },
-      });
-
-      expect(await checkContainer('web', engineAt(socket))).toEqual({
-        detail: 'status running',
-        state: 'up',
-      });
-    },
-  );
-
-  test('running is up', async () => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': {
-        body: inspected({ Paused: false, Restarting: false, Running: true, Status: 'running' }),
+      },
+      '/containers/noimg/json': {
+        body: { ...inspected({ Running: true, Status: 'running' }, 'noimg'), Config: undefined },
+      },
+      '/containers/stopped/json': {
+        body: {
+          ...inspected({ Running: false, Status: 'exited' }, 'stopped'),
+          Config: { Image: 'ghcr.io/example/web:1.2.3' },
+          Image: 'sha256:resolved',
+        },
+      },
+      '/containers/up/json': {
+        body: {
+          ...inspected({ Running: true, Status: 'running' }, 'up'),
+          Config: { Image: 'ghcr.io/example/web:1.2.3' },
+          Image: 'sha256:resolved',
+        },
       },
     });
 
-    expect(await checkContainer('web', engineAt(socket))).toEqual({
+    expect(await checkContainer('up', engineAt(socket))).toMatchObject({
+      image: 'ghcr.io/example/web:1.2.3',
+      state: 'up',
+    });
+    expect(await checkContainer('stopped', engineAt(socket))).toMatchObject({
+      image: 'ghcr.io/example/web:1.2.3',
+      state: 'stopped',
+    });
+    expect(await checkContainer('noimg', engineAt(socket))).toEqual({
       detail: 'status running',
       state: 'up',
     });
+    expect(await checkContainer('badimg', engineAt(socket))).toEqual({
+      detail: 'status running',
+      state: 'up',
+    });
+    expect(requested[0]).toBe('GET /containers/up/json');
   });
 
-  test('exited is stopped, with its exit code', async () => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': {
-        body: inspected({ ExitCode: 137, Running: false, Status: 'exited' }),
-      },
-    });
-
-    expect(await checkContainer('web', engineAt(socket))).toEqual({
-      detail: 'status exited, exit code 137',
-      state: 'stopped',
-    });
-  });
-
-  // The Engine reports Running: true for these two, so the status decides.
-  test.each(['paused', 'restarting'])(
-    '%s is stopped though the Engine calls it running',
-    async (status) => {
-      const { socket } = await fakeEngine({
-        '/containers/web/json': { body: inspected({ ExitCode: 1, Running: true, Status: status }) },
-      });
-
-      expect(await checkContainer('web', engineAt(socket))).toEqual({
-        detail: `status ${status}`,
-        state: 'stopped',
-      });
-    },
-  );
-
-  test('dead is stopped', async () => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': { body: inspected({ ExitCode: 2, Running: false, Status: 'dead' }) },
-    });
-
-    expect(await checkContainer('web', engineAt(socket))).toEqual({
-      detail: 'status dead, exit code 2',
-      state: 'stopped',
-    });
-  });
-
-  test('is judged by running state alone, not by its own healthcheck', async () => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': {
-        body: inspected({ Health: { Status: 'unhealthy' }, Running: true, Status: 'running' }),
-      },
-    });
-
-    expect(await checkContainer('web', engineAt(socket))).toMatchObject({ state: 'up' });
-  });
-
-  test('is asked for with a GET of its encoded name, so a name cannot change the path', async () => {
+  test('URL-encodes container names and refuses . and .. without requesting the Engine', async () => {
     const { requested, socket } = await fakeEngine({
       '/containers/a%20b%2Fc/json': {
         body: inspected({ Running: true, Status: 'running' }, 'a b/c'),
@@ -170,155 +173,20 @@ describe('a container the Engine reports', () => {
     });
 
     expect(await checkContainer('a b/c', engineAt(socket))).toMatchObject({ state: 'up' });
+    await Promise.all(
+      ['.', '..'].map(async (bad) => {
+        expect(await checkContainer(bad, engineAt(socket))).toEqual({
+          detail: 'not a container name',
+          state: 'unknown',
+        });
+      }),
+    );
     expect(requested).toEqual(['GET /containers/a%20b%2Fc/json']);
   });
-
-  // A URL parser reads `.` and `..` as path segments, even as %2E, so they
-  // would ask for another endpoint.
-  test.each(['.', '..'])('named %s is never asked for', async (name) => {
-    const { requested, socket } = await fakeEngine({});
-
-    expect(await checkContainer(name, engineAt(socket))).toEqual({
-      detail: 'not a container name',
-      state: 'unknown',
-    });
-    expect(requested).toEqual([]);
-  });
 });
 
-describe('a container the Engine cannot say anything sure about is unknown', () => {
-  test('when the Engine fails (500)', async () => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': { body: { message: 'boom' }, status: 500 },
-    });
-
-    expect(await checkContainer('web', engineAt(socket))).toEqual({
-      detail: 'Docker answered 500',
-      state: 'unknown',
-    });
-  });
-
-  test('when the answer is not JSON', async () => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': { raw: '<html>proxy</html>' },
-    });
-
-    expect(await checkContainer('web', engineAt(socket))).toEqual({
-      detail: 'unexpected Docker answer',
-      state: 'unknown',
-    });
-  });
-
-  test.each([
-    ['no State', {}],
-    ['a Running that is not a boolean', { State: { Running: 'yes', Status: 'running' } }],
-  ])('when the answer has %s', async (_name, body) => {
-    const { socket } = await fakeEngine({ '/containers/web/json': { body } });
-
-    expect(await checkContainer('web', engineAt(socket))).toMatchObject({
-      detail: 'unexpected Docker answer',
-      state: 'unknown',
-    });
-  });
-
-  test('when the Engine does not answer in time', async () => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': {
-        body: inspected({ Running: true, Status: 'running' }),
-        delayMs: 500,
-      },
-    });
-
-    expect(await checkContainer('web', { ...engineAt(socket), timeoutMs: 50 })).toEqual({
-      detail: 'Docker timed out',
-      state: 'unknown',
-    });
-  });
-
-  test('when the endpoint is not a unix socket', async () => {
-    expect(
-      await checkContainer('web', {
-        endpoint: { host: 'tcp://10.0.0.1:2375', kind: 'unsupported' },
-        get: httpGet,
-      }),
-    ).toEqual({ detail: 'DOCKER_HOST is not a unix socket', state: 'unknown' });
-  });
-});
-
-describe('finding the Engine socket', () => {
-  test('is DOCKER_HOST when it is a unix URL', () => {
-    expect(
-      dockerEndpoint({ env: { DOCKER_HOST: 'unix:///run/user/1001/docker.sock' }, uid: 5 }),
-    ).toEqual({
-      kind: 'unix',
-      path: '/run/user/1001/docker.sock',
-    });
-  });
-
-  test('is DOCKER_HOST even when XDG_RUNTIME_DIR is set', () => {
-    expect(
-      dockerEndpoint({
-        env: { DOCKER_HOST: 'unix:///x.sock', XDG_RUNTIME_DIR: '/run/user/7' },
-        uid: 5,
-      }),
-    ).toEqual({ kind: 'unix', path: '/x.sock' });
-  });
-
-  test.each(['tcp://127.0.0.1:2375', 'unix://relative.sock', 'unix:///a.sock\nfoo', 'xunix:///a'])(
-    'is unsupported when DOCKER_HOST is %s',
-    (host) => {
-      expect(dockerEndpoint({ env: { DOCKER_HOST: host }, uid: 5 })).toEqual({
-        host,
-        kind: 'unsupported',
-      });
-    },
-  );
-
-  test('is docker.sock under XDG_RUNTIME_DIR when DOCKER_HOST is unset or empty', () => {
-    expect(dockerEndpoint({ env: { XDG_RUNTIME_DIR: '/run/user/7' }, uid: 5 })).toEqual({
-      kind: 'unix',
-      path: '/run/user/7/docker.sock',
-    });
-    expect(
-      dockerEndpoint({ env: { DOCKER_HOST: '', XDG_RUNTIME_DIR: '/run/user/7' }, uid: 5 }),
-    ).toEqual({
-      kind: 'unix',
-      path: '/run/user/7/docker.sock',
-    });
-  });
-
-  test('is under /run/user/<uid> when nothing else names it', () => {
-    expect(dockerEndpoint({ env: {}, uid: 1001 })).toEqual({
-      kind: 'unix',
-      path: '/run/user/1001/docker.sock',
-    });
-  });
-
-  test('ignores a relative XDG_RUNTIME_DIR', () => {
-    expect(dockerEndpoint({ env: { XDG_RUNTIME_DIR: 'run' }, uid: 1001 })).toEqual({
-      kind: 'unix',
-      path: '/run/user/1001/docker.sock',
-    });
-  });
-});
-
-// A 2xx or other status the Engine does not use for an inspect is not trusted.
-describe('an answer that is not exactly a 200', () => {
-  test.each([201])('a %i is unknown, even with a running body', async (status) => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': {
-        body: inspected({ Running: true, Status: 'running' }),
-        status,
-      },
-    });
-
-    expect(await checkContainer('web', engineAt(socket))).toEqual({
-      detail: `Docker answered ${String(status)}`,
-      state: 'unknown',
-    });
-  });
-
-  test('a redirect is unknown and is not followed', async () => {
+describe('checkContainer errors, status codes, identity, and size limits', () => {
+  test('treats non-200 responses, unfollowed redirects, bad JSON, malformed State, timeouts, and unsupported endpoints as unknown', async () => {
     let hits = 0;
     const elsewhere = Bun.serve({
       fetch: () => {
@@ -329,82 +197,103 @@ describe('an answer that is not exactly a 200', () => {
     });
     try {
       const { socket } = await fakeEngine({
-        '/containers/web/json': {
+        '/containers/badjson/json': { raw: '<html>proxy</html>' },
+        '/containers/badrun/json': { body: { State: { Running: 'yes', Status: 'running' } } },
+        '/containers/c201/json': {
+          body: inspected({ Running: true, Status: 'running' }, 'c201'),
+          status: 201,
+        },
+        '/containers/c500/json': { body: { message: 'boom' }, status: 500 },
+        '/containers/nostate/json': { body: {} },
+        '/containers/redir/json': {
           respond: () =>
             new Response(null, {
               headers: { location: `http://127.0.0.1:${String(elsewhere.port)}/` },
               status: 302,
             }),
         },
+        '/containers/slow/json': {
+          body: inspected({ Running: true, Status: 'running' }, 'slow'),
+          delayMs: 300,
+        },
       });
 
-      expect(await checkContainer('web', engineAt(socket))).toEqual({
+      expect(await checkContainer('c500', engineAt(socket))).toEqual({
+        detail: 'Docker answered 500',
+        state: 'unknown',
+      });
+      expect(await checkContainer('c201', engineAt(socket))).toEqual({
+        detail: 'Docker answered 201',
+        state: 'unknown',
+      });
+      expect(await checkContainer('redir', engineAt(socket))).toEqual({
         detail: 'Docker answered 302',
         state: 'unknown',
       });
       expect(hits).toBe(0);
+      await Promise.all(
+        ['badjson', 'nostate', 'badrun'].map(async (name) => {
+          expect(await checkContainer(name, engineAt(socket))).toEqual({
+            detail: 'unexpected Docker answer',
+            state: 'unknown',
+          });
+        }),
+      );
+      expect(await checkContainer('slow', { ...engineAt(socket), timeoutMs: 40 })).toEqual({
+        detail: 'Docker timed out',
+        state: 'unknown',
+      });
+      expect(
+        await checkContainer('web', {
+          endpoint: { host: 'tcp://10.0.0.1:2375', kind: 'unsupported' },
+          get: httpGet,
+        }),
+      ).toEqual({ detail: 'DOCKER_HOST is not a unix socket', state: 'unknown' });
     } finally {
       await elsewhere.stop(true);
     }
   });
-});
 
-describe('a 404', () => {
-  test.each([
-    ['Docker', { message: 'No such container: web' }],
-    [
-      'Podman',
-      {
-        cause: 'no such container',
-        message: 'no container with name or ID "web" found: no such container',
-        response: 404,
-      },
-    ],
-  ])('from %s saying no such container is stopped', async (_engine, body) => {
-    const { socket } = await fakeEngine({ '/containers/web/json': { body, status: 404 } });
-
-    expect(await checkContainer('web', engineAt(socket))).toEqual({
-      detail: 'no such container',
-      state: 'stopped',
-    });
-  });
-
-  test.each([
-    ['a page not found', 'page not found'],
-    ['a JSON message about something else', JSON.stringify({ message: 'page not found' })],
-    ['a message that is not text', JSON.stringify({ message: ['no such container'] })],
-  ])(
-    'with %s is unknown, since something other than the Engine may have answered',
-    async (_what, raw) => {
-      const { socket } = await fakeEngine({ '/containers/web/json': { raw, status: 404 } });
-
-      expect(await checkContainer('web', engineAt(socket))).toEqual({
-        detail: 'Docker answered 404',
-        state: 'unknown',
-      });
-    },
-  );
-});
-
-// Moby looks a name up as an exact name first and then as an ID prefix, so an
-// all-hex name like `cafe` can be answered with another container.
-describe('an answer about another container than the one asked for', () => {
-  const HEX = 'cafebabe1234';
-
-  test('is stopped as no such container when the name differs', async () => {
+  test('distinguishes Docker/Podman no-such-container 404s from non-Engine 404s', async () => {
     const { socket } = await fakeEngine({
-      '/containers/cafe/json': {
-        body: { ...inspected({ Running: true, Status: 'running' }, 'other'), Id: 'cafe00112233' },
+      '/containers/docker/json': { body: { message: 'No such container: docker' }, status: 404 },
+      '/containers/nonjson/json': { raw: 'page not found', status: 404 },
+      '/containers/nontext/json': {
+        raw: JSON.stringify({ message: ['no such container'] }),
+        status: 404,
+      },
+      '/containers/otherjson/json': {
+        raw: JSON.stringify({ message: 'page not found' }),
+        status: 404,
+      },
+      '/containers/podman/json': {
+        body: {
+          cause: 'no such container',
+          message: 'no container with name or ID "podman" found: no such container',
+          response: 404,
+        },
+        status: 404,
       },
     });
 
-    expect(await checkContainer('cafe', engineAt(socket))).toEqual({
-      detail: 'no such container',
-      state: 'stopped',
-    });
+    await Promise.all([
+      ...['docker', 'podman'].map(async (name) => {
+        expect(await checkContainer(name, engineAt(socket))).toEqual({
+          detail: 'no such container',
+          state: 'stopped',
+        });
+      }),
+      ...['nonjson', 'otherjson', 'nontext'].map(async (name) => {
+        expect(await checkContainer(name, engineAt(socket))).toEqual({
+          detail: 'Docker answered 404',
+          state: 'unknown',
+        });
+      }),
+    ]);
   });
 
-  test('is accepted when the recorded 12 to 64 hex digits start the ID', async () => {
+  test('verifies container Name or 12-64 hex ID prefix to avoid Moby prefix collisions', async () => {
+    const HEX = 'cafebabe1234';
     const { socket } = await fakeEngine({
       [`/containers/${HEX}/json`]: {
         body: {
@@ -412,168 +301,86 @@ describe('an answer about another container than the one asked for', () => {
           Id: `${HEX}${'0'.repeat(52)}`,
         },
       },
+      '/containers/cafe/json': {
+        body: { ...inspected({ Running: true, Status: 'running' }, 'other'), Id: 'cafe00112233' },
+      },
+      '/containers/cafebabe123g/json': {
+        body: { ...inspected({ Running: true, Status: 'running' }, 'web'), Id: 'cafebabe123g00' },
+      },
+      '/containers/deadbeef1234/json': {
+        body: { ...inspected({ Running: true, Status: 'running' }, 'web'), Id: '000000000000abcd' },
+      },
+      '/containers/neither/json': { body: { State: { Running: true, Status: 'running' } } },
+      '/containers/noslash/json': {
+        body: { Id: 'abc123', Name: 'noslash', State: { Running: true, Status: 'running' } },
+      },
     });
 
     expect(await checkContainer(HEX, engineAt(socket))).toMatchObject({ state: 'up' });
-  });
-
-  test('is stopped when the recorded hex digits do not start the ID', async () => {
-    const { socket } = await fakeEngine({
-      [`/containers/${HEX}/json`]: {
-        body: {
-          ...inspected({ Running: true, Status: 'running' }, 'web'),
-          Id: 'deadbeef1234abcd',
-        },
-      },
-    });
-
-    expect(await checkContainer(HEX, engineAt(socket))).toMatchObject({
-      detail: 'no such container',
-      state: 'stopped',
-    });
-  });
-
-  test.each([['a name with other characters', 'cafebabe123g']])(
-    'is not matched by ID prefix with %s',
-    async (_what, recorded) => {
-      const { socket } = await fakeEngine({
-        [`/containers/${recorded}/json`]: {
-          body: {
-            ...inspected({ Running: true, Status: 'running' }, 'web'),
-            Id: `${recorded.toLowerCase()}00`,
-          },
-        },
-      });
-
-      expect(await checkContainer(recorded, engineAt(socket))).toMatchObject({
-        detail: 'no such container',
-        state: 'stopped',
-      });
-    },
-  );
-
-  test('is stopped when its Name has no leading slash, which the Engine always puts there', async () => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': {
-        body: { Id: 'abc123', Name: 'web', State: { Running: true, Status: 'running' } },
-      },
-    });
-
-    expect(await checkContainer('web', engineAt(socket))).toEqual({
-      detail: 'no such container',
-      state: 'stopped',
-    });
-  });
-
-  test('is unknown when it names neither a Name nor an Id', async () => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': { body: { State: { Running: true, Status: 'running' } } },
-    });
-
-    expect(await checkContainer('web', engineAt(socket))).toEqual({
+    await Promise.all(
+      ['cafe', 'deadbeef1234', 'cafebabe123g', 'noslash'].map(async (name) => {
+        expect(await checkContainer(name, engineAt(socket))).toEqual({
+          detail: 'no such container',
+          state: 'stopped',
+        });
+      }),
+    );
+    expect(await checkContainer('neither', engineAt(socket))).toEqual({
       detail: 'unexpected Docker answer',
       state: 'unknown',
     });
   });
-});
 
-describe('the size of an answer', () => {
-  const MIB = 1024 * 1024;
-
-  test('a Content-Length over 1 MiB is unknown', async () => {
+  test('enforces the 1 MiB response size cap and maps transport failures', async () => {
+    const MIB = 1024 * 1024;
     const { socket } = await fakeEngine({
-      '/containers/web/json': {
-        respond: () => Response.json({ ...inspected({ Running: true }), Pad: 'x'.repeat(2 * MIB) }),
+      '/containers/big/json': {
+        respond: () =>
+          Response.json({ ...inspected({ Running: true }, 'big'), Pad: 'x'.repeat(2 * MIB) }),
+      },
+      '/containers/fit/json': {
+        body: {
+          ...inspected({ Running: true, Status: 'running' }, 'fit'),
+          Pad: 'x'.repeat(MIB - 1024),
+        },
       },
     });
 
-    expect(await checkContainer('web', engineAt(socket))).toEqual({
+    expect(await checkContainer('big', engineAt(socket))).toEqual({
       detail: 'Docker answer too large',
       state: 'unknown',
     });
-  });
+    expect(await checkContainer('fit', engineAt(socket))).toMatchObject({ state: 'up' });
 
-  test('an answer just under 1 MiB is read', async () => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': {
-        body: { ...inspected({ Running: true, Status: 'running' }), Pad: 'x'.repeat(MIB - 1024) },
-      },
-    });
-
-    expect(await checkContainer('web', engineAt(socket))).toMatchObject({ state: 'up' });
-  });
-});
-
-describe('what the state says', () => {
-  test('a container the Engine calls not running is stopped whatever its status says', async () => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': { body: inspected({ Running: false, Status: 'running' }) },
-    });
-
-    expect(await checkContainer('web', engineAt(socket))).toEqual({
-      detail: 'status running',
-      state: 'stopped',
-    });
-  });
-
-  test.each<[boolean, string, ServiceCheckState]>([
-    [true, 'status running', 'up'],
-    [false, 'status not running', 'stopped'],
-  ])('with Running %p and no Status says %p', async (running, detail, state) => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': { body: inspected({ Running: running }) },
-    });
-
-    expect(await checkContainer('web', engineAt(socket))).toEqual({ detail, state });
-  });
-
-  test('has an exit code only when the status is exited or dead', async () => {
-    const { socket } = await fakeEngine({
-      '/containers/web/json': {
-        body: inspected({ ExitCode: 3, Running: false, Status: 'created' }),
-      },
-    });
-
-    expect(await checkContainer('web', engineAt(socket))).toEqual({
-      detail: 'status created',
-      state: 'stopped',
-    });
+    await Promise.all(
+      (
+        [
+          [{ kind: 'failed', message: 'x', reason: 'timeout' }, 'Docker timed out'],
+          [{ kind: 'failed', message: 'x', reason: 'refused' }, 'Docker socket unreachable'],
+          [{ kind: 'failed', message: 'x', reason: 'reset' }, 'Docker connection reset'],
+          [
+            { kind: 'failed', message: 'x', reason: 'invalid response' },
+            'unexpected Docker answer',
+          ],
+          [
+            { kind: 'failed', message: 'EACCES: permission denied', reason: 'error' },
+            'could not request Docker: EACCES: permission denied',
+          ],
+        ] as [HttpGetResult, string][]
+      ).map(async ([result, detail]) => {
+        const get: HttpGet = () => Promise.resolve(result);
+        expect(
+          await checkContainer('web', {
+            endpoint: { kind: 'unix', path: '/run/user/1/docker.sock' },
+            get,
+          }),
+        ).toEqual({ detail, state: 'unknown' });
+      }),
+    );
   });
 });
 
-const asked = async (result: HttpGetResult) => {
-  const calls: Parameters<HttpGet>[] = [];
-  const get: HttpGet = (target, options) => {
-    calls.push([target, options]);
-    return Promise.resolve(result);
-  };
-  const outcome = await checkContainer('web', {
-    endpoint: { kind: 'unix', path: '/run/user/1/docker.sock' },
-    get,
-  });
-  return { calls, outcome };
-};
-
-// What the check asks of its transport, and how it reads each way the
-// transport can fail, with a fake in its place.
-describe('the request the check makes', () => {
-  test.each<[HttpGetResult, string]>([
-    [{ kind: 'failed', message: 'x', reason: 'timeout' }, 'Docker timed out'],
-    [{ kind: 'failed', message: 'x', reason: 'refused' }, 'Docker socket unreachable'],
-    [{ kind: 'failed', message: 'x', reason: 'reset' }, 'Docker connection reset'],
-    [{ kind: 'failed', message: 'x', reason: 'invalid response' }, 'unexpected Docker answer'],
-    [
-      { kind: 'failed', message: 'EACCES: permission denied', reason: 'error' },
-      'could not request Docker: EACCES: permission denied',
-    ],
-  ])('%j is unknown, saying %s', async (result, detail) => {
-    const { outcome } = await asked(result);
-
-    expect(outcome).toEqual({ detail, state: 'unknown' });
-  });
-});
-
-describe('the Engine socket, read from the real environment', () => {
+describe('dockerEndpoint resolution', () => {
   const keep = { host: process.env.DOCKER_HOST, runtime: process.env.XDG_RUNTIME_DIR };
   afterEach(() => {
     for (const [key, value] of [
@@ -588,22 +395,53 @@ describe('the Engine socket, read from the real environment', () => {
     }
   });
 
-  test('follows process.env and the process uid', () => {
+  test('prefers unix DOCKER_HOST, falls back to XDG_RUNTIME_DIR or /run/user/<uid>, and rejects non-unix DOCKER_HOST', () => {
+    expect(
+      dockerEndpoint({ env: { DOCKER_HOST: 'unix:///run/user/1001/docker.sock' }, uid: 5 }),
+    ).toEqual({ kind: 'unix', path: '/run/user/1001/docker.sock' });
+    expect(
+      dockerEndpoint({
+        env: { DOCKER_HOST: 'unix:///x.sock', XDG_RUNTIME_DIR: '/run/user/7' },
+        uid: 5,
+      }),
+    ).toEqual({ kind: 'unix', path: '/x.sock' });
+    for (const host of [
+      'tcp://127.0.0.1:2375',
+      'unix://relative.sock',
+      'unix:///a.sock\nfoo',
+      'xunix:///a',
+    ]) {
+      expect(dockerEndpoint({ env: { DOCKER_HOST: host }, uid: 5 })).toEqual({
+        host,
+        kind: 'unsupported',
+      });
+    }
+    expect(dockerEndpoint({ env: { XDG_RUNTIME_DIR: '/run/user/7' }, uid: 5 })).toEqual({
+      kind: 'unix',
+      path: '/run/user/7/docker.sock',
+    });
+    expect(
+      dockerEndpoint({ env: { DOCKER_HOST: '', XDG_RUNTIME_DIR: '/run/user/7' }, uid: 5 }),
+    ).toEqual({ kind: 'unix', path: '/run/user/7/docker.sock' });
+    expect(dockerEndpoint({ env: {}, uid: 1001 })).toEqual({
+      kind: 'unix',
+      path: '/run/user/1001/docker.sock',
+    });
+    expect(dockerEndpoint({ env: { XDG_RUNTIME_DIR: 'run' }, uid: 1001 })).toEqual({
+      kind: 'unix',
+      path: '/run/user/1001/docker.sock',
+    });
+
     delete process.env.DOCKER_HOST;
     delete process.env.XDG_RUNTIME_DIR;
-
     expect(dockerEndpoint()).toEqual({
       kind: 'unix',
       path: `/run/user/${String(process.getuid?.())}/docker.sock`,
     });
     process.env.DOCKER_HOST = 'unix:///here.sock';
     expect(dockerEndpoint()).toEqual({ kind: 'unix', path: '/here.sock' });
-
     delete process.env.DOCKER_HOST;
     process.env.XDG_RUNTIME_DIR = '/run/there';
     expect(dockerEndpoint()).toEqual({ kind: 'unix', path: '/run/there/docker.sock' });
   });
 });
-
-// The transport uses no proxy: a proxy has no way to reach the socket, and
-// would see the request if it were sent there.
