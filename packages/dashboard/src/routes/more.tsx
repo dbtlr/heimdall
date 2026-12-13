@@ -85,6 +85,11 @@ function More() {
           </Link>
         </li>
         <li>
+          <Link className={ROW} to="/doctor">
+            <RowLink label="Doctor">Hub capacity and history</RowLink>
+          </Link>
+        </li>
+        <li>
           <DashboardVersion />
         </li>
       </ul>

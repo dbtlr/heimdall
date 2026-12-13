@@ -25,8 +25,11 @@ export function ConditionChart({
   chart,
   color = PLOT_COLOR,
   height = HEIGHT,
+  labelled = true,
 }: {
   chart: PlotView;
+  // A chart with its own value labels keeps the shared trace and gradient.
+  labelled?: boolean;
   color?: string | undefined;
   height?: number | undefined;
 }) {
@@ -36,6 +39,7 @@ export function ConditionChart({
       domain={chart.domain}
       format={scaleLabel}
       height={height}
+      labelled={labelled}
       limits={chart.lines.map((line) => ({
         color: LEVEL_STROKE[line.level],
         label: line.label,

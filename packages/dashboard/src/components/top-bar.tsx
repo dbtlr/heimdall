@@ -86,7 +86,12 @@ export function TopBar({
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-3.5">
-          {fleet?.verdictShown === true && <FleetVerdict counts={fleet.counts} />}
+          {fleet?.verdictShown === true && (
+            <FleetVerdict
+              counts={fleet.counts}
+              scoped={location.pathname.replace(/\/$/u, '') === '/doctor'}
+            />
+          )}
           <div className="hidden sm:block">
             <JumpBox loadIndex={loadJumpIndex} shortcut />
           </div>

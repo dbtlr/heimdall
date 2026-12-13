@@ -54,10 +54,10 @@ export const sectionOf = (path: string): Section | undefined => {
 };
 
 // The bottom-bar tab a page belongs to: its section's own tab, else More,
-// which holds Systems, Maintenance, and the More page itself.
+// which holds Systems, Maintenance, Doctor, and the More page itself.
 export const phoneTabOf = (path: string): PhoneTab | undefined => {
   const section = sectionOf(path);
-  if (section === 'systems' || section === 'maintenance' || path.replace(/\/$/u, '') === '/more') {
+  if (section === 'systems' || section === 'maintenance' || /^\/(?:more|doctor)\/?$/u.test(path)) {
     return 'more';
   }
   return section;

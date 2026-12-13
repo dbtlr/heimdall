@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AgentsRouteImport } from './routes/agents'
 import { Route as CompareRouteImport } from './routes/compare'
+import { Route as DoctorRouteImport } from './routes/doctor'
 import { Route as HubRouteImport } from './routes/hub'
 import { Route as JobsRouteImport } from './routes/jobs'
 import { Route as MaintenanceRouteImport } from './routes/maintenance'
@@ -48,6 +49,11 @@ const AgentsRoute = AgentsRouteImport.update({
 const CompareRoute = CompareRouteImport.update({
   id: '/compare',
   path: '/compare',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DoctorRoute = DoctorRouteImport.update({
+  id: '/doctor',
+  path: '/doctor',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HubRoute = HubRouteImport.update({
@@ -138,6 +144,7 @@ export interface FileRoutesByFullPath {
   '/activity': typeof ActivityRoute
   '/agents': typeof AgentsRoute
   '/compare': typeof CompareRoute
+  '/doctor': typeof DoctorRoute
   '/hub': typeof HubRoute
   '/jobs': typeof JobsRoute
   '/maintenance': typeof MaintenanceRoute
@@ -160,6 +167,7 @@ export interface FileRoutesByTo {
   '/activity': typeof ActivityRoute
   '/agents': typeof AgentsRoute
   '/compare': typeof CompareRoute
+  '/doctor': typeof DoctorRoute
   '/hub': typeof HubRoute
   '/jobs': typeof JobsRoute
   '/maintenance': typeof MaintenanceRoute
@@ -183,6 +191,7 @@ export interface FileRoutesById {
   '/activity': typeof ActivityRoute
   '/agents': typeof AgentsRoute
   '/compare': typeof CompareRoute
+  '/doctor': typeof DoctorRoute
   '/hub': typeof HubRoute
   '/jobs': typeof JobsRoute
   '/maintenance': typeof MaintenanceRoute
@@ -207,6 +216,7 @@ export interface FileRouteTypes {
     | '/activity'
     | '/agents'
     | '/compare'
+    | '/doctor'
     | '/hub'
     | '/jobs'
     | '/maintenance'
@@ -229,6 +239,7 @@ export interface FileRouteTypes {
     | '/activity'
     | '/agents'
     | '/compare'
+    | '/doctor'
     | '/hub'
     | '/jobs'
     | '/maintenance'
@@ -251,6 +262,7 @@ export interface FileRouteTypes {
     | '/activity'
     | '/agents'
     | '/compare'
+    | '/doctor'
     | '/hub'
     | '/jobs'
     | '/maintenance'
@@ -274,6 +286,7 @@ export interface RootRouteChildren {
   ActivityRoute: typeof ActivityRoute
   AgentsRoute: typeof AgentsRoute
   CompareRoute: typeof CompareRoute
+  DoctorRoute: typeof DoctorRoute
   HubRoute: typeof HubRoute
   JobsRoute: typeof JobsRoute
   MaintenanceRoute: typeof MaintenanceRoute
@@ -320,6 +333,13 @@ declare module '@tanstack/react-router' {
       path: '/compare'
       fullPath: '/compare'
       preLoaderRoute: typeof CompareRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/doctor': {
+      id: '/doctor'
+      path: '/doctor'
+      fullPath: '/doctor'
+      preLoaderRoute: typeof DoctorRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/hub': {
@@ -442,6 +462,7 @@ const rootRouteChildren: RootRouteChildren = {
   ActivityRoute: ActivityRoute,
   AgentsRoute: AgentsRoute,
   CompareRoute: CompareRoute,
+  DoctorRoute: DoctorRoute,
   HubRoute: HubRoute,
   JobsRoute: JobsRoute,
   MaintenanceRoute: MaintenanceRoute,

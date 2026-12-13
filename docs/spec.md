@@ -563,8 +563,9 @@ recorded.
 
 The Hub measures archive growth and refresh work independently of System health
 ([ADR-0026](decisions/0026-the-hub-records-scale-history-and-reports-sustained-refresh-pressure.md)). It never sends a push for these measurements.
-Limits for statistics other than `max_requests`, Doctor and the statistics API
-remain separate work.
+[Doctor](../packages/dashboard/README.md#doctor) shows the recorded history and
+level changes. Limits for statistics other than `max_requests` and the
+statistics API remain separate work.
 
 ### Refresh observations
 
