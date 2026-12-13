@@ -7,8 +7,8 @@ import { ConditionGlyph } from './condition-glyph.tsx';
 
 const LEVELS = ['alert', 'warning', 'note'] satisfies ConditionLevel[];
 
-// The fleet verdict at the right end of the header: "All clear" when no paired
-// item is at alert or warning level, else each open level's glyph and count.
+// Doctor names the fleet explicitly because its Hub capacity warning can
+// coexist with an all-clear verdict for the paired Systems.
 export function FleetVerdict({
   counts,
   scoped = false,
