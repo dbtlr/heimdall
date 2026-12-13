@@ -46,7 +46,7 @@ Set `sleeps = true` on a System that sleeps, such as a laptop. Every Report carr
 
 ### Capturing transcripts
 
-`run` also uploads agent Session transcripts from the sources the configuration file lists in `[[sessions.sources]]`, and captures none when it lists no source ([ADR-0013](docs/decisions/0013-transcripts-upload-as-acknowledged-chunks-into-postgresql.md)). Each source names a Harness, `claude-code` or `codex`, and optionally a directory and a name:
+`run` also uploads agent Session transcripts from the sources the configuration file lists in `[[sessions.sources]]`, and captures none when it lists no source ([ADR-0013](docs/decisions/0013-transcripts-upload-as-acknowledged-chunks-into-postgresql.md)). Each source names a Harness, `claude-code`, `codex`, or `antigravity`, and optionally a directory and a name:
 
 ```toml
 [[sessions.sources]]
@@ -56,10 +56,15 @@ harness = "claude-code"            # ~/.claude, capturing projects/
 harness = "codex"                  # ~/.codex, capturing sessions/
 
 [[sessions.sources]]
+harness = "antigravity"            # ~/.gemini/antigravity-cli, capturing full conversation logs
+
+[[sessions.sources]]
 harness = "claude-code"
 dir = "~/.claude-work"             # absolute, or under ~
 name = "claude-work"
 ```
+
+For Antigravity CLI, set `dir` to the directory containing `brain/` if the host uses a separate profile, as an Agent Client Protocol (ACP) host can. Give each additional profile its own source name. Enabling a source uploads its existing history too, including prompts, responses, reasoning and tool output.
 
 `run` refuses to start when two sources share a name or a directory, even through a symbolic link, or a source names a Harness it does not know. A source whose directory does not exist is reported as absent and skipped. Every 60 seconds `run` reads what each source's files gained, writes it to a spool in the state directory, `spool.sqlite`, and uploads the spool to the Hub. The spool keeps whatever the Hub has not acknowledged, without a size limit, and `run` warns when it holds content from more than a day ago. Every Report carries the sources and the spool's size and age. The [spec](docs/spec.md#agent-session-transcripts) describes what is uploaded and the protocol.
 

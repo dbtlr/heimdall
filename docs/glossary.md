@@ -91,7 +91,7 @@ The small fixed set of host measurements: CPU, memory, disk, load, and uptime. S
 _Avoid_: metrics (too broad), telemetry
 
 **Harness**:
-An agent program, such as Claude Code or Codex, that runs Sessions and writes their transcripts.
+An agent program, such as Claude Code, Codex or Antigravity CLI, that runs Sessions and writes their transcripts.
 _Avoid_: client, IDE, model
 
 **Session**:
