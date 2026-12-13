@@ -4468,8 +4468,9 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     // Each range with a bound finds its Sessions through the request span
     // index, instead of every range scanning every Session. A range with no
-    // bound, or one that ends before it starts, which no trigger writes and
-    // tstzrange would refuse, keeps the plain match.
+    // bound keeps the plain match, and so does one whose since is more than
+    // 20 minutes after its until: no trigger writes one, and tstzrange would
+    // refuse its padded range.
     sql: `
       CREATE OR REPLACE FUNCTION expand_stale_ranges() RETURNS void
       LANGUAGE sql AS $$

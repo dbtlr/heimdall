@@ -835,7 +835,7 @@ describe('a change marks only the Sessions it can alter', () => {
     expect(await stale(db.sql)).toEqual(['recent stretches']);
   });
 
-  test('a range marks the Sessions with a request within 10 minutes of it, and a range ending before it starts marks none', async () => {
+  test('a range marks the Sessions whose request span overlaps it widened by 10 minutes on each side, and a range ending long before it starts marks only Sessions reaching both its edges', async () => {
     await using db = await database();
     await addSession(db.sql, { id: 'before-edge', requests: [100, 400] });
     await addSession(db.sql, { id: 'too-early', requests: [100, 399] });
