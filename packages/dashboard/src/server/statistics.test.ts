@@ -144,6 +144,8 @@ test('daily readings page in day and code-unit order, filter by statistic and da
   const sessions = await daily(h, '?statistic=sessions&from=2026-11-19&to=2026-11-21');
   expect(sessions.readings.map((r) => r.day)).toEqual(['2026-11-19', '2026-11-21']);
   expect(sessions.next).toBeNull();
+  // Every day that exists is a day, the years 0 to 99 included.
+  expect((await daily(h, '?statistic=sessions&from=0050-01-01')).readings).toHaveLength(39);
 });
 
 test('passes read a bounded range in execution order, a page at a time', async () => {

@@ -7,7 +7,7 @@ import type {
 } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
-import { instantOf, plain, UNAVAILABLE } from './read-answer.ts';
+import { instantOf, plain, singleParams, UNAVAILABLE } from './read-answer.ts';
 import { DAY_MS, STATISTICS } from './scale-types.ts';
 import type { ScaleReading, Statistic } from './scale-types.ts';
 import {
@@ -55,7 +55,8 @@ const dayOf = (value: string): number | undefined => {
   if (match === null) {
     return undefined;
   }
-  const at = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  // setUTCFullYear, unlike Date.UTC, keeps the years 0 to 99 as written.
+  const at = new Date(0).setUTCFullYear(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
   return isoDay(at) === value ? at : undefined;
 };
 
@@ -75,24 +76,6 @@ const dailyCursorOf = (value: string) => {
 // A passes cursor: a pass id, a positive bigint without leading zeros.
 const passCursorOf = (value: string): string | undefined =>
   /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= MAX_BIGINT ? value : undefined;
-
-// The route's own parameters, each given at most once and never empty.
-const singleParams = <K extends string>(
-  url: URL,
-  names: readonly K[],
-): Partial<Record<K, string>> | Response => {
-  const params: Partial<Record<K, string>> = {};
-  for (const name of names) {
-    const values = url.searchParams.getAll(name);
-    if (values.length > 1 || values.some((value) => value === '')) {
-      return plain(400, `Give ${name} once, with a non-empty value.`);
-    }
-    if (values[0] !== undefined) {
-      params[name] = values[0];
-    }
-  }
-  return params;
-};
 
 // Runs a read in one snapshot, answering 503 when the database fails or the
 // Hub has not migrated.

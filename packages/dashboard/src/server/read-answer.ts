@@ -16,6 +16,25 @@ export const unpairedParam = (url: URL): boolean | Response => {
   return unpaired.length > 0;
 };
 
+// A route's own parameters, each given at most once and never empty, or a
+// 400 naming the first that is not.
+export const singleParams = <K extends string>(
+  url: URL,
+  names: readonly K[],
+): Partial<Record<K, string>> | Response => {
+  const params: Partial<Record<K, string>> = {};
+  for (const name of names) {
+    const values = url.searchParams.getAll(name);
+    if (values.length > 1 || values.some((value) => value === '')) {
+      return plain(400, `Give ${name} once, with a non-empty value.`);
+    }
+    if (values[0] !== undefined) {
+      params[name] = values[0];
+    }
+  }
+  return params;
+};
+
 // A date, `T`, and a time to the minute or second with optional fractions,
 // then `Z` or an offset.
 const ISO_TIME =

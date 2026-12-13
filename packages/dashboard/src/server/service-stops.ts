@@ -1,7 +1,7 @@
 import type { ServiceStopsRead } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
-import { instantOf, plain, UNAVAILABLE, unpairedParam } from './read-answer.ts';
+import { instantOf, plain, singleParams, UNAVAILABLE, unpairedParam } from './read-answer.ts';
 
 type Stop = ServiceStopsRead['stops'][number];
 
@@ -73,25 +73,21 @@ export const serviceStopsAnswer = async ({
   if (unpaired instanceof Response) {
     return unpaired;
   }
-  for (const name of ['system', 'service', 'since']) {
-    const values = url.searchParams.getAll(name);
-    if (values.length > 1 || values.some((value) => value === '')) {
-      return plain(400, `Give ${name} once, with a non-empty value.`);
-    }
+  const params = singleParams(url, ['system', 'service', 'since'] as const);
+  if (params instanceof Response) {
+    return params;
   }
-  const sinceParam = url.searchParams.get('since');
-  const since = sinceParam === null ? undefined : instantOf(sinceParam);
-  if (sinceParam !== null && since === undefined) {
+  const since = params.since === undefined ? undefined : instantOf(params.since);
+  if (params.since !== undefined && since === undefined) {
     return plain(400, 'Give since as an ISO 8601 date and time, such as 2026-10-24T07:40:05Z.');
   }
-  const system = url.searchParams.get('system');
-  const service = url.searchParams.get('service');
+  const { service, system } = params;
   try {
     const stops = await readServiceStops(await database(), {
       includeUnpaired: unpaired,
-      ...(service === null ? {} : { service }),
+      ...(service === undefined ? {} : { service }),
       ...(since === undefined ? {} : { since }),
-      ...(system === null ? {} : { system }),
+      ...(system === undefined ? {} : { system }),
     });
     return Response.json({ stops });
   } catch (error) {
