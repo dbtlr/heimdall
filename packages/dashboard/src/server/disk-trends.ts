@@ -41,11 +41,17 @@ export const readDiskTrends = async (
       SELECT r.*,
         extract(epoch FROM (r.bucket - newest.bucket))::float8 / 86400 AS day,
         lag(total_max) OVER (PARTITION BY mount ORDER BY r.bucket) AS previous_total
-      FROM disk_rollups r, newest
-      WHERE r.system = ${system}
-        AND (${mount}::text IS NULL OR r.mount = ${mount})
-        AND r.bucket <= newest.bucket
-        AND r.bucket >= newest.bucket - make_interval(days => ${GROWTH_DAYS}::int)
+      FROM newest
+      -- Probe the seven days after finding the anchor. Flattening this join
+      -- can scan a year of readings before applying the bucket bounds.
+      CROSS JOIN LATERAL (
+        SELECT mount, bucket, total_max, used_max FROM disk_rollups
+        WHERE system = ${system}
+          AND (${mount}::text IS NULL OR mount = ${mount})
+          AND bucket <= newest.bucket
+          AND bucket >= newest.bucket - make_interval(days => ${GROWTH_DAYS}::int)
+        OFFSET 0
+      ) r
     ), segmented AS (
       SELECT *, max(bucket) FILTER (
         WHERE previous_total IS NOT NULL AND abs(total_max - previous_total) > abs(previous_total) * ${SIZE_CHANGE_FRACTION}

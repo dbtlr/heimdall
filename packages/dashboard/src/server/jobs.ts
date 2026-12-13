@@ -1,10 +1,8 @@
 // What the Jobs page reads. Three statements over every paired System, so
-// their count does not grow with Systems or jobs. Each job's runs are its
-// newest STRIP_RUNS only, found by the key of the run table. One lookup, the
-// oldest run received since the job was last first mirrored, reads a job's
-// stored runs, so its cost grows with the runs the Hub keeps for that job,
-// bounded by the 90-day prune (tens of milliseconds for a job with 130,000
-// runs).
+// their count does not grow with Systems or jobs. History supplies at most
+// STRIP_RUNS stored runs per job. A separate lookup finds the earliest
+// start in the backlog received since the job was first mirrored, which
+// can move the cutoff for missed runs earlier.
 
 import { latestScheduledTime, nextScheduledTime } from '@heimdall/schema';
 import type { SQL } from 'bun';
@@ -27,7 +25,7 @@ const HISTORY_MS = 90 * DAY_MS;
 
 type JobRow = {
   first_mirrored_at: Date | null;
-  oldest_run_since_mirrored: Date | null;
+  oldest_backlog_run: Date | null;
   latest_run: RunRow['latest_run'] | null;
   name: string;
   record: unknown;
@@ -50,9 +48,10 @@ const keyOf = (system: string, job: string) => JSON.stringify([system, job]);
 const readJobRows = (sql: SQL): Promise<JobRow[]> => sql`
   SELECT r.system, r.name, r.record, u.latest_run, s.time_zone, f.first_mirrored_at,
     (
-      SELECT min(j.started_at) FROM job_runs j
-      WHERE j.system = r.system AND j.job = r.name AND j.received_at >= f.first_mirrored_at
-    ) AS oldest_run_since_mirrored
+      SELECT min(j.started_at) FILTER (WHERE j.received_at >= f.first_mirrored_at)
+      FROM job_runs j
+      WHERE j.system = r.system AND j.job = r.name AND j.started_at < f.first_mirrored_at
+    ) AS oldest_backlog_run
   FROM mirrored_records r
   JOIN paired_systems p ON p.system = r.system
   LEFT JOIN mirrored_runs u ON u.system = r.system AND u.job = r.name
@@ -69,8 +68,9 @@ const readOpenJobConditions = (sql: SQL): Promise<OpenRow[]> => sql`
   WHERE c.kind IN ('job_failing', 'job_overdue') AND c.cleared_at IS NULL
 `;
 
-// Each recorded job's newest STRIP_RUNS runs, newest first, by the run table's
-// key (system, job, started_at).
+// Take just the keys first. Asking for the results inside the LIMIT can
+// make PostgreSQL walk the fleet's time index backwards for each job, even
+// for a monthly job whose 14th run is over a year old.
 const readStoredRuns = (sql: SQL): Promise<StoredRunRow[]> => sql`
   SELECT j.system, j.job, r.started_at, r.finished_at, r.exit_status
   FROM (
@@ -80,12 +80,13 @@ const readStoredRuns = (sql: SQL): Promise<StoredRunRow[]> => sql`
     WHERE m.kind = 'job'
   ) j
   CROSS JOIN LATERAL (
-    SELECT started_at, finished_at, exit_status
+    SELECT started_at
     FROM job_runs
     WHERE system = j.system AND job = j.job
     ORDER BY started_at DESC
     LIMIT ${STRIP_RUNS}
-  ) r
+  ) recent
+  JOIN job_runs r ON r.system = j.system AND r.job = j.job AND r.started_at = recent.started_at
 `;
 
 const toStoredRun = (row: StoredRunRow): JobRun => ({
@@ -177,7 +178,7 @@ const jobRow = (
   const earlierRuns =
     row.first_mirrored_at === null
       ? history.map(({ started }) => started)
-      : [row.oldest_run_since_mirrored?.getTime() ?? Infinity];
+      : [row.oldest_backlog_run?.getTime() ?? Infinity];
   const existed = Math.min(row.first_mirrored_at?.getTime() ?? now - HISTORY_MS, ...earlierRuns);
   const runs =
     latestRun === undefined || history.some(({ started }) => started === latestRun.started)

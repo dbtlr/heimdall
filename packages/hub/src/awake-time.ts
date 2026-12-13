@@ -29,6 +29,9 @@ export const awakeCutoffOf = async (
   tx: SQL,
   { maxGraceMs, system, through }: { maxGraceMs: number; system: string; through: number },
 ): Promise<AwakeCutoff> => {
+  // Every stored bucket holds at least one sample. Even across sleep, at
+  // most this many buckets can contribute to the longest grace period.
+  const required = Math.ceil(maxGraceMs / SAMPLE_INTERVAL_MS);
   const buckets: BucketRow[] = await tx`
     SELECT bucket, awake_samples FROM (
       SELECT bucket, LEAST(samples, ${SAMPLES_PER_BUCKET}) AS counted,
@@ -36,8 +39,10 @@ export const awakeCutoffOf = async (
       FROM vitals_rollups
       WHERE system = ${system} AND bucket <= ${new Date(through)}
         AND bucket > ${new Date(through - AWAKE_HORIZON_MS)}
+      ORDER BY bucket DESC
+      LIMIT ${required}
     ) b
-    WHERE awake_samples - counted < ${Math.ceil(maxGraceMs / SAMPLE_INTERVAL_MS)}
+    WHERE awake_samples - counted < ${required}
     ORDER BY bucket DESC
   `;
   return (graceMs) =>

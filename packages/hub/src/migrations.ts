@@ -4516,6 +4516,86 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 62,
   },
+  {
+    // A System's recent Conditions, one subject's history, and the Sessions
+    // linked to each process in a chart bucket are separate lookups.
+    sql: `
+      SET LOCAL statement_timeout = '10min';
+
+      CREATE INDEX conditions_by_end ON conditions (system, cleared_at);
+      CREATE INDEX conditions_by_subject ON conditions (system, kind, subject, raised_at);
+      CREATE INDEX stored_session_stretches_by_process ON stored_session_stretches (process_id)
+        WHERE process_id IS NOT NULL;
+
+      -- Match the tie-breaker as well as the time of the latest observation.
+      CREATE INDEX harness_processes_by_latest_repository
+        ON harness_processes (system, md5(cwd), started_at DESC, id DESC)
+        WHERE repository IS NOT NULL;
+
+      CREATE OR REPLACE VIEW insight.sessions WITH (security_barrier = true) AS
+      SELECT s.harness, s.system, s.source, s.session_id, s.path, s.started_at, s.ended_at,
+             s.first_cwd, s.last_cwd, s.first_git_branch, s.last_git_branch,
+             s.first_harness_version, s.last_harness_version, s.parser_version,
+             (
+               -- Recheck the path after the hash lookup. COALESCE keeps the
+               -- planner from treating these as two independent filters and
+               -- sorting every match instead of stopping at the first.
+               SELECT p.repository FROM harness_processes p
+               WHERE p.system = s.system AND md5(p.cwd) = md5(COALESCE(s.last_cwd, s.first_cwd))
+                 AND COALESCE(p.cwd = COALESCE(s.last_cwd, s.first_cwd), false)
+                 AND p.repository IS NOT NULL
+               ORDER BY p.started_at DESC, p.id DESC
+               LIMIT 1
+             ) AS repository,
+             s.role, s.seat, s.launching_session_id, s.role_source,
+             s.role AS effective_role,
+             CASE WHEN s.role = 'review' THEN s.seat END AS effective_seat,
+             CASE WHEN s.role IS NULL THEN 'main'
+                  WHEN s.role = 'review' THEN 'review' ELSE 'delegated' END AS role_class
+      FROM projected_sessions s
+      JOIN current_parsers c ON c.harness = s.harness AND c.version = s.parser_version
+      WHERE NOT EXISTS (
+        SELECT 1 FROM rederiving_sessions x
+        WHERE (x.harness, x.system, x.source, x.session_id)
+            = (s.harness, s.system, s.source, s.session_id)
+      );
+
+      CREATE OR REPLACE VIEW insight.vitals_sessions WITH (security_barrier = true) AS
+      SELECT v.system, v.t, p.harness, p.id AS process_id, p.pid, l.source, l.session_id,
+             l.stretch_started_at, l.stretch_ended_at
+      FROM vitals_samples v
+      JOIN projected_sessions s
+        ON tstzrange(s.first_request_at, s.last_request_at, '[]') @> v.t
+       AND s.first_request_at IS NOT NULL
+       AND s.system = v.system
+      JOIN current_parsers c ON c.harness = s.harness AND c.version = s.parser_version
+      CROSS JOIN LATERAL (
+        SELECT x.request_id FROM projected_requests x
+        WHERE x.harness = s.harness AND x.system = s.system AND x.source = s.source
+          AND x.session_id = s.session_id AND x.parser_version = s.parser_version AND x.at <= v.t
+        ORDER BY x.at DESC LIMIT 1
+      ) latest
+      CROSS JOIN LATERAL (
+        SELECT x.source, x.session_id, x.process_id, x.stretch_started_at, x.stretch_ended_at
+        FROM insight.request_links x
+        WHERE x.harness = s.harness AND x.system = s.system AND x.source = s.source
+          AND x.request_id = latest.request_id
+        OFFSET 0
+      ) l
+      -- The link already names its process. Probe it by id before checking
+      -- its lifetime and directory, even on a busy System.
+      CROSS JOIN LATERAL (
+        SELECT h.id, h.pid, h.harness FROM harness_processes h
+        WHERE h.id = l.process_id AND h.system = v.system AND h.harness = s.harness
+          AND h.cwd IN (s.first_cwd, s.last_cwd)
+          AND tstzrange(h.started_at, CASE WHEN h.ended_at IS NULL THEN 'infinity'::timestamptz
+                                           ELSE GREATEST(h.started_at, h.ended_at) END, '[]') @> v.t
+        OFFSET 0
+      ) p
+      WHERE v.t <= l.stretch_ended_at;
+    `,
+    version: 63,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

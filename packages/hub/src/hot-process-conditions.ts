@@ -244,8 +244,15 @@ const judgeSystem = (sql: SQL, system: string, clock: () => number, limits: Cond
               largestWindow -
               SAMPLE_INTERVAL_MS,
           );
+    // A full replay reads fourteen days. A generic plan estimates a much
+    // shorter window, losing the parallel scan after repeated evaluations.
+    if (after === null) {
+      await tx`SET LOCAL plan_cache_mode = force_custom_plan`;
+    }
+    // Cast before the gather so the workers can serialize the censuses.
+    // Bun decodes both json and jsonb as objects.
     const rows: ProcessReading[] = await tx`
-      SELECT t, uptime_seconds, processes FROM vitals_samples
+      SELECT t, uptime_seconds, processes::json AS processes FROM vitals_samples
       WHERE system = ${system} AND (${after}::timestamptz IS NULL OR t >= ${after}) AND t <= ${newest.t}
       ORDER BY t
     `;

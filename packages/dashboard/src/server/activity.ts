@@ -120,7 +120,13 @@ export const readActivitySnapshot = async (
           SELECT max(l.id) FROM condition_transitions l WHERE l.condition = c.id
         ) AS latest
       FROM condition_transitions t
-      JOIN conditions c ON c.id = t.condition
+      -- Keep the time window in charge of the lookup. A flattened join
+      -- can read every historical Condition for a single day of changes.
+      CROSS JOIN LATERAL (
+        SELECT id, system, kind, subject, raised_at, cleared_at
+        FROM conditions WHERE id = t.condition
+        OFFSET 0
+      ) c
       WHERE t.at >= ${start} AND t.at <= ${end}
         AND (${only}::text IS NULL OR c.system = ${only})
       ORDER BY t.id
