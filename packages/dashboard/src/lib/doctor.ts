@@ -23,13 +23,14 @@ export const passSummary = (statistic: Statistic) =>
 export const stamp = (time: number) =>
   `${formatDateYear(time, 'UTC')}, ${formatClock(time, 'UTC')} UTC`;
 
-export const amount = (value: number, statistic: Statistic) => {
+export const amount = (value: number, statistic: Statistic, lowerBound = false) => {
   if (statistic === 'peak_ms' || statistic === 'oldest_wait_ms') {
+    const round = lowerBound ? Math.floor : Math.round;
     if (value < 1000) {
-      return `${String(value)} ms`;
+      return `${String(round(value))} ms`;
     }
     if (value < 60000) {
-      return `${String(value / 1000)} s`;
+      return `${String(round(value / 100) / 10)} s`;
     }
     return formatSpan(value);
   }
@@ -43,14 +44,17 @@ export const amount = (value: number, statistic: Statistic) => {
   return n;
 };
 
-export const readingText = (row: ScaleReading | undefined) => {
+export const readingText = (
+  row: Pick<ScaleReading, 'statistic' | 'quality' | 'value'> | undefined,
+) => {
   if (row?.quality === 'inapplicable') {
     return 'Not applicable';
   }
   if (row?.value == null) {
     return 'Unknown';
   }
-  return (row.quality === 'lower_bound' ? 'At least ' : '') + amount(row.value, row.statistic);
+  const lowerBound = row.quality === 'lower_bound';
+  return (lowerBound ? 'At least ' : '') + amount(row.value, row.statistic, lowerBound);
 };
 
 // Passes describe the UTC day they finished. Point samples are taken at

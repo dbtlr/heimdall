@@ -67,3 +67,36 @@ test('a missed point sample cannot move the whole page back to an older check', 
   });
   expect(data?.latest.at(-1)?.day).toBe(Date.UTC(2026, 11, 11));
 });
+
+test('the first hourly scale check can still publish after UTC midnight', async () => {
+  await using h = await startHub();
+  const { sql } = h.db;
+  await sql`INSERT INTO scale_daily(day,statistic,observed_at,value,quality)
+    VALUES ('2026-12-11','sessions','2026-12-12 00:45Z',21,'complete')`;
+  const read = (hour: number, minute: number) =>
+    readScale(sql, {
+      now: Date.UTC(2026, 11, 13, hour, minute),
+      range: '7d',
+      statistic: 'sessions',
+    });
+  expect((await read(0, 30))?.to).toBe(Date.UTC(2026, 11, 11));
+  expect((await read(1, 2))?.to).toBe(Date.UTC(2026, 11, 12));
+  await sql`INSERT INTO scale_daily(day,statistic,observed_at,value,quality)
+    VALUES ('2026-12-12','sessions','2026-12-13 00:45Z',23,'complete')`;
+  expect((await read(0, 46))?.to).toBe(Date.UTC(2026, 11, 12));
+});
+
+test('a new archive starts at its first nightly observation, keeping gaps after that day', async () => {
+  await using h = await startHub();
+  const { sql } = h.db;
+  await sql`INSERT INTO scale_daily(day,statistic,observed_at,value,quality)
+    VALUES ('2026-12-09','sessions','2026-12-10 00:45Z',21,'complete'),
+           ('2026-12-11','sessions','2026-12-12 00:45Z',22,'complete')`;
+  const data = await readScale(sql, {
+    now: Date.UTC(2026, 11, 13, 12),
+    range: '1y',
+    statistic: 'sessions',
+  });
+  expect(data?.from).toBe(Date.UTC(2026, 11, 9));
+  expect(data?.to).toBe(Date.UTC(2026, 11, 12));
+});

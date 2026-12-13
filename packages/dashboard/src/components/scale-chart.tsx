@@ -5,6 +5,7 @@ import { amount, names, passSummary } from '../lib/doctor.ts';
 import type { DailyPoint } from '../lib/doctor.ts';
 import { formatDate, xPercent } from '../lib/time.ts';
 import type { Window } from '../lib/time.ts';
+import { DAY_MS } from '../server/scale-types.ts';
 import type { ScaleReading, Statistic } from '../server/scale-types.ts';
 import { ConditionChart } from './condition-chart.tsx';
 import { ConditionGlyph } from './condition-glyph.tsx';
@@ -14,16 +15,27 @@ const percent = (n: number) => `${String(n)}%`;
 
 const ticksFor = (points: DailyPoint[], missed: boolean): Tick[] => {
   const ticks: Tick[] = [];
-  for (let i = 0; i <= 4; i += 1) {
-    const point = points[Math.round((i * (points.length - 1)) / 4)];
-    if (point && !(i === 4 && missed)) {
-      ticks.push({
-        at: point.t,
-        edge: (['start', 'middle', 'middle', 'middle', 'end'] as const)[i] ?? 'middle',
-        label: formatDate(point.t, 'UTC'),
-        minor: i % 2 === 1,
-      });
+  const last = points.length - 1;
+  for (const [i, point] of points.entries()) {
+    if (i === last && missed) {
+      continue;
     }
+    const edge = i === 0 || i === last;
+    const middle = i === Math.round(last / 2);
+    const quarter = i === Math.round(last / 4) || i === Math.round((3 * last) / 4);
+    if (!edge && !middle && !quarter) {
+      continue;
+    }
+    let align: Tick['edge'] = 'middle';
+    if (last > 0 && edge) {
+      align = i === 0 ? 'start' : 'end';
+    }
+    ticks.push({
+      at: point.t,
+      edge: align,
+      label: formatDate(point.t, 'UTC'),
+      minor: !edge && !middle,
+    });
   }
   return ticks;
 };
@@ -108,7 +120,8 @@ export function ScaleChart({
       </div>
     );
   }
-  const window = { from: first.t, to: last.t };
+  const padding = first === last ? DAY_MS / 2 : 0;
+  const window = { from: first.t - padding, to: last.t + padding };
   const high =
     Math.ceil(
       Math.max(...points.map((p) => Math.max(p.value ?? 0, p.row?.alertLimit ?? 0))) * 1.08,

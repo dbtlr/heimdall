@@ -109,3 +109,20 @@ test('a held alert still shows both applicable limits when all readings in the r
   expect(html).toContain('The alert stays open');
   expect(html).not.toContain('>Confirmed ');
 });
+
+test('one recorded night draws one dated point with a finite scale', () => {
+  const html = renderToStaticMarkup(
+    <Measurement
+      statistic="max_requests"
+      data={{
+        confirmed,
+        from: day,
+        history: [confirmed],
+        latest: [confirmed],
+        to: day,
+      }}
+    />,
+  );
+  expect(html).not.toContain('NaN');
+  expect(html).not.toContain('No sample');
+});
