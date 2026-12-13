@@ -9,14 +9,20 @@ const LEVELS = ['alert', 'warning', 'note'] satisfies ConditionLevel[];
 
 // The fleet verdict at the right end of the header: "All clear" when no paired
 // item is at alert or warning level, else each open level's glyph and count.
-export function FleetVerdict({ counts }: { counts: Record<ConditionLevel, number> }) {
+export function FleetVerdict({
+  counts,
+  scoped = false,
+}: {
+  counts: Record<ConditionLevel, number>;
+  scoped?: boolean;
+}) {
   if (counts.alert + counts.warning === 0) {
     return (
       <span
         className={cn('flex items-center gap-1.5 text-[15.5px] font-semibold', STATUS_COLOR.up)}
       >
         <ConditionGlyph kind="cleared" />
-        All clear
+        {scoped ? 'Fleet all clear' : 'All clear'}
       </span>
     );
   }

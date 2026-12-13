@@ -111,7 +111,15 @@ function Root() {
       >
         <Link className="hover:text-foreground" to="/hub">
           Heimdall dashboard v{DASHBOARD_VERSION} · Hub{' '}
-          {hubVersion === undefined ? 'version unknown' : `v${hubVersion}`} · Hub status ›
+          {hubVersion === undefined ? 'version unknown' : `v${hubVersion}`} ·{' '}
+          <span className="text-link">Hub status</span>
+        </Link>
+        {' · '}
+        <Link
+          to="/doctor"
+          className="text-link hover:underline aria-[current=page]:font-semibold aria-[current=page]:text-foreground"
+        >
+          Doctor
         </Link>
       </footer>
       <div className="sm:hidden">
