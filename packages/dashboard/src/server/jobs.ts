@@ -1,6 +1,8 @@
 // What the Jobs page reads. Three statements over every paired System, so
-// their count does not grow with Systems or jobs. Each job's runs are its
-// newest STRIP_RUNS only, plus any backlog predating its current record.
+// their count does not grow with Systems or jobs. History supplies at most
+// STRIP_RUNS stored runs per job. A separate lookup finds the earliest
+// start in the backlog received since the job was first mirrored, which
+// can move the cutoff for missed runs earlier.
 
 import { latestScheduledTime, nextScheduledTime } from '@heimdall/schema';
 import type { SQL } from 'bun';
