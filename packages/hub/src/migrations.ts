@@ -4609,6 +4609,167 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 64,
   },
+  {
+    // A crossing Session's window role split already knows which conversations
+    // made requests in its cut edge bins. Classify only those agent ids by
+    // walking up projected_subagents via its primary key, instead of
+    // materializing insight.conversation_roles (which scans every request of
+    // the Session to find unheld agent ids).
+    sql: `
+      -- The role class and seat of the named conversations of one Session
+      -- (NULL is the main conversation), matching insight.conversation_roles
+      -- (ADR-0025) without scanning projected_requests. Walks up
+      -- projected_subagents with UNION so every ancestor is visited once and
+      -- cycles terminate, then propagates roles down over only those ancestors.
+      CREATE FUNCTION session_conversation_roles(
+        key_harness text, key_system text, key_source text, key_session_id text,
+        agent_ids text[]
+      ) RETURNS TABLE (agent_id text, role_class text, seat text)
+      LANGUAGE sql STABLE SET enable_nestloop = on AS $$
+        WITH RECURSIVE
+        parser AS MATERIALIZED (
+          SELECT c.version
+          FROM current_parsers c
+          WHERE c.harness = key_harness
+            AND NOT EXISTS (
+              SELECT 1 FROM rederiving_sessions x
+              WHERE (x.harness, x.system, x.source, x.session_id)
+                  = (key_harness, key_system, key_source, key_session_id)
+            )
+        ),
+        sess AS MATERIALIZED (
+          SELECT s.role, s.seat,
+                 CASE WHEN s.role IS NULL THEN 'main'
+                      WHEN s.role = 'review' THEN 'review' ELSE 'delegated' END AS role_class,
+                 CASE WHEN s.role = 'review' THEN s.seat END AS effective_seat
+          FROM parser cp
+          JOIN projected_sessions s
+            ON (s.harness, s.parser_version, s.system, s.source, s.session_id)
+             = (key_harness, cp.version, key_system, key_source, key_session_id)
+        ),
+        requested AS MATERIALIZED (
+          SELECT DISTINCT u AS agent_id FROM unnest(agent_ids) u
+        ),
+        ancestors (agent_id, role, seat, parent_id) AS (
+          SELECT p.agent_id, p.role,
+                 CASE WHEN p.role = 'review' THEN p.seat END,
+                 COALESCE(p.parent_agent_id, p.spawning_agent_id)
+          FROM requested r
+          JOIN parser cp ON true
+          JOIN projected_subagents p
+            ON (p.harness, p.parser_version, p.system, p.source, p.session_id, p.agent_id)
+             = (key_harness, cp.version, key_system, key_source, key_session_id, r.agent_id)
+          WHERE r.agent_id IS NOT NULL
+          UNION
+          SELECT p.agent_id, p.role,
+                 CASE WHEN p.role = 'review' THEN p.seat END,
+                 COALESCE(p.parent_agent_id, p.spawning_agent_id)
+          FROM ancestors a
+          JOIN parser cp ON true
+          JOIN projected_subagents p
+            ON (p.harness, p.parser_version, p.system, p.source, p.session_id, p.agent_id)
+             = (key_harness, cp.version, key_system, key_source, key_session_id, a.parent_id)
+          WHERE a.role IS NULL
+            AND a.parent_id IS NOT NULL
+        ),
+        walk (agent_id, role, seat) AS (
+          SELECT a.agent_id, a.role, a.seat
+          FROM ancestors a WHERE a.role IS NOT NULL
+          UNION ALL
+          SELECT a.agent_id, w.role, w.seat
+          FROM walk w
+          JOIN ancestors a ON a.parent_id = w.agent_id
+          WHERE a.role IS NULL
+        )
+        SELECT r.agent_id,
+               subagent_role_class(COALESCE(w.role, s.role)) AS role_class,
+               CASE WHEN w.role IS NOT NULL THEN w.seat
+                    WHEN s.role = 'review' THEN s.seat END AS seat
+        FROM requested r
+        JOIN ancestors a ON a.agent_id = r.agent_id
+        LEFT JOIN walk w ON w.agent_id = a.agent_id
+        LEFT JOIN sess s ON true
+        UNION ALL
+        SELECT r.agent_id,
+               CASE WHEN r.agent_id IS NULL THEN s.role_class
+                    ELSE subagent_role_class(s.role) END AS role_class,
+               s.effective_seat AS seat
+        FROM requested r
+        JOIN sess s ON true
+        WHERE r.agent_id IS NULL
+           OR NOT EXISTS (SELECT 1 FROM ancestors a WHERE a.agent_id = r.agent_id)
+      $$;
+
+      CREATE OR REPLACE FUNCTION session_window_role_totals(
+        key_harness text, key_system text, key_source text, key_session_id text,
+        window_from timestamptz, window_to timestamptz
+      ) RETURNS TABLE (role_class text, seat text, requests bigint, priced_cost_usd numeric,
+                       unpriced_requests bigint)
+      LANGUAGE sql STABLE ROWS 3 SET enable_nestloop = off AS $$
+        WITH aligned AS (
+          SELECT date_bin('5 minutes', window_from, timestamptz 'epoch') AS start_bin,
+                 date_bin('5 minutes', window_to, timestamptz 'epoch') AS full_to
+        ), bounds AS (
+          SELECT CASE WHEN start_bin < window_from THEN start_bin + interval '5 minutes'
+                      ELSE start_bin END AS full_from, full_to
+          FROM aligned
+        ), covered AS MATERIALIZED (
+          SELECT full_from, full_to,
+                 full_from < full_to
+                   AND session_totals_current(key_harness, key_system, key_source, key_session_id)
+                   AS use_stored
+          FROM bounds
+        ), live_windows AS (
+          SELECT window_from AS since, CASE WHEN use_stored THEN full_from ELSE window_to END AS until
+          FROM covered
+          UNION ALL
+          SELECT full_to, window_to FROM covered WHERE use_stored
+        ), live_groups AS MATERIALIZED (
+          -- Read per window, so only the requests inside it are priced.
+          SELECT g.agent_id, sum(g.requests) AS requests, sum(g.priced_cost_usd) AS priced_cost_usd,
+                 sum(g.unpriced_requests) AS unpriced_requests
+          FROM live_windows w
+          CROSS JOIN LATERAL (
+            SELECT r.agent_id, count(*) AS requests, sum(r.cost_usd) AS priced_cost_usd,
+                   count(*) FILTER (WHERE r.cost_usd IS NULL) AS unpriced_requests
+            FROM insight.requests r
+            WHERE (r.harness, r.system, r.source, r.session_id)
+                = (key_harness, key_system, key_source, key_session_id)
+              AND r.at >= w.since AND r.at < w.until
+            GROUP BY r.agent_id
+          ) g
+          WHERE w.since < w.until
+          GROUP BY g.agent_id
+        ), roles AS MATERIALIZED (
+          SELECT c.agent_id, c.role_class, c.seat
+          FROM (
+            SELECT array_agg(g.agent_id) AS ids FROM live_groups g HAVING count(*) > 0
+          ) k
+          CROSS JOIN LATERAL session_conversation_roles(
+            key_harness, key_system, key_source, key_session_id, k.ids
+          ) c
+        ), costs AS (
+          SELECT x.role_class, x.seat, x.requests, x.priced_cost_usd, x.unpriced_requests
+          FROM covered c
+          JOIN stored_session_request_intervals b ON b.interval_at >= c.full_from AND b.interval_at < c.full_to
+          CROSS JOIN LATERAL jsonb_to_recordset(b.roles)
+            AS x (role_class text, seat text, requests bigint, priced_cost_usd numeric,
+                  unpriced_requests bigint)
+          WHERE c.use_stored AND (b.harness, b.system, b.source, b.session_id)
+              = (key_harness, key_system, key_source, key_session_id)
+          UNION ALL
+          SELECT a.role_class, a.seat, g.requests, g.priced_cost_usd, g.unpriced_requests
+          FROM live_groups g
+          JOIN roles a ON (a.agent_id IS NULL) = (g.agent_id IS NULL)
+           AND coalesce(a.agent_id, '') = coalesce(g.agent_id, '')
+        )
+        SELECT c.role_class, c.seat, sum(c.requests)::bigint, sum(c.priced_cost_usd),
+               sum(c.unpriced_requests)::bigint
+        FROM costs c GROUP BY c.role_class, c.seat
+      $$;
+    `,
+    version: 65,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

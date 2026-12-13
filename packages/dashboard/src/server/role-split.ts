@@ -38,9 +38,21 @@ const readSplitRows = (sql: SQL, { from, project, to }: RoleSplitScope): Promise
   FROM (
     SELECT x.role_class, x.seat, x.requests, x.priced_cost_usd, x.unpriced_requests
     FROM spans k
-    JOIN insight.session_role_totals x USING (harness, system, source, session_id)
     -- Only a visible Session, so the classes sum to the headline's total.
-    JOIN insight.sessions s USING (harness, system, source, session_id)
+    -- Probe per span so narrow windows do not scan all Sessions or role totals.
+    CROSS JOIN LATERAL (
+      SELECT 1 FROM insight.sessions s
+      WHERE (s.harness, s.system, s.source, s.session_id)
+          = (k.harness, k.system, k.source, k.session_id)
+      OFFSET 0
+    ) visible
+    CROSS JOIN LATERAL (
+      SELECT r.role_class, r.seat, r.requests, r.priced_cost_usd, r.unpriced_requests
+      FROM insight.session_role_totals r
+      WHERE (r.harness, r.system, r.source, r.session_id)
+          = (k.harness, k.system, k.source, k.session_id)
+      OFFSET 0
+    ) x
     WHERE k.first_request_at >= ${from} AND k.last_request_at <= ${to}
     UNION ALL
     SELECT x.role_class, x.seat, x.requests, x.priced_cost_usd, x.unpriced_requests
