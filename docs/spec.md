@@ -564,8 +564,8 @@ recorded.
 The Hub measures archive growth and refresh work independently of System health
 ([ADR-0026](decisions/0026-the-hub-records-scale-history-and-reports-sustained-refresh-pressure.md)). It never sends a push for these measurements.
 [Doctor](../packages/dashboard/README.md#doctor) shows the recorded history and
-level changes. Limits for statistics other than `max_requests` and the
-statistics API remain separate work.
+level changes, and the [statistics API](#statistics-api) serves them to agents.
+Limits for statistics other than `max_requests` remain separate work.
 
 ### Refresh observations
 
@@ -682,6 +682,104 @@ recovering older days. Order by day even when those times coincide. The
 daily key makes a retry keep the original evaluation and crossing. History
 expires with the daily rows, while the latest row retains the start of
 an ongoing level.
+
+### Statistics API
+
+The dashboard serves the statistics Doctor reads to agents, with the same
+trust as its pages and through the same reads
+([ADR-0026](decisions/0026-the-hub-records-scale-history-and-reports-sustained-refresh-pressure.md)).
+The Hub does not serve them. Three routes answer, each with aggregates only:
+no System or Session identifier, transcript path, content or error text.
+
+The statistics are `max_requests`, `sessions`, `requests`, `eligible`,
+`pending_ranges`, `set_aside`, `oldest_wait_ms`, `longest_pressure_run`,
+`peak_ms`, `peak_eligible`, `success`, `session_failure` and `abort`, as
+[Nightly observations](#nightly-observations) defines them. The Hub's own
+bookkeeping rows are not statistics and never appear. Days are UTC dates
+written `YYYY-MM-DD`; times are UTC ISO 8601 with milliseconds.
+
+A reading is one `scale_daily` row as the Hub stored it:
+
+```json
+{"statistic": "max_requests", "day": "2026-12-12",
+ "observedAt": "2026-12-13T00:05:00.000Z", "quality": "complete",
+ "value": 9831, "unit": "requests", "warningLimit": 10000, "alertLimit": 30000,
+ "level": "clear", "levelSince": "2026-12-02T01:00:00.000Z",
+ "levelObservedAt": "2026-12-13T00:05:00.000Z", "changedFrom": null}
+```
+
+`quality` is `complete`, `lower_bound`, `unknown` or `inapplicable`, and
+`value` is null unless the evidence gave one. `level` is `alert`, `warning`,
+`clear`, `unknown` or `unevaluated`. `unit`, the limits, `levelSince`,
+`levelObservedAt` and `changedFrom` are null where
+[Nightly scale levels](#nightly-scale-levels) leaves them unset.
+
+`GET /api/v1/statistics` answers 200 with the latest reading of each
+statistic:
+
+```json
+{"summarizedThrough": "2026-12-12", "expectedThrough": "2026-12-12", "pending": false,
+ "statistics": [{"statistic": "max_requests",
+   "latest": {"statistic": "max_requests", "day": "2026-12-12", "...": "..."}}]}
+```
+
+`statistics` lists every statistic above in that order. `latest` is that
+statistic's own newest reading, whatever day other statistics last have, or
+null when the Hub holds none for it. `summarizedThrough` is the newest day
+any statistic has a reading for, or null when the Hub holds none.
+`expectedThrough` is the newest day the Hub should have summarized by now:
+yesterday, or the day before while `pending` is true, which it is from
+midnight until the Hub's first nightly chance an hour and 70 seconds later,
+as long as no reading for yesterday exists. A `summarizedThrough` older than
+`expectedThrough` means the Hub missed its nightly pass. A `latest` whose
+`day` is older than `expectedThrough` is a missed sample, never a value of
+zero.
+
+`GET /api/v1/statistics/daily[?statistic=<name>][&from=<day>][&to=<day>][&after=<cursor>]`
+answers 200 with stored readings, oldest day first and, within a day, by
+statistic name in code-unit order:
+
+```json
+{"readings": [{"statistic": "max_requests", "day": "2026-12-11", "...": "..."}],
+ "next": "2026-12-11.max_requests"}
+```
+
+`statistic` keeps one statistic. `from` and `to` keep days on or after and
+on or before those dates. A day the Hub missed has no row; the read never
+fills a gap. An answer holds at most 500 readings. When more remain, `next`
+names a cursor; ask again with the same parameters and `after` set to it.
+`next` is null on the last page.
+
+`GET /api/v1/statistics/passes?from=<time>&to=<time>[&after=<cursor>]`
+answers 200 with the refresh passes that finished at or after `from` and
+before `to`, in execution order:
+
+```json
+{"passes": [{"hubRun": "5f0c8e9a-3b7d-4c1e-9a2f-6d8b1e4c7a90", "ordinal": 412,
+  "finishedAt": "2026-12-12T14:03:15.120Z", "elapsedMs": 10012.4, "budgetMs": 10000,
+  "outcome": "success", "eligible": 37, "setAside": 1, "pendingRanges": 0}],
+ "next": "88123"}
+```
+
+`hubRun` identifies one start of the Hub, and `ordinal` counts its passes,
+so a new `hubRun` marks a restart and a skipped `ordinal` a lost
+observation. `outcome` is `success`, `session_failure` or `abort`.
+`eligible`, `setAside` and `pendingRanges` are what remained after the
+pass. Both `from` and `to` are required, `to` must be later than `from`,
+and the span may not exceed 14 days, the time the Hub keeps passes. An
+answer holds at most 1,000 passes, with `next` and `after` as for the daily
+read.
+
+`from` and `to` on the passes read take the form `since` takes on the
+[Service stops read](#reading-the-records-back). `from` and `to` on the
+daily read are dates that exist. A cursor is what `next` gave. A repeated
+or empty `statistic`, `from`, `to` or `after`, a missing `from` or `to` on
+the passes read, a statistic not listed above, a day or time of another
+form, a daily `from` after its `to`, a passes `to` no later than its `from`
+or more than 14 days after it, or a cursor of another form answers 400 with
+a short plain-text reason. Unknown parameters are ignored. A database that
+cannot be read, or whose Hub has not yet migrated to record levels, answers
+503. Other methods answer 405, with HEAD answered from GET.
 
 ## Reading the records back
 

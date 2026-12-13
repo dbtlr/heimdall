@@ -196,7 +196,7 @@ SIGTERM or SIGINT stops the Hub within 10 seconds, once its running work finishe
 
 ## Running the dashboard
 
-`heimdall-dashboard serve` serves the dashboard, a web app that reads the Hub's database and never writes to it ([ADR-0015](docs/decisions/0015-dashboard-is-its-own-app-reading-the-hubs-database.md)). It answers `GET /api/health` like the Hub, with `200` when the Hub's database answers within 2 seconds and `503` when it does not or no database URL is configured, and serves the records read, `GET /api/v1/records` ([Reading the records back](docs/spec.md#reading-the-records-back)). Both answer any method but GET and HEAD with `405`.
+`heimdall-dashboard serve` serves the dashboard, a web app that reads the Hub's database and never writes to it ([ADR-0015](docs/decisions/0015-dashboard-is-its-own-app-reading-the-hubs-database.md)). It answers `GET /api/health` like the Hub, with `200` when the Hub's database answers within 2 seconds and `503` when it does not or no database URL is configured, serves the records read, `GET /api/v1/records`, and the Service stops read, `GET /api/v1/service-stops` ([Reading the records back](docs/spec.md#reading-the-records-back)), and serves the Hub's scale statistics to agents through `GET /api/v1/statistics`, `/api/v1/statistics/daily` and `/api/v1/statistics/passes` ([Statistics API](docs/spec.md#statistics-api)). Each answers any method but GET and HEAD with `405`.
 
 | Flag     | Variable                 | File key | Default     |
 | -------- | ------------------------ | -------- | ----------- |
