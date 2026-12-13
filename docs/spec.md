@@ -718,22 +718,26 @@ A reading is one `scale_daily` row as the Hub stored it:
 statistic:
 
 ```json
-{"expectedThrough": "2026-12-12", "pending": false,
- "statistics": [{"statistic": "max_requests", "latest": {"day": "2026-12-12", "...": "..."}}]}
+{"summarizedThrough": "2026-12-12", "expectedThrough": "2026-12-12", "pending": false,
+ "statistics": [{"statistic": "max_requests",
+   "latest": {"statistic": "max_requests", "day": "2026-12-12", "...": "..."}}]}
 ```
 
-`statistics` lists every statistic above in that order. `latest` is its
-reading for the newest day the Hub has summarized, or null when the Hub has
-never recorded it. `expectedThrough` is the newest day the Hub should have
-summarized by now: yesterday, or the day before while `pending` is true,
-which it is from midnight until the Hub's first nightly chance an hour and
-70 seconds later, as long as no row for yesterday exists. A `latest` whose
+`statistics` lists every statistic above in that order. `latest` is that
+statistic's own newest reading, whatever day other statistics last have, or
+null when the Hub holds none for it. `summarizedThrough` is the newest day
+any statistic has a reading for, or null when the Hub holds none.
+`expectedThrough` is the newest day the Hub should have summarized by now:
+yesterday, or the day before while `pending` is true, which it is from
+midnight until the Hub's first nightly chance an hour and 70 seconds later,
+as long as no reading for yesterday exists. A `summarizedThrough` older than
+`expectedThrough` means the Hub missed its nightly pass. A `latest` whose
 `day` is older than `expectedThrough` is a missed sample, never a value of
 zero.
 
 `GET /api/v1/statistics/daily[?statistic=<name>][&from=<day>][&to=<day>][&after=<cursor>]`
-answers 200 with stored readings, oldest day first and by statistic within a
-day:
+answers 200 with stored readings, oldest day first and, within a day, by
+statistic name in code-unit order:
 
 ```json
 {"readings": [{"statistic": "max_requests", "day": "2026-12-11", "...": "..."}],
@@ -751,29 +755,31 @@ answers 200 with the refresh passes that finished at or after `from` and
 before `to`, in execution order:
 
 ```json
-{"passes": [{"run": "5f0c8e9a-3b7d-4c1e-9a2f-6d8b1e4c7a90", "ordinal": 412,
+{"passes": [{"hubRun": "5f0c8e9a-3b7d-4c1e-9a2f-6d8b1e4c7a90", "ordinal": 412,
   "finishedAt": "2026-12-12T14:03:15.120Z", "elapsedMs": 10012.4, "budgetMs": 10000,
   "outcome": "success", "eligible": 37, "setAside": 1, "pendingRanges": 0}],
  "next": "88123"}
 ```
 
-`run` identifies one start of the Hub, and `ordinal` counts its passes, so a
-new `run` marks a restart and a skipped `ordinal` a lost observation.
-`outcome` is `success`, `session_failure` or `abort`. `eligible`, `setAside`
-and `pendingRanges` are what remained after the pass. Both `from` and `to`
-are required, `to` must be later than `from`, and the span may not exceed
-14 days, the time the Hub keeps passes. An answer holds at most 1,000 passes,
-with `next` and `after` as for the daily read.
+`hubRun` identifies one start of the Hub, and `ordinal` counts its passes,
+so a new `hubRun` marks a restart and a skipped `ordinal` a lost
+observation. `outcome` is `success`, `session_failure` or `abort`.
+`eligible`, `setAside` and `pendingRanges` are what remained after the
+pass. Both `from` and `to` are required, `to` must be later than `from`,
+and the span may not exceed 14 days, the time the Hub keeps passes. An
+answer holds at most 1,000 passes, with `next` and `after` as for the daily
+read.
 
 `from` and `to` on the passes read take the form `since` takes on the
 [Service stops read](#reading-the-records-back). `from` and `to` on the
-daily read are dates that exist. A cursor is what `next` gave. A
-repeated or empty parameter, a statistic not listed above, a day or time of
-another form, a daily `from` after its `to`, a passes `to` no later than its
-`from` or more than 14 days after it, or a cursor of another form answers 400 with a short plain-text reason. Unknown parameters
-are ignored. A database that cannot be read, or whose Hub has not yet
-migrated to record levels, answers 503. Other methods answer 405, with HEAD
-answered from GET.
+daily read are dates that exist. A cursor is what `next` gave. A repeated
+or empty `statistic`, `from`, `to` or `after`, a missing `from` or `to` on
+the passes read, a statistic not listed above, a day or time of another
+form, a daily `from` after its `to`, a passes `to` no later than its `from`
+or more than 14 days after it, or a cursor of another form answers 400 with
+a short plain-text reason. Unknown parameters are ignored. A database that
+cannot be read, or whose Hub has not yet migrated to record levels, answers
+503. Other methods answer 405, with HEAD answered from GET.
 
 ## Reading the records back
 
