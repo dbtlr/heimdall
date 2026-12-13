@@ -32,7 +32,8 @@ const responseOf = (
   const cacheRead = tokensOf(value.cache_read_tokens);
   const output = tokensOf(value.output_tokens);
   if (model === null || input === null || cacheRead === null || output === null) {
-    throw new UnreadableLineError('A response needs a model and usage.');
+    // A step with incomplete usage still has a time, but no request or calls.
+    return undefined;
   }
   const request: Request = {
     ...step,
@@ -109,13 +110,15 @@ export const antigravityParser: HarnessParser = {
       try {
         const step = stepOf(value, file.sessionId);
         if (value.type === 'PLANNER_RESPONSE') {
-          const { request, calls: tools, dropped } = responseOf(value, step, line.offset);
-          opening.respond();
-          requests.set(request.requestId, request);
-          for (const call of tools) {
-            calls.set(call.callId, call);
+          const response = responseOf(value, step, line.offset);
+          if (response !== undefined) {
+            opening.respond();
+            requests.set(step.requestId, response.request);
+            for (const call of response.calls) {
+              calls.set(call.callId, call);
+            }
           }
-          if (dropped) {
+          if (response === undefined || response.dropped) {
             batch.unreadableLines += 1;
           }
         } else if (
