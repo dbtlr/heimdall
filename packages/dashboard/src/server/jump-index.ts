@@ -51,11 +51,18 @@ export const readJumpIndex = async (sql: SQL, { now }: { now: number }): Promise
       WHERE ended_at >= ${since}
       ORDER BY ended_at DESC, system, harness, source, session_id
     `,
+    // One Session lookup per span in the window; OFFSET 0 keeps PostgreSQL
+    // from turning it back into a join that reads every Session.
     sql`
       WITH spans AS MATERIALIZED (${sessionSpans(sql, { from: since, to })})
       SELECT s.first_cwd, s.last_cwd, s.repository
       FROM spans k
-      JOIN insight.sessions s USING (harness, system, source, session_id)
+      CROSS JOIN LATERAL (
+        SELECT x.first_cwd, x.last_cwd, x.repository FROM insight.sessions x
+        WHERE (x.harness, x.system, x.source, x.session_id)
+            = (k.harness, k.system, k.source, k.session_id)
+        OFFSET 0
+      ) s
     `,
   ]);
   const jumpSessions = sessions.map((row) => ({

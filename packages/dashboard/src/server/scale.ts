@@ -40,13 +40,17 @@ const readingColumns = (tx: SQL) => tx`
   (extract(epoch from level_since)*1000)::float8 AS "levelSince",
   (extract(epoch from level_observed_at)*1000)::float8 AS "levelObservedAt"`;
 
-// Each statistic's own newest reading on or before `to`: a missed point
-// sample has no row, so one statistic's latest day says nothing of another's.
+// Each statistic's own newest reading on or before `to`, one index probe per
+// statistic: a missed point sample has no row, so one statistic's latest day
+// says nothing of another's.
 export const latestReadings = (tx: SQL, to: number): Promise<ScaleReading[]> => tx`
-  SELECT DISTINCT ON (statistic) ${readingColumns(tx)}
-  FROM scale_daily
-  WHERE statistic IN ${tx([...STATISTICS])} AND scale_daily.day <= ${isoDay(to)}::date
-  ORDER BY statistic, scale_daily.day DESC`;
+  SELECT r.* FROM unnest(${[...STATISTICS]}::text[]) AS s (statistic)
+  CROSS JOIN LATERAL (
+    SELECT ${readingColumns(tx)} FROM scale_daily
+    WHERE scale_daily.statistic = s.statistic AND scale_daily.day <= ${isoDay(to)}::date
+    ORDER BY scale_daily.day DESC LIMIT 1
+  ) r
+  ORDER BY r.statistic`;
 
 // Stored readings as Doctor and the statistics API share them, oldest day
 // first and by statistic name in code-unit order within a day, so `after`

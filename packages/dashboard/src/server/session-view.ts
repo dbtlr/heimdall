@@ -493,6 +493,8 @@ export const readLaunched = async (sql: SQL, key: SessionKey): Promise<Launched>
         WHERE p.harness = ${harness} AND p.system = ${system} AND p.source = ${source}
           AND p.session_id = ${sessionId}
       `,
+      // Each tree member looks up its own Session and totals; joined whole,
+      // the views read every Session in the archive.
       sql`
         SELECT m.harness, m.system, m.source, m.session_id, m.parent_harness, m.parent_system,
                m.parent_source, m.parent_session_id, s.started_at, s.ended_at, s.repository,
@@ -501,12 +503,21 @@ export const readLaunched = async (sql: SQL, key: SessionKey): Promise<Launched>
                t.priced_cost_usd::float8 AS priced_cost_usd,
                t.unpriced_requests::int AS unpriced_requests, t.session_id IS NOT NULL AS totaled
         FROM insight.session_tree(${harness}, ${system}, ${source}, ${sessionId}) m
-        JOIN insight.sessions s
-          ON (s.harness, s.system, s.source, s.session_id)
-           = (m.harness, m.system, m.source, m.session_id)
-        LEFT JOIN insight.session_totals t
-          ON (t.harness, t.system, t.source, t.session_id)
-           = (m.harness, m.system, m.source, m.session_id)
+        CROSS JOIN LATERAL (
+          SELECT x.started_at, x.ended_at, x.repository, x.first_cwd, x.last_cwd,
+                 x.first_git_branch, x.last_git_branch, x.role, x.seat, x.role_class
+          FROM insight.sessions x
+          WHERE (x.harness, x.system, x.source, x.session_id)
+              = (m.harness, m.system, m.source, m.session_id)
+          OFFSET 0
+        ) s
+        LEFT JOIN LATERAL (
+          SELECT y.session_id, y.cost_usd, y.priced_cost_usd, y.unpriced_requests
+          FROM insight.session_totals y
+          WHERE (y.harness, y.system, y.source, y.session_id)
+              = (m.harness, m.system, m.source, m.session_id)
+          LIMIT 1
+        ) t ON true
         ORDER BY m.depth > 0, s.started_at, m.session_id
       `,
       sql`

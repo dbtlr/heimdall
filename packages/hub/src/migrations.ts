@@ -4465,6 +4465,57 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 61,
   },
+  {
+    // Each range with a bound finds its Sessions through the request span
+    // index, instead of every range scanning every Session. A range with no
+    // bound keeps the plain match, and so does one whose since is more than
+    // 20 minutes after its until: no trigger writes one, and tstzrange would
+    // refuse its padded range.
+    sql: `
+      CREATE OR REPLACE FUNCTION expand_stale_ranges() RETURNS void
+      LANGUAGE sql AS $$
+        WITH ranges AS (
+          DELETE FROM stale_ranges RETURNING *
+        ), covered AS (
+          SELECT s.harness, s.system, s.source, s.session_id,
+                 bool_or(s.stretches) AS stretches, bool_or(s.totals) AS totals
+          FROM ranges r
+          CROSS JOIN LATERAL (
+            SELECT x.harness, x.system, x.source, x.session_id, r.stretches, r.totals
+            FROM projected_sessions x
+            WHERE (r.since IS NOT NULL OR r.until IS NOT NULL)
+              AND (r.since IS NULL OR r.until IS NULL OR r.since <= r.until + interval '20 minutes')
+              AND x.first_request_at IS NOT NULL
+              AND tstzrange(x.first_request_at, x.last_request_at, '[]')
+                  && tstzrange(r.since - interval '10 minutes', r.until + interval '10 minutes', '[]')
+              AND (r.system IS NULL OR x.system = r.system)
+              AND (r.harness IS NULL OR x.harness = r.harness)
+            UNION ALL
+            SELECT x.harness, x.system, x.source, x.session_id, r.stretches, r.totals
+            FROM projected_sessions x
+            WHERE NOT ((r.since IS NOT NULL OR r.until IS NOT NULL)
+                       AND (r.since IS NULL OR r.until IS NULL
+                            OR r.since <= r.until + interval '20 minutes'))
+              AND (r.system IS NULL OR x.system = r.system)
+              AND (r.harness IS NULL OR x.harness = r.harness)
+              AND (r.since IS NULL OR x.last_request_at >= r.since - interval '10 minutes')
+              AND (r.until IS NULL OR x.first_request_at <= r.until + interval '10 minutes')
+          ) s
+          GROUP BY s.harness, s.system, s.source, s.session_id
+        )
+        INSERT INTO stale_sessions (harness, system, source, session_id, stretches, totals)
+        SELECT harness, system, source, session_id, stretches, totals FROM covered
+        ON CONFLICT (harness, system, source, session_id) DO UPDATE
+        SET stretches = stale_sessions.stretches OR excluded.stretches,
+            totals = stale_sessions.totals OR excluded.totals,
+            attempts = 0
+        WHERE (excluded.stretches AND NOT stale_sessions.stretches)
+           OR (excluded.totals AND NOT stale_sessions.totals)
+           OR stale_sessions.attempts > 0
+      $$;
+    `,
+    version: 62,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

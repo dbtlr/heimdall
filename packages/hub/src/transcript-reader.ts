@@ -319,12 +319,12 @@ export const locateRequest = async (
   }
   const generations: { held: string; id: string; path: string }[] = await sql`
     SELECT g.id, g.held, g.path FROM transcript_generations g
-    WHERE g.deleted_at IS NULL AND (
-      g.id = ${found.generation}::bigint OR g.id IN (
-        SELECT h.generation FROM projected_holders h
-        WHERE h.harness = ${found.harness} AND h.parser_version = ${found.parser_version}
-          AND h.system = ${system} AND h.source = ${source} AND h.fact_id = ${request}
-      )
+    WHERE g.deleted_at IS NULL AND g.id IN (
+      SELECT ${found.generation}::bigint
+      UNION
+      SELECT h.generation FROM projected_holders h
+      WHERE h.harness = ${found.harness} AND h.parser_version = ${found.parser_version}
+        AND h.system = ${system} AND h.source = ${source} AND h.fact_id = ${request}
     )
     ORDER BY g.id = ${found.generation}::bigint DESC, g.opened_at
   `;
