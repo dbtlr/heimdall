@@ -139,7 +139,7 @@ export class TranscriptNotFoundError extends Error {
 }
 
 // A generation the Hub holds, and how many bytes of its content.
-export type HeldGeneration = { generation: number; held: number };
+export type HeldGeneration = { generation: number; held: number; path?: string };
 
 // Where a line is, as the insight views locate it: a generation, and
 // optionally the System, source, and path it must belong to.
@@ -317,8 +317,8 @@ export const locateRequest = async (
       `No request ${request} of ${source} on ${system} is in the insight views.`,
     );
   }
-  const generations: { held: string; id: string }[] = await sql`
-    SELECT g.id, g.held FROM transcript_generations g
+  const generations: { held: string; id: string; path: string }[] = await sql`
+    SELECT g.id, g.held, g.path FROM transcript_generations g
     WHERE g.deleted_at IS NULL AND (
       g.id = ${found.generation}::bigint OR g.id IN (
         SELECT h.generation FROM projected_holders h
@@ -329,7 +329,11 @@ export const locateRequest = async (
     ORDER BY g.id = ${found.generation}::bigint DESC, g.opened_at
   `;
   return {
-    generations: generations.map((row) => ({ generation: Number(row.id), held: Number(row.held) })),
+    generations: generations.map((row) => ({
+      generation: Number(row.id),
+      held: Number(row.held),
+      path: row.path,
+    })),
     harness: found.harness,
   };
 };
@@ -416,7 +420,7 @@ export const writeRequestLines = async (
   }: {
     generations: readonly HeldGeneration[];
     request: string;
-    requestIdOf: (line: unknown) => string | null;
+    requestIdOf: (line: unknown, path?: string) => string | null;
     windowBytes?: number;
   },
   write: (bytes: Uint8Array) => Promise<void>,
@@ -433,7 +437,7 @@ export const writeRequestLines = async (
         return;
       }
       const key = text.endsWith('\n') ? text : `${text}\n`;
-      if (requestIdOf(value) === request && !written.has(key)) {
+      if (requestIdOf(value, held.path) === request && !written.has(key)) {
         written.add(key);
         await write(line);
       }

@@ -48,7 +48,7 @@
   --plot: #8fa3c8;
   --radius: 0.5rem;
 
-  /* One color per Harness, used for nothing else: Claude Code, Codex, any other. */
+  /* One color per Harness, used for nothing else: Claude Code, Codex, Antigravity. */
   --chart-1: #5b9dff;
   --chart-2: #f0763a;
   --chart-3: var(--muted-foreground);

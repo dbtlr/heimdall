@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import {
   isRecord,
+  linesOf,
   isShaped,
   MAX_ID_LENGTH,
   MAX_LINE_BYTES,
@@ -92,46 +93,7 @@ export type Conversation = Pick<
   'atFactLimit' | 'parsedThrough' | 'requests' | 'span' | 'toolCalls' | 'unreadableLines'
 > & { opening: NonNullable<Batch['opening']> | null; progress: OpeningProgress };
 
-const NEWLINE = '\n'.charCodeAt(0);
 const decoder = new TextDecoder();
-
-type Line =
-  | { end: number; kind: 'blank' }
-  | { end: number; kind: 'json'; offset: number; value: unknown }
-  | { end: number; kind: 'unreadable' };
-
-// Each whole line of `content` in order, with the offset where the next one
-// starts: blank, its JSON and its offset, or unreadable, for a line that is
-// not JSON or is longer than `MAX_LINE_BYTES`, which is not decoded. A last
-// line without a newline is whole only when `complete` says no more content
-// can follow it and it reads as JSON; otherwise it waits.
-function* linesOf(content: Uint8Array, offset: number, complete: boolean): Generator<Line> {
-  const read = (start: number, end: number, next: number): Line => {
-    if (end - start > MAX_LINE_BYTES) {
-      return { end: offset + next, kind: 'unreadable' };
-    }
-    const raw = decoder.decode(content.subarray(start, end));
-    if (raw.trim() === '') {
-      return { end: offset + next, kind: 'blank' };
-    }
-    try {
-      return { end: offset + next, kind: 'json', offset: offset + start, value: JSON.parse(raw) };
-    } catch {
-      return { end: offset + next, kind: 'unreadable' };
-    }
-  };
-  let start = 0;
-  for (let end = content.indexOf(NEWLINE); end !== -1; end = content.indexOf(NEWLINE, start)) {
-    yield read(start, end, end + 1);
-    start = end + 1;
-  }
-  if (complete && start < content.byteLength && content.byteLength - start <= MAX_LINE_BYTES) {
-    const last = read(start, content.byteLength, content.byteLength);
-    if (last.kind !== 'unreadable') {
-      yield last;
-    }
-  }
-}
 
 const momentOf = (line: Record<string, unknown>, at: number): Moment => ({
   at,

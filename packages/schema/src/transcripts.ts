@@ -33,6 +33,26 @@ export const TRANSCRIPT_OFFSET_HEADER = 'heimdall-offset';
 // A source's name: a DNS label, like a System's name.
 export const SOURCE_NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 
+// An Antigravity profile mixes transcripts with other workspace files.
+// Only the full log and its ancestor directories belong to the session tree.
+const CONVERSATION = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu;
+const LOG_PATH = ['.system_generated', 'logs', 'transcript_full.jsonl'];
+
+export const antigravityPath = (path: string) => {
+  const [tree, sessionId, ...rest] = path.split('/');
+  if (
+    tree !== 'brain' ||
+    sessionId === undefined ||
+    !CONVERSATION.test(sessionId) ||
+    !rest.every((part, index) => part === LOG_PATH[index])
+  ) {
+    return undefined;
+  }
+  return rest.length === LOG_PATH.length
+    ? ({ kind: 'log', sessionId } as const)
+    : ({ kind: 'directory' } as const);
+};
+
 // The most sources one Collector captures from.
 export const MAX_TRANSCRIPT_SOURCES = 64;
 

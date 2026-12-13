@@ -1,5 +1,6 @@
 import type { SQL } from 'bun';
 
+import { antigravityParser } from './antigravity-parser.ts';
 import { claudeCodeParser } from './claude-code-parser.ts';
 import { codexParser } from './codex-parser.ts';
 import { MAX_LINE_BYTES } from './session-insight.ts';
@@ -9,7 +10,7 @@ import { storable, storableJson } from './storable.ts';
 import { readHeldContent, UnreadableGenerationError } from './transcript-reader.ts';
 
 // The parsers the Hub runs, one per Harness it derives Session insight for.
-export const PARSERS: readonly HarnessParser[] = [claudeCodeParser, codexParser];
+export const PARSERS: readonly HarnessParser[] = [claudeCodeParser, codexParser, antigravityParser];
 
 // How much transcript content one run fetches, across generations, before it
 // starts no more reads. Every chunk a read fetches counts in full: chunks
@@ -1034,7 +1035,9 @@ const storeToolCalls = async (tx: SQL, { batch, generation, key, owner }: Facts)
 
 // Switches the views to `parser`'s version once it has caught up, in one
 // statement, and answers whether it switched. A first version has caught up
-// when no generation is pending for it. A rebuild has caught up when it has
+// when no generation is pending for it. Only Claude Code activates on an
+// empty archive, so a new Harness stays quiet until a Report names it.
+// A rebuild has caught up when it has
 // read every generation at least as far as the current version has, unless it
 // failed there, so uploads that land during the rebuild, which the current
 // version has not read either, never hold the switch back. The current
@@ -1044,7 +1047,7 @@ const switchVersion = async (sql: SQL, parser: HarnessParser): Promise<boolean> 
     WITH cur AS (SELECT version FROM current_parsers WHERE harness = ${parser.harness})
     INSERT INTO current_parsers (harness, version)
     SELECT ${parser.harness}, ${parser.version}
-    WHERE (${parser.harness} <> 'codex' OR EXISTS (SELECT 1 FROM cur) OR EXISTS (
+    WHERE (${parser.harness} = 'claude-code' OR EXISTS (SELECT 1 FROM cur) OR EXISTS (
       SELECT 1 FROM transcript_source_harnesses WHERE harness = ${parser.harness}
     )) AND NOT EXISTS (
       SELECT 1

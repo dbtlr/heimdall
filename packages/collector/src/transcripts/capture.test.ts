@@ -18,6 +18,7 @@ import { memoryHub } from '../testing/memory-hub.ts';
 import { createCapture } from './capture.ts';
 import type { TranscriptHub } from './hub-client.ts';
 import { startCapture } from './loop.ts';
+import { parseSources } from './sources.ts';
 import type { Source } from './sources.ts';
 import { openSpool } from './spool.ts';
 import type { Spool } from './spool.ts';
@@ -96,6 +97,36 @@ const overwrite = async (path: string, position: number, text: string) => {
     await handle.close();
   }
 };
+
+test('Antigravity captures only full conversation logs and appends resumed turns', async () => {
+  await using t = await setUp();
+  const parsed = parseSources({ sources: [{ harness: 'antigravity' }] }, t.root.path);
+  if (parsed.kind === 'refused') {
+    throw new Error(parsed.problem);
+  }
+  const capture = t.capture(parsed.sources);
+  const conversation = 'brain/0b1c2d3e-0000-4000-8000-000000000001';
+  const logs = `${conversation}/.system_generated/logs`;
+  const full = `${logs}/transcript_full.jsonl`;
+  const dir = join(t.root.path, '.gemini/antigravity-cli');
+  await mkdir(join(dir, logs), { recursive: true });
+  await mkdir(join(dir, 'brain/other/.system_generated/logs'), { recursive: true });
+  for (const path of [
+    full,
+    `${logs}/transcript.jsonl`,
+    `${conversation}/transcript_full.jsonl`,
+    'brain/other/.system_generated/logs/transcript_full.jsonl',
+    'settings.json',
+  ]) {
+    // oxlint-disable-next-line no-await-in-loop -- a handful of fixture files.
+    await writeFile(join(dir, path), '1\n');
+  }
+  await t.tick(capture);
+  await appendFile(join(dir, full), '2\n');
+  await t.tick(capture);
+  expect(t.remote.opens).toEqual([`antigravity/${full}`]);
+  expect(t.remote.contents('antigravity', full)).toEqual(['1\n2\n']);
+});
 
 describe('JSONL and non-JSONL capture', () => {
   test('uploads JSONL transcripts, appends in one generation, holds partial last line, and splits/joins chunks', async () => {

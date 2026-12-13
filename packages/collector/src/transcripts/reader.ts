@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { gzip as gzipCallback } from 'node:zlib';
 
-import { OpenGenerationSchema } from '@heimdall/schema';
+import { antigravityPath, OpenGenerationSchema } from '@heimdall/schema';
 
 import { describeError } from '../errors.ts';
 import { cutChunks } from './chunks.ts';
@@ -212,7 +212,7 @@ export const createReader = ({
     }
   };
 
-  // Every regular file under `tree`, with its path relative to the source,
+  // Every transcript file under `tree`, with its path relative to the source,
   // and what lstat saw of it. Symbolic links inside the tree are not
   // followed. Names that are not UTF-8 have no path the Hub accepts, so they
   // are skipped. Answers unreadable when the tree itself cannot be listed.
@@ -251,11 +251,16 @@ export const createReader = ({
           continue;
         }
         const path = `${relative}/${name}`;
+        const restricted = source.harness === 'antigravity';
+        const entry = restricted ? antigravityPath(path) : undefined;
+        if (restricted && entry === undefined) {
+          continue;
+        }
         // oxlint-disable-next-line no-await-in-loop -- one entry at a time.
         const stats = await lstat(join(source.dir, path), { bigint: true }).catch(() => undefined);
-        if (stats?.isDirectory() === true) {
+        if (stats?.isDirectory() === true && entry?.kind !== 'log') {
           pending.push(path);
-        } else if (stats?.isFile() === true) {
+        } else if (stats?.isFile() === true && entry?.kind !== 'directory') {
           if (OpenGenerationSchema.shape.path.safeParse(path).success) {
             files.push({ listed: fingerprintOf(stats), path });
           } else {

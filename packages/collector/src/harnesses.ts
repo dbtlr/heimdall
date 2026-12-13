@@ -1,3 +1,4 @@
+// Harnesses observed in the process table and installation directories.
 export const HARNESS_NAMES = ['claude-code', 'codex'] as const;
 
 export type Harness = (typeof HARNESS_NAMES)[number];
@@ -28,11 +29,6 @@ export type HarnessInstallPlaces = {
 // telling it apart would take its command-line arguments.
 export type HarnessProcessIdentity = { names: readonly string[] };
 
-// The one list of Harnesses the Collector knows. A Harness has the directory
-// under the home directory it keeps its state in and the trees within it that
-// hold transcripts, the places its installs are found, and its process
-// identity. Transcript capture, installed versions, and process observation
-// all read it.
 export const HARNESSES: Record<
   Harness,
   {
@@ -66,7 +62,16 @@ export const HARNESSES: Record<
   },
 };
 
-export const isHarness = (value: string): value is Harness => Object.hasOwn(HARNESSES, value);
+// Antigravity currently supports only opt-in transcript capture.
+export const TRANSCRIPT_SOURCES = {
+  ...HARNESSES,
+  antigravity: { defaultDir: '.gemini/antigravity-cli', trees: ['brain'] },
+};
+
+export type SourceHarness = keyof typeof TRANSCRIPT_SOURCES;
+
+export const isSourceHarness = (value: string): value is SourceHarness =>
+  Object.hasOwn(TRANSCRIPT_SOURCES, value);
 
 // Whether an executable at `path` is one of `harness`'s: its file name is one
 // of the Harness's process names, or it is an entry of the Harness's native
