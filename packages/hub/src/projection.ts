@@ -1035,13 +1035,11 @@ const storeToolCalls = async (tx: SQL, { batch, generation, key, owner }: Facts)
 
 // Switches the views to `parser`'s version once it has caught up, in one
 // statement, and answers whether it switched. A first version has caught up
-// when no generation is pending for it. Only Claude Code activates on an
-// empty archive, so a new Harness stays quiet until a Report names it.
-// A rebuild has caught up when it has
-// read every generation at least as far as the current version has, unless it
-// failed there, so uploads that land during the rebuild, which the current
-// version has not read either, never hold the switch back. The current
-// version only moves forward, so two Hubs cannot switch back and forth.
+// when no generation is pending for it. Only Claude Code can activate
+// without a source mapping. A rebuild has caught up when it has read each
+// generation at least as far as the current version has, unless it failed
+// there. Uploads that neither version has read never hold the switch back.
+// Versions only move forward, so two Hubs cannot switch back and forth.
 const switchVersion = async (sql: SQL, parser: HarnessParser): Promise<boolean> => {
   const switched: unknown[] = await sql`
     WITH cur AS (SELECT version FROM current_parsers WHERE harness = ${parser.harness})
