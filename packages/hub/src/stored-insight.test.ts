@@ -835,6 +835,29 @@ describe('a change marks only the Sessions it can alter', () => {
     expect(await stale(db.sql)).toEqual(['recent stretches']);
   });
 
+  test('a range marks the Sessions with a request within 10 minutes of it, and a range ending before it starts marks none', async () => {
+    await using db = await database();
+    await addSession(db.sql, { id: 'before-edge', requests: [100, 400] });
+    await addSession(db.sql, { id: 'too-early', requests: [100, 399] });
+    await addSession(db.sql, { id: 'after-edge', requests: [2600, 2700] });
+    await addSession(db.sql, { id: 'too-late', requests: [2601, 2700] });
+    await addSession(db.sql, { id: 'elsewhere', requests: [1500], system: 'server-1' });
+    await addSession(db.sql, { id: 'late-server', requests: [9000], system: 'server-1' });
+
+    await db.sql`
+      INSERT INTO stale_ranges (system, harness, since, until, stretches, totals) VALUES
+        ('laptop-1', NULL, ${at(1000)}, ${at(2000)}, true, false),
+        ('server-1', NULL, ${at(5000)}, NULL, true, false),
+        ('laptop-1', NULL, ${at(9000)}, ${at(100)}, true, false)
+    `;
+
+    expect(await stale(db.sql)).toEqual([
+      'after-edge stretches',
+      'before-edge stretches',
+      'late-server stretches',
+    ]);
+  });
+
   test('a price change leaves the stretches stored', async () => {
     await using db = await database();
     await linkedSession(db.sql);
