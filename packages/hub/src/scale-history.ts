@@ -1,6 +1,8 @@
 import type { SQL, TransactionSQL } from 'bun';
 
 import { describeError } from './errors.ts';
+import { evaluateScale } from './scale-levels.ts';
+import type { Measurement, PriorLevel, Quality, Statistic } from './scale-levels.ts';
 import { REFRESH_BUDGET_MS, refreshSessionInsight, SessionRefreshError } from './stored-insight.ts';
 
 type Outcome = 'success' | 'session_failure' | 'abort';
@@ -125,9 +127,6 @@ export const summarizePasses = (start: number, passes: readonly RefreshPass[], c
   };
 };
 
-type Quality = 'complete' | 'lower_bound' | 'unknown' | 'inapplicable';
-type Measurement = { statistic: string; value: number | null; quality: Quality };
-
 const dayOf = (time: number) => Math.floor(time / DAY_MS) * DAY_MS;
 const dateOf = (time: number) => new Date(time).toISOString().slice(0, 10);
 
@@ -142,15 +141,15 @@ const summarizeDay = async (sql: SQL, start: number, carry: number) => {
   const observed = peaks.success + peaks.session_failure + peaks.abort > 0;
   const measurements: Measurement[] = [];
   const partial = observed ? 'lower_bound' : 'unknown';
-  const record = (statistic: string, value: number, full: boolean) => {
+  const record = (statistic: Statistic, value: number, full: boolean) => {
     measurements.push({
       quality: full ? 'complete' : partial,
       statistic,
       value: observed ? value : null,
     });
   };
-  for (const [name, value] of Object.entries(peaks)) {
-    record(name, value, covered);
+  for (const name of ['success', 'session_failure', 'abort', 'peak_ms', 'peak_eligible'] as const) {
+    record(name, peaks[name], covered);
   }
   record('longest_pressure_run', longest, complete);
   record('trailing', trailing, complete);
@@ -169,10 +168,10 @@ type Queue = {
 // samples on the same snapshot, with an explicit gap for the failed one.
 const sampleNow = async (tx: TransactionSQL, now: number, warn: (message: string) => void) => {
   const measurements: Measurement[] = [];
-  const record = (statistic: string, value: number | null, quality: Quality = 'complete') => {
+  const record = (statistic: Statistic, value: number | null, quality: Quality = 'complete') => {
     measurements.push({ quality, statistic, value });
   };
-  const sample = async (names: string[], read: (sql: SQL) => Promise<void>) => {
+  const sample = async (names: Statistic[], read: (sql: SQL) => Promise<void>) => {
     try {
       await tx.savepoint(read);
     } catch (error) {
@@ -235,8 +234,12 @@ export const collectScale = (sql: SQL, now: number, warn: (message: string) => v
     if (!lock.held) {
       return;
     }
+    // Both the publication cursor and evidence timestamps must decode on
+    // connections whose default date format differs from ISO.
+    await tx`SET LOCAL DateStyle = 'ISO, YMD'`;
     const [last]: { day: string; value: number | null }[] = await tx`
-    SELECT day::text,value FROM scale_daily WHERE statistic='trailing' ORDER BY day DESC LIMIT 1`;
+      SELECT day::text, value FROM scale_daily
+      WHERE statistic='trailing' ORDER BY day DESC LIMIT 1`;
     const yesterday = today - DAY_MS;
     // Pruning may also have been down. Roll up surviving passes before expiring them.
     const cutoff = today - 365 * DAY_MS;
@@ -257,18 +260,34 @@ export const collectScale = (sql: SQL, now: number, warn: (message: string) => v
       }
     }
 
+    const observedAt = new Date(now);
     const rows = [];
     for (let day = start; day <= yesterday; day += DAY_MS) {
       // oxlint-disable-next-line no-await-in-loop -- each day inherits the previous trailing run.
       const result = await summarizeDay(tx, day, carry);
       carry = result.trailing;
       for (const item of result.measurements) {
-        rows.push({ ...item, day: dateOf(day), observed_at: new Date(now) });
+        rows.push({
+          ...item,
+          day: dateOf(day),
+          observed_at: observedAt,
+          ...evaluateScale(item, observedAt),
+        });
       }
     }
     if (rows.length > 0) {
+      // Only max_requests has limits. It is sampled once, even on catch-up.
+      // Read its last level before pruning, including after a year-long outage.
+      const [previous]: PriorLevel[] = await tx`
+        SELECT level, level_since, level_observed_at FROM scale_daily
+        WHERE statistic = 'max_requests' ORDER BY day DESC LIMIT 1`;
       for (const item of await sampleNow(tx, now, warn)) {
-        rows.push({ ...item, day: dateOf(yesterday), observed_at: new Date(now) });
+        rows.push({
+          ...item,
+          day: dateOf(yesterday),
+          observed_at: observedAt,
+          ...evaluateScale(item, observedAt, previous),
+        });
       }
       await tx`INSERT INTO scale_daily ${tx(rows)}`;
     }
