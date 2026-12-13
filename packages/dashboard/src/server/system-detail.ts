@@ -423,6 +423,16 @@ const toSessions = (rows: readonly StretchRow[]): SessionRow[] => {
   return [...sessions.values()];
 };
 
+// Match harness_processes_by_span. Its closed span clamps a reversed end
+// to the start, so retain the exact bounds for that case and the right edge.
+const processOverlap = (sql: SQL, from: Date, to: Date) => sql`
+  tstzrange(p.started_at, CASE WHEN p.ended_at IS NULL THEN 'infinity'::timestamptz
+                              ELSE GREATEST(p.started_at, p.ended_at) END, '[]')
+    && tstzrange(${from}, ${to}, '[]')
+  AND p.started_at < ${to}
+  AND (p.ended_at IS NULL OR p.ended_at >= ${from})
+`;
+
 // The cores each Harness process of System `name` kept busy in each bucket of
 // `edges` up to `now`, from the 5-minute process rollups: the rise of its
 // cumulative CPU time across the bucket over the time the bucket has covered,
@@ -450,8 +460,7 @@ const readProcessRollups = (
       JOIN harness_process_rollups r ON r.process = p.id
       CROSS JOIN e
       WHERE p.system = ${name}
-        AND p.started_at < ${toAt}
-        AND (p.ended_at IS NULL OR p.ended_at >= ${fromAt})
+        AND ${processOverlap(sql, fromAt, toAt)}
         AND r.bucket >= ${fromAt} AND r.bucket < ${toAt}
         AND r.bucket < ${new Date(edges.at(-1) ?? now)}
       GROUP BY p.id, e.edges, i
@@ -554,8 +563,7 @@ const readSystemDetailSnapshot = async (
         GROUP BY 1
       ) r
       WHERE p.system = ${name}
-        AND p.started_at < ${toAt}
-        AND (p.ended_at IS NULL OR p.ended_at >= ${firstBucket})
+        AND ${processOverlap(sql, firstBucket, toAt)}
       ORDER BY p.started_at, p.id, r.bucket
     `,
     long ? [] : readStretches(sql, { from, systems: [name], to: now }),
@@ -1008,8 +1016,7 @@ export const readBucket = (
         LEFT JOIN harness_process_rollups r
           ON r.process = p.id AND r.bucket >= ${startAt} AND r.bucket < ${endAt}
         WHERE p.system = ${name}
-          AND p.started_at < ${endAt}
-          AND (p.ended_at IS NULL OR p.ended_at >= ${startAt})
+          AND ${processOverlap(tx, startAt, endAt)}
         GROUP BY p.id
         ORDER BY cpu_hours DESC NULLS LAST, p.started_at, p.id
       `,
