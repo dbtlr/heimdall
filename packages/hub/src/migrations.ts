@@ -4450,6 +4450,21 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 60,
   },
+  {
+    // Keep the evaluation with the sample. Pre-upgrade rows never had limits.
+    sql: `
+      ALTER TABLE scale_daily
+        ADD COLUMN unit text,
+        ADD COLUMN warning_limit double precision,
+        ADD COLUMN alert_limit double precision,
+        ADD COLUMN level text NOT NULL DEFAULT 'unevaluated'
+          CHECK (level IN ('unevaluated','unknown','clear','warning','alert')),
+        ADD COLUMN level_since timestamptz,
+        ADD COLUMN level_observed_at timestamptz,
+        ADD COLUMN changed_from text CHECK (changed_from IN ('unknown','clear','warning','alert'));
+    `,
+    version: 61,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

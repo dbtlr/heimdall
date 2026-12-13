@@ -1,0 +1,1 @@
+- **The Hub records nightly scale levels** (HMD-342). A Session with 10,000 requests reaches warning and one with 30,000 reaches alert. Missing samples preserve the last known level. These levels have no effect on System health or push delivery.

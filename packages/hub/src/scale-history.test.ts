@@ -1,5 +1,7 @@
 import { beforeAll, expect, test } from 'bun:test';
 
+import { SQL } from 'bun';
+
 import { purgeSystem } from './purge.ts';
 import { collectScale, refreshWithHistory, summarizePasses } from './scale-history.ts';
 import type { RefreshPass } from './scale-history.ts';
@@ -245,5 +247,72 @@ test('unknown waits give an age floor and a missing request sample leaves other 
     { quality: 'unknown', statistic: 'requests', value: null },
     { quality: 'complete', statistic: 'sessions', value: 0 },
     { quality: 'complete', statistic: 'set_aside', value: 2 },
+  ]);
+});
+
+test('nightly levels survive retries, missing samples and expiry of the original crossing', async () => {
+  await using db = await migratedDatabase({ fresh: true });
+  const { sql } = db;
+  const now = midnight + 2 * minute;
+  const warnings: string[] = [];
+  const collect = (at: number) => collectScale(sql, at, (message) => warnings.push(message));
+  await sql`CREATE OR REPLACE VIEW scale_request_volume AS SELECT 30000::float8 AS requests, 30000::float8 AS max_requests`;
+  await collect(now);
+  await sql`DROP VIEW scale_request_volume`;
+  await collect(now + minute);
+  expect(warnings).toEqual([]);
+  expect(
+    await sql`SELECT unit, warning_limit, alert_limit, level, changed_from FROM scale_daily WHERE statistic='max_requests'`,
+  ).toEqual([
+    {
+      alert_limit: 30000,
+      changed_from: 'unknown',
+      level: 'alert',
+      unit: 'requests',
+      warning_limit: 10000,
+    },
+  ]);
+  await collect(now + 366 * day);
+  expect(warnings).toHaveLength(1);
+  expect(
+    await sql`SELECT value,quality,level,changed_from,level_since,level_observed_at FROM scale_daily WHERE statistic='max_requests'`,
+  ).toEqual([
+    {
+      changed_from: null,
+      level: 'alert',
+      level_observed_at: new Date(now),
+      level_since: new Date(now),
+      quality: 'unknown',
+      value: null,
+    },
+  ]);
+  await sql`CREATE VIEW scale_request_volume AS SELECT 10000::float8 AS requests, 10000::float8 AS max_requests`;
+  await collect(now + 367 * day);
+  expect(
+    await sql`SELECT level,changed_from,level_since FROM scale_daily WHERE statistic='max_requests' ORDER BY day DESC LIMIT 1`,
+  ).toEqual([{ changed_from: 'alert', level: 'warning', level_since: new Date(now + 367 * day) }]);
+});
+
+test('the next UTC day confirms the level even with German database dates', async () => {
+  await using db = await migratedDatabase({ fresh: true });
+  await using sql = new SQL({ max: 1, url: db.url.href });
+  await sql`SET DateStyle = 'German, DMY'`;
+  const now = midnight + 2 * day + 2 * minute;
+  const collect = (at: number) =>
+    collectScale(sql, at, (message) => {
+      throw new Error(message);
+    });
+  await collect(now);
+  await collect(now + day);
+  expect(
+    await db.sql`SELECT level, level_since, level_observed_at, changed_from FROM scale_daily
+    WHERE statistic='max_requests' AND day='2026-12-14'`,
+  ).toEqual([
+    {
+      changed_from: null,
+      level: 'clear',
+      level_observed_at: new Date(now + day),
+      level_since: new Date(now),
+    },
   ]);
 });

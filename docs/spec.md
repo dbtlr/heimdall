@@ -563,7 +563,8 @@ recorded.
 
 The Hub measures archive growth and refresh work independently of System health
 ([ADR-0026](decisions/0026-the-hub-records-scale-history-and-reports-sustained-refresh-pressure.md)). It never sends a push for these measurements.
-Thresholds, level evaluation, Doctor and the statistics API are separate work.
+Limits for statistics other than `max_requests`, Doctor and the statistics API
+remain separate work.
 
 ### Refresh observations
 
@@ -635,6 +636,51 @@ until normal expiry. A historical maximum can still describe the size of a
 Session since deleted. The next observation reflects the surviving visible
 archive. Any per-Session counts used to compute these observations are part
 of the projection and follow its deletion rules.
+
+### Nightly scale levels
+
+The Hub evaluates new observations in the same transaction that publishes
+them ([ADR-0026](decisions/0026-the-hub-records-scale-history-and-reports-sustained-refresh-pressure.md)). The maximum request count
+in one Session (`max_requests`) reaches **warning at 10,000 requests** and
+**alert at 30,000**. Use the highest limit reached, including equality.
+These levels describe archive capacity. They never create Conditions,
+change System health or send notifications.
+
+Each new `scale_daily` row records its `unit`, `warning_limit`, `alert_limit`
+and resulting `level` alongside the measurement. The limits are in the
+measurement's units. Use `requests` for request counts, `ms` for durations and ages,
+`ranges` for pending ranges, `passes` for pass outcomes and runs,
+and `sessions` for Session counts and backlogs. Only `max_requests` has limits.
+Other statistics have null limits and level `unevaluated`, regardless of
+evidence quality. Rows collected before evaluation began stay unevaluated
+with no recorded unit or limits. A change of limits applies to new rows only.
+
+For a statistic with limits, complete evidence determines `clear`, `warning`
+or `alert` afresh. For example, 12,000 after an alert steps down to warning,
+and 9,999 clears it. A reliable lower bound can establish a warning or
+alert or raise a warning to alert. Otherwise incomplete evidence carries
+the last known level, or `unknown` if there is none. Keep the new row's
+own value and quality so the gap stays visible. A day without a point
+sample has no row for that statistic and makes no change.
+
+In UTC day order, carry the following fields forward from the latest
+evaluation of the same statistic, even if its row expires during this pass.
+
+- `level_since` is the evaluation time when the current known level began.
+  Keep it while the level holds, including across gaps.
+- `level_observed_at` is the observation time of the evidence that last
+  established, confirmed with complete evidence or raised that level.
+  Carry it unchanged when retaining a level on incomplete evidence.
+- `changed_from` records the previous level only on the row that changes
+  it. The first warning or alert can rise from `unknown`. The first clear
+  observation sets a baseline without recording a crossing.
+
+Unknown and unevaluated rows have neither level timestamp nor a crossing.
+The nightly pass uses its collection time for evaluation, including when
+recovering older days. Order by day even when those times coincide. The
+daily key makes a retry keep the original evaluation and crossing. History
+expires with the daily rows, while the latest row retains the start of
+an ongoing level.
 
 ## Reading the records back
 

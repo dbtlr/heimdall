@@ -59,3 +59,28 @@ test('only insight.requests reads the price tables, and no function does', async
   expect(views).toEqual([{ view: 'insight.requests' }]);
   expect(functions).toEqual([]);
 });
+
+test('scale observations made before limits existed keep their values without retrospective levels', async () => {
+  await using db = await testDatabase();
+  await migrate(
+    db.sql,
+    MIGRATIONS.filter(({ version }) => version <= 60),
+  );
+  await db.sql`INSERT INTO scale_daily (day,statistic,observed_at,value,quality)
+    VALUES ('2026-12-12','max_requests',now(),40000,'complete')`;
+  await migrate(db.sql);
+  expect(
+    await db.sql`SELECT value,unit,level,warning_limit,alert_limit,level_since,level_observed_at,changed_from FROM scale_daily`,
+  ).toEqual([
+    {
+      alert_limit: null,
+      changed_from: null,
+      level: 'unevaluated',
+      level_observed_at: null,
+      level_since: null,
+      unit: null,
+      value: 40000,
+      warning_limit: null,
+    },
+  ]);
+});
