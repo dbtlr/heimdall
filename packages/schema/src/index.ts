@@ -108,6 +108,20 @@ export type {
   ServiceStopsSection,
 } from './service-stops-section.ts';
 export {
+  StatisticPassSchema,
+  StatisticReadingSchema,
+  StatisticsDailyReadSchema,
+  StatisticsPassesReadSchema,
+  StatisticsReadSchema,
+} from './statistics-read.ts';
+export type {
+  StatisticPass,
+  StatisticReading,
+  StatisticsDailyRead,
+  StatisticsPassesRead,
+  StatisticsRead,
+} from './statistics-read.ts';
+export {
   ChecksReadSchema,
   ChecksSectionSchema,
   FILE_CHECK_STATES,
