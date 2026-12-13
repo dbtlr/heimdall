@@ -1,0 +1,1 @@
+- **The Hub drops two indexes that wider ones already cover** (HMD-362). `harness_processes_by_cwd` and `projected_requests_by_session` each lead another index on the same table, which now serves their reads. At 10,000 Sessions and 10 million requests, reads return the same results within their usual timing, and inserting requests is about a quarter faster.
