@@ -1509,3 +1509,58 @@ describe('session tags', () => {
     ]);
   });
 });
+
+test('resumed Antigravity steps keep one Session and count once across generations', async () => {
+  await using h = await startHub();
+  const source = 'work';
+  const path = `brain/${SESSION}/.system_generated/logs/transcript_full.jsonl`;
+  await nameSources(h, [{ harness: 'antigravity', name: source }]);
+  const response = {
+    cache_read_tokens: 200,
+    created_at: at(1),
+    input_tokens: 30,
+    model: 'gemini-4-neon-high',
+    output_tokens: 10,
+    status: 'DONE',
+    step_index: 1,
+    tool_calls: [{ name: 'run_command' }, { name: 'run_command' }],
+    type: 'PLANNER_RESPONSE',
+  };
+  const first = jsonl([
+    { content: 'session-tag: role=test', created_at: at(0), step_index: 0, type: 'USER_INPUT' },
+    response,
+  ]);
+  const generation = await upload(h, { content: first, path, source });
+  await projectAll(h);
+  const resumed = jsonl([
+    { content: 'session-tag: role=review', created_at: at(3), step_index: 2, type: 'USER_INPUT' },
+    { ...response, created_at: at(4), step_index: 3, tool_calls: [] },
+  ]);
+  await append(h, generation, { content: resumed, offset: Buffer.byteLength(first) });
+  await projectAll(h);
+  await upload(h, { content: first + resumed, path, source });
+  await projectAll(h, { batchFacts: 1 });
+  const { sql } = h.db;
+  expect([
+    ...(await sql`SELECT system, source, harness, session_id, role FROM insight.sessions`),
+  ]).toEqual([
+    { harness: 'antigravity', role: 'test', session_id: SESSION, source, system: 'laptop-1' },
+  ]);
+  expect([
+    ...(await sql`SELECT model, input_tokens::int AS input, cache_read_tokens::int AS cached,
+    output_tokens::int AS output, reasoning_tokens, stop_reason FROM insight.requests`),
+  ]).toEqual(
+    Array.from({ length: 2 }, () => ({
+      cached: 200,
+      input: 30,
+      model: response.model,
+      output: 10,
+      reasoning_tokens: null,
+      stop_reason: 'DONE',
+    })),
+  );
+  expect([...(await sql`SELECT name FROM insight.tool_calls`)]).toEqual([
+    { name: 'run_command' },
+    { name: 'run_command' },
+  ]);
+});

@@ -3,13 +3,18 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 import { MAX_TRANSCRIPT_SOURCES, SOURCE_NAME } from '@heimdall/schema';
 
-import { HARNESSES, isHarness } from '../harnesses.ts';
-import type { Harness } from '../harnesses.ts';
+import { TRANSCRIPT_SOURCES, isSourceHarness } from '../harnesses.ts';
+import type { SourceHarness } from '../harnesses.ts';
 import { isRecord } from '../json.ts';
 
 // One place the Collector reads agent Session transcripts from: a Harness's
 // directory, and the trees inside it that hold transcripts.
-export type Source = { dir: string; harness: Harness; name: string; trees: readonly string[] };
+export type Source = {
+  dir: string;
+  harness: SourceHarness;
+  name: string;
+  trees: readonly string[];
+};
 
 type Refused = { kind: 'refused'; problem: string };
 
@@ -72,12 +77,12 @@ const resolveDir = (dir: string, home: string) => {
 type Entry = { dir?: string | undefined; harness: string; name?: string | undefined };
 
 const buildSource = (entry: Entry, home: string): Source | Refused => {
-  if (!isHarness(entry.harness)) {
+  if (!isSourceHarness(entry.harness)) {
     return refused(
-      `sessions.sources names the unknown harness "${entry.harness}"; use one of ${Object.keys(HARNESSES).join(', ')}.`,
+      `sessions.sources names the unknown harness "${entry.harness}"; use one of ${Object.keys(TRANSCRIPT_SOURCES).join(', ')}.`,
     );
   }
-  const { defaultDir, trees } = HARNESSES[entry.harness];
+  const { defaultDir, trees } = TRANSCRIPT_SOURCES[entry.harness];
   const name = entry.name ?? entry.harness;
   if (!SOURCE_NAME.test(name)) {
     return refused(

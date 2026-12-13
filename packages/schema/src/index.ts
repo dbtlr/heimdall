@@ -31,6 +31,7 @@ export {
 } from './report.ts';
 export type { Report, VitalsSample } from './report.ts';
 export {
+  antigravityPath,
   ChunkAcceptedSchema,
   GenerationOpenedSchema,
   MAX_TRANSCRIPT_CHUNK_BYTES,

@@ -6,7 +6,7 @@ import { timeAtFraction } from '../lib/activity-moment.ts';
 import { lineWords } from '../lib/activity.ts';
 import type { ActivityLine } from '../lib/activity.ts';
 import { spanTicks } from '../lib/axis.ts';
-import { harnessColor, harnessName } from '../lib/lane.ts';
+import { chartHarnesses, harnessColor, harnessName } from '../lib/lane.ts';
 import { LANE_GRID } from '../lib/layout.ts';
 import { formatClock, pinnedX, spanBox } from '../lib/time.ts';
 import type { Window } from '../lib/time.ts';
@@ -349,7 +349,7 @@ function AxisLegend() {
         <i className="inline-block h-[7px] w-3.5 flex-none rounded-[2px] border-t-2 border-plot bg-plot/25" />
         CPU busy, 0 to 100%, dashed at the Hub&apos;s limit
       </span>
-      {['claude-code', 'codex'].map((harness) => (
+      {chartHarnesses.map((harness) => (
         <span className={LEGEND_ITEM} key={harness}>
           <i className={SWATCH} style={{ backgroundColor: harnessColor(harness) }} />
           {harnessName(harness)} Session

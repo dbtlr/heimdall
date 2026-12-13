@@ -67,12 +67,19 @@ const STATUS_WORDS: Record<LaneStatus, string> = {
 
 export const statusWord = (status: LaneStatus): string => STATUS_WORDS[status];
 
-const HARNESS_NAMES: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
+const HARNESS_NAMES: Record<string, string> = {
+  antigravity: 'Antigravity',
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+};
 
 const HARNESS_COLORS: Record<string, string> = {
+  antigravity: 'var(--chart-3)',
   'claude-code': 'var(--chart-1)',
   codex: 'var(--chart-2)',
 };
+
+export const chartHarnesses = Object.keys(HARNESS_COLORS);
 
 export const harnessName = (harness: string): string => HARNESS_NAMES[harness] ?? harness;
 

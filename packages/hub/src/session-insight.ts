@@ -110,7 +110,7 @@ export type FileKind = 'facts' | 'misnamed' | 'other';
 // `offset` of its generation; `complete` says it reaches the end of what the
 // Hub holds. It stops after the line at which the batch holds `factLimit`
 // requests and tool calls. `requestIdOf` names the request a line, already
-// parsed as JSON, belongs to: the `requestId` of the request it reports, or
+// parsed as JSON, belongs to, using its file path when needed. It returns
 // null for a line of none. A request can span several lines, as Claude Code
 // writes one per content block, and `heimdall-hub transcripts show --request`
 // prints every line it names. Bumping `version` rebuilds the Harness's rows
@@ -126,7 +126,7 @@ export type HarnessParser = {
     path: string;
     state?: unknown;
   }) => Batch;
-  requestIdOf: (line: unknown) => string | null;
+  requestIdOf: (line: unknown, path?: string) => string | null;
   version: number;
 };
 
@@ -234,3 +234,44 @@ export const optionalOf = (value: unknown, shape: Shape): string | null => {
   const shaped = shapedOf(value, shape);
   return shaped.kind === 'shaped' ? shaped.value : null;
 };
+
+const NEWLINE = '\n'.charCodeAt(0);
+const decoder = new TextDecoder();
+
+type Line =
+  | { end: number; kind: 'blank' }
+  | { end: number; kind: 'json'; offset: number; value: unknown }
+  | { end: number; kind: 'unreadable' };
+
+// Each whole line of `content` in order, with the offset where the next one
+// starts: blank, its JSON and its offset, or unreadable, for a line that is
+// not JSON or is longer than `MAX_LINE_BYTES`, which is not decoded. A last
+// line without a newline is whole only when `complete` says no more content
+// can follow it and it reads as JSON; otherwise it waits.
+export function* linesOf(content: Uint8Array, offset: number, complete: boolean): Generator<Line> {
+  const read = (start: number, end: number, next: number): Line => {
+    if (end - start > MAX_LINE_BYTES) {
+      return { end: offset + next, kind: 'unreadable' };
+    }
+    const raw = decoder.decode(content.subarray(start, end));
+    if (raw.trim() === '') {
+      return { end: offset + next, kind: 'blank' };
+    }
+    try {
+      return { end: offset + next, kind: 'json', offset: offset + start, value: JSON.parse(raw) };
+    } catch {
+      return { end: offset + next, kind: 'unreadable' };
+    }
+  };
+  let start = 0;
+  for (let end = content.indexOf(NEWLINE); end !== -1; end = content.indexOf(NEWLINE, start)) {
+    yield read(start, end, end + 1);
+    start = end + 1;
+  }
+  if (complete && start < content.byteLength && content.byteLength - start <= MAX_LINE_BYTES) {
+    const last = read(start, content.byteLength, content.byteLength);
+    if (last.kind !== 'unreadable') {
+      yield last;
+    }
+  }
+}
