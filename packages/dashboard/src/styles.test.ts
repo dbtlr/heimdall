@@ -70,6 +70,7 @@ const LEVELS = ['good', 'warning', 'serious', 'critical'];
 const TEXT = ['foreground', 'muted-foreground', 'link', ...LEVELS.map((l) => `status-${l}-text`)];
 const MARKS = [
   'plot',
+  'hover-mark',
   'select',
   'ring',
   'chart-1',

@@ -68,7 +68,7 @@
   --plot: #92a5bd;
   /* A missing interval on a trace, and the rule under the pointer. */
   --gap-shade: rgb(255 255 255 / 0.035);
-  --hover-mark: rgb(255 255 255 / 0.3);
+  --hover-mark: var(--chart-other);
   /* Text on a solid Harness or series fill. */
   --on-fill: #0a0f18;
   --radius: 0.5rem;
@@ -137,7 +137,6 @@
   --select: #64459a;
   --plot: #6b788c;
   --gap-shade: rgb(37 32 56 / 0.05);
-  --hover-mark: rgb(37 32 56 / 0.35);
   --on-fill: #ffffff;
   --chart-1: #2666bd;
   --chart-2: #b8490b;

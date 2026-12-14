@@ -112,6 +112,7 @@ export function SystemNavigationHeader({
                 className={cn(
                   'size-2.5 rounded-full',
                   statusColor(system),
+                  system.name === current && 'ring-2 ring-background',
                   system.status === 'up' || system.level !== undefined
                     ? 'bg-current'
                     : 'border-2 border-current',
