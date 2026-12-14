@@ -25,7 +25,7 @@ This decision supersedes the shadcn/ui choice in [ADR-0015](0015-dashboard-is-it
 
 ## Adoption
 
-Start with a local exclusive choice and the Services filter dialog. Before production use, pin the React and core packages together. Commit the matching skill, package agent instructions, working examples and checks for drift and import boundaries. Refresh them together on upgrades. Keep agent interaction tests in the test suite. This decision adds no runtime agent access and leaves [read-only MCP](0027-the-dashboard-serves-read-only-mcp-tools-over-stateless-http.md) unchanged.
+Start with a local exclusive choice and the Services filter dialog. Before production use, pin the React and core packages together. Commit the matching skill, package agent instructions, working examples and checks for drift and import boundaries. Refresh them together on upgrades. Keep agent interaction tests in the test suite. This decision adds no runtime agent access and leaves [read-only MCP](0027-the-dashboard-serves-read-only-mcp-over-stateless-http.md) unchanged.
 
 ## Consequences
 

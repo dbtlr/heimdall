@@ -66,7 +66,7 @@ Follow [ADR-0028](../../docs/decisions/0028-dashboard-interactions-use-ui-sdk.md
 | Open a Service or change a shareable view | [Services table](src/components/services-table.tsx), [range picker](src/components/range-picker.tsx) or [Agents breakdown](src/components/agents-breakdown.tsx) | A router link preserves the destination in the address. |
 | Run a command or remove a filter | [Filter sheet](src/components/filter-sheet.tsx) | A named native button invokes the feature's action. |
 | Choose one local view | Native radio group or shared exclusive choice pattern | The group manages keyboard selection. The feature owns the value. |
-| Apply or cancel filters | [Service filters](src/components/service-filters.tsx) and the filter sheet | A dialog pattern manages focus and dismissal. The feature owns the draft and commits the URL on Apply. |
+| Apply or cancel filters | [Service filters](src/components/service-filters.tsx) and the filter sheet | The pattern composes a dialog primitive that manages focus and dismissal. The feature owns the draft and commits the URL on Apply. |
 | Read evidence | [Condition glyph](src/components/condition-glyph.tsx) and [attention status](src/components/attention-status.tsx) | The feature supplies the recorded fact. Shared components render its mark and words. |
 
 As controls adopt UI SDK, keep SDK imports in primitives under `src/components/ui`. Compose them in `src/components/patterns`. Keep chart rendering in the existing Recharts adapter. The same styling can apply to a link and a local choice while each retains its own semantics.
