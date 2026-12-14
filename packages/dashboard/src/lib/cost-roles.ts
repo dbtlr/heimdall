@@ -13,7 +13,7 @@ const classLabels: Record<CostClass, string> = {
 };
 
 const classColors: Record<CostClass, string> = {
-  delegated: 'var(--series-1)',
+  delegated: 'var(--role-delegated)',
   main: 'var(--plot)',
   review: 'var(--review-1)',
 };

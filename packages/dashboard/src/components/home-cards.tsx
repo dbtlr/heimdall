@@ -224,7 +224,7 @@ export function ChangesCard({ changes, now }: { changes: readonly ChangeGroup[];
                 <ChangeTarget className="block py-1.5 hover:underline" link={changeLink(group)}>
                   <span className={ROW_LINE}>
                     <span className="min-w-0 truncate">{title}</span>
-                    <span className="flex-none text-xs text-dim tabular-nums">
+                    <span className="flex-none text-xs text-muted-foreground tabular-nums">
                       <PhraseText phrase={[whenAt(group.at, now)]} />
                     </span>
                   </span>
