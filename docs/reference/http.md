@@ -58,4 +58,17 @@ The dashboard has no login. The read routes accept GET and HEAD. Other methods r
 | `/api/v1/statistics/daily` | Daily scale history |
 | `/api/v1/statistics/passes` | Refresh passes |
 
-[Read a record back](../integrations/records.md) · [Reference](README.md)
+## MCP server
+
+`POST /mcp` on the dashboard answers Model Context Protocol clients over Streamable HTTP. It has no login. Send `Content-Type: application/json` and an `Accept` header that names both `application/json` and `text/event-stream`.
+
+| Request | Response |
+| --- | --- |
+| A JSON-RPC request | 200 with one JSON body. The server never opens an event stream. |
+| A JSON-RPC notification | 202 with no body |
+| A request to listen for changes | A JSON-RPC error. The server sends no notifications. |
+| Any method but POST | 405 |
+
+The server keeps no session. It offers one read-only tool, [`fleet_health`](../spec.md#fleet-health). A refused input or a failed read is a tool result with `isError` set, inside a 200 response.
+
+[Read a record back](../integrations/records.md) · [Connect an agent](../integrations/agents.md) · [Reference](README.md)

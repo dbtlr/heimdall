@@ -23,6 +23,7 @@
 ## Integrate and maintain Heimdall
 
 - [Record installations and read them back](integrations/README.md) with your own provisioner. [Fleet](fleet.md) is one example.
+- [Let an agent read fleet health](integrations/agents.md) through the dashboard's MCP server.
 - [Query Session insight](insight-reader.md) with a separate PostgreSQL role.
 - [Upgrade Heimdall, move the Hub, or retire a System](hosting/maintenance.md).
 - [Troubleshoot a missing reading, a startup error, or a failed alert](troubleshooting/README.md).
