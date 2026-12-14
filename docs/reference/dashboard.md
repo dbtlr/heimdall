@@ -1,0 +1,129 @@
+# Dashboard pages and status
+
+The dashboard reads the same database that the Hub writes. Each page shows the evidence available when it last read that database.
+
+[Dashboard guide](../dashboard/README.md) · [History and charts](dashboard-history.md) · [Sessions and estimates](dashboard-sessions.md)
+
+## Page addresses
+
+Paths start at the dashboard’s private address. The default is `http://127.0.0.1:3000`.
+
+| Page | Path | Scope |
+| --- | --- | --- |
+| Home | `/` | Fleet verdict, attention, agent work, changes, maintenance, and jobs |
+| Systems | `/systems` | System tiles without Home’s running Session count |
+| System | `/systems/<name>` | Vitals, Sessions, records, and changes |
+| Condition | `/systems/<name>/conditions/<id>` | One occurrence, including its level changes and recovery |
+| Services | `/services` | Status and installed versions across paired Systems |
+| Service | `/systems/<name>/services/<service>` | Checks, availability, stops, and releases |
+| Jobs | `/jobs` | Scheduled work on paired Systems |
+| Agents | `/agents` | Session list and list-price estimates |
+| Project | `/projects/<name>` | Sessions for a repository or folder name |
+| Session | `/systems/<name>/sessions/<harness>/<source>/<sessionId>` | One Session and its subagents |
+| Maintenance | `/maintenance` | Package updates, reboots, and Service updates |
+| Activity | `/activity` | Changes and agent work on a shared time axis |
+| Hub status | `/hub` | Current operation of the Hub |
+| Doctor | `/doctor` | Hub capacity and recorded levels |
+| More | `/more` | Additional destinations, search, and versions on a phone |
+
+On a phone, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. On wider screens, the footer links to **Hub status** and **Doctor**. **Jobs** is a tab under **Services** and a link under **More**.
+
+The jump box loads names each time it gets focus. It returns up to ten matches. Within each kind, a match at the start of a name comes first.
+
+- **Systems** include retained history for unpaired Systems.
+- **Services** come from paired Systems.
+- **Projects** require a request in the last 30 days.
+- **Sessions** require transcript activity in the last 30 days. Search uses the start of the Session ID.
+
+## Home and System tiles
+
+The Hub sets each [Condition level](../spec.md#condition-levels-and-history). The worst open level on a paired System determines the fleet verdict. Notes alone leave the verdict clear. The header waits for a Report before showing a verdict. A failed read can leave it blank.
+
+**Needs attention** leads with the most urgent open Condition. Within a level, the newest comes first. Up to five additional entries appear before the expansion link. When no alert or warning is open, the card can still show notes and the last recovery.
+
+| Indicator | Meaning |
+| --- | --- |
+| Systems awake | The Hub heard from the System within two minutes. |
+| Last seen | The Hub received contact, which can include a rejected Report or transcript upload. |
+| Crossed-out bell | The remaining silence replaces the age of the last contact. |
+| Moon | The System appears asleep. An open warning or alert still counts. |
+| A count followed by `?` | Some evidence is old or unknown. |
+| Break in the CPU line | The Hub has no Vitals for that interval. |
+| Disk meter | The mount with the worst Low disk Condition, otherwise the fullest mount. |
+
+Home shows the newest five groups of changes from the past 24 hours. It also shows up to six jobs before the expansion link. The [history reference](dashboard-history.md) explains why Activity can show more changes.
+
+Home and Systems hide unpaired Systems by default. Adding `?unpaired` shows their retained history separately. Their Conditions do not affect the fleet verdict. Archived agent work can still contribute to the [Agents totals](dashboard-sessions.md).
+
+## Service status and availability
+
+The Services list includes recorded Services on paired Systems. A forgotten Service stays in the list while a Service down Condition or Service restarted note is open.
+
+The first applicable row determines the status.
+
+| Status | Evidence |
+| --- | --- |
+| Down | A Service down Condition is open. |
+| Restarted | A Service restarted note is open. |
+| Up | The Hub heard from the System within two minutes. Its checks arrived no more than two hours before Last seen. At least one check exists, and all checks pass. |
+| Unknown | The available evidence cannot establish any of the states above. |
+
+The **Services** badge counts each down or restarted Service once per System. Home’s **Services up** figure can include a restarted Service with passing checks. For a sleeping System, that figure uses the last known checks. An open Service down Condition always excludes the Service.
+
+The **Updates** filter overlaps the status filters. An available update leaves the status unchanged. The list puts down and restarted Services first, then remaining Services with updates, then up and unknown Services. The URL keeps the `status` and `system` selections.
+
+### Availability
+
+The percentage covers time with evidence since the Hub first saw the Service, up to 90 days. The denominator includes intervals with Vitals and known downtime. Overlapping stops and Service down intervals count once. A gap with neither kind of evidence contributes no time.
+
+If a Service resumed at an unknown time, the estimate counts downtime until the next five-minute interval with Vitals. Without further readings, it uses the end of the day or the current time, whichever comes first.
+
+The strip shows local calendar days. Phones show only the last 30 days of the strip. The percentage still covers up to 90 days. Days before the first observation stay blank.
+
+The `stop` parameter selects a stop and its surrounding Vitals. Without a matching selection, the page uses the newest stop. Stop times use the System clock. Version changes and upstream checks use the Hub clock. The first observed installed version establishes a baseline. After the provisioner forgets a Service, a saved link can still open its retained stops and Service down history.
+
+See [Service stops](../spec.md#service-stops) for what the Collector can observe.
+
+## Job history
+
+The list orders failing jobs before overdue jobs. The history strip contains up to 14 entries, oldest first. A run can count for a scheduled time if it starts before the next scheduled time or the end of the grace period, whichever comes later.
+
+The strip can show a missed time without an open Job overdue Condition. The Hub evaluates overdue work using awake time. The strip compares scheduled times with reported runs. [Job Conditions](../spec.md#job-conditions) define the difference between failing and overdue.
+
+## Maintenance evidence
+
+Maintenance lists pending packages, security updates, reboot requirements, and available Service updates for paired Systems. Security updates appear first. A failed or stale package check leaves previous results in place.
+
+**Up to date** requires no pending work and current checks for all package sources. Each check must have succeeded within a day using metadata no older than seven days.
+
+At note level, Pending update and Reboot required appear on Maintenance. At warning or alert level, they also appear with other actionable Conditions. Service restarted notes belong on Services. These choices keep routine work out of **Needs attention**.
+
+## Hub operations and capacity
+
+**Hub status** combines evidence about listening, database access, intake, Session insight, stored totals, Conditions, delivery, upstream checks, prices, and retention.
+
+- **Hub silent** means the latest sign of life exceeded the expected interval. The page reports overall silence once. The Listening check can also warn while other work continues.
+- **Systems and Collectors** lists contact times, versions, clock offsets, transcript queues, problem Reports, and pending Pairing codes.
+- **Session insight** lists up to three failed generations and the remaining count. **Storage** includes the five largest tables and the archive size.
+- **Details** shows Condition evaluations and migrations. A Hub without a runtime status table leaves some checks unknown.
+
+**Doctor** defaults to `statistic=max_requests` and `range=30d`. Other range values are `7d` and `1y`. Capacity levels do not change System health or send alerts.
+
+See [Hub runtime status](../spec.md#hub-runtime-status) for timing rules and [Doctor](../dashboard/check-the-hub.md#check-capacity-in-doctor) for interpreting the history.
+
+## Page refresh and build updates
+
+| Event | Behavior |
+| --- | --- |
+| Visible page, every 15 seconds | The dashboard reads the page again unless another load is running. The Session page keeps its current data. |
+| Hidden page becomes visible | The dashboard resumes data refresh and checks the build. A different build triggers a reload. |
+| Visible page, on load and every minute | The browser checks the server’s build. A change offers **New version ready** and **Reload**. On a phone, **More** also offers **Update**. |
+| A script fails to load | A confirmed build change can trigger one reload per minute. If the server is unreachable, the page shows the error. |
+
+Navigation that takes over 150 milliseconds shows a progress line and dims the previous page. Background reads leave the page interactive. The installed web app has no service worker for offline use.
+
+## HTTP behavior
+
+The dashboard has no login. Keep its pages and APIs on a [private network](../hosting/README.md). The [HTTP reference](http.md#dashboard-reads) lists the read endpoints and [health check](http.md#health).
+
+The default HTML cache policy is `no-cache`. Error responses use `no-store`. The version endpoint returns the build ID and release without caching. The HTTP idle timeout is 60 seconds. The database statement timeout is 30 seconds.

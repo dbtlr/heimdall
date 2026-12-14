@@ -4,12 +4,14 @@ description: Index of Heimdall's architecture decision records, with the status 
 
 # Decisions
 
-Architecture decision records (ADRs). Each decision's frontmatter `status` says how it binds the work in front of you:
+Architecture decision records (ADRs) explain why Heimdall works as it does. For instructions, start with the [user guide](../README.md). For the current contract, see the [specification](../spec.md).
 
-- **accepted**: load-bearing. Change course only through a new ADR that supersedes it.
-- **proposed**: a candidate, not yet a constraint. Discuss work that would violate one before proceeding.
-- **superseded**: follow the decision named in `superseded_by` instead; this one remains for history.
-- **deprecated**: no longer applies.
+| Record status | How to use it |
+| --- | --- |
+| `accepted` | Follow the decision. A change of direction requires a new ADR that supersedes it. |
+| `proposed` | Discuss a conflicting change before proceeding. The proposal may still change. |
+| `superseded` | Follow the decision in `superseded_by`. The original record preserves the history. |
+| `deprecated` | The decision no longer applies. |
 
 ## Index
 

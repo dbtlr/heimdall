@@ -1,0 +1,40 @@
+# Check Hub processing and capacity
+
+**Hub status** shows whether the Hub is processing data. **Doctor** shows how the archive and refresh workload have changed. A fleet can have no open warnings while the Hub has a capacity warning.
+
+## Find where data stopped
+
+On a wide screen, open **Hub status** in the footer. On a phone, open **More** and select **Hub status**.
+
+1. Check **Listening** and the database status first. If the Hub is silent, check the [Service state and log](../reference/services.md) on the Hub’s System.
+2. If one System looks stale, open **Systems and Collectors**. On a phone, expand the tables below the checklist.
+3. Locate the System. Check **Last seen**, its clock offset, and any unreadable or oversized parts of its Report.
+4. If Vitals are current but Sessions are missing, check whether transcripts are waiting. Compare that backlog with the Hub’s Session insight and stored totals.
+5. After correcting the cause, check for a new successful pass. Verify that the expected readings appear on the System page.
+
+A successful dashboard health check only confirms that the dashboard can reach the database. The dashboard can still show stored history when the Hub stops.
+
+If the Collector has a backlog, [check transcript capture](../sessions/capture.md). For status timing, see [how the Hub reports its work](../spec.md#hub-runtime-status).
+
+## Check capacity in Doctor
+
+1. Open **Doctor** in the footer or under **More**.
+2. On **Maximum requests per Session**, compare when the current level began with when the Hub last confirmed it. A missed measurement can leave an earlier warning open.
+3. Choose **7 days**, **30 days**, or **1 year**. This changes the history. The summary continues to show the latest check.
+4. To investigate a backlog, compare **Eligible Sessions**, **Sessions set aside**, and **Oldest wait** under **Other measurements**.
+5. Select **View all daily readings** for exact values, limits, and check times.
+
+If the chart has a gap, look for a missing check in the daily readings. A missing value gives no evidence of recovery.
+
+| Reading | Meaning |
+| --- | --- |
+| **At least** | The observed value is a lower bound. |
+| **Unknown** | The Hub lacks the evidence for a reading. |
+| **Unevaluated** | The Hub has no recorded limits for the measurement. |
+| **Not applicable** | For example, there is no oldest wait when no Sessions are set aside. |
+
+Archive and queue charts use the UTC check date. Refresh passes use the UTC day they summarize. The [statistics API](../spec.md#statistics-api) dates each point by the day it summarizes. Check the evaluation time when comparing dates after downtime.
+
+See [Hub scale history](../spec.md#hub-scale-history) for retention, thresholds, and the rules for incomplete observations.
+
+[Dashboard guide](README.md)
