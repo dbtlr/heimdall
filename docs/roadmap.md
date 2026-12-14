@@ -56,7 +56,7 @@ The Collector reads supervisor evidence to find [Service stops](spec.md#service-
 
 ## M10: Services
 
-The [Services page](dashboard/services-and-jobs.md) brings together state, stops, and installed versions. The Hub checks upstreams for newer releases on the installed version’s channel. An available update alone does not raise a Condition.
+The [Services page](dashboard/services-and-jobs.md) brings together state, stops, and installed versions. The Hub checks GitHub, npm, and OCI upstreams for newer releases on the installed version’s channel. For APT and Homebrew, the Hub uses the Collector’s package observations. An available update alone does not raise a Condition.
 
 ## M11: Dashboard redesign
 

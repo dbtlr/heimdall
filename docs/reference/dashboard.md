@@ -28,7 +28,7 @@ Paths start at the dashboard’s private address. The default is `http://127.0.0
 
 On a phone, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. On wider screens, the footer links to **Hub status** and **Doctor**. **Jobs** is a tab under **Services** and a link under **More**.
 
-The jump box loads names each time it gets focus. It returns up to ten matches. Within each kind, a match at the start of a name comes first.
+The jump box loads the name index on first focus. When you focus it again, it reloads the index only if the cached copy is at least a minute old. It returns up to ten matches. Within each kind, a match at the start of a name comes first.
 
 - **Systems** include retained history for unpaired Systems.
 - **Services** come from paired Systems.

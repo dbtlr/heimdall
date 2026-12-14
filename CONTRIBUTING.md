@@ -22,8 +22,17 @@ bun install --frozen-lockfile
 
 **Keep test runs away from your live configuration, user Services, and databases.** The dashboard can fall back to your home Hub database. [Seed a disposable database](packages/dashboard/README.md#seed-a-scratch-database) before starting it locally.
 
-1. Put PostgreSQL’s `initdb` and `pg_ctl` on `PATH` for a temporary cluster. Alternatively, set `HEIMDALL_TEST_DATABASE_URL` to a dedicated test server whose role can create and drop databases. CI uses PostgreSQL 18.
-2. Use a short, private temporary directory outside every Git checkout. The Collector tests create their own repositories. PostgreSQL socket paths have a length limit.
+1. For a temporary cluster, put PostgreSQL’s `initdb` and `pg_ctl` on `PATH` and leave `HEIMDALL_TEST_DATABASE_URL` unset. CI uses PostgreSQL 18.
+
+   If you supply `HEIMDALL_TEST_DATABASE_URL`, use a disposable PostgreSQL server dedicated to these tests. The full suite needs a PostgreSQL superuser on that server. The shared database reset sets `session_replication_role`, and the [insight reader tests](packages/hub/src/insight-reader.test.ts) create a temporary superuser. Never use the live Hub role or database for tests.
+
+2. Set `TMPDIR` to a short, private directory outside every Git checkout. The Collector tests create their own repositories. PostgreSQL limits the length of socket paths.
+
+   ```sh
+   TMPDIR=$(mktemp -d /tmp/heimdall-test.XXXXXXXX)
+   export TMPDIR
+   ```
+
 3. From the repository root, run the checks.
 
    ```sh

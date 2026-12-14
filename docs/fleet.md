@@ -307,9 +307,9 @@ The identifiers below trace the original integration requests in Fleet’s `docs
 | --- | --- |
 | A3 | Pairing removed the need to render per-System tokens. The Hub’s local and tailnet ports can stay literal values. |
 | A4 | Provide a package user on each System and manage launchd agents on macOS. |
-| M4 | [Record installations](integrations/provision.md), remove obsolete records, and [report each backup run](integrations/jobs.md). Compare Fleet’s declarations with the dashboard’s records in `fleet doctor`. |
+| M4 | [ADR-0011](decisions/0011-collectors-hold-what-provisioners-record.md) replaced the published Inventory and per-System record files with Collector commands. [Record installations](integrations/provision.md), remove obsolete records, and [report each backup run](integrations/jobs.md). Compare Fleet’s declarations with the dashboard’s records in `fleet doctor`. |
 | A11 | Declare the dashboard Application, config template, and native Service with private ingress. |
-| A12 | Direct `fleet doctor` to the dashboard’s private address. For versions that still expect the Hub, pass the dashboard address to `--hub`. |
+| A12 | A12 revised A7 when [ADR-0015](decisions/0015-dashboard-is-its-own-app-reading-the-hubs-database.md) moved `GET /api/v1/records` from the Hub to the dashboard. Direct `fleet doctor` to the dashboard’s private address. For versions that still expect the Hub, pass the dashboard address to `--hub`. |
 | A13 | Route the private web name to the dashboard. The Hub answers 404 at `/`. Keep the Hub’s ingress for Collectors. |
 
 If Fleet automates Pairing, it must issue the code on the Hub’s System and redeem it on the monitored System. An operator can use the same [Pairing procedure](collectors/pair.md) manually.

@@ -66,7 +66,7 @@ _Avoid_: package, app
 
 _Avoid_: daemon, process
 
-**installed version**: The version a Service runs, from its Docker image tag or linked Application. For an Application, an observed package version takes precedence over the recorded version.
+**installed version**: The version a Service runs, from its Docker image tag or linked Application. For a non-Docker Service with an `apt:` or `brew:` source, a fresh package observation takes precedence for the Service only. The Application record keeps the version the provisioner supplied.
 
 _Avoid_: current version, deployed version
 
