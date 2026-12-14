@@ -63,9 +63,9 @@ Follow [ADR-0028](../../docs/decisions/0028-dashboard-interactions-use-ui-sdk.md
 
 | Operator action | Start here | Who owns the behavior |
 | --- | --- | --- |
-| Open a Service or change a shareable range | [Services table](src/components/services-table.tsx) or [range picker](src/components/range-picker.tsx) | A real router link preserves the address and Back. |
+| Open a Service or change a shareable view | [Services table](src/components/services-table.tsx), [range picker](src/components/range-picker.tsx) or [Agents breakdown](src/components/agents-breakdown.tsx) | A router link preserves the destination in the address. |
 | Run a command or remove a filter | [Filter sheet](src/components/filter-sheet.tsx) | A named native button invokes the feature's action. |
-| Choose one local view | [Agents breakdown](src/components/agents-breakdown.tsx) | A shared choice pattern manages keyboard selection. The feature owns the value. |
+| Choose one local view | Native radio group or shared exclusive choice pattern | The group manages keyboard selection. The feature owns the value. |
 | Apply or cancel filters | [Service filters](src/components/service-filters.tsx) and the filter sheet | A dialog pattern manages focus and dismissal. The feature owns the draft and commits the URL on Apply. |
 | Read evidence | [Condition glyph](src/components/condition-glyph.tsx) and [attention status](src/components/attention-status.tsx) | The feature supplies the recorded fact. Shared components render its mark and words. |
 
