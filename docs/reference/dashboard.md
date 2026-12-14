@@ -59,7 +59,7 @@ Home and Systems hide unpaired Systems by default. Adding `?unpaired` shows thei
 
 The Services list includes recorded Services on paired Systems. A forgotten Service stays in the list while a Service down Condition or Service restarted note is open.
 
-The first applicable row determines the status.
+Each row shows a status word and a mark. The first applicable row in this table determines the status.
 
 | Status | Evidence |
 | --- | --- |

@@ -5,11 +5,11 @@ The dashboard shows what each System’s provisioner recorded. If a Service or j
 ## Check a Service
 
 1. Open **Services**. If several Systems run the same Service, use **Filter** to select the System.
-2. Open the row for the Service. Check the supervisor state and the health check, if the record specifies one.
+2. Read the status beside the Service name, then open the row. Check the supervisor state and the health check, if the record specifies one.
 3. Under **Stops**, select a stop. Compare the result and restart count with the Vitals in **Around the stop**.
 4. In the history, look for a version change or a **Service down** Condition around that time. Open the Condition to see the Hub’s reason and when it cleared.
 
-A restart alone cannot tell you whether the operator planned the stop. For example, a release can cause a restart while every subsequent check passes.
+**Restarted** alone cannot tell you whether the Service recovered or the operator planned the stop. For example, a release can cause a restart while every subsequent check passes.
 
 If the status is **Unknown**, open the System. Check when the Collector last sent Vitals and Service checks. An old passing check cannot confirm that a Service is running now.
 

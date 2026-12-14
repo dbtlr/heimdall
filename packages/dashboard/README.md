@@ -75,6 +75,12 @@ Only a compiled binary can install or uninstall a Service. The [Service referenc
 
 The [dashboard guide](../../docs/dashboard/README.md) links to tasks and the [page reference](../../docs/reference/dashboard.md). The reference describes the current release. The design contract sets the direction for changes.
 
+## Check both themes
+
+The dashboard opens in Dusk. To check Daylight during development, replace the `dark` class on `<html>` with `light` in the browser inspector. Reload to restore Dusk. The header keeps its own colors in both themes.
+
+Use **Services** to check status words and marks together. Tab through the rows and check the focus indicator. On a Session’s **Cost** tab, check the process labels against the solid Harness fills. Use the [contrast thresholds](DESIGN.md#use-slate-consistently) on the rendered backgrounds.
+
 ## Doctor
 
 [Check Hub capacity](../../docs/dashboard/check-the-hub.md#check-capacity-in-doctor) explains the chart dates, limits, and gaps.
@@ -99,7 +105,7 @@ See [page refresh and build updates](../../docs/reference/dashboard.md#page-refr
 | [src/routes/](src/routes/) | Pages and API routes. Commit the generated [route tree](src/routeTree.gen.ts) without editing it by hand. |
 | [src/server/](src/server/) | Server functions and queries. Pass a SQL client to each query for testing with the Hub harness. |
 | [src/components/](src/components/), [src/lib/](src/lib/) | React components and shared helpers. [Chart scales](src/lib/chart-scale.ts) supply values for [plot labels and limits](src/components/plot-scale.tsx). |
-| [src/components/ui/](src/components/ui/) | Shared shadcn components. Extend existing components first. |
+| [src/components/ui/](src/components/ui/) | Card and the Recharts adapter. Follow [ADR-0028](../../docs/decisions/0028-dashboard-interactions-use-ui-sdk.md) for interactive primitives. |
 | [src/styles.css](src/styles.css) | Inter, Tailwind, and Slate tokens |
 | [public/](public/) | Icons and the standalone [manifest](public/manifest.webmanifest) |
 
