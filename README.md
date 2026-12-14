@@ -1,8 +1,29 @@
-# Heimdall
+# ![Heimdall](docs/heimdall.svg)
 
-Cheap observability for a personal fleet and the agent work done on it. A Collector on each machine reports host vitals and the Services and jobs its provisioner recorded, and uploads agent Session transcripts, to a Hub, which archives them; a dashboard reads the Hub's database and serves the fleet's pages inside the tailnet. Heimdall works with any provisioner; the [spec](docs/spec.md) describes what one follows.
+**Heimdall is a self-hosted dashboard for your machines and the coding agents on them.**
 
-Status: M1 (walking skeleton), M2 (Fleet rollout), and M3 (Session archive) are complete; M4 (Fleet state) shipped in v0.4.0 and awaits its live proof; M5 (Session insight) is next. See [docs/roadmap.md](docs/roadmap.md).
+A build took ten minutes instead of two. By the time you check, the machine is idle again. Open its history in Heimdall to see when CPU usage climbed, which processes held the most memory, and which agent Sessions ran during the build.
+
+Two of those Sessions belong to the same project. Open the project to see its estimated cost at model list prices, then open either Session to see what each model and subagent cost.
+
+**[Get started](#get-started)** · [Dashboard guide](packages/dashboard/README.md) · [Spec](docs/spec.md)
+
+## How it works
+
+Run the Hub and dashboard on one machine. Each machine you monitor runs a Collector that samples CPU, memory, disk usage, load, and uptime every 15 seconds. The Hub stores the readings in PostgreSQL.
+
+You or your provisioner can [record Services and scheduled jobs](docs/spec.md#recording-what-a-provisioner-installed) with the Collector. Check whether a Service restarted, see whether last night’s backup succeeded, or [get an alert through ntfy](docs/spec.md#alert-delivery) when a disk is almost full.
+
+[Transcript capture](#capturing-transcripts) is optional. When you enable it for Claude Code, Codex, or Antigravity CLI, the Hub archives existing and new transcripts, including prompts, responses, and tool output. Heimdall uses token counts and model API list prices to [estimate costs](docs/spec.md#cost). Your subscription bill can differ.
+
+## Get started
+
+The dashboard has no login. [Keep it on a private network only you can access](docs/spec.md#trust).
+
+1. [Install the binaries](docs/releasing.md#install-a-binary) for Macs with Apple silicon or Linux on x64 or ARM64.
+2. [Connect the Hub to PostgreSQL](#running-the-hub). The Hub listens on `127.0.0.1` by default. For Collectors on other machines, set the Hub’s `host` to its private network address or forward traffic from your private network to the local listener. Start the Hub.
+3. [Start the dashboard](#running-the-dashboard) on the same machine.
+4. [Configure the Collector](#running-the-collector) with the Hub’s URL. Use `http://127.0.0.1:8080` for a local Hub with the default settings or the Hub’s private URL for a remote connection. Then [pair your first machine](#pairing-a-new-system).
 
 ## Development
 
