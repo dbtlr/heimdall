@@ -20,7 +20,7 @@ You or your provisioner can [record Services and scheduled jobs](docs/spec.md#re
 
 The dashboard has no login. [Keep it on a private network only you can access](docs/spec.md#trust).
 
-1. [Install the binaries](docs/releasing.md#install-a-binary) for macOS or Linux.
+1. [Install the binaries](docs/releasing.md#install-a-binary) for Macs with Apple silicon or Linux on x64 or ARM64.
 2. [Connect the Hub to PostgreSQL](#running-the-hub) and start it.
 3. [Start the dashboard](#running-the-dashboard) on the same machine.
 4. [Configure the Collector](#running-the-collector) and [pair your first machine](#pairing-a-new-system).
