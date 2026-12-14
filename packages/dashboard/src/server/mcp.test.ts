@@ -288,3 +288,29 @@ test('a notification gets 202 with no body', async () => {
   expect(notified.status).toBe(202);
   expect(await notified.text()).toBe('');
 });
+
+test('a request to listen for changes is refused with a JSON body, and the server offers none', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h);
+
+  const listening = await fetch(mcp.url, {
+    body: JSON.stringify({
+      id: 1,
+      jsonrpc: '2.0',
+      method: 'subscriptions/listen',
+      params: { ...CURRENT.params, notifications: { toolsListChanged: true } },
+    }),
+    headers: {
+      accept: 'application/json, text/event-stream',
+      'content-type': 'application/json',
+      ...CURRENT.headers,
+      'mcp-method': 'subscriptions/listen',
+    },
+    method: 'POST',
+    signal: AbortSignal.timeout(2000),
+  });
+
+  expect(listening.headers.get('content-type')).toStartWith('application/json');
+  expect(await listening.json()).toMatchObject({ error: { code: -32_601 }, id: 1 });
+  expect(mcp.client.getServerCapabilities()).toEqual({ tools: { listChanged: false } });
+});

@@ -10,6 +10,7 @@ import type { SQL } from 'bun';
 
 import { DASHBOARD_VERSION } from '../version.ts';
 import { readFleetHealth } from './fleet-health.ts';
+import { field } from './hub-rows.ts';
 import { UNAVAILABLE } from './read-answer.ts';
 
 // The dashboard's MCP server (ADR-0027): read-only tools over stateless
@@ -34,12 +35,16 @@ const refusal = (text: string): CallToolResult => ({
 type McpInput = {
   database: () => Promise<SQL>;
   now: () => number;
-  // Told of a read that failed, before the tool answers that it cannot.
+  // Told of a read that failed, before the tool answers that it cannot, and of
+  // a request the transport of the 2026-07-28 revision rejected.
   onError: (error: unknown) => void;
 };
 
 const server = ({ database, now, onError }: McpInput) => {
-  const mcp = new McpServer({ name: 'heimdall', version: DASHBOARD_VERSION });
+  const mcp = new McpServer(
+    { name: 'heimdall', version: DASHBOARD_VERSION },
+    { capabilities: { tools: { listChanged: false } } },
+  );
   mcp.registerTool(
     'fleet_health',
     {
@@ -91,6 +96,15 @@ const answerLegacy = async (input: McpInput, request: Request): Promise<Response
   }
 };
 
+// The answer to a request to listen for changes. The server sends no
+// notification, and the SDK would answer the request with an event stream.
+const refuseListening = (id: unknown): Response =>
+  Response.json({
+    error: { code: -32_601, message: 'This server sends no notifications to listen for.' },
+    id: typeof id === 'string' || typeof id === 'number' ? id : null,
+    jsonrpc: '2.0',
+  });
+
 // The handler `/mcp` answers with. Each request gets a server of its own, so
 // nothing is kept between requests, and only POST carries a message.
 export const mcpHandler = (input: McpInput): { fetch: (request: Request) => Promise<Response> } => {
@@ -105,6 +119,13 @@ export const mcpHandler = (input: McpInput): { fetch: (request: Request) => Prom
           headers: { allow: 'POST', 'content-type': 'text/plain; charset=utf-8' },
           status: 405,
         });
+      }
+      const message: unknown = await request
+        .clone()
+        .json()
+        .catch(() => undefined);
+      if (field(message, 'method') === 'subscriptions/listen') {
+        return refuseListening(field(message, 'id'));
       }
       return (await isLegacyRequest(request))
         ? answerLegacy(input, request)
