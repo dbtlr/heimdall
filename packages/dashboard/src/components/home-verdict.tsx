@@ -80,7 +80,7 @@ export function HomeVerdictCard({
               <Figure label="Sessions running">{agents.running}</Figure>
               <Figure label="agents today">
                 {agents.today.unpricedRequests > 0 && (
-                  <span className="text-[13px] font-normal text-dim">at least </span>
+                  <span className="text-[13px] font-normal text-muted-foreground">at least </span>
                 )}
                 {wholeDollars(agents.today.pricedCostUsd)}
               </Figure>

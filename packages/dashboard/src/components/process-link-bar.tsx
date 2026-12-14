@@ -61,7 +61,7 @@ export function ProcessLinkBar({
             <span
               className={cn(
                 'block truncate px-1.5 text-xs leading-4',
-                stretch.link === 'linked' ? 'text-white' : 'text-foreground',
+                stretch.link === 'linked' ? 'text-on-fill' : 'text-foreground',
               )}
             >
               {linkLabel(stretch)}

@@ -196,7 +196,7 @@ export function JumpBox({
         aria-label="Jump to a System, Service, project, or Session"
         autoComplete="off"
         className={cn(
-          'w-full rounded-lg border bg-background px-2.5 text-foreground outline-none placeholder:text-dim focus-visible:border-ring',
+          'w-full rounded-lg border border-input bg-background px-2.5 text-foreground outline-none placeholder:text-dim focus-visible:border-ring',
           wide ? 'h-11 text-base' : 'h-8 text-sm',
         )}
         onBlur={() => {

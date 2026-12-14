@@ -1,0 +1,105 @@
+import { expect, test } from 'bun:test';
+
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from '@tanstack/react-router';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+import type { ServiceSummary } from '../lib/services.ts';
+import { ServicesTable } from './services-table.tsx';
+
+const NOW = Date.UTC(2026, 11, 14, 14);
+const HOUR = 3_600_000;
+
+const row = (name: string, status: ServiceSummary['status'], more: Partial<ServiceSummary> = {}) =>
+  ({
+    downSince: undefined,
+    latestStopAt: undefined,
+    name,
+    status,
+    system: 'server-1',
+    update: undefined,
+    version: '1.2.0',
+    ...more,
+  }) satisfies ServiceSummary;
+
+// A failed check, a recovered restart, a Service without enough evidence, and
+// a healthy one, rendered in the order the page sorts them.
+const FIXTURE = [
+  row('api', 'down', { downSince: NOW - 3 * HOUR }),
+  row('worker', 'restarted', { latestStopAt: NOW - HOUR / 3 }),
+  row('cache', 'unknown', { system: 'laptop-1', version: null }),
+  row('web', 'up'),
+];
+
+const render = async () => {
+  const root = createRootRoute({ component: Outlet });
+  const page = createRoute({
+    component: () => <ServicesTable now={NOW} rows={FIXTURE} />,
+    getParentRoute: () => root,
+    path: '/services',
+  });
+  const service = createRoute({
+    getParentRoute: () => root,
+    path: '/systems/$name/services/$service',
+  });
+  const router = createRouter({
+    history: createMemoryHistory({ initialEntries: ['/services'] }),
+    routeTree: root.addChildren([page, service]),
+  });
+  await router.load();
+  const html = renderToStaticMarkup(<RouterProvider router={router} />);
+  // One entry per body row, keyed by the Service it links to.
+  return Object.fromEntries(
+    html
+      .split('<tr')
+      .slice(2)
+      .map((part) => [/services\/([\w-]+)"/u.exec(part)?.[1] ?? '', part]),
+  );
+};
+
+const text = (html: string) => html.replaceAll(/<[^>]+>/gu, '');
+
+test('each Service row says its status in words beside the shared mark', async () => {
+  const rows = await render();
+  expect(text(rows.api ?? '')).toContain('Down 3 h');
+  expect(text(rows.worker ?? '')).toContain('Restarted');
+  expect(text(rows.cache ?? '')).toContain('Unknown');
+  expect(text(rows.web ?? '')).toContain('Up');
+  // Square for down, diamond for a restart note, hollow ring for unknown,
+  // solid dot for up.
+  expect(rows.api).toContain('<rect');
+  expect(rows.worker).toContain('<path d="M6 .5 11.5 6 6 11.5.5 6z"');
+  expect(rows.cache).toMatch(
+    /class="[^"]*fill-none[^"]*stroke-muted-foreground[^"]*"[^>]*><circle/u,
+  );
+  expect(rows.web).toMatch(/class="[^"]*fill-status-good[^"]*"[^>]*><circle/u);
+});
+
+test('a recovered restart is a note, never inferred as up', async () => {
+  const { worker = '' } = await render();
+  expect(worker).toContain('fill-status-warning');
+  expect(text(worker)).not.toMatch(/\bUp\b/u);
+});
+
+test('a down Service names its status in the alert text color', async () => {
+  const { api = '' } = await render();
+  expect(api).toMatch(/class="[^"]*text-status-critical-text[^"]*"[^>]*>[^<]*Down/u);
+});
+
+test('the row link names the Service and points at its status once', async () => {
+  const rows = await render();
+  for (const [name, html] of Object.entries(rows)) {
+    expect(html).not.toContain('sr-only');
+    const described = /<a [^>]*aria-describedby="([^"]+)"/u.exec(html)?.[1];
+    expect(described).toBeDefined();
+    expect(html).toContain(`id="${String(described)}"`);
+    expect(html).toContain(`/services/${name}"`);
+  }
+  expect(rows.cache).toContain('href="/systems/laptop-1/services/cache"');
+});

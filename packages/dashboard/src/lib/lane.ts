@@ -90,7 +90,7 @@ export const ownHarnessColor = (harness: string): string | undefined => HARNESS_
 // The CSS variable holding a Harness's color: one series color per Harness,
 // and the neutral one for any other.
 export const harnessColor = (harness: string): string =>
-  ownHarnessColor(harness) ?? 'var(--chart-3)';
+  ownHarnessColor(harness) ?? 'var(--harness-other)';
 
 // When a Condition was raised and cleared, "Tue 03:04 to 03:40", or "... to
 // now" while it is open.

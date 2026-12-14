@@ -36,7 +36,7 @@ describe('costByRole', () => {
       'var(--review-1)',
       'var(--review-2)',
       'var(--review-unknown)',
-      'var(--series-1)',
+      'var(--role-delegated)',
     ]);
     expect(view.seats.map(({ name }) => name)).toEqual(['breaker', 'verifier', 'seat unknown']);
     expect(view.columns.map(({ costUsd, label, percent }) => [label, costUsd, percent])).toEqual([
