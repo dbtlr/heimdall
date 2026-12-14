@@ -124,6 +124,6 @@ Navigation that takes over 150 milliseconds shows a progress line and dims the p
 
 ## HTTP behavior
 
-The dashboard has no login. Keep its pages and APIs on a [private network](../hosting/README.md). The [HTTP reference](http.md#dashboard-reads) lists the read endpoints and [health check](http.md#health).
+The dashboard has no login. Keep its pages and APIs on a [private network](../hosting/README.md). The [HTTP reference](http.md#dashboard-reads) lists the read endpoints, the [MCP server](http.md#mcp-server), and the [health check](http.md#health).
 
 The default HTML cache policy is `no-cache`. Error responses use `no-store`. The version endpoint returns the build ID and release without caching. The HTTP idle timeout is 60 seconds. The database statement timeout is 30 seconds.

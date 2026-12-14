@@ -62,6 +62,10 @@ The [Services page](dashboard/services-and-jobs.md) brings together state, stops
 
 Home combines System health and agent work. Activity replaces Timeline and Compare. Maintenance groups package updates and reboot notes. System, Agents, Jobs, and project pages provide the detail behind the overview. [Hub status and Doctor](dashboard/check-the-hub.md) show how the Hub itself is running.
 
+## M12: Hub administration and MCP
+
+The milestone lets an operator run a standalone Hub from the dashboard after local setup, and gives agents bounded reads of the fleet. The first part is a read for agents. The dashboard serves a [read-only MCP server](integrations/agents.md) whose `fleet_health` tool answers from the snapshot Home reads. An agent learns which Systems need attention, at what level, and how fresh the evidence is, without parsing a push ([ADR-0027](decisions/0027-the-dashboard-serves-read-only-mcp-over-stateless-http.md)).
+
 ## Later
 
 A watcher outside the Hub’s System and longer-term availability history for Systems and Services remain separate from the original dashboard work.

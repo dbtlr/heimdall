@@ -41,3 +41,4 @@ Architecture decision records (ADRs) explain why Heimdall works as it does. For 
 - [ADR-0024 — The Hub fetches list prices daily and adds dated entries, never repricing an earlier day](0024-the-hub-fetches-list-prices-daily.md)
 - [ADR-0025 — Session tags name a started conversation's role, review seat, and launching Session](0025-session-tags-name-a-started-conversations-role-seat-and-launcher.md)
 - [ADR-0026 — The Hub records scale history and reports sustained refresh pressure](0026-the-hub-records-scale-history-and-reports-sustained-refresh-pressure.md)
+- [ADR-0027 — The dashboard serves read-only MCP tools over stateless HTTP](0027-the-dashboard-serves-read-only-mcp-over-stateless-http.md)

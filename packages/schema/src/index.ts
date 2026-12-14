@@ -108,6 +108,23 @@ export type {
   ServiceStopsSection,
 } from './service-stops-section.ts';
 export {
+  FLEET_HEALTH_MAX_CONDITIONS,
+  FLEET_HEALTH_MAX_EVIDENCE_GAPS,
+  FLEET_HEALTH_MAX_SYSTEMS,
+  FleetHealthConditionSchema,
+  FleetHealthEvidenceGapSchema,
+  FleetHealthQuerySchema,
+  FleetHealthReadSchema,
+  FleetHealthSystemSchema,
+} from './fleet-health-read.ts';
+export type {
+  FleetHealthCondition,
+  FleetHealthEvidenceGap,
+  FleetHealthQuery,
+  FleetHealthRead,
+  FleetHealthSystem,
+} from './fleet-health-read.ts';
+export {
   StatisticPassSchema,
   StatisticReadingSchema,
   StatisticsDailyReadSchema,

@@ -22,6 +22,7 @@ const HOUR = 60 * MINUTE;
 const DRIFT: AttentionFacts = {
   kind: 'drift',
   othersMatching: 0,
+  reason: 'The file differs from its record.',
   record: 'dotfiles',
   sha256: '3f9a7c0d11aa22bb33cc44dd55ee66ff77889900aabbccddeeff00112233c21e',
   state: 'drifted',
@@ -86,6 +87,7 @@ const failing = (scheduler: string, target: string) =>
       job: { scheduler, target },
       kind: 'job_failing',
       latestRun: { exitStatus: 3, finished: NOW - HOUR + MINUTE, started: NOW - HOUR },
+      reason: 'backup exited with status 3.',
     },
     { subject: 'backup' },
   );

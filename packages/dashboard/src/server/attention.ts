@@ -167,7 +167,7 @@ const recordHolding = (held: Held, path: string, named: string | undefined) => {
 const driftFacts = (
   held: Held,
   judged: ReadonlySet<string>,
-  subject: string,
+  { latest_reason: reason, subject }: ConditionRow,
   now: number,
 ): Found => {
   const checkedAt = held.checks?.received_at.getTime();
@@ -193,6 +193,7 @@ const driftFacts = (
     facts: {
       kind: 'drift',
       othersMatching: isJudged ? Math.max(0, others - othersFailing) : 0,
+      reason,
       record: holder?.name,
       sha256: listed.find((file) => file.path === subject)?.sha256,
       state,
@@ -230,6 +231,7 @@ const jobFacts = (held: Held, row: ConditionRow, now: number): Found => {
           job,
           kind: 'job_failing',
           latestRun: runs === undefined ? undefined : toRun(runs.latest_run),
+          reason: row.latest_reason,
         }
       : {
           job,
@@ -321,7 +323,7 @@ const conditionFound = (
     return updateFacts(held, row, now);
   }
   if (kind === 'drift') {
-    return driftFacts(held, judged, row.subject, now);
+    return driftFacts(held, judged, row, now);
   }
   if (kind === 'service_down') {
     return serviceDownFacts(held, row, now);

@@ -39,6 +39,7 @@ export type AttentionFacts =
   | { kind: 'pending_update' | 'reboot_required'; reason: string; unreadable?: true }
   | {
       kind: 'drift';
+      reason: string;
       // The files record that holds the path, and the hash it records, when
       // the Hub still mirrors one.
       record: string | undefined;
@@ -56,7 +57,12 @@ export type AttentionFacts =
       reason: string;
       service: ServiceTarget | undefined;
     }
-  | { kind: 'job_failing'; job: JobTarget | undefined; latestRun: JobRun | undefined }
+  | {
+      kind: 'job_failing';
+      job: JobTarget | undefined;
+      latestRun: JobRun | undefined;
+      reason: string;
+    }
   | {
       kind: 'job_overdue';
       job: JobTarget | undefined;

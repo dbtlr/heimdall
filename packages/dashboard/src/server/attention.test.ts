@@ -100,7 +100,13 @@ const only = async (h: Hub, kind: AttentionKind): Promise<Attention> => {
 };
 
 const drift = (h: Hub, path = ZSHRC) =>
-  addCondition(h.db.sql, { kind: 'drift', raisedAt: -3600, subject: path, system: 'server-1' });
+  addCondition(h.db.sql, {
+    kind: 'drift',
+    raisedAt: -3600,
+    reason: 'The file differs from its record.',
+    subject: path,
+    system: 'server-1',
+  });
 
 test('readAttention filters by requested Systems, excludes cleared Conditions, and orders newest first with unpaired last', async () => {
   await using h = await startHub();
@@ -189,6 +195,7 @@ test('Drift enriches current checks with record, hash, and matching file count, 
     kind: 'drift',
     level: 'warning',
     othersMatching: 2,
+    reason: 'The file differs from its record.',
     record: 'dotfiles',
     sha256: 'b'.repeat(64),
     state: 'drifted',
@@ -294,6 +301,7 @@ test('job Conditions attach scheduler target, latestRun/latestSuccess, schedule,
   await addCondition(h.db.sql, {
     kind: 'job_failing',
     raisedAt: -3600,
+    reason: 'backup exited with status 2.',
     subject: 'backup',
     system: 'server-1',
   });
@@ -310,6 +318,7 @@ test('job Conditions attach scheduler target, latestRun/latestSuccess, schedule,
     evidence: 'old',
     job: { scheduler: 'systemd-timer', target: 'backup.timer' },
     latestRun: { exitStatus: 2 },
+    reason: 'backup exited with status 2.',
   });
   expect(await only(h, 'job_overdue')).toMatchObject({
     latestSuccess: { exitStatus: 0 },

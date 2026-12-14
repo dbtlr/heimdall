@@ -17,6 +17,7 @@ import { Route as DoctorRouteImport } from './routes/doctor'
 import { Route as HubRouteImport } from './routes/hub'
 import { Route as JobsRouteImport } from './routes/jobs'
 import { Route as MaintenanceRouteImport } from './routes/maintenance'
+import { Route as McpRouteImport } from './routes/mcp'
 import { Route as MoreRouteImport } from './routes/more'
 import { Route as ServicesRouteImport } from './routes/services'
 import { Route as TimelineRouteImport } from './routes/timeline'
@@ -72,6 +73,11 @@ const JobsRoute = JobsRouteImport.update({
 const MaintenanceRoute = MaintenanceRouteImport.update({
   id: '/maintenance',
   path: '/maintenance',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const McpRoute = McpRouteImport.update({
+  id: '/mcp',
+  path: '/mcp',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MoreRoute = MoreRouteImport.update({
@@ -166,6 +172,7 @@ export interface FileRoutesByFullPath {
   '/hub': typeof HubRoute
   '/jobs': typeof JobsRoute
   '/maintenance': typeof MaintenanceRoute
+  '/mcp': typeof McpRoute
   '/more': typeof MoreRoute
   '/services': typeof ServicesRoute
   '/timeline': typeof TimelineRoute
@@ -192,6 +199,7 @@ export interface FileRoutesByTo {
   '/hub': typeof HubRoute
   '/jobs': typeof JobsRoute
   '/maintenance': typeof MaintenanceRoute
+  '/mcp': typeof McpRoute
   '/more': typeof MoreRoute
   '/services': typeof ServicesRoute
   '/timeline': typeof TimelineRoute
@@ -219,6 +227,7 @@ export interface FileRoutesById {
   '/hub': typeof HubRoute
   '/jobs': typeof JobsRoute
   '/maintenance': typeof MaintenanceRoute
+  '/mcp': typeof McpRoute
   '/more': typeof MoreRoute
   '/services': typeof ServicesRoute
   '/timeline': typeof TimelineRoute
@@ -247,6 +256,7 @@ export interface FileRouteTypes {
     | '/hub'
     | '/jobs'
     | '/maintenance'
+    | '/mcp'
     | '/more'
     | '/services'
     | '/timeline'
@@ -273,6 +283,7 @@ export interface FileRouteTypes {
     | '/hub'
     | '/jobs'
     | '/maintenance'
+    | '/mcp'
     | '/more'
     | '/services'
     | '/timeline'
@@ -299,6 +310,7 @@ export interface FileRouteTypes {
     | '/hub'
     | '/jobs'
     | '/maintenance'
+    | '/mcp'
     | '/more'
     | '/services'
     | '/timeline'
@@ -326,6 +338,7 @@ export interface RootRouteChildren {
   HubRoute: typeof HubRoute
   JobsRoute: typeof JobsRoute
   MaintenanceRoute: typeof MaintenanceRoute
+  McpRoute: typeof McpRoute
   MoreRoute: typeof MoreRoute
   ServicesRoute: typeof ServicesRoute
   TimelineRoute: typeof TimelineRoute
@@ -400,6 +413,13 @@ declare module '@tanstack/react-router' {
       path: '/maintenance'
       fullPath: '/maintenance'
       preLoaderRoute: typeof MaintenanceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mcp': {
+      id: '/mcp'
+      path: '/mcp'
+      fullPath: '/mcp'
+      preLoaderRoute: typeof McpRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/more': {
@@ -526,6 +546,7 @@ const rootRouteChildren: RootRouteChildren = {
   HubRoute: HubRoute,
   JobsRoute: JobsRoute,
   MaintenanceRoute: MaintenanceRoute,
+  McpRoute: McpRoute,
   MoreRoute: MoreRoute,
   ServicesRoute: ServicesRoute,
   TimelineRoute: TimelineRoute,

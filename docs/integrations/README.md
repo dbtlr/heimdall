@@ -1,5 +1,5 @@
 ---
-description: "Choose an integration for recording installations, reading dashboard data, querying Session insight, or receiving alerts."
+description: "Choose an integration for recording installations, reading dashboard data, connecting an agent, querying Session insight, or receiving alerts."
 ---
 
 # Integrate Heimdall
@@ -26,6 +26,7 @@ Keep the dashboard and its API on a private network that only you can access. Ne
 | Compare installations across Systems | [Read records from the dashboard](records.md) |
 | Find out when a Service stopped | [Read Service stops](records.md#find-service-stops) |
 | Track the Hub’s capacity and refresh times | [Read scale statistics](records.md#check-hub-capacity) |
+| Let a coding agent ask which Systems need attention | [Connect an agent over MCP](agents.md) |
 | Query Sessions, requests, and Vitals with SQL | [Query the insight views](../insight-reader.md) |
 | Receive a push when a Condition reaches alert | [Configure ntfy](../hub/alerts.md) |
 
