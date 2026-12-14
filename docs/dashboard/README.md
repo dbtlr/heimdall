@@ -1,0 +1,36 @@
+# Use the dashboard
+
+Start on **Home** to see which Systems need attention and what work is running. If this is your first visit, [connect a Collector](../getting-started/README.md) before you look for readings.
+
+## Choose a task
+
+| Question | Where to start |
+| --- | --- |
+| Why did a build take longer than usual? | [Compare CPU and Sessions in Activity](investigate-load.md) |
+| Did a Service recover? | [Inspect checks and stops](services-and-jobs.md#check-a-service) |
+| Did last night’s backup run? | [Check the latest run and the next deadline](services-and-jobs.md#check-a-scheduled-job) |
+| Which updates can wait? | [Plan maintenance](services-and-jobs.md#plan-maintenance) |
+| Which project or model accounts for today’s estimate? | [Trace list-price cost to a Session](session-costs.md) |
+| Have Collectors stopped reporting? | [Check Hub intake and processing](check-the-hub.md) |
+| Can the Hub keep up with the archive? | [Read Doctor](check-the-hub.md#check-capacity-in-doctor) |
+
+## Read the fleet verdict
+
+1. On **Home**, check whether the Hub has heard from the paired Systems. A System with **No Report yet** has no readings to assess.
+2. Look under **Needs attention**. An alert calls for action now. A warning calls for action this week. Notes alone leave the System healthy.
+3. Open the highest priority Condition. Read the evidence, the time of the last observation, and the suggested next step.
+4. After you take action on the System, check for a new reading. Open **Activity** to confirm when the Hub cleared the Condition.
+
+A silence pauses alert delivery for a System. Its Conditions stay visible. If messages stop arriving, check **Hub status** for delivery errors.
+
+## Find a System or Session
+
+On a desktop, press `/` outside an input field to focus the search box. On a phone, open **More** and use **Jump to**.
+
+Type a System, Service, or project name, or the start of a Session ID. The arrow keys move between matches. Enter opens a match. Escape clears the search.
+
+If the search omits older work, open the System’s history. To find a retired System, show unpaired Systems below the paired list on **Home** or **Systems**.
+
+See the [dashboard reference](../reference/dashboard.md) for page addresses, counts, refresh intervals, and saved views.
+
+[Heimdall user guide](../README.md)

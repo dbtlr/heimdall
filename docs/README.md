@@ -1,0 +1,34 @@
+# Heimdall user guide
+
+**[Monitor your first System](getting-started/README.md)** to see CPU and memory readings on your dashboard. You can do this on one machine without a provisioner or an agent Harness.
+
+## Set up a fleet
+
+| I want to… | Start here |
+| --- | --- |
+| Choose what to install on each machine | [Install the binaries](getting-started/install.md) |
+| Connect a remote Collector without exposing the dashboard | [Host Heimdall on a private network](hosting/README.md) |
+| Add a machine to a running Hub | [Pair a new System](collectors/pair.md) |
+| Monitor a laptop that sleeps | [Configure a Collector](collectors/README.md) |
+| Change when a disk or CPU warning appears | [Set Condition limits](hub/README.md) |
+| Receive alerts or pause them during maintenance | [Configure ntfy delivery](hub/alerts.md) |
+
+## Investigate what happened
+
+- [Use the dashboard](dashboard/README.md) to investigate a slow build, a Service restart, or a missed job.
+- [Check what the Collector keeps offline](collectors/offline.md) if a System stops reporting.
+- [Explore agent Sessions](sessions/README.md) to understand which project, model, and subagents contributed to an estimate.
+- [Check what transcript capture uploads](sessions/capture.md) before you enable it. The archive includes existing conversations and tool output.
+
+## Integrate and maintain Heimdall
+
+- [Record installations and read them back](integrations/README.md) with your own provisioner. [Fleet](fleet.md) is one example.
+- [Query Session insight](insight-reader.md) with a separate PostgreSQL role.
+- [Upgrade Heimdall, move the Hub, or retire a System](hosting/maintenance.md).
+- [Troubleshoot a missing reading, a startup error, or a failed alert](troubleshooting/README.md).
+
+## Look up a detail
+
+[Command and configuration reference](reference/README.md) · [Glossary](glossary.md) · [Protocol and behavior specification](spec.md)
+
+For contributors, see [development and testing](../CONTRIBUTING.md), [writing documentation](writing.md), [decisions](decisions/README.md), [milestones](roadmap.md), and [releasing](releasing.md).

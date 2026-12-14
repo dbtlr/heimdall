@@ -1,12 +1,23 @@
 ---
-description: "The fleet observability spec: the roles in a Heimdall fleet, the principles that divide their work, what a provisioner records with a Collector and what Heimdall checks, how a provisioner reads the records back, how agent Session transcripts reach the Hub, how the Collector reports installed Harnesses and Harness processes, and how the Hub derives Session insight from transcripts and serves it through the insight views."
+description: Contracts for provisioner records, Reports, Conditions, dashboard APIs, transcript uploads, and Session insight.
 ---
 
 # Fleet observability spec
 
-A fleet is a person's own set of Systems. Heimdall observes a fleet and the agent work done on it, whatever provisions its Systems. This spec states what each role does and what a provisioner follows to plug in. [ADR-0011](decisions/0011-collectors-hold-what-provisioners-record.md) and [ADR-0012](decisions/0012-hub-archives-agent-session-transcripts.md) record why. Terms are defined in the [glossary](glossary.md).
+This specification defines what each component accepts, stores, and returns. For a working example, start with the [user guide](README.md). The [glossary](glossary.md) defines the terms. [ADR-0011](decisions/0011-collectors-hold-what-provisioners-record.md) and [ADR-0012](decisions/0012-hub-archives-agent-session-transcripts.md) explain the division of responsibilities.
 
-Roles and Principles describe Heimdall as designed. Sections marked _planned_ describe contracts not built yet, whose exact fields are fixed when the milestone that builds them lands ([roadmap](roadmap.md)).
+| Topic | Contract |
+| --- | --- |
+| System boundaries | [Roles](#roles), [principles](#principles), [trust](#trust), [pairing and ingest](reference/http.md) |
+| Provisioners | [Record fields](#fields), [checks](#what-heimdall-checks-and-reports), [file Drift](#drift), [records API](#reading-the-records-back) |
+| Health | [Levels](#condition-levels-and-history), [disk and stale Systems](#system-conditions), [clock skew](#clock-skew), [load](#sustained-and-recurring-load), [processes](#hot-processes), [updates](#update-conditions) |
+| Services and jobs | [Service down](#service-down), [stops](#service-stops), [job Conditions](#job-conditions), [run history](#job-run-history) |
+| Operations | [Alerts](#alert-delivery), [runtime](#hub-runtime-status), [scale history](#hub-scale-history), [statistics API](#statistics-api) |
+| Capture | [Sources](#agent-session-transcripts), [uploads](#upload-protocol), [Harness installs](#installed-harnesses), [Harness processes](#harness-processes) |
+| Analysis | [Session insight](#session-insight), [tags](#session-tags), [process links](#linking-harness-processes-to-sessions), [SQL views](#the-insight-views), [cost](#cost) |
+| Deletion | [Retired System](#purging-a-retired-system), [forgotten Service](#purging-a-forgotten-service) |
+
+The [roadmap](roadmap.md) records the milestone scope. Sections marked _planned_ describe future contracts.
 
 ## Roles
 
@@ -18,7 +29,7 @@ Roles and Principles describe Heimdall as designed. Sections marked _planned_ de
 | Dashboard | on the Hub's System | Reads the Hub's database and serves every read: pages that show every System, its Vitals, records, and Conditions, and its agent Sessions, and the read API, the records read included ([ADR-0015](decisions/0015-dashboard-is-its-own-app-reading-the-hubs-database.md)). |
 | Provisioner | wherever its operator runs it | Installs things on Systems and records them with each System's Collector. Fleet is one provisioner; [Running Heimdall with Fleet](fleet.md) shows how it does this. |
 
-A System joins by pairing its Collector with the Hub once, as the [README](../README.md#pairing-a-new-system) describes.
+[Pairing](collectors/pair.md) gives each Collector a System name and a token for the Hub.
 
 ## Principles
 
@@ -31,48 +42,88 @@ A System joins by pairing its Collector with the Hub once, as the [README](../RE
 
 ## Recording what a provisioner installed
 
-A provisioner records something it installed by piping one JSON object to `heimdall-collector record <kind>`, and removes it with `heimdall-collector forget <kind> <name>`. It runs both as the account the Collector runs as, so the records land in that Collector's state, even when the install itself ran as another account such as root. The kinds are `application`, `service`, `job`, and `files`.
+The provisioner runs both commands as the Collector’s account, even when another account installed the software. The Collector stores records in `records.sqlite` in its state directory. It creates the file with owner-only access. Pairing is optional for local recording. If the directory is lost, the provisioner must record the installations again.
 
-`record` reads at most 1 MiB from standard input and refuses a terminal. It exits 1, stores nothing, and names the field and the problem when the input is empty, is not JSON, fails the rules below, or carries a field the kind does not list; it never repeats the input. A mistake therefore fails the provisioner's command at once, and a field is never dropped without notice. On success it prints `Recorded <kind> <name>.` and exits 0. Recording a kind and name again replaces the record. `forget` removes the record and exits 0 with `No <kind> <name> is recorded.` when there is none, so an uninstall script can run it whether or not the install was recorded. Forgetting a job also removes its runs.
+| Command | Input and result |
+| --- | --- |
+| `heimdall-collector record <kind>` | One JSON object on standard input, up to 1 MiB. Replaces any record with the same kind and name. Prints `Recorded <kind> <name>.` and exits 0. |
+| `heimdall-collector forget <kind> <name>` | Removes the record. Forgetting a job also removes its runs. A missing record prints `No <kind> <name> is recorded.` and exits 0. |
 
-Records live in `records.sqlite` in the Collector's state directory, which `record` creates, readable by its owner alone, if it is missing. Pairing is not required. Wiping the directory loses the records, and the provisioner records them again. A new kind or supervisor is added only when a provisioner needs it.
+`record` refuses a terminal, empty input, invalid JSON, invalid values, and unknown fields. It reports the problem without repeating the input, stores nothing, and exits 1. See [recording examples](integrations/provision.md).
 
 ### Fields
 
-A name is 1 to 128 characters: letters, digits, `.`, `_`, and `-`, starting with a letter or digit. A text field is 1 to 256 characters of well-formed Unicode with no control characters. Every kind may carry `provenance`, which is optional: `by`, text of at most 64 characters, and optionally `revision`, text of at most 128. Heimdall shows it and never compares it.
+All four kinds require `name`. A name starts with a letter or digit. It can contain letters, digits, periods, underscores, and hyphens. Its length is 1 to 128 characters.
 
-| Kind | Fields |
+Text fields contain 1 to 256 well-formed Unicode characters without control characters, unless a shorter limit applies. Optional `provenance` contains `by` (up to 64 characters) and an optional `revision` (up to 128). Heimdall displays these fields without comparing them.
+
+#### Application
+
+The `application` kind requires `version` (text up to 128 characters). Optional `source` accepts text as given. The Hub recognizes the upstream forms `github:owner/repo`, `npm:package`, `oci:registry/repository`, `apt:package`, and `brew:name` ([ADR-0022](decisions/0022-services-show-their-version-and-the-hub-checks-upstreams.md)).
+
+#### Service
+
+The `service` kind requires a `supervisor`. Its value determines the target field.
+
+| Supervisor | Target | Constraint |
+| --- | --- | --- |
+| `systemd`, `systemd-user` | `unit` | One unit. Patterns containing `*`, `?`, or `[` and all-digit job IDs are invalid. |
+| `launchd` | `label` | One service in the domain. No slash. |
+| `docker` | `container` | A name or ID of up to 256 characters. Starts with a letter or digit. Other characters can be letters, digits, underscores, periods, or hyphens. |
+| `none` | None | No supervisor target. |
+
+Additional fields are optional.
+
+- `application` names an Application on the same System. The name follows the record name rules. Either record can arrive first.
+- `health` accepts `http://127.0.0.1:<port>` or `http://[::1]:<port>` with an optional path of printable ASCII excluding spaces. The port ranges from 1 through 65535. Other hosts, including `localhost`, are invalid.
+- `port` is an integer from 1 through 65535.
+
+#### Job
+
+The `job` kind requires `scheduler` and `schedule`. A `launchd` scheduler requires `label`. A `systemd-timer` scheduler requires `unit`. Replacing a job record preserves its runs.
+
+The schedule contains 1 to 100 calendar entries in the System’s local time, following launchd’s `StartCalendarInterval`. Each entry supplies at least one integer field. Omitted fields match every value. Duplicate entries are invalid, including two entries that differ only by the two values for Sunday.
+
+| Field | Inclusive range |
 | --- | --- |
-| `application` | `name`, `version` (text of at most 128 characters), optional `source` (text), optional `provenance`. `source` may name its upstream with a typed prefix: `github:owner/repo`, `npm:package`, `oci:registry/repository`, `apt:package`, or `brew:name` ([ADR-0022](decisions/0022-services-show-their-version-and-the-hub-checks-upstreams.md)). Any `source` is recorded as given. |
-| `service` | `name`, `supervisor`, optional `application`, optional `health`, optional `port`, optional `provenance`. `application` names an Application record on the same System and follows the same name rules. The Collector does not check that the Application exists when recorded, so the two can be recorded in either order (ADR-0022). The supervisor decides what names the Service to it: `unit` for `systemd` and `systemd-user`, `label` for `launchd`, `container` for `docker`, and no target for `none`. A `container` is a Docker container name or ID: it starts with a letter or digit, continues with letters, digits, `_`, `.`, or `-`, and is at most 256 characters, since the Collector puts it in the path of a request to the Docker Engine and a `/`, `?`, `#`, or `%` could change that path; such a `container` is refused. A `systemd` or `systemd-user` `unit` names one unit, since `systemctl` reads a name with `*`, `?`, or `[` as a pattern that can match several units or none, and a name of only digits as a job id; such a `unit` is refused. A `launchd` `label` names one service for `launchctl print`, which reads it after `<domain>/`, so a `label` with `/` is refused. `health` is `http://127.0.0.1:<port>` or `http://[::1]:<port>`, optionally followed by a path of printable ASCII other than space, with a port from 1 to 65535; `localhost` and every other host are refused. `port` is an integer from 1 to 65535. |
-| `job` | `name`, `scheduler`, `schedule`, optional `graceMinutes`, optional `provenance`. The scheduler decides what names the job to it: `label` for `launchd`, `unit` for `systemd-timer`. `schedule` lists 1 to 100 calendar entries in the System's local time, with the meaning of launchd's `StartCalendarInterval`: each entry has at least one of `minute` (0 to 59), `hour` (0 to 23), `day` (1 to 31), `weekday` (0 to 7, where 0 and 7 are both Sunday), and `month` (1 to 12), all integers, and a field left out matches every value. Two identical entries, with weekday 0 and 7 counted as equal, are refused. `graceMinutes`, an integer from 1 to 10,080, is how long the System must be awake after a scheduled time before the Hub raises job overdue; it is 60 when left out. Recording a job again keeps its runs. |
-| `files` | `name`, `files` (1 to 10,000 entries of `path` and `sha256`), optional `provenance`. A `path` is absolute and normalized, at most 4096 bytes, and has no control characters: it has no empty, `.`, or `..` segment and no trailing slash, and `/` alone is not a file. Paths within a record are unique. A `sha256` is 64 lowercase hexadecimal characters. |
+| `minute` | 0–59 |
+| `hour` | 0–23 |
+| `day` | 1–31 |
+| `weekday` | 0–7, with 0 and 7 both Sunday |
+| `month` | 1–12 |
 
-A job reports each run with `heimdall-collector record run <job>`, which reads one JSON object from standard input like the other kinds. The job must have a `job` record, and the command exits 1 for a run of one that has none. A run has `started` and `finished`, UTC times in ISO 8601 with whole seconds such as `2026-10-01T03:00:05Z`, where `finished` is not earlier than `started`; `exitStatus`, an integer from 0 to 255, where 0 is success; and optionally `output`, with `file`, the output file's name without any directory, and `sizeBytes`, a non-negative integer. Runs are keyed by job and `started`, so recording the same start again replaces the run. Recording a run prunes that job's runs that started more than 90 days earlier, except the job's latest successful run. A run that is itself that old, and not the latest success, is not kept: the command exits 0 and prints `Run of <job> started <started> is older than 90 days and was not kept.` instead of `Recorded run of <job> started <started>.` A job's runner should ignore a failure to record, so a broken Collector never fails the job. The Collector also holds each run it keeps for the Hub's [run history](#job-run-history), so a job that runs several times between two Reports reaches a Hub that takes the history with each of those runs.
+Optional `graceMinutes` is an integer from 1 through 10,080. It defaults to 60. The Hub counts awake time after the scheduled time when it evaluates [overdue jobs](#job-conditions).
+
+#### Files
+
+The `files` kind requires 1 to 10,000 entries in the `files` array. Each entry contains a unique `path` and a `sha256` digest of 64 lowercase hexadecimal characters.
+
+A path is absolute and normalized, with at most 4096 bytes. Control characters, empty segments, `.` or `..` segments, trailing slashes, and the root directory alone are invalid.
+
+#### Run
+
+`heimdall-collector record run <job>` reads one JSON object from standard input. It exits 1 if the job has no record. The [job wrapper](integrations/jobs.md) preserves the job’s result even if recording fails.
+
+| Field | Meaning |
+| --- | --- |
+| `started`, `finished` | UTC times with whole seconds, such as `2026-10-01T03:00:05Z`. The finish must be at or after the start. |
+| `exitStatus` | Integer from 0 to 255. Zero means success. |
+| `output` | Optional object with a file name in `file` (no directory) and a non-negative integer in `sizeBytes`. |
+
+The job name and start time identify a run. Recording the same start again replaces that run. The Collector holds each retained run for the Hub’s [run history](#job-run-history), even when several runs occur between Reports.
+
+Recording a run prunes runs for that job that started more than 90 days ago, except the latest success. A retained run prints `Recorded run of <job> started <started>.` An older run that does not qualify prints `Run of <job> started <started> is older than 90 days and was not kept.` Both outcomes exit 0.
 
 ### Examples
 
-```json
-{"name": "webapp", "version": "1.4.2", "source": "https://example.com/webapp-1.4.2.tar.gz", "provenance": {"by": "my-provisioner", "revision": "3f9c2ab"}}
-```
+Each row links to an example that the Collector accepts on standard input. The [provisioner guide](integrations/README.md) shows where to run the commands.
 
-```json
-{"name": "webapp", "supervisor": "systemd", "unit": "webapp.service", "health": "http://127.0.0.1:8080/healthz", "port": 8080}
-```
-
-```json
-{"name": "nightly-backup", "scheduler": "systemd-timer", "unit": "nightly-backup.timer", "schedule": [{"hour": 3, "minute": 30}]}
-```
-
-```json
-{"name": "webapp-config", "files": [{"path": "/etc/webapp/webapp.conf", "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}
-```
-
-```json
-{"started": "2026-10-01T03:30:00Z", "finished": "2026-10-01T03:42:17Z", "exitStatus": 0, "output": {"file": "backup-2026-10-01.tar.gz", "sizeBytes": 73400320}}
-```
-
-The last example is the input to `heimdall-collector record run nightly-backup`.
+| Input | Example |
+| --- | --- |
+| Application | [Record a version](integrations/provision.md#record-the-installed-version) |
+| Service | [Monitor a Service](integrations/provision.md#monitor-the-service) |
+| Files | [Check for Drift](integrations/provision.md#check-files-for-drift) |
+| Job and run | [Record a scheduled job and its result](integrations/jobs.md) |
 
 ### What Heimdall checks and reports
 
@@ -163,6 +214,8 @@ Timing jitter and whole-second uptime can make this count conservative, delaying
 Missing intervals remain unknown. Sleep, a reboot, and a quiet Collector never create busy time.
 Windows end at sample time, not the Hub's wall clock. Samples more than five minutes ahead of the Hub are left for a later pass.
 
+#### Memory pressure
+
 Linux memory use subtracts the kernel's `MemAvailable`, so reclaimable cache is already excluded.
 On macOS, a sample is busy when its `memory.pressure` is `warning` or `critical`, whatever its use; the memory percentage applies to Linux only.
 Live macOS readings showed pressure rising at 70 to 80% used, so a usage limit would hide it.
@@ -226,6 +279,8 @@ Only the process's own user and system CPU time counts, excluding descendants an
 Each subject identifies a boot, PID, exact kernel lifetime identifier, and reported executable name. Separate lifetimes never share busy time.
 Reasons and dashboard labels name the executable and PID.
 
+#### Process observations
+
 The Collector shares one process-table pass with Harness tracking per Vitals sample.
 An optional `processes` field carries the five hottest measured processes, each with its executable name, PID, lifetime identifier, CPU cores, and resident bytes.
 It never carries arguments or environment variables.
@@ -260,6 +315,8 @@ Harness tracking consumes a successful table read even when host Vitals fail.
 A host Vitals read has a 15-second deadline. A timed-out read stays the only host read in flight until it settles, and its late result is discarded.
 Later sampling attempts still read processes while that host read is pending.
 
+#### Census coverage
+
 A complete census includes every enumerated PID, unreadable PIDs, and the highest measured CPU rate omitted from the top five.
 An omitted process is known quiet only when its PID was readable and the omitted ceiling does not exceed the Hub's core limit.
 Otherwise its CPU is unknown. Absence from the top five alone never establishes recovery or exit.
@@ -275,6 +332,8 @@ A present PID outside the top five does not confirm reuse. Its earlier lifetime 
 Old evidence cannot lower or clear a current Condition, including by exit.
 The Hub stores coverage for each subject, and the dashboard uses it only when it matches the latest Vitals sample.
 A quiet Collector, missing fields from older Collectors, and unreadable processes never establish recovery.
+
+#### Process configuration
 
 `[conditions.process]` configures `cores = 0.5`, `noteMinutes = 30`, `noteWindowMinutes = 60`,
 `warningMinutes = 120`, and `warningWindowMinutes = 240` by default.
@@ -489,11 +548,17 @@ Every 30 seconds, the Hub compares the Conditions it stores with its record of d
 - **What is true now.** The Hub records a delivery only after ntfy accepts the message. A failed send records nothing, and the next pass tries again with what is stored then. An identity that reached alert and left it while ntfy was unreachable or the Hub was stopped sends nothing. One still at alert sends a single push. A delivery that was pushed earlier and closed meanwhile sends its recovered message, and an identity back at alert since then sends a new push after it. When delivery is first configured, the Conditions already open at alert send one push. Closed occurrences, such as backfilled history, never send.
 - **Batching.** Recovered messages that come due in one pass go out as one message, then pushes as another. A message about one Condition opens that Condition's page on the dashboard. A message about several lists a line for each of the first 10, counts the rest, and opens the dashboard's Home page. Long titles and lines are cut short, so a message stays within the 4,096 bytes ntfy publishes.
 
-**Failing status.** The Hub stores when its current run of failed sends began, the first failure since the last successful send, in one row of the `delivery_status` table. A successful send clears it, and a pass that sends nothing leaves it as it was. The Hub records a delivered message before it clears the status, so a failed status write never causes a message to be sent twice or hides why a send failed. When `serve` starts without a `[delivery]` section, it clears the stored run, so turning delivery off leaves no stale status. Once the run is 10 minutes old, the supporting line of the verdict on the dashboard's Home page says "Alert delivery has failed since" and the time, also while no System is paired or none has reported. This is a status of the Hub, not a Condition: it changes no verdict, count, or list.
+### Failing status
 
-**Testing the channel.** `heimdall-hub delivery test` reads `[delivery]` as `serve` does, including `--config`, sends one low-priority message titled "Heimdall test" that opens the dashboard, and prints the server's host. It takes the database like other commands, and a message that gets through clears the stored run of failed sends, so the dashboard stops saying delivery is failing before the next alert sends; a test that fails leaves the status as it was and never sets it. It exits 1 with the reason when `[delivery]` is missing or invalid, when ntfy cannot be reached, or when ntfy answers other than 2xx. It never prints the topic or the token.
+The Hub stores when its current run of failed sends began, the first failure since the last successful send, in one row of the `delivery_status` table. A successful send clears it, and a pass that sends nothing leaves it as it was. The Hub records a delivered message before it clears the status, so a failed status write never causes a message to be sent twice or hides why a send failed. When `serve` starts without a `[delivery]` section, it clears the stored run, so turning delivery off leaves no stale status. Once the run is 10 minutes old, the supporting line of the verdict on the dashboard's Home page says "Alert delivery has failed since" and the time, also while no System is paired or none has reported. This is a status of the Hub, not a Condition: it changes no verdict, count, or list.
 
-**Silences.** `heimdall-hub silence <system> --for <duration>` holds delivery for one System until the duration passes, and replaces any silence the System held. A duration is days, hours, and minutes, such as `30m`, `2h`, `1d`, or `1h30m`, up to 365 days. `heimdall-hub silence <system> --clear` ends the silence, and `heimdall-hub silence` alone lists the active silences with their end and time left. Only a paired System can be silenced, and unpairing a System ends its silence. A silence is stored in the Hub's database, so it needs no restart and survives one. It never hides a Condition or changes a System's health, and the dashboard keeps showing every Condition. While a System is silenced, the Hub sends neither its pushes nor its recovered messages. Nothing else is recorded when a silence ends; the next pass reconciles as usual. A Condition still at alert then sends its push with how long it has been at alert. A delivery pushed before the silence that closed during it sends its recovered message. A delivery pushed before and still open sends nothing more. A Condition raised and cleared during the silence sends nothing. The dashboard shows an active silence, its end, and the time left on the System's Fleet card and on every tab of its page, and changes nothing else it shows.
+### Testing the channel
+
+`heimdall-hub delivery test` reads `[delivery]` as `serve` does, including `--config`, sends one low-priority message titled "Heimdall test" that opens the dashboard, and prints the server's host. It takes the database like other commands, and a message that gets through clears the stored run of failed sends, so the dashboard stops saying delivery is failing before the next alert sends; a test that fails leaves the status as it was and never sets it. It exits 1 with the reason when `[delivery]` is missing or invalid, when ntfy cannot be reached, or when ntfy answers other than 2xx. It never prints the topic or the token.
+
+### Silences
+
+`heimdall-hub silence <system> --for <duration>` holds delivery for one System until the duration passes, and replaces any silence the System held. A duration is days, hours, and minutes, such as `30m`, `2h`, `1d`, or `1h30m`, up to 365 days. `heimdall-hub silence <system> --clear` ends the silence, and `heimdall-hub silence` alone lists the active silences with their end and time left. Only a paired System can be silenced, and unpairing a System ends its silence. A silence is stored in the Hub's database, so it needs no restart and survives one. It never hides a Condition or changes a System's health, and the dashboard keeps showing every Condition. While a System is silenced, the Hub sends neither its pushes nor its recovered messages. Nothing else is recorded when a silence ends; the next pass reconciles as usual. A Condition still at alert then sends its push with how long it has been at alert. A delivery pushed before the silence that closed during it sends its recovered message. A delivery pushed before and still open sends nothing more. A Condition raised and cleared during the silence sends nothing. The dashboard shows an active silence, its end, and the time left on the System's Fleet card and on every tab of its page, and changes nothing else it shows.
 
 When two Hubs share a database, as during an upgrade, one delivery pass runs at a time across them, so a message is never sent twice. Delivery covers paired Systems only. An unpaired System's open Conditions send nothing, and unpairing a System closes its open deliveries without a recovered message. Each delivery records when it closed and, apart, when its recovered message went out, so a delivery closed without one is told apart whether its System is paired again or not. The Hub publishes with one JSON request to the server's address and treats a redirect as a failed send.
 
@@ -563,7 +628,7 @@ recorded.
 
 The Hub measures archive growth and refresh work independently of System health
 ([ADR-0026](decisions/0026-the-hub-records-scale-history-and-reports-sustained-refresh-pressure.md)). It never sends a push for these measurements.
-[Doctor](../packages/dashboard/README.md#doctor) shows the recorded history and
+[Doctor](dashboard/check-the-hub.md#check-capacity-in-doctor) shows the recorded history and
 level changes, and the [statistics API](#statistics-api) serves them to agents.
 Limits for statistics other than `max_requests` remain separate work.
 
@@ -783,6 +848,8 @@ cannot be read, or whose Hub has not yet migrated to record levels, answers
 
 ## Reading the records back
 
+### Report sections
+
 The Collector sends its whole record set in a Report's `records` section when it starts, when a `record` or `forget` changes the set, and an hour after the Hub last answered a Report carrying the set. The section carries each record as the provisioner recorded it and the kind and name of each record the Collector could not read from its own state. A row whose kind or name the section cannot carry, which only a damaged state file holds, is left out, and the Collector logs a warning. A job's runs are not part of the set.
 
 The Collector sends its jobs' latest runs in a Report's `runs` section when it starts, when a `record run` or `forget` changes them, and an hour after the Hub last answered a Report carrying them, so recording a run does not resend the record set. For each job that has reported a run, the section carries its latest run and its latest successful run, which may be the same run, or `null` when none of the runs the Collector keeps succeeded. A job whose latest run or latest success the Collector cannot read is listed by name as unreadable. Runs whose JSON is larger than 1 MiB are sent as their size alone.
@@ -796,6 +863,8 @@ Every part is optional, and checks of other things join the section as further p
 The Collector sends the [Service stops](#service-stops) it logged in a Report's `serviceStops` section while it holds any the Hub has not taken, oldest first and at most 1,000 to a Report. Each stop has the `service` name, `stoppedAt` and `startedAt` as epoch milliseconds on the System's clock, `startedAt` being `null` until the Service runs again or when its end is unknown, `ongoing`, `restarts`, `result`, a short word such as `exit-code` or `null`, and `exitStatus`, an integer or `null`. A Service and its `stoppedAt` name a stop, so a stop sent while `ongoing` is sent again with the same `stoppedAt` once it ends. Stops in one section have distinct (`service`, `stoppedAt`) keys. Each stop sent is the whole of what the Collector knows about it, `restarts` included, so the Hub replaces what it holds for that stop; the rule below for sections sent earlier does not apply to stops. A delivered Report settles the stops it carried, and the Collector drops those that ended; a stop that changes later is sent again. A failed delivery keeps them, and a refused one keeps them and holds them back for an hour. A Hub that predates the section drops it and still takes the Report, so the Hub is upgraded before its Collectors.
 
 The Collector sends the runs it holds for the [run history](#job-run-history) in a Report's `jobRuns` section while it holds any, oldest first by `started` and at most 1,000 to a Report, so a longer backlog rides the next Reports. The Hub requires no order. Each run has `job`, the job's name, and the run's `started`, `finished`, `exitStatus`, and optional `output` with `file` and `sizeBytes`, as the job recorded them with `record run`:
+
+### Job run payload
 
 ```json
 {"jobRuns": {"runs": [
@@ -834,6 +903,8 @@ The Hub replaces the System's mirror with each set, so a forgotten record leaves
 
 The Hub drops a field it does not know from a mirrored record or run. It counts a record of a kind or shape it does not know as unreadable, since the record still exists on the System, and likewise a job whose latest runs it cannot read, and a job whose latest run or latest success starts or finishes more than 5 minutes after the Hub's clock when the Report arrives. The Hub mirrors neither run of such a job and keeps the latest runs it held for it, so the dashboard shows the job's last readable run, and the job's Conditions keep their state until a Report carries runs within the tolerance. A set whose JSON is larger than 8 MiB is sent as its size alone, and the Hub then holds no records for that System until a smaller set arrives; runs over budget likewise leave it no jobs, a files part over budget no files, and a services part over budget no Service checks. The Hub counts a file state it does not know as unreadable and a Service state it does not know as unknown, and drops a Service check of a kind it does not know. It ignores a time zone it does not accept and keeps the one it holds. The shapes are in `packages/schema/src/records-section.ts`, `packages/schema/src/runs-section.ts`, and `packages/schema/src/checks-section.ts`.
 
+### Records endpoint
+
 The dashboard serves the records read at its own address: `GET /api/v1/records` returns every paired System's records, with the same trust as the dashboard's pages. The Hub does not serve it. The answer lists each paired System that has sent a Report, sorted by name as the dashboard sorts them, in one of three forms:
 
 ```json
@@ -863,9 +934,34 @@ The dashboard serves the records read at its own address: `GET /api/v1/records` 
 ]}
 ```
 
-Every entry carries `paired`. The read leaves out a System that was unpaired, since a provisioner checks the paired fleet; `GET /api/v1/records?unpaired=include` lists those too, each with `"paired": false` and its records, runs, and checks as the Hub last held them. `include` is the only value the parameter takes, and any other answers 400. Pairing the System again lists it without the parameter once the new code is redeemed; until then it stays unpaired. The dashboard likewise lists only paired Systems on Home, and Home at `/?unpaired` adds a tile for each unpaired one below the paired tiles, with an Unpaired status, their last seen and Vitals; each opens that System's page with its history. Unpaired Systems keep their history on Activity, labelled in its list, with their axis lanes greyed below the paired ones. The two differ in what they accept: the dashboard shows the unpaired Systems for any `unpaired` value but `false`, while the records read answers 400 unless every `unpaired` parameter has the value `include` exactly (repeating `?unpaired=include` is fine; `INCLUDE`, an empty value, or any other value is refused).
+### Paired and unpaired Systems
 
-`records` is `null` until a Report carries the System's set, `runs` until a Report carries its runs, `checks` until a Report carries its checks, and `timeZone` until a Report names one, which a Collector older than each never sends. Such a System's records, runs, or checks are unknown, not empty. An entry's own `sentAt` and `receivedAt` are those of its record set, and `runs` and `checks` carry their own. A job a runs section counts unreadable keeps the latest runs the Hub held for it, so it can appear both in `jobs` and in `unreadable`. `checks` holds the files that are not matching, so a file the Collector could not read shows there with the state `unreadable`, though it raises no Drift, and an empty `files` says every file in the records the Collector hashed matches. A checks entry with no `files` and no `fileRecords` says no file pass has reached the Hub yet, or that the part was sent over budget, which is not the same as an empty `files`: nothing has been judged. Its `fileRecords` lists each `files` record the Collector hashed with the [digest](#drift) it read, so a provisioner can tell checks that judged an older version of a record from the record the Hub mirrors now; a record missing from it, or listed with another digest, was not judged as mirrored. Its `services` lists each check of each Service with its state, detail, `since`, and optional Docker `image`, so a provisioner can see which Services the Collector found stopped, unknown, or unchecked. A part sent over budget is left out and named in `overBudget` with its size, and `services`, `files`, and `fileRecords` are also left out when the Collector sent no such part, which is not the same as an empty list. Records are sorted by kind, then name, jobs' runs by job, checked records by record, checked files by record, then path, and Service checks by service, then check, each by code unit. Times are UTC in ISO 8601, including each file's and each Service check's `since`.
+Every entry has a `paired` flag. By default, the API omits unpaired Systems. The dashboard and the API accept different query parameters.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/records?unpaired=include` | Includes unpaired Systems with `paired: false` and their last records, runs, and checks. Repeated values must all be exactly `include`. Empty, uppercase, or other values return 400. |
+| `/?unpaired` on the dashboard | Shows unpaired Systems below the paired tiles with their Last seen and Vitals. Any value except `false` enables this view. |
+
+Each tile opens the System’s history. Activity labels unpaired Systems and places their gray lanes below the paired lanes. Redeeming a new Pairing code restores the System to the default view.
+
+### Record response fields
+
+Until a Report supplies a section, its value is unknown. Older Collectors can omit entire sections. The System’s `sentAt` and `receivedAt` apply to its record set. Runs and checks each have their own timestamps.
+
+| Field or state | Meaning |
+| --- | --- |
+| `records`, `runs`, `checks`, or `timeZone` is null | No Report has supplied this information yet. |
+| A job appears in both `runs.jobs` and `runs.unreadable` | The Hub kept the previous results because the latest observation was unreadable. |
+| `checks.files` is empty | Every file in the records the Collector hashed matched. An unreadable file has its own entry and raises no Drift. |
+| Both `files` and `fileRecords` are absent | No file pass has arrived or the part exceeded its budget. There is no judgment. |
+| `checks.fileRecords` | Each hashed record and its [digest](#drift). A missing or different digest cannot establish a check of the mirrored version. |
+| `checks.services` | Each Service check with its state, detail, `since`, and optional Docker `image`. A missing part differs from an empty list. |
+| `overBudget` | The omitted part exceeded its limit. The response gives its size. |
+
+Times use ISO 8601 in UTC, including each `since`. Sort order uses code units. Records sort by kind and name, runs by job, checked records by record, checked files by record and path, and Service checks by Service and check.
+
+### Service stops API
 
 The dashboard serves Service stops at `GET /api/v1/service-stops[?system=<name>][&service=<name>][&since=<ISO 8601 time>][&unpaired=include]`, apart from `GET /api/v1/records` ([ADR-0011](decisions/0011-collectors-hold-what-provisioners-record.md)). The answer is 200 with the stops the Hub holds:
 
@@ -960,9 +1056,13 @@ The Collector looks for installs when it starts and every 10 minutes, and sends 
 
 The Collector watches the process table for Harness root processes and reports them in a Report's `harnessProcesses` section, so the Hub can set a Session's transcript beside the CPU and memory its Harness used. From the process table it reads only an executable's name, its parent, start, CPU time, resident memory, and working directory. It never reads command-line arguments or environment variables ([ADR-0002](decisions/0002-collector-observes-processes-never-content.md)).
 
-**What counts.** A process is a Harness process when its name is exactly one of the Harness's names: `claude` for Claude Code and `codex` for Codex. On Linux the name is the kernel's command name, and the Collector confirms it with the process's executable: the executable's file name must be the same name, or the executable must sit in the Harness's native install directory (`claude/versions` under a data directory), where Claude Code's native installer names each executable by its version. A process whose executable is something else, such as `node`, is named by its executable. On macOS the name is the accounting name `ps` prints as `ucomm`, the file name of the executable the process runs, cut to 16 bytes. For a process whose accounting name is a Harness's or reads as a version, the Collector asks the kernel for the executable's path and applies the same rule as on Linux, so a native Claude Code, whose accounting name is its version, counts as Claude Code when its executable sits in `claude/versions`, and a version-named executable anywhere else does not. Identity is by name, so any executable named `claude` counts as Claude Code. A Harness that runs as a script under another runtime shows as that runtime, is not matched, and cannot be told apart without its arguments. A **root** is a Harness process whose parent is not a process of the same Harness, so a helper Claude Code starts under itself is part of its root's tree, while a Claude Code that an SDK host, a shell, or another Harness starts is a root of its own. Codex runs its subagents as threads of one process, so they get no process of their own and are not told apart here.
+### What counts
 
-**What a row says.** Each process in the section has its `harness`, `pid`, `startedAt` (to the second), `cwd` (null when unreadable, such as another user's process; a directory removed while the process runs is reported by the path it had), `repository`, `cpuMicros`, `rssBytes`, `peakRssBytes`, `lastSeenAt`, and, once gone, `endedAt`.
+A process is a Harness process when its name is exactly one of the Harness's names: `claude` for Claude Code and `codex` for Codex. On Linux the name is the kernel's command name, and the Collector confirms it with the process's executable: the executable's file name must be the same name, or the executable must sit in the Harness's native install directory (`claude/versions` under a data directory), where Claude Code's native installer names each executable by its version. A process whose executable is something else, such as `node`, is named by its executable. On macOS the name is the accounting name `ps` prints as `ucomm`, the file name of the executable the process runs, cut to 16 bytes. For a process whose accounting name is a Harness's or reads as a version, the Collector asks the kernel for the executable's path and applies the same rule as on Linux, so a native Claude Code, whose accounting name is its version, counts as Claude Code when its executable sits in `claude/versions`, and a version-named executable anywhere else does not. Identity is by name, so any executable named `claude` counts as Claude Code. A Harness that runs as a script under another runtime shows as that runtime, is not matched, and cannot be told apart without its arguments. A **root** is a Harness process whose parent is not a process of the same Harness, so a helper Claude Code starts under itself is part of its root's tree, while a Claude Code that an SDK host, a shell, or another Harness starts is a root of its own. Codex runs its subagents as threads of one process, so they get no process of their own and are not told apart here.
+
+### What a row says
+
+Each process in the section has its `harness`, `pid`, `startedAt` (to the second), `cwd` (null when unreadable, such as another user's process; a directory removed while the process runs is reported by the path it had), `repository`, `cpuMicros`, `rssBytes`, `peakRssBytes`, `lastSeenAt`, and, once gone, `endedAt`.
 
 - `repository` is the absolute path of the repository `cwd` belongs to, whose last folder names the project, and null when it belongs to none or the Collector could not tell. A Collector older than [ADR-0019](decisions/0019-a-sessions-project-is-the-git-repository-of-its-working-directory.md) omits it. The Collector looks a directory up when a process is first seen in it and again only when the process's `cwd` changes, walking up from `cwd` to the first `.git` entry and reading only git's pointer files, never running git and never reading anything else in the repository. A `.git` directory makes its parent the repository. A `.git` file holds `gitdir: <path>` on its first line: when that git directory has a `commondir` file, which every linked worktree's has, the repository follows from the common directory it names: one whose name starts with a dot, such as `.git` or a `.bare` kept inside a project folder, names its parent; one whose name ends in `.git` names itself without the suffix; any other names itself. A git directory without a `commondir` file, such as a submodule's or the `.bare` a project folder's own `.git` file points to, makes the working directory its own repository. A `.git` entry that is there but unusable, or a `commondir` file that is empty or cannot be read, makes `repository` null without looking further up. ADR-0019 lists the layouts this names wrongly.
 - `cpuMicros` is the user and system CPU time the process and its descendants have used, as read at `lastSeenAt`. On Linux it includes children already reaped, so a build that has finished still counts; on macOS it is the live processes' time. CPU used over a span is the difference of two readings.
@@ -970,7 +1070,9 @@ The Collector watches the process table for Harness root processes and reports t
 - `rssBytes` is the sum of the tree's resident memory at `lastSeenAt`, which counts shared pages once per process. `peakRssBytes` is the highest of those the Collector saw.
 - One Harness process can run several Sessions in turn, and one Session can run in several processes in turn. The Hub links each stretch of a Session to the process that ran it by Harness, System, working directory, and time, and only when the match is unambiguous, as [Linking Harness processes to Sessions](#linking-harness-processes-to-sessions) describes.
 
-**How it is read.** The Collector shares one table pass per 15-second Vitals interval between Harness tracking and hot-process observations.
+### How it is read
+
+The Collector shares one table pass per 15-second Vitals interval between Harness tracking and hot-process observations.
 On Linux it reads each process's `/proc/<pid>/stat`, at most 64 at once.
 It reads `exe` links for Harness candidates and the hottest processes, and `cwd` links for Harness roots.
 On macOS it runs `ps -axww -o pid=,ppid=,rss=,etime=,time=,ucomm=` once.
@@ -980,11 +1082,17 @@ When it first sees a root, and again when the root's working directory changes, 
 It also reads every process's cross-user lifetime identifier for hot-process observations, which `ps` does not supply.
 No column or call reads a process's arguments or environment.
 
-**Identity.** A process is its System, Harness, pid, and start. Within one Collector run, a pid read again is the same process when the kernel's record of its start is the same: the start in clock ticks since boot on Linux, and the start time the kernel recorded on macOS. A wall-clock step moves neither, and a process's `startedAt` is the one the Collector computed when it first saw the process, so a step never splits a running process. On macOS, when the kernel will not give a process's start, the start is the time `etime` ago, to the second, and a pid seen again with a start more than 5 seconds apart is a new process. The Hub matches a section to its rows by Harness, pid, and a start within the same 5 seconds; when a pid was reused within them, each process takes the row whose start is closest, and each row is taken by one process. Across a Collector restart, a Linux start is computed again from the boot time, which moves with every wall-clock step since boot; a restart after a step of more than 5 seconds splits each running process into the row the Hub closes as missed and a new one.
+### Identity
 
-**Ends.** The section lists every root running now, with no `endedAt`, and every root that ended and the Hub has not acknowledged, with an `endedAt` that is the time of the tick that found it gone, so the true end falls up to one interval earlier. The Collector keeps ended roots until the Hub answers a Report carrying them, so an outage loses no end. A section lists at most 512 processes, running and ended together: the running ones first, then as many ended ones as fit, the oldest dropped first. If the Hub refuses a Report carrying the section, the ended roots it carried count as answered and are dropped too, since a refused Report counts as seen ([ADR-0005](decisions/0005-rejected-reports-count-as-seen-conditions-keep-a-timeline.md)). A dropped end reaches the Hub as a missed one, as below, when the Hub held the process as running; a process that started and ended between Reports the Hub stored never reaches it. When the Collector was not running to see a process end, the Hub closes it too: a process the Hub holds as running that a later section no longer lists gets the last time the Collector saw it as its end, and is marked as an end the Collector missed, since the real end is later than that. A process that is running has no end in the Hub either.
+A process is its System, Harness, pid, and start. Within one Collector run, a pid read again is the same process when the kernel's record of its start is the same: the start in clock ticks since boot on Linux, and the start time the kernel recorded on macOS. A wall-clock step moves neither, and a process's `startedAt` is the one the Collector computed when it first saw the process, so a step never splits a running process. On macOS, when the kernel will not give a process's start, the start is the time `etime` ago, to the second, and a pid seen again with a start more than 5 seconds apart is a new process. The Hub matches a section to its rows by Harness, pid, and a start within the same 5 seconds; when a pid was reused within them, each process takes the row whose start is closest, and each row is taken by one process. Across a Collector restart, a Linux start is computed again from the boot time, which moves with every wall-clock step since boot; a restart after a step of more than 5 seconds splits each running process into the row the Hub closes as missed and a new one.
 
-**What the Hub keeps.** The Hub keeps one row per process, with its working directory, repository, start, end, peak memory, and last sighting, and keeps the rows. A section that carries a working directory sets the repository with it, null included, unless it comes from a Collector that does not send `repository`. A row changes only for a section sent no earlier than the one that last touched it, unless the row claims a time later than the Hub's own clock. Each reading a section carries, a process's `cpuMicros` and `rssBytes` at its `lastSeenAt`, is a sample on the Vitals time axis, stored once however often it is resent, and rolled up into 5-minute buckets as it arrives. Samples and their rollups follow Vitals retention: samples for 14 days and rollups for a year ([ADR-0008](decisions/0008-vitals-roll-up-as-they-arrive-serve-prunes.md)). A Report without the section leaves the rows as they are.
+### Ends
+
+The section lists every root running now, with no `endedAt`, and every root that ended and the Hub has not acknowledged, with an `endedAt` that is the time of the tick that found it gone, so the true end falls up to one interval earlier. The Collector keeps ended roots until the Hub answers a Report carrying them, so an outage loses no end. A section lists at most 512 processes, running and ended together: the running ones first, then as many ended ones as fit, the oldest dropped first. If the Hub refuses a Report carrying the section, the ended roots it carried count as answered and are dropped too, since a refused Report counts as seen ([ADR-0005](decisions/0005-rejected-reports-count-as-seen-conditions-keep-a-timeline.md)). A dropped end reaches the Hub as a missed one, as below, when the Hub held the process as running; a process that started and ended between Reports the Hub stored never reaches it. When the Collector was not running to see a process end, the Hub closes it too: a process the Hub holds as running that a later section no longer lists gets the last time the Collector saw it as its end, and is marked as an end the Collector missed, since the real end is later than that. A process that is running has no end in the Hub either.
+
+### What the Hub keeps
+
+The Hub keeps one row per process, with its working directory, repository, start, end, peak memory, and last sighting, and keeps the rows. A section that carries a working directory sets the repository with it, null included, unless it comes from a Collector that does not send `repository`. A row changes only for a section sent no earlier than the one that last touched it, unless the row claims a time later than the Hub's own clock. Each reading a section carries, a process's `cpuMicros` and `rssBytes` at its `lastSeenAt`, is a sample on the Vitals time axis, stored once however often it is resent, and rolled up into 5-minute buckets as it arrives. Samples and their rollups follow Vitals retention: samples for 14 days and rollups for a year ([ADR-0008](decisions/0008-vitals-roll-up-as-they-arrive-serve-prunes.md)). A Report without the section leaves the rows as they are.
 
 ## Session insight
 
@@ -1095,13 +1203,21 @@ session-tag: role=review seat=<seat> parent=<launching session id>
 
 The Hub links each stretch of a Session to the [Harness process](#harness-processes) that ran it, so a Session's requests can be set beside the CPU and memory its process tree used. A Session resumed in a new process links to both processes, each for its own stretch. `insight.request_links` computes the links each time it is read. The Hub stores each Session's stretches and refreshes them whenever anything they are computed from changes ([ADR-0016](decisions/0016-session-stretches-and-totals-are-stored-and-refreshed.md)), so `insight.session_stretches` can lag a change by one refresh, about 15 seconds. Either way a link lasts exactly as long as its Session and its process, and a rebuild or a delete changes it with nothing to redo. A link means that one process the Collector saw, and no other it saw, could have run the stretch. A process the Collector never saw can still have run part of a linked stretch, as **Processes the Collector did not see** below describes.
 
-**Clocks.** Every time the link compares comes from the observed System's own clock: a request's time, which the Harness writes; a process's start, end, readings, and last sighting, which the Collector reads; and a Vitals sample's time. The Hub's clock stamps only when a Report arrived, which the link never reads, so a Hub whose clock is off, even by many seconds, links the same. What is left is the precision of a process's start. It is to the second, from the boot time and the kernel's start ticks on Linux and from the kernel or `etime` on macOS, so it reads up to two seconds early or one second late. A process's window therefore opens 2 seconds before its start. A seen end needs no allowance: it is the time of the tick that found the process gone, never before the process ended. A wall-clock step on the System while a process runs moves the transcript's times but not the process's start, so a step of more than 2 seconds can leave a stretch unlinked, or link it to a process it did not run when the step moves it into that process's window alone. The link relies on the System keeping time, as through NTP.
+#### Clocks
 
-**Windows.** A process's window opens 2 seconds before its start. It **surely ran** until its seen end. While the Hub holds it as running, it surely ran only until 60 seconds, four reading intervals, after its last sighting, since a System whose Reports stopped arriving says nothing of what ran after. After a missed end, it surely ran until its last sighting. It **may have run** until its seen end, and while the Hub holds it as running, without end. After a missed end, it may have run until the Collector looked again: the Hub bounds that by the end of the first 5-minute Vitals bucket after the one that holds the last sighting, since the Collector that sent those Vitals was reading the process table and no longer saw the process. With no Vitals since, it may still be running. Vitals rollups are pruned after a year; a missed end older than that may then have run until a later bucket, which can only unlink a stretch, never link one.
+Every time the link compares comes from the observed System's own clock: a request's time, which the Harness writes; a process's start, end, readings, and last sighting, which the Collector reads; and a Vitals sample's time. The Hub's clock stamps only when a Report arrived, which the link never reads, so a Hub whose clock is off, even by many seconds, links the same. What is left is the precision of a process's start. It is to the second, from the boot time and the kernel's start ticks on Linux and from the kernel or `etime` on macOS, so it reads up to two seconds early or one second late. A process's window therefore opens 2 seconds before its start. A seen end needs no allowance: it is the time of the tick that found the process gone, never before the process ended. A wall-clock step on the System while a process runs moves the transcript's times but not the process's start, so a step of more than 2 seconds can leave a stretch unlinked, or link it to a process it did not run when the step moves it into that process's window alone. The link relies on the System keeping time, as through NTP.
 
-**Candidates.** The candidates for a Session at a time are the processes of its System and Harness that may have run then, from 2 seconds before the start, and whose working directory is the Session's first or last one or is unknown. A process's working directory is the last one the Collector read, and the Hub keeps no earlier one, so the rule assumes a Harness process keeps the directory it started in. A process that changed directory is compared by its new one: it can drop out of a Session it ran in its old directory and leave another process there as the only candidate.
+#### Windows
 
-**Stretches.** A stretch of a Session is the Session's requests, its subagents' included, within one longest span of time over which its candidates stay the same, from the first of those requests to the last. Every request belongs to exactly one stretch. A window that opens or closes between two requests starts a new stretch, even if the candidates on either side are the same processes. A Session with no requests has no stretches. A stretch is:
+A process's window opens 2 seconds before its start. It **surely ran** until its seen end. While the Hub holds it as running, it surely ran only until 60 seconds, four reading intervals, after its last sighting, since a System whose Reports stopped arriving says nothing of what ran after. After a missed end, it surely ran until its last sighting. It **may have run** until its seen end, and while the Hub holds it as running, without end. After a missed end, it may have run until the Collector looked again: the Hub bounds that by the end of the first 5-minute Vitals bucket after the one that holds the last sighting, since the Collector that sent those Vitals was reading the process table and no longer saw the process. With no Vitals since, it may still be running. Vitals rollups are pruned after a year; a missed end older than that may then have run until a later bucket, which can only unlink a stretch, never link one.
+
+#### Candidates
+
+The candidates for a Session at a time are the processes of its System and Harness that may have run then, from 2 seconds before the start, and whose working directory is the Session's first or last one or is unknown. A process's working directory is the last one the Collector read, and the Hub keeps no earlier one, so the rule assumes a Harness process keeps the directory it started in. A process that changed directory is compared by its new one: it can drop out of a Session it ran in its old directory and leave another process there as the only candidate.
+
+#### Stretches
+
+A stretch of a Session is the Session's requests, its subagents' included, within one longest span of time over which its candidates stay the same, from the first of those requests to the last. Every request belongs to exactly one stretch. A window that opens or closes between two requests starts a new stretch, even if the candidates on either side are the same processes. A Session with no requests has no stretches. A stretch is:
 
 - `linked` to a process when that process is its only candidate, the process's working directory is the Session's first or last one, the process surely ran until the stretch's last request, and the Collector read the process during the stretch: a reading of it lies between the stretch's first and last request. Its last sighting counts as a reading. Readings are kept for 14 days; after that, a whole 5-minute rollup of its readings within the stretch counts as one, so a shorter stretch can lose its link when its readings are pruned, and never gains one.
 - `ambiguous` when two or more processes are its candidates: the Hub cannot tell which one ran it, and it links to none. Two processes of one Harness in one directory at once make every stretch they both may have run ambiguous, as does a Session that moved between two directories with a process in each, or a process in a directory the Collector could not read beside another candidate.
@@ -1109,7 +1225,9 @@ The Hub links each stretch of a Session to the [Harness process](#harness-proces
 
 One process can run several Sessions in turn, as after `/clear`, or at once, as after `/resume` within it, and their stretches all link to it.
 
-**Processes the Collector did not see.** A process the Collector never saw is no candidate: a Harness run as a script under another runtime, a process that started and ended between two readings, one that ran while the Collector was not running, and any beyond the 512 a section lists. That is why a link needs a reading of its process during the stretch. The Collector read the whole process table then, so a process that made requests of the stretch on both sides of that reading was running at it and was seen. A stretch an unseen process ran between two readings has no reading inside it and stays unmatched, and so does a stretch from before its process was first seen. What remains is a Harness the Collector cannot recognize or that a full section left out while it ran, and an unseen process that made requests of a stretch a seen process ran too, so the stretch links to the seen process, the unseen process's requests included. That happens when an unseen process resumes a Session between two readings after a seen process ran it, and when an unseen process starts a Session between two readings and a seen process resumes it later. No rule can tell these apart, since the Collector never read the unseen process. A seen end stamped before a stretch's last request, which a clock step can cause, leaves that stretch unmatched.
+#### Processes the Collector did not see
+
+A process the Collector never saw is no candidate: a Harness run as a script under another runtime, a process that started and ended between two readings, one that ran while the Collector was not running, and any beyond the 512 a section lists. That is why a link needs a reading of its process during the stretch. The Collector read the whole process table then, so a process that made requests of the stretch on both sides of that reading was running at it and was seen. A stretch an unseen process ran between two readings has no reading inside it and stays unmatched, and so does a stretch from before its process was first seen. What remains is a Harness the Collector cannot recognize or that a full section left out while it ran, and an unseen process that made requests of a stretch a seen process ran too, so the stretch links to the seen process, the unseen process's requests included. That happens when an unseen process resumes a Session between two readings after a seen process ran it, and when an unseen process starts a Session between two readings and a seen process resumes it later. No rule can tell these apart, since the Collector never read the unseen process. A seen end stamped before a stretch's last request, which a clock step can cause, leaves that stretch unmatched.
 
 ### The insight views
 
@@ -1168,15 +1286,23 @@ Entries come from three sources ([ADR-0024](decisions/0024-the-hub-fetches-list-
 
 Bundled and configured entries live in `model_prices`, which `serve` replaces whole when it starts. `model_prices.source` tells a bundled row from a configured one. Fetched entries live in `fetched_model_prices`, with the same columns except `source`, keyed by model, `valid_from`, and tier, and every row there is fetched. Only a fetch writes that table, so a restart, or a Hub rolled back to a release that predates it, never touches them. The migration that adds `fetched_model_prices` marks every Session's totals for recalculation, because it changes which entry applies. It gives the table the same statement-level trigger as `model_prices`, so every later write to it marks the totals too.
 
-**Which entry applies.** An entry is in force for a request when its `valid_from` is on or before the request's time and the request's prompt reaches its tier. Of the entries in force for the request's model, the highest tier the prompt reaches applies. Within that tier, the first source with an entry in force applies, in the order `configured`, `fetched`, `bundled`, and within that source the latest `valid_from`. In each tier, a configured entry therefore wins over fetched and bundled entries of any date, and a fetched entry wins over bundled entries of any date. A change of price is a new entry, so it never reprices a request from an earlier day. A model id is matched without a trailing `-YYYYMMDD`, so `claude-haiku-4-5-20251001` takes `claude-haiku-4-5`'s entry. A request before its model's first entry, or for a model with no entry, is unpriced.
+#### Which entry applies
+
+An entry is in force for a request when its `valid_from` is on or before the request's time and the request's prompt reaches its tier. Of the entries in force for the request's model, the highest tier the prompt reaches applies. Within that tier, the first source with an entry in force applies, in the order `configured`, `fetched`, `bundled`, and within that source the latest `valid_from`. In each tier, a configured entry therefore wins over fetched and bundled entries of any date, and a fetched entry wins over bundled entries of any date. A change of price is a new entry, so it never reprices a request from an earlier day. A model id is matched without a trailing `-YYYYMMDD`, so `claude-haiku-4-5-20251001` takes `claude-haiku-4-5`'s entry. A request before its model's first entry, or for a model with no entry, is unpriced.
 
 The model name `unknown` is reserved for usage a Harness cannot attribute to a model, as when Codex stores usage it cannot attribute to a turn. A request for it is always unpriced. The price table refuses an entry for `unknown` from any source, and a configured one stops `serve` like any other entry that does not fit.
 
-**Prompt tiers.** Some models reprice the whole request when its prompt is over a size: every kind of token, not only the excess. Claude Haiku 5.5 does so over 100,000 tokens, and gpt-5.4, gpt-5.5, gpt-5.6, and gpt-6.x over 272,000. A tier is an entry with `promptOver`; an entry without it applies to every prompt. A request's prompt is its input, cache read, and cache write tokens together, which is `context_tokens`. A prompt of exactly `promptOver` tokens is in the lower tier, and one token more is in the higher. Tiers are independent: an entry replaces only its own tier, whatever its source, and a model that stops tiering needs a new entry for each tier it had. A model with a tier needs a base entry, or its smaller prompts are unpriced.
+#### Prompt tiers
 
-**Configuration overrides.** `[prices] overrides` in the Hub's configuration file, `--price-overrides`, or `HEIMDALL_PRICE_OVERRIDES` names a JSON file, `{"prices": [...]}`. Its entries have the table's fields: `model`, `validFrom` (`YYYY-MM-DD`), `input`, `output`, `contextWindow`, and optionally `cacheRead`, `cacheWrite5m`, `cacheWrite1h`, and `promptOver`. A relative path resolves from the working directory the Hub runs in. When the file cannot be read or does not fit, `serve` and `heimdall-hub prices update` stop before they touch the database, with a line that names the file. An override is dated, so it never reprices a request from before its date. It wins over fetched and bundled prices in its tier until it is removed from the file, and an override that names only the base leaves a model's other tiers to the other sources. A change to the file takes effect at the next start of `serve` or the next `heimdall-hub prices update`. An entry omits a cache price the model has none of, and a request with tokens of that kind is unpriced.
+Some models reprice the whole request when its prompt is over a size: every kind of token, not only the excess. Claude Haiku 5.5 does so over 100,000 tokens, and gpt-5.4, gpt-5.5, gpt-5.6, and gpt-6.x over 272,000. A tier is an entry with `promptOver`; an entry without it applies to every prompt. A request's prompt is its input, cache read, and cache write tokens together, which is `context_tokens`. A prompt of exactly `promptOver` tokens is in the lower tier, and one token more is in the higher. Tiers are independent: an entry replaces only its own tier, whatever its source, and a model that stops tiering needs a new entry for each tier it had. A model with a tier needs a base entry, or its smaller prompts are unpriced.
 
-**Fetched prices.** `serve` runs a `prices` pass every hour. The pass fetches the price list when the process has had no successful fetch in the last 24 hours, so it fetches as `serve` starts and about once a day after that. `serve` loads the bundled and configured entries before the pass first runs. `heimdall-hub prices update` first loads the bundled and configured entries, as `serve` does when it starts, and then fetches the list.
+#### Configuration overrides
+
+`[prices] overrides` in the Hub's configuration file, `--price-overrides`, or `HEIMDALL_PRICE_OVERRIDES` names a JSON file, `{"prices": [...]}`. Its entries have the table's fields: `model`, `validFrom` (`YYYY-MM-DD`), `input`, `output`, `contextWindow`, and optionally `cacheRead`, `cacheWrite5m`, `cacheWrite1h`, and `promptOver`. A relative path resolves from the working directory the Hub runs in. When the file cannot be read or does not fit, `serve` and `heimdall-hub prices update` stop before they touch the database, with a line that names the file. An override is dated, so it never reprices a request from before its date. It wins over fetched and bundled prices in its tier until it is removed from the file, and an override that names only the base leaves a model's other tiers to the other sources. A change to the file takes effect at the next start of `serve` or the next `heimdall-hub prices update`. An entry omits a cache price the model has none of, and a request with tokens of that kind is unpriced.
+
+#### Fetched prices
+
+`serve` runs a `prices` pass every hour. The pass fetches the price list when the process has had no successful fetch in the last 24 hours, so it fetches as `serve` starts and about once a day after that. `serve` loads the bundled and configured entries before the pass first runs. `heimdall-hub prices update` first loads the bundled and configured entries, as `serve` does when it starts, and then fetches the list.
 
 Both take `[prices] source` in the Hub's configuration, `--price-source`, or `HEIMDALL_PRICE_SOURCE`. The value is an `https://` URL, an `http://` URL for a list served nearby, or `off`, which stops the fetch. A URL with a user name or password is refused, since a fetch sends no credentials. It defaults to LiteLLM's list, `https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json`. A fetch sends no credentials, waits at most 30 seconds, and reads at most 32 MiB of the answer.
 
@@ -1206,7 +1332,9 @@ The Hub warns of a model skipped for either of the last two reasons as a possibl
 
 A key that ends in `-YYYYMMDD` stands for the model without that suffix, unless the list also has the undated key, which always wins over a dated one, whatever the keys' order. Of several dated keys for one model, the latest date is used; two dated keys for one model cannot share a date, since they would be the same key. A key with a dashed date, such as `o3-2025-04-16`, is a model of its own.
 
-**What a fetch adds.** For each model it reads, a fetch first works out the entries it wants. It wants one entry for each tier the list gives. For each tier the table has in force today that the list no longer names, it wants an entry at the list's price for a prompt one token over that tier's threshold. A tier the list dropped then takes the base prices, and a tier whose threshold moved takes the price the list now gives there. It then compares each wanted entry with the entry in force today, the UTC day on the database's clock once the fetch holds the lock, at exactly that tier's threshold, from any source, by the rule above. A tier with no such entry counts as changed, even when a lower tier would price its requests the same. Prices match when input, output, and the three cache prices are equal, and an absent price matches only an absent one. The context window is not compared. Then:
+#### What a fetch adds
+
+For each model it reads, a fetch first works out the entries it wants. It wants one entry for each tier the list gives. For each tier the table has in force today that the list no longer names, it wants an entry at the list's price for a prompt one token over that tier's threshold. A tier the list dropped then takes the base prices, and a tier whose threshold moved takes the price the list now gives there. It then compares each wanted entry with the entry in force today, the UTC day on the database's clock once the fetch holds the lock, at exactly that tier's threshold, from any source, by the rule above. A tier with no such entry counts as changed, even when a lower tier would price its requests the same. Prices match when input, output, and the three cache prices are equal, and an absent price matches only an absent one. The context window is not compared. Then:
 
 - **A tier with a configured entry in force today** gets nothing.
 - **A model with no entry in the table** gets its wanted entries from 2020-01-01, with the list's context window.
@@ -1217,7 +1345,9 @@ A new entry for a model the table already prices keeps a context window from the
 
 A fetch takes the next number of the database sequence `fetched_price_fetches` before it requests the list, and takes the migrations' lock before it reads the prices in force. It reads them and writes its entries in one transaction, or does nothing. Under the lock, a fetch whose number is lower than that of the last fetch that applied applies nothing, so two overlapping fetches, such as a `serve` pass and `heimdall-hub prices update`, never leave the older list standing over the newer one. The order needs no clock, so a clock that steps does not skip a newer fetch or apply an older one. A fetch that applies records its number, even when it adds no entry. When it adds no entry, it writes no price, so it marks no totals for recalculation.
 
-**When a fetch fails.** A fetch fails, and leaves `fetched_model_prices` unchanged, in any of these cases:
+#### When a fetch fails
+
+A fetch fails, and leaves `fetched_model_prices` unchanged, in any of these cases:
 
 - it gets no answer;
 - a redirect leads from HTTPS to an address that is not HTTPS, to one that is neither HTTP nor HTTPS, or to one that carries a user name or password, or to a `Location` that is not a URL, or the redirects go on past 5. Only 301, 302, 303, 307, and 308 redirect; any other status but 200 fails the fetch;
@@ -1228,7 +1358,9 @@ A fetch takes the next number of the database sequence `fetched_price_fetches` b
 
 A skipped model does not fail it. In `serve`, a failed fetch is a failed run of the `prices` pass: it logs a warning, `serve` keeps running, and the next run comes an hour later. `serve` logs an info line for each model a fetch adds entries for, naming the date the entries start from. It logs a warning for each model skipped as a possible unit error.
 
-**The command's output.** `heimdall-hub prices update` applies pending migrations like every command. It prints the same line for each model it adds entries for, or `Prices are up to date.` when there are none, as when its fetch started before the last applied one and applies nothing. It then prints a count of skipped models and exits 0. When the source is `off`, it loads the bundled and configured entries, says that fetching is off, and exits 0. When the fetch fails, it prints why and exits 1, and the bundled and configured entries it loaded first stay loaded.
+#### The command's output
+
+`heimdall-hub prices update` applies pending migrations like every command. It prints the same line for each model it adds entries for, or `Prices are up to date.` when there are none, as when its fetch started before the last applied one and applies nothing. It then prints a count of skipped models and exits 0. When the source is `off`, it loads the bundled and configured entries, says that fetching is off, and exits 0. When the fetch fails, it prints why and exits 1, and the bundled and configured entries it loaded first stay loaded.
 
 **What each token kind costs.**
 

@@ -1,0 +1,46 @@
+# Maintain an installation
+
+## Upgrade the binaries
+
+1. Back up the Hub database and configuration. Check the [release notes](../../CHANGELOG.md) for migration steps.
+2. [Install the new Hub binary](../getting-started/install.md) on the Hub’s System. Run `heimdall-hub service install` to update its Service definition and restart it.
+3. Check `heimdall-hub service status`. Wait for the new version and a healthy database before you continue. [Migration locks](../troubleshooting/README.md#the-hub-does-not-start) can delay startup.
+4. Install the matching dashboard binary. Run `heimdall-dashboard service install` and check `heimdall-dashboard service status`.
+5. On each monitored System, install the new Collector binary. Run `heimdall-collector service install` and check the latest readings.
+
+Keep the Collector’s state directory through upgrades. It contains the identity, queued samples, records, and any transcript backlog. A normal upgrade keeps the pairing.
+
+## Move the Hub or rotate a token
+
+The Collector binds its identity to the Hub’s URL origin. Changing the scheme, hostname, or port changes the origin. A path change alone keeps the same origin.
+
+1. If the Hub moved, update `hub` in each affected `collector.toml`. Check the [new listener](README.md#connect-a-remote-collector) from the Collector’s System.
+2. [Pair the Collector again](../collectors/pair.md#pair-the-collector) with its existing System name. To rotate just one token, leave the URL unchanged. The old token works on the same Hub until redemption. If you moved to a different database, retire the identity on the old Hub separately.
+3. After the restart, check the paired name and Hub address with `heimdall-collector service status`. Confirm new readings on the dashboard.
+
+## Retire a System
+
+Stop the Collector on the retiring System with `heimdall-collector service uninstall`. This leaves the local state and configuration in place.
+
+On the Hub’s System, confirm the System name before you revoke access. For example, to retire `laptop-1`, run this command.
+
+```sh
+heimdall-hub unpair laptop-1
+```
+
+The Hub revokes its token and withdraws any pending Pairing code. The dashboard hides the System from the usual overview. Open `/?unpaired` on the dashboard to check its history. You can pair it again later.
+
+## Delete a retired System’s history
+
+**A purge permanently deletes history.** Check the System name and back up the database first. If you only need to stop Reports, finish at the unpair step.
+
+On the Hub’s System, choose one command.
+
+| What to keep | Command for an unpaired System |
+| --- | --- |
+| Keep transcripts and their Session insight | `heimdall-hub purge system laptop-1` |
+| Delete transcripts and their Session insight too | `heimdall-hub purge system laptop-1 --transcripts` |
+
+The Hub refuses to purge a paired System or one with a pending Pairing code. After a purge the System leaves the unpaired view. Aggregate [Hub scale history](../spec.md#hub-scale-history) remains.
+
+[Full purge behavior](../spec.md#purging-a-retired-system) · [Manage individual transcripts](../sessions/archive.md) · [User guide](../README.md)

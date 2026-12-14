@@ -8,7 +8,12 @@ Pending changelog entries, one file per change. The release cut compiles them in
 
 ## Name the fragment
 
-- `breaking.<slug>.md` is a breaking change, `feature.<slug>.md` a feature, and `<slug>.md` a fix.
+| Change | File name |
+| --- | --- |
+| Breaking change | `breaking.<slug>.md` |
+| Feature | `feature.<slug>.md` |
+| Fix | `<slug>.md` |
+
 - Use a unique slug that starts with the task id, such as `feature.hmd-11-disk-pressure.md`. Use letters, digits, dots, dashes, and underscores. A bare `feature.md` or `breaking.md` is invalid.
 - Keep fragments directly in `.changes/`. This `README.md` is not a fragment.
 
@@ -49,4 +54,4 @@ heimdall-collector export --output report.json
 
 ## Check
 
-`bun run --cwd packages/collector loom changelog check` validates every fragment. The changelog guard runs the same check on every pull request. A pull request that changes what ships needs a fragment unless it is a release cut or carries the `skip-changelog` label, which is for a change with no entry due: a refactor, tests, CI, or a dependency update.
+Run `bun run --cwd packages/collector loom changelog check` from the repository root. The [release guide](../docs/releasing.md#changelog-fragments) explains the pull request checks and exemptions.

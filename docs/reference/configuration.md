@@ -1,0 +1,93 @@
+# Configuration
+
+For a setting with several sources, the first available value wins. The order is command flag, environment variable, configuration file, then default.
+
+## File lookup
+
+Each binary reads one file. `--config PATH` selects an explicit path. `--no-config` skips the normal configuration file. Without either flag, the binary searches in this order.
+
+1. In the working directory, it looks under `.config/heimdall/` for its own file. It tries TOML before JSON. It repeats that check in each parent below the home directory. Outside home, the search goes up to the filesystem root.
+2. It checks the home directory.
+3. It checks the binary’s own XDG directory for `config.toml`, then `config.json`. If `XDG_CONFIG_HOME` is unset, empty, or relative, the base is `~/.config`.
+
+| Binary | Home file (TOML) | XDG directory under the base |
+| --- | --- | --- |
+| `heimdall-hub` | `~/.config/heimdall/hub.toml` | `heimdall-hub/` |
+| `heimdall-dashboard` | `~/.config/heimdall/dashboard.toml` | `heimdall-dashboard/` |
+| `heimdall-collector` | `~/.config/heimdall/collector.toml` | `heimdall-collector/` |
+
+Each [Service](services.md) starts in its account’s home directory. The unit supplies no configuration flags or environment settings. A manual command in a project directory can find a different file. `-v` names the file on standard error.
+
+TOML places each key under the most recent table heading. Top-level settings such as `host`, `port`, and `hub` go before the first heading. See [configuration errors](../troubleshooting/README.md#a-setting-is-invalid).
+
+## Hub
+
+`heimdall-hub serve` applies pending migrations, then listens for Reports and transcript uploads. A port of `0` selects a free port.
+
+| Flag               | Variable                  | File key                    | Default     |
+| ------------------ | ------------------------- | --------------------------- | ----------- |
+| `--database`       | `HEIMDALL_DATABASE_URL`   | `[database] url`            | none        |
+| `--host`           | `HEIMDALL_HOST`           | `host`                      | `127.0.0.1` |
+| `--port`           | `HEIMDALL_PORT`           | `port`                      | `8080`      |
+| `--insight-reader` | `HEIMDALL_INSIGHT_READER` | `[database] insight_reader` | none        |
+| `--price-overrides` | `HEIMDALL_PRICE_OVERRIDES` | `[prices] overrides` | none |
+| `--price-source` | `HEIMDALL_PRICE_SOURCE` | `[prices] source` | LiteLLM's price list |
+
+`pair` and `unpair` use the database setting. They do not need the Hub’s host or port. The listening Hub must be reachable when the Collector redeems a code.
+
+- [Insight reader](../insight-reader.md) describes the optional PostgreSQL role.
+- [Model prices](../sessions/prices.md) covers `[prices]`, the JSON override format, and `prices update`. A relative override path starts at the working directory.
+- [Delivery](../hub/alerts.md) uses the `[delivery]` table. Omitting the section disables pushes.
+
+## Condition settings
+
+The tables below use the defaults in `hub.toml`. Each field is optional. A table under `[conditions.systems.<name>.<kind>]` overrides only the specified fields. The Hub validates the resulting combination before it opens the database.
+
+| Table | Unit | `note` | `warning` | `alert` | `hysteresis` |
+| --- | --- | --- | --- | --- | --- |
+| `[conditions.disk]` | Percent used | 70 | 80 | 90 | 5 percentage points |
+| `[conditions.clock]` | Seconds of skew | 30 | 120 | 300 | 5 seconds |
+
+The recovery margin must be positive and smaller than the note level and each gap between adjacent levels. Disk limits cannot exceed 100. See [disk](../spec.md#system-conditions) and [clock](../spec.md#clock-skew) for the exact boundaries.
+
+| Field | `[conditions.cpu]` | `[conditions.memory]` | `[conditions.process]` |
+| --- | --- | --- | --- |
+| `percent` | 90 | 90 (Linux only) | — |
+| `cores` | — | — | 0.5 |
+| `noteMinutes` | 30 | — | 30 |
+| `noteWindowMinutes` | 60 | — | 60 |
+| `warningMinutes` | 120 | 30 | 120 |
+| `warningWindowMinutes` | 240 | 60 | 240 |
+
+A dash means the key does not apply. A duration must fit its window. Durations and windows range from 0.25 through 18,720 minutes. The note duration must be shorter than the warning duration. Its window cannot exceed the warning window.
+
+The Hub’s `[conditions.updates]` table sets `securityWarningDays` (default 3) and `rebootWarningDays` (default 7). Both accept positive values up to 3,650 days. These [age thresholds](../spec.md#identity-age-and-clearing) are separate from the Collector’s check interval.
+
+See [worked examples](../hub/README.md), [load evaluation](../spec.md#sustained-and-recurring-load), and [process coverage](../spec.md#hot-processes).
+
+## Dashboard
+
+`heimdall-dashboard serve` serves the pages and [read APIs](http.md#dashboard-reads). A port of `0` selects a free port.
+
+| Flag     | Variable                 | File key | Default     |
+| -------- | ------------------------ | -------- | ----------- |
+| `--host` | `HEIMDALL_DASHBOARD_HOST` | `host`   | `127.0.0.1` |
+| `--port` | `HEIMDALL_DASHBOARD_PORT` | `port`   | `3000`      |
+
+**Database lookup is separate.** On first use, the dashboard reads `HEIMDALL_DATABASE_URL`, then `[database] url` from `~/.config/heimdall/hub.toml` alone. It does not look for a URL in `dashboard.toml`, a project file, or `hub.json`. The dashboard’s `--no-config` does not disable this lookup.
+
+## Collector
+
+`heimdall-collector run` uses the following settings. The `pair` command uses the same Hub URL and state directory.
+
+| Flag          | Variable             | File key   | Default                                                                 |
+| ------------- | -------------------- | ---------- | ----------------------------------------------------------------------- |
+| `--hub`       | `HEIMDALL_HUB`       | `hub`      | none                                                                    |
+| `--state-dir` | `HEIMDALL_STATE_DIR` | `stateDir` | `~/Library/Application Support/heimdall` on macOS, `$XDG_STATE_HOME/heimdall` on Linux |
+| `--sleeps`    | `HEIMDALL_SLEEPS`    | `sleeps`   | `false`                                                                 |
+
+On Linux, the default base for state is `~/.local/state` when `XDG_STATE_HOME` is empty or unset. The Collector’s identity, queue, and spool follow the state directory. The [Service logs](services.md#logs) have a separate location.
+
+The `[updates]` table controls [package checks](../spec.md#update-conditions). Each `[[sessions.sources]]` table opts into [transcript capture](../sessions/capture.md) for one source. Without a source, the Collector captures no new content. It still [uploads any backlog](../sessions/capture.md#stop-reading-a-source) from removed sources.
+
+[Reference](README.md) · [User guide](../README.md)

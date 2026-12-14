@@ -1,26 +1,24 @@
 ---
-description: "Running Heimdall with Fleet, one provisioner: Application Units for the three binaries, config templates with one 1Password secret, native Service Units, the one-time pairing of each System, the operations Fleet runs, and the asks Fleet has not yet met."
+description: "Fleet example for packaging Heimdall, rendering configuration, and operating native Services on a private network."
 ---
 
 # Running Heimdall with Fleet
 
-Fleet is one provisioner, and it installs and operates Heimdall. Heimdall depends on no provisioner: the [spec](spec.md) describes what any provisioner follows, and this document is how Fleet does it. Fleet declares the Hub, the dashboard, and the Collector the same way it declares Mimir. This document holds everything the Fleet repository needs: the Application Units, the config templates, the native Service Units, and the one step an operator takes to pair each System. Each section follows Fleet's `docs/specs/units.md`, and the declarations are modeled on Mimir's under `apps/mimir/` and `services/mimir/`.
+Fleet is one [provisioner](glossary.md). If you use another tool, start with [Integrate Heimdall](integrations/README.md). For a manual install, see [Get started](getting-started/README.md).
 
-The example System names are `laptop-1` and `server-1`. `server-1` is the System that hosts the Hub. Replace them with the names in Fleet's own repository.
+This example follows Fleet’s `docs/specs/units.md`. The file paths under `apps/` and `services/` belong to the Fleet repository. Substitute your own System names for `server-1` and `laptop-1`.
 
-Heimdall ships three binaries, and each is its own Application:
+| Fleet Application and Service | Binary | Target Systems |
+| --- | --- | --- |
+| `heimdall` | `heimdall-hub` | `server-1` |
+| `heimdall-dashboard` | `heimdall-dashboard` | `server-1` |
+| `heimdall-collector` | `heimdall-collector` | `server-1`, `laptop-1` |
 
-| Application           | Binary                | Runs on                       | Fleet Service         |
-| --------------------- | --------------------- | ----------------------------- | --------------------- |
-| `heimdall`            | `heimdall-hub`        | the System that hosts the Hub | `heimdall`            |
-| `heimdall-dashboard`  | `heimdall-dashboard`  | the System that hosts the Hub | `heimdall-dashboard`  |
-| `heimdall-collector`  | `heimdall-collector`  | every System                  | `heimdall-collector`  |
-
-[ADR-0007](decisions/0007-binaries-own-their-service-config-file-holds-settings.md) records why each binary installs and supervises its own Service and why Fleet renders every setting. [ADR-0009](decisions/0009-collectors-pair-with-the-hub.md) records why no per-System secret is rendered.
+Fleet selects the release, renders configuration, and sets up private network access. Each binary manages its own user Service ([ADR-0007](decisions/0007-binaries-own-their-service-config-file-holds-settings.md)).
 
 ## Applications
 
-Fleet declares each binary as an Application in `apps/<name>/app.toml`. The Collector's declaration, `apps/heimdall-collector/app.toml`, looks like this:
+Declare each binary in `apps/<name>/app.toml`. Start with `apps/heimdall-collector/app.toml`.
 
 ```toml
 [targets]
@@ -42,23 +40,24 @@ command = ["sh", "-c", "curl -fsSL \"https://raw.githubusercontent.com/dbtlr/hei
 version_args = ["{version}"]
 ```
 
-The Hub's declaration, `apps/heimdall/app.toml`, differs in its targets, which name only the System that hosts the Hub, and in its script: `install-hub.sh` in place of `install-collector.sh`, and `heimdall-hub` in place of `heimdall-collector`. The dashboard's declaration, `apps/heimdall-dashboard/app.toml`, differs from the Collector's in the same way: its targets name only the System that hosts the Hub, its script is `install-dashboard.sh`, and its binary is `heimdall-dashboard`.
+For the other two Applications, target only `server-1`. Replace the binary name in the version check. Replace the script in both the install and update commands.
 
-The version line is `heimdall-collector v0.2.0 (Report schema v1)`. The version command prints its second word, and Fleet ignores the leading `v` when it compares that word with the tag. [Releasing](releasing.md) covers what a release publishes and the install scripts.
+| Application | Install and update script |
+| --- | --- |
+| `heimdall` | `install-hub.sh` |
+| `heimdall-dashboard` | `install-dashboard.sh` |
 
-Each Application also declares its `[[configs]]`, described next.
+The version command selects the second word from `--version` output. For example, it extracts `v0.2.0` from `heimdall-collector v0.2.0 (Report schema v1)`. Fleet ignores the leading `v` when comparing versions. See [Releasing](releasing.md) for the release process.
 
 ## Config templates
 
-Heimdall reads one file per binary: `~/.config/heimdall/hub.toml`, `~/.config/heimdall/dashboard.toml`, and `~/.config/heimdall/collector.toml`. Fleet renders every setting into these files from a template, and it passes none to `service install`. Heimdall never modifies a rendered file: `service install` writes a setting only when its value changes, and Fleet gives it none, so `service install` never causes Drift in a `files` record Fleet makes for the file.
+Add a `[[configs]]` entry to each Application. The paths under `target` are relative to the package user’s home directory.
 
-The only secret in any of the files is the Hub's database URL. A System's name and token are not settings: each Collector receives them when the operator pairs the System, and keeps them in `identity.json` in its state directory ([Pairing a System](#pairing-a-system)).
-
-Fleet resolves each `op://` reference on the Center, replaces the placeholder `{{ secret "<key>" }}` with the value as a quoted TOML string, and ships the file with its declared mode.
+Fleet resolves `op://` references on the Center. It replaces each secret placeholder with a quoted TOML string before sending the file to the System. Keep the database URL in the Hub template only. The Collector obtains its identity through [Pairing](#pairing-a-system).
 
 ### Hub
 
-In `apps/heimdall/app.toml`:
+Add this entry to `apps/heimdall/app.toml`.
 
 ```toml
 [[configs]]
@@ -71,9 +70,9 @@ ref = "op://fleet/shared-heimdall/database_url"
 path = "database.url"
 ```
 
-The template, `apps/heimdall/config/hub.toml.tmpl`:
+Use this Fleet template in `apps/heimdall/config/hub.toml.tmpl`. The placeholder becomes valid TOML when Fleet renders it.
 
-```toml
+```text
 host = "127.0.0.1"
 port = 8080
 
@@ -81,15 +80,13 @@ port = 8080
 url = {{ secret "database_url" }}
 ```
 
-- `[database] url` is a PostgreSQL URL. The Hub applies its own migrations at start. Fleet's `path` must be a dotted TOML path of at least two segments, which is why the URL sits under `[database]` and not at the top level.
-- `host` stays on loopback. Tailscale ingress reaches the Hub through Fleet's Service Unit, not through the listener's address.
-- `port` must equal `port` in the Hub's per-System Service file, which the health check and the ingress use. Both files hold the literal number, on the one System that hosts the Hub.
-- The file holds no token. The Hub keeps only hashes of the tokens it issues, in its database.
-- Alert delivery is off until the file has a `[delivery]` section naming the ntfy server, topic, optional access token, and the dashboard's address ([Alert delivery](spec.md#alert-delivery)). When the topic or token is a secret, render it with `secret`, as for the database URL.
+- Fleet requires at least two segments in the secret’s dotted path. Use `database.url`.
+- Keep the listener on loopback. Fleet forwards private Tailscale traffic to the local port.
+- If you [enable ntfy alerts](hub/alerts.md), use the same secret mechanism for any private topic or access token.
 
 ### Dashboard
 
-In `apps/heimdall-dashboard/app.toml`:
+Add this entry to `apps/heimdall-dashboard/app.toml`.
 
 ```toml
 [[configs]]
@@ -98,20 +95,18 @@ target = ".config/heimdall/dashboard.toml"
 mode = "0600"
 ```
 
-The template, `apps/heimdall-dashboard/config/dashboard.toml.tmpl`, holds no secret:
+Use `apps/heimdall-dashboard/config/dashboard.toml.tmpl` for the listener settings.
 
 ```toml
 host = "127.0.0.1"
 port = 3000
 ```
 
-- The file holds no database URL. The dashboard reads the Hub's, `[database] url` in `hub.toml` on the same System, with the same role ([ADR-0015](decisions/0015-dashboard-is-its-own-app-reading-the-hubs-database.md)), so the secret reaches the System in one file only.
-- `host` stays on loopback. Tailscale ingress reaches the dashboard through Fleet's Service Unit, not through the listener's address.
-- `port` must equal `port` in the dashboard's per-System Service file, which the health check and the ingress use. Both files hold the literal number, on the one System that hosts the Hub.
+The dashboard reads the database URL from the Hub’s `hub.toml` under the same account on `server-1` ([ADR-0015](decisions/0015-dashboard-is-its-own-app-reading-the-hubs-database.md)). Keep the dashboard’s ingress private. Anyone who can reach it can read its pages and API.
 
 ### Collector
 
-In `apps/heimdall-collector/app.toml`:
+Add this entry to `apps/heimdall-collector/app.toml`.
 
 ```toml
 [[configs]]
@@ -120,26 +115,25 @@ target = ".config/heimdall/collector.toml"
 mode = "0600"
 ```
 
-The template, `apps/heimdall-collector/config/collector.toml.tmpl`, holds no secret and renders the same on every System, apart from `sleeps`:
+In `apps/heimdall-collector/config/collector.toml.tmpl`, use the Hub’s private DNS name and `tailnet_port`. The example uses HTTP over the tailnet because the ingress forwards TCP directly.
 
 ```toml
 hub = "http://hub-host.example.ts.net:8080"
 ```
 
-- `sleeps` is set per System. A System that sleeps, such as a laptop, sets `sleeps = true`, so that the Hub waits 7 days, not 10 minutes, before it raises stale System. A System that never sleeps leaves it out. Fleet renders no per-System value today, so the template needs one for `sleeps` before a sleeping System stops showing stale System.
-- `hub` is the Hub's tailnet ingress URL: the host name of the System that hosts the Hub and the `tailnet_port` of the Hub's Service file. Fleet's native Services publish `tailnet_port` as raw TCP inside the tailnet, so the scheme is `http`.
-- `stateDir` is optional and absent here. The default is `$XDG_STATE_HOME/heimdall`, which is `~/.local/state/heimdall` on Linux, and `~/Library/Application Support/heimdall` on macOS.
-- A Collector sends its token only to the Hub it paired with, so a wrong `hub` cannot send a token elsewhere: `run` refuses when the origin (scheme, host, and port) differs from the one in `identity.json`.
-
-One secret reference serves every System an Application targets. Pairing makes per-System secrets unnecessary; `sleeps` is the only per-System value.
+- For a System that sleeps, render `sleeps = true` in that System’s file. The [Stale System threshold](collectors/README.md#set-the-sleep-policy) changes from 10 minutes to 7 days. The shared template above omits this override.
+- To use the [default state directory](reference/configuration.md#collector), omit `stateDir`.
+- If the Hub’s scheme, hostname, or port changes, pair each System again. The Collector refuses to send its token to a different origin.
 
 ## Native Services
 
-Each binary has a native Service Unit. Fleet runs the declared `install`, `restart`, and `status` commands as the System's `package_user`, and the binary writes and supervises its own systemd user unit. Fleet keeps release selection, configuration, Tailscale ingress, and the HTTP health check ([Fleet ADR-0021](https://github.com/dbtlr/fleet/blob/main/docs/decisions/0021-applications-own-native-service-lifecycles.md)). Native Services run only on Linux today.
+These examples use Linux systemd user units. Fleet runs `install`, `restart`, and `status` as the System’s `package_user`. For a Service to run, the System must match its targets and have a per-System file.
+
+For the Hub and dashboard, match `port` in each per-System file to the corresponding listener setting. Fleet uses that value for the local health check and the destination of the ingress. The separate `tailnet_port` is the port that other Systems use.
 
 ### Hub
 
-`services/heimdall/service.toml`:
+Create `services/heimdall/service.toml`.
 
 ```toml
 description = "Heimdall Hub"
@@ -175,7 +169,7 @@ mode = "0600"
 owner = "{package_user}"
 ```
 
-The per-System file, `services/heimdall/server-1.toml`, holds the values for that System:
+Set the variables for `server-1` in `services/heimdall/server-1.toml`.
 
 ```toml
 home = "/home/example"
@@ -183,13 +177,11 @@ port = 8080
 tailnet_port = 8080
 ```
 
-`port` here and `port` in `hub.toml` are two literals on the one System that hosts the Hub, and they must match.
-
-`GET /api/health` answers 200 with `{"database":"ok","version":"<version>"}` when the database answers and 503 when it does not. Fleet polls the URL until it returns 200, so a Hub that cannot reach its database fails `install` and `restart`.
+The Hub applies database migrations before it starts listening. Fleet waits for HTTP 200 from [`/api/health`](reference/http.md#health) after install or restart. If the database does not answer, the health check returns 503.
 
 ### Dashboard
 
-`services/heimdall-dashboard/service.toml`:
+Create `services/heimdall-dashboard/service.toml`. The dashboard requires both configuration files.
 
 ```toml
 description = "Heimdall dashboard"
@@ -231,7 +223,7 @@ mode = "0600"
 owner = "{package_user}"
 ```
 
-The dashboard requires `hub.toml` as well as its own file, because it reads the database URL from there. The per-System file, `services/heimdall-dashboard/server-1.toml`, holds the values for that System:
+Set the variables in `services/heimdall-dashboard/server-1.toml`.
 
 ```toml
 home = "/home/example"
@@ -239,13 +231,11 @@ port = 3000
 tailnet_port = 3000
 ```
 
-`port` here and `port` in `dashboard.toml` are two literals on the one System that hosts the Hub, and they must match.
-
-`GET /api/health` answers 200 with `{"database":"ok","version":"<version>"}` when the Hub's database answers within 2 seconds, and 503 when it does not or when no database URL is configured. Fleet polls the URL until it returns 200, so a dashboard that cannot reach the database fails `install` and `restart`. The same ingress serves `GET /api/v1/records`, which `fleet doctor` reads.
+The dashboard’s health check also requires database access. If the URL is missing or PostgreSQL does not answer within two seconds, the dashboard returns 503. Use this Service’s private address for [the records API](integrations/records.md).
 
 ### Collector
 
-`services/heimdall-collector/service.toml`:
+Create `services/heimdall-collector/service.toml`.
 
 ```toml
 description = "Heimdall Collector"
@@ -274,67 +264,54 @@ mode = "0600"
 owner = "{package_user}"
 ```
 
-The Collector listens on no port, so the Service declares no `[ingress]` and no `[health]`. Fleet's schema makes both tables optional: `[ingress]` and `[health]` are each marked optional in `docs/specs/units.md`, and a Service without them skips ingress and polls no URL. The Collector's health is the queue line in `service status`: the number of samples waiting for the Hub. A Collector that cannot reach the Hub shows a growing queue, and a Collector that is not paired says `not paired` with how to pair it.
+The Collector opens no listening port. Omit the optional `[ingress]` and `[health]` sections. To check delivery, look at the queue in `heimdall-collector service status`. If the queue keeps growing, check the connection to the Hub.
 
-Each System that runs a Collector has a per-System file, `services/heimdall-collector/laptop-1.toml`:
+Create a file for each target, such as `services/heimdall-collector/laptop-1.toml`.
 
 ```toml
 home = "/home/example"
 ```
 
-A System runs the Service when Targeting matches and its per-System file exists.
-
 ### macOS
 
-Fleet's Service Units require a Linux System, so Fleet cannot yet run the Collector on a Mac. The Collector's own `service install` writes and loads a launchd user agent, so on a Mac the operator pairs the System, then runs it by hand once after Fleet installs the binary and renders the config:
+If Fleet installs the binary and configuration without managing the launchd user agent, [pair the System](#pairing-a-system) first. Then install the Service from the package user’s login session.
 
 ```sh
 ~/.local/bin/heimdall-collector service install
 ```
 
-`install` restarts the Collector, so run it again after each update to load the new binary. Fleet's Darwin support is ask A4 below.
+After an update, repeat the command to restart the Collector with the new binary. The agent runs only while the user is logged in.
 
 ## Pairing a System
 
-Fleet renders no token. An operator pairs each System with the Hub once, and the Hub keeps only hashes of the tokens it issues ([ADR-0009](decisions/0009-collectors-pair-with-the-hub.md)):
+[Pair each System with the Hub](collectors/pair.md) under its `package_user`. Use the name from Fleet, including when you monitor the Hub’s own System. An unpaired Collector refuses to start and reports `not paired` in its status.
 
-1. On the System that hosts the Hub, run `heimdall-hub pair laptop-1`, with the System's Fleet name. It prints a Pairing code such as `7K3M-Q9XA`, valid for 10 minutes.
-2. On `laptop-1`, run `heimdall-collector pair 7K3M-Q9XA`. The Collector redeems the code and keeps the System name and token in `identity.json` in its state directory, which `pair` writes readable by its owner alone. If the file or directory later becomes readable or writable by others, `run` warns and carries on. It prints `Paired as laptop-1.`
-3. On `laptop-1`, run `heimdall-collector service restart`, or `service install` when Fleet has not installed the Service yet.
-
-Until a System is paired, its Collector refuses to run and `service status` says `not paired`. The Hub's own System pairs the same way, with both commands run there. Pairing needs no Hub restart.
-
-Repeat the steps for a System when:
-
-- Its state directory is wiped, which loses `identity.json` along with the queue.
-- The operator rotates its token. Pairing a paired System again issues a new token, and the old one works until the new code is redeemed. `heimdall-hub unpair laptop-1` revokes a token without a replacement.
-- The Hub moves to a new address. A token goes only to the Hub that issued it, so every System pairs again with the new Hub.
-
-Fleet need not render or store a token, and no 1Password item exists per System. Fleet may run the same two commands itself later (see [Open asks](#open-fleet-side-asks)).
+The Collector stores `identity.json` in its own state directory. Leave the file out of Fleet’s templates and records. Fleet needs no per-System token in 1Password ([ADR-0009](decisions/0009-collectors-pair-with-the-hub.md)).
 
 ## Operations Fleet must run
 
-- **Pass no settings to `service install`.** Fleet renders every setting, and `install` then leaves the rendered file untouched. `install` always restarts the Service, so run it again, or `restart`, after an update or a new config file.
-- **Never edit `identity.json`.** It belongs to the Collector, in its state directory, and Fleet neither renders nor captures it.
-- **Add a System without restarting the Hub.** Pairing takes effect at once, so a new System needs no Hub restart.
-- **Show `status` verbatim.** `service status` exits 0 whatever the unit's state, because Fleet aborts on any other exit code. A stopped or missing unit appears in the text, not in the exit code. A config file the binary refuses is the exception: a key it does not declare, a value its schema rejects, a file that is not valid TOML, or a value its option refuses stops every command that takes that setting, `status` included, with exit 2 and the key or line named, so Fleet aborts on that System until the template renders only keys the binary declares. A binary refuses a key a newer Heimdall adds, so render a new key only after the binary that declares it is installed. The Hub's and the dashboard's status add their health and the version that runs, with `restart pending` when that differs from the binary on disk. The Collector's adds the System it paired as, the Hub it paired with, and its queue.
-- **Install a release binary.** A binary built from source refuses `service install` and `uninstall`. The release binaries Fleet installs are compiled.
-- **Install the Hub before the dashboard.** On the System that hosts the Hub, the dashboard reads `hub.toml` and the schema the Hub migrated. The dashboard never writes to the database or migrates it.
-- **Linger must be on for the package user.** The user unit starts at boot and survives logout only with linger. Fleet enables it at `install`, and `status` notes when it is off.
-- **Leave log rotation to Heimdall.** Each binary rotates its own log under `~/.local/state/heimdall/` after 90 days or 10 MB, so Fleet needs no `logrotate` entry.
+1. Install the compiled release binaries. When adding a setting, install a version that accepts it before you render the setting.
+2. On Linux, enable linger for the package user so the unit runs at boot and survives logout.
+3. Render the configuration files. Pass no settings to `service install` so the command leaves those files unchanged.
+4. Start the Hub before the dashboard so the database schema is ready.
+5. After changing a binary or configuration file, run the Service’s `restart` or repeat `install`. Both restart the binary.
+6. Display the full `status` output. A stopped or missing unit can return exit code 0. A rejected configuration can return 2 and stop Fleet. Check for `restart pending` on the Hub and dashboard.
+
+Each binary rotates its own log. See [Service commands and logs](reference/services.md) for the locations and rotation rules.
 
 ## Open Fleet-side asks
 
-These are the gaps between Heimdall's needs and what Fleet's documents and renderer show today. Each is an ask in Fleet's `docs/specs/heimdall-asks.md`. The M4 asks follow [ADR-0011](decisions/0011-collectors-hold-what-provisioners-record.md), which replaced publishing an Inventory and leaving record files.
+The identifiers below trace the original integration requests in Fleet’s `docs/specs/heimdall-asks.md`. Check their current status in Fleet before planning changes.
 
-- **Darwin user agents (A4).** Native Service Units must run on a macOS System, so that `fleet service heimdall-collector <system> install` runs the Collector's launchd install and reports its status. Until then an operator runs `service install` by hand.
-- **An account on a System without one (A4).** A System that declares no `package_user` has no unprivileged account to run the Collector as a systemd user service. It joins Heimdall when Fleet gives it one.
-- **Record what Fleet installs (M4).** After a command that installs or updates an Application, a Service, or a Backup Job succeeds, Fleet records it with `heimdall-collector record` as the Collector's account, and removing the installed thing runs `heimdall-collector forget`. After a Push or Apply, Fleet records the files it wrote, if it wants Drift reported.
-- **Report job runs (M4).** Each Backup Job's runner reports every run with `heimdall-collector record run <job>`, and ignores a failure to record so a broken Collector never fails a backup.
-- **Check declarations against records (M4).** Fleet compares what it declares with the records the Hub mirrors, which the dashboard's `GET /api/v1/records` returns ([Reading the records back](spec.md#reading-the-records-back)), in a command of its own such as `fleet doctor`. Heimdall stores none of Fleet's declarations.
-- **Declare the dashboard (A11).** Fleet adds the `heimdall-dashboard` Application, its config template, and its native Service on the System that hosts the Hub, as this document describes, with Tailscale ingress for its port. This is the ask written for Fleet's `docs/specs/heimdall-asks.md`.
-- **Read the records from the dashboard (A12).** `fleet doctor` reads `GET /api/v1/records` from the dashboard's tailnet address, which A11's ingress exposes, by default. The Hub no longer serves the records read, so until this lands an operator passes the dashboard's address with `fleet doctor --hub`. This is the ask written for Fleet's `docs/specs/heimdall-asks.md`, as a change to its A7, which has `fleet doctor` read the records from the Hub.
-- **Send the Hub's web name to the dashboard (A13).** The reverse proxy that serves the Hub's public web name sends it to the dashboard's port instead of the Hub's, since the Hub no longer serves a page and answers 404 at `/`. Collectors reach the Hub at its tailnet ingress URL, not through that name, so they are unaffected. This is the ask written for Fleet's `docs/specs/heimdall-asks.md`.
-- **Automated pairing (optional, later).** Fleet could run `heimdall-hub pair <system>` and `heimdall-collector pair <code>` for a System that is not paired. Fleet has no cross-System imperative step today, and a System pairs only once, so the manual step stands until the effort pays.
+| Request | Integration behavior |
+| --- | --- |
+| A3 | Pairing removed the need to render per-System tokens. The Hub’s local and tailnet ports can stay literal values. |
+| A4 | Provide a package user on each System and manage launchd agents on macOS. |
+| M4 | [ADR-0011](decisions/0011-collectors-hold-what-provisioners-record.md) replaced the published Inventory and per-System record files with Collector commands. [Record installations](integrations/provision.md), remove obsolete records, and [report each backup run](integrations/jobs.md). Compare Fleet’s declarations with the dashboard’s records in `fleet doctor`. |
+| A11 | Declare the dashboard Application, config template, and native Service with private ingress. |
+| A12 | A12 revised A7 when [ADR-0015](decisions/0015-dashboard-is-its-own-app-reading-the-hubs-database.md) moved `GET /api/v1/records` from the Hub to the dashboard. Direct `fleet doctor` to the dashboard’s private address. For versions that still expect the Hub, pass the dashboard address to `--hub`. |
+| A13 | Route the private web name to the dashboard. The Hub answers 404 at `/`. Keep the Hub’s ingress for Collectors. |
 
-Ask A3, per-System secrets and plain values in one template, is no longer needed. Pairing replaced the per-System token and System name, and the Hub's `port` and `tailnet_port` stay literals on the one System that hosts the Hub.
+If Fleet automates Pairing, it must issue the code on the Hub’s System and redeem it on the monitored System. An operator can use the same [Pairing procedure](collectors/pair.md) manually.
+
+[Integrations](integrations/README.md) · [User guide](README.md)

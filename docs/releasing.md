@@ -1,67 +1,81 @@
 ---
-description: "How to cut a Heimdall release, what a release publishes, and where Fleet's declarations that install and update the Collector, the Hub, and the dashboard live."
+description: Prepare a coordinated Heimdall release, tag the merged change, and check the published binaries.
 ---
 
 # Releasing
 
-A release publishes the Collector, Hub, and dashboard binaries for darwin-arm64, linux-x64, and linux-arm64 on a GitHub Release, with `SHA256SUMS` and notes from [`CHANGELOG.md`](../CHANGELOG.md). [ADR-0006](decisions/0006-releases-ship-both-binaries-installed-by-script.md) records why releases take this shape.
+A [GitHub release](https://github.com/dbtlr/heimdall/releases) publishes the Hub, dashboard, and Collector together. Each release includes binaries for macOS on ARM64 and Linux on x64 and ARM64, plus `SHA256SUMS` and release notes.
+
+To run Heimdall, [install the released binaries](getting-started/install.md).
 
 ## Changelog fragments
 
-Each pull request that changes what ships adds a fragment in [`.changes/`](../.changes/README.md) instead of editing `CHANGELOG.md`. The fragment's name sets its kind: `breaking.<slug>.md`, `feature.<slug>.md`, or `<slug>.md` for a fix. The changelog guard fails a pull request without one, unless it is a release cut or carries the `skip-changelog` label. The label is for a change with no entry due, such as a refactor, tests, CI, or a dependency update; Dependabot applies it. The guard also runs `loom changelog check` on every pending fragment, and fails when Loom checks fewer fragments than `.changes/` holds or warns about its configuration, or when a fragment holds a control character, an invisible mark, a carriage return, or invalid UTF-8. Check them locally:
+For a change that ships, add a [changelog fragment](../.changes/README.md) to the pull request. Use the `skip-changelog` label for a change that needs no entry, such as a documentation cleanup, test, or internal refactor. Release cuts have their own exemption. Dependabot applies the label for dependency updates.
+
+From the repository root, check the pending fragments.
 
 ```sh
 bun run --cwd packages/collector loom changelog check
 ```
 
-`loom changelog` runs from the Collector's package directory. Its `loom.config.json` points Loom at the repository's `.changes/` and `CHANGELOG.md` and lists the Hub's and dashboard's `package.json` files as sharing the Collector's version, so one cut versions all three.
+The guard checks the number of fragments, configuration warnings, control characters, invisible marks, carriage returns, and invalid UTF-8. The [Loom configuration](../packages/collector/loom.config.json) points to the shared changelog and versioned packages.
 
 ## Cut a release
 
-1. On a branch from an up-to-date `main`, preview the cut, then write it:
+Use a current branch based on `main` with full Git history. Loom uses the commits that added the fragments to order the entries.
+
+1. Preview the next version and release notes.
 
    ```sh
    bun run release:cut --dry-run
+   ```
+
+   Below 1.0, a feature or breaking change raises the minor version. Fixes alone raise the patch. To select a higher compatible version, pass `--target` with the version number. Use `--date YYYY-MM-DD` to override today’s UTC date.
+
+2. Check the preview. If the release is correct, write the changes.
+
+   ```sh
    bun run release:cut
    ```
 
-   While Heimdall is below 1.0, a release with a feature or breaking change raises the minor version, and a release of fixes alone raises the patch. Without `--target`, Loom takes the next version from the highest kind among the pending fragments by that rule, so a plain cut picks the right version. To choose the version, pass `--target 0.11.0`; it must rank above the current version and meet the version the fragments call for, so a patch target fails while a feature fragment is pending. `--date YYYY-MM-DD` sets the release date, which defaults to today in UTC.
-
-   The cut writes the `## v0.11.0` section into `CHANGELOG.md`, with Breaking Changes, Features, and Fixes groups, deletes the compiled fragments, and sets the version of the Collector, the Hub, and the dashboard in their `package.json` files. The script then refreshes `bun.lock`, except under `--dry-run`, which changes no file. Loom refuses to cut, and changes nothing, when a fragment is invalid, when a fragment is not committed yet, when no fragment is pending, or when `CHANGELOG.md` already holds the version. The cut needs full git history, because Loom orders entries by the commit that added each fragment.
-
-2. Open a pull request with the result and merge it once CI passes.
-
-3. Tag the cut's merge commit, not whatever `main` holds by then, and push the tag:
+3. Inspect [CHANGELOG.md](../CHANGELOG.md), the three package versions, and `bun.lock`. Check that the cut consumed the fragments. Invalid fragments, an empty set, or an existing version heading prevent a normal cut.
+4. Open a pull request for the cut. Wait for CI to pass and merge the release change.
+5. **Pushing a version tag publishes a release.** Check that the tag matches the merged package version. Set `tag` to the release tag and `pr` to the merged cut’s PR number. The values below illustrate the format.
 
    ```sh
+   tag=v0.11.0
+   pr=123
    git fetch origin
-   git tag v0.11.0 "$(gh pr view <cut PR number> --json mergeCommit --jq .mergeCommit.oid)"
-   git push origin v0.11.0
+   commit=$(gh pr view "$pr" --json mergeCommit --jq .mergeCommit.oid)
+   git show --no-patch "$commit"
    ```
 
-The release workflow then:
+6. After confirming the merge commit, tag that exact commit.
 
-1. Checks that the tag matches the packaged version.
-2. Builds the dashboard app, then compiles the three binaries and tests them on each platform.
-3. Publishes the release as a draft, uploads the binaries and `SHA256SUMS`, and verifies the uploads.
-4. Makes the release public.
-5. Installs each binary through its install script on every platform. This runs once the release is public, so a failure reports a broken release rather than stopping it.
+   ```sh
+   git tag "$tag" "$commit"
+   git push origin "$tag"
+   ```
 
-A failed publish leaves a draft that a re-run of the workflow resumes.
+### Check publication
+
+The [release workflow](../.github/workflows/release.yml) compares the tag with the package version. It builds and tests all three binaries on each platform, then uploads and verifies the assets on a draft release. If publishing stops at the draft, rerun the workflow to resume it.
+
+After publication, the workflow installs each binary on each platform. A failed install check means the release is already public. Check the workflow logs and the affected download before using it.
 
 ## Cut a prerelease
 
-A tag with a hyphen, such as `v0.11.0-rc.1`, publishes a prerelease, which Fleet's stable channel skips. Cut it with `bun run release:cut --target 0.11.0-rc.1`. For a prerelease, the cut sets the version only: it writes no section, and the fragments stay pending. The release workflow takes the prerelease's notes from those pending fragments with `loom changelog notes`. A later prerelease must rank above the one before it. The release that follows is a plain `bun run release:cut`, which finalizes `0.11.0` from the prerelease, writes its `CHANGELOG.md` section, and consumes the same fragments. When a fragment that landed after the prerelease calls for a higher version, the cut names it and asks for `--target`.
+A tag such as `v0.11.0-rc.1` produces a prerelease. Fleet’s stable channel skips these tags.
+
+1. Set a target above the current version, for example `bun run release:cut --target 0.11.0-rc.1`.
+2. Check the version changes. The cut leaves fragments pending and adds no changelog section. The workflow uses `loom changelog notes` for the prerelease notes.
+3. Follow the same PR and tagging procedure. Each subsequent prerelease must have a higher version.
+4. To finalize the release, use the normal cut. It writes the stable version and consumes the pending fragments. If a new fragment requires a higher version, the command asks for a new target.
 
 ## Install a binary
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/dbtlr/heimdall/v0.11.0/install-collector.sh \
-  | HEIMDALL_VERSION=v0.11.0 sh
-```
-
-`install-hub.sh` installs the Hub and `install-dashboard.sh` installs the dashboard the same way. Each script installs into `~/.local/bin`, or into `HEIMDALL_INSTALL_DIR` when set. Without `HEIMDALL_VERSION`, it installs the latest release. It refuses a binary whose checksum `SHA256SUMS` does not list or does not match, and a binary that does not run on the System, and in both cases keeps the binary already installed.
+See [Install the binaries](getting-started/install.md) for platform support, directories, release pins, and checksum verification.
 
 ## Fleet's declarations
 
-Fleet's Application declarations for the three binaries, their config templates, and their native Services are in [How Fleet declares Heimdall](fleet.md).
+[Running Heimdall with Fleet](fleet.md) covers Application declarations, configuration templates, and native Services.
