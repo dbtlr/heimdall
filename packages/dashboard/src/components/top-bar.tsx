@@ -79,7 +79,7 @@ function BridgeMark() {
 // The bar across the top of every page: the name and the fleet verdict, and
 // from `sm` up the sections, with the one the page belongs to marked, and the
 // jump box, which a bare `/` focuses. Below `lg` the sections take a row of
-// their own. It keeps the plum bar's own ink in either theme. Without a fleet summary (its read failed) the verdict is left out.
+// their own. Without a fleet summary (its read failed) the verdict is left out.
 // `loadJumpIndex` reads the jump box's names.
 export function TopBar({
   fleet,

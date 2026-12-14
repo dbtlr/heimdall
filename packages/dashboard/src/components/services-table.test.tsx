@@ -29,7 +29,7 @@ const row = (name: string, status: ServiceSummary['status'], more: Partial<Servi
   }) satisfies ServiceSummary;
 
 // A failed check, a recovered restart, a Service without enough evidence, and
-// a healthy one, rendered in the order the page sorts them.
+// a healthy one.
 const FIXTURE = [
   row('api', 'down', { downSince: NOW - 3 * HOUR }),
   row('worker', 'restarted', { latestStopAt: NOW - HOUR / 3 }),

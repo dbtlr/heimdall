@@ -37,13 +37,12 @@ test('the header draws the bridge, star, and serif wordmark on the plum bar', as
   const html = await render();
   const header = /<header[^>]*>[\s\S]*<\/header>/u.exec(html)?.[0] ?? '';
   expect(header).toMatch(/^<header class="[^"]*\bbar-ink\b[^"]*\bbar-surface\b/u);
-  expect(header).toContain('d="M19 59H44V78Q54 67 70 65V88Q43 96 43 131H19Z"');
-  expect(header).toContain('d="M19 52V35L44 19V52Z"');
-  expect(header).toContain('transform="translate(160) scale(-1 1)"');
-  expect(header).toContain(
-    'd="M49 131Q51 94 80 94Q109 94 111 131H94Q94 111 80 111Q66 111 66 131Z"',
-  );
-  expect(header).toContain('d="M63 46L74 44L80 13L86 44L97 46L86 50L80 74L74 50Z"');
+  const icon = await Bun.file(new URL('../../public/app.svg', import.meta.url)).text();
+  const paths = [...icon.matchAll(/<path d="([^"]+)"/gu)].map((match) => match[1]);
+  expect(paths.length).toBeGreaterThan(0);
+  for (const path of paths) {
+    expect(header).toContain(`d="${path}"`);
+  }
   expect(header).toMatch(
     /class="[^"]*font-serif[^"]*text-bar-wordmark[^"]*"[^>]*>[\s\S]*Heimdall/u,
   );
