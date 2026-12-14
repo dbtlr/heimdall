@@ -23,7 +23,7 @@ const FLEET_HEALTH_DESCRIPTION = [
   'Conditions at each level, and each open Condition with the level and reason the Hub set and how',
   'fresh the evidence behind it is. A System the Hub has never heard from reads never_seen, not up.',
   'Read-only. An answer holds at most 100 Systems and 200 Conditions and counts what it omitted;',
-  'pass system to read one System in full.',
+  'pass system to narrow the answer to one System, where the same caps apply.',
 ].join(' ');
 
 // A tool result that refuses or fails, in one sentence.

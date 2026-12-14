@@ -124,7 +124,7 @@ Check these fields before you act on an answer.
 | `evidence` | `current`, `old`, or `unknown`. | `current` means the evidence is recent, not that it repeated the failure. A Drift, low disk, or job Condition is `current` on recency alone. |
 | `open` | A complete count for each level. | `note` includes notes that **Home** leaves to **Services** and **Maintenance**. |
 
-An answer holds at most 100 Systems and 200 Conditions. `omitted` counts what the answer left out. To read every Condition on one System, pass `system`.
+An answer holds at most 100 Systems and 200 Conditions. `omitted` counts what the answer left out. To give one System the whole limit, pass `system`. The limit still applies, so check `omitted` in that answer too.
 
 An unknown System name or a database the dashboard cannot read returns a tool error with a one-sentence reason. Neither returns an empty fleet.
 
