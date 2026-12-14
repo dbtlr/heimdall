@@ -982,7 +982,7 @@ Stops sort by System, then Service, each by code unit, then by `stoppedAt` newes
 
 The dashboard answers Model Context Protocol (MCP) clients at `/mcp`, so an agent can ask about the fleet without a database role or a push to parse ([ADR-0027](decisions/0027-the-dashboard-serves-read-only-mcp-over-stateless-http.md)). The Hub does not serve it. The endpoint has the same trust as the dashboard's pages and needs no token.
 
-The transport is Streamable HTTP, stateless. A client sends each JSON-RPC message as a `POST` with `content-type: application/json` and gets one JSON body back. The server keeps no session, opens no event stream, and sends nothing a client did not ask for, so `GET` and `DELETE` answer 405. It names itself `heimdall` with the dashboard's version, and answers the protocol revisions its SDK serves.
+The transport is Streamable HTTP, stateless. A client sends each JSON-RPC message as a `POST` with `content-type: application/json`. A request gets one JSON body back, and a notification gets 202 with no body. The server keeps no session, opens no event stream, and sends nothing a client did not ask for, so `GET` and `DELETE` answer 405. It names itself `heimdall` with the dashboard's version, and answers the protocol revisions its SDK serves.
 
 The server offers tools only: no resource and no prompt. Every tool is read-only and says so in its annotations. A tool's input is a strict object, so a key it does not declare, or a value of another type, is refused. A refusal, or a read that fails, is a tool result with `isError` true and one sentence of text, never an empty answer. A result that succeeds carries the answer as `structuredContent`, which the tool's output schema describes, and the same JSON as text. Times are UTC ISO 8601 with milliseconds, and a time the Hub does not hold is null.
 
@@ -995,7 +995,7 @@ Its input has two optional fields. `system` names one System exactly, paired or 
 ```json
 {"now": "2026-12-14T16:00:00.000Z",
  "systems": [
-   {"system": "server-1", "status": "needs_attention",
+   {"system": "server-1", "status": "needs_you",
     "lastSeenAt": "2026-12-14T15:59:48.000Z", "sleeps": false,
     "silencedUntil": null, "vitalsAt": "2026-12-14T15:59:45.000Z",
     "open": {"alert": 1, "warning": 0, "note": 0},
@@ -1017,22 +1017,22 @@ Its input has two optional fields. `system` names one System exactly, paired or 
 
 Each entry of `systems` is one System:
 
-- `status` is the first of these that holds: `unpaired` when the System is no longer paired; `never_seen` when the Hub has never heard from it; `needs_attention` when it has an open Condition at warning or alert; `asleep` when it sleeps and the Hub last heard from it more than 2 minutes ago; otherwise `up`. A note never makes a System need attention. The dashboard decides its status word by the same rule, and shows `needs_attention` as Needs you.
+- `status` is the first of these that holds: `unpaired` when the System is no longer paired; `never_seen` when the Hub has never heard from it; `needs_you` when it has an open Condition at warning or alert; `asleep` when it sleeps and the Hub last heard from it more than 2 minutes ago; otherwise `up`. A note never makes a System need attention. These are the dashboard's status words, decided by the same rule.
 - `lastSeenAt` is its [Last seen](glossary.md), null for a System the Hub has never heard from. A status of `up` says only that nothing above holds, so `lastSeenAt` beside `now` says how recent that is.
 - `sleeps` is what its Collector last said, false when it never said.
 - `silencedUntil` is when the Hub's silence on its alerts ends, null when none holds. A silence changes no status, count, or Condition.
 - `vitalsAt` is the time of its newest Vitals sample, null when it never sent one.
-- `open` counts its open Conditions at each level. The counts are complete whatever the answer leaves out.
+- `open` counts its open Conditions at each level. The counts are complete whatever the answer leaves out. They count every open Condition the Hub holds, so they include the Service restarted, Pending update, and Reboot required notes that the dashboard shows on its Services and Maintenance pages and leaves out of Home ([ADR-0017](decisions/0017-the-hub-sets-condition-levels.md)), and `note` can exceed the count Home shows.
 - `conditions` lists its open Conditions, alerts first, then warnings, then notes, each newest raised first.
 - `evidenceGaps` lists what the dashboard, not the Hub, found missing, newest first.
 
-A Condition has the `id` its dashboard page opens by, at `/systems/<system>/conditions/<id>`, its `kind` as the Hub stores it, the `level` the Hub set, and `raisedAt`. `subject` is what the Condition is about as the dashboard labels it: a mount, a file's path, a Service, a job, a package source, or a process by name and PID, and empty for one about the whole System. `reason` is the Hub's latest reason, as its alert carries it. `evidence` says how far the evidence behind the Condition holds at `now`, and `evidenceAt` when that evidence arrived, null when none has:
+A Condition has the `id` its dashboard page opens by, at `/systems/<system>/conditions/<id>`, its `kind` as the Hub stores it, the `level` the Hub set, and `raisedAt`. `subject` is what the Condition is about as the dashboard labels it: a mount, a file's path, a Service, a job, a package source, a process by name and PID, or `Hub's clock` for clock skew the Hub's own clock causes, and empty for one about the whole System. `reason` is the Hub's latest reason, as its push carries it. `evidence` says how far the evidence behind the Condition holds at `now`, and `evidenceAt` when that evidence arrived, null when none has:
 
-- `current` when the evidence is recent and confirms the Condition. A set of checks or job runs and a Vitals sample are recent for 2 hours, a clock offset for 10 minutes, and a package or reboot observation for 24 hours, with package metadata no older than 7 days. A Condition about what the Hub itself received is always current: stale System, Reports rejected, and Service restarted.
+- `current` when the evidence is recent and none of the cases under `unknown` holds. A set of checks or job runs and a Vitals sample are recent for 2 hours, a clock offset for 10 minutes, and a package or reboot observation for 24 hours, with package metadata no older than 7 days. A Condition about what the Hub itself received is always current: stale System, Reports rejected, and Service restarted.
 - `old` when the evidence arrived longer ago than that, or never.
-- `unknown` when the evidence is recent but cannot confirm the Condition, such as a file the Collector could not read, a Service whose latest checks show it neither stopped nor unhealthy, or a process the Hub's last judgment did not cover.
+- `unknown` when the evidence is recent but leaves the Condition in doubt: a file the Collector could not read, or one in a files record the checks did not judge in the version the Hub mirrors; a Service whose latest checks show it neither stopped nor unhealthy; a load or process Condition the Hub's judgment of the newest sample did not cover; and a package or reboot observation that is unavailable or no longer lists what the Condition is about.
 
-The level is the Hub's whatever the evidence: evidence that is `old` or `unknown` neither clears a Condition nor lowers it. Only `current` evidence confirms it still holds.
+The level is the Hub's whatever the evidence: evidence that is `old` or `unknown` neither clears a Condition nor lowers it. `current` says the Hub's judgment rests on a recent look, not that the look repeated the failure: a Drift, low disk, or job Condition is `current` on recency alone.
 
 An evidence gap has a `kind`, a `subject`, `since`, `evidence`, and `evidenceAt`, and no level, since the Hub raises no Condition for it. `file_unreadable` is a recorded file the Collector could not read, so whether it drifted is unknown; its `subject` is the file's path. `checks_missing` is a set of results that stopped arriving while the System kept reporting; its `subject` is `checks` for Service and file checks, or `runs` for job runs.
 

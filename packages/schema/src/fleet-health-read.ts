@@ -25,8 +25,10 @@ export const FleetHealthQuerySchema = z.strictObject({
     .describe('True adds the Systems that are no longer paired to a whole-fleet answer.'),
 });
 
-// A UTC ISO 8601 time with milliseconds.
-const TIME = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+// A UTC ISO 8601 time with milliseconds, as Date's toISOString writes it: a
+// year past 9999 or before 0000 takes a sign and six digits, so one System's
+// far-off clock cannot fail the whole answer.
+const TIME = z.string().regex(/^(?:[+-]\d{6}|\d{4})-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 
 const COUNT = z.number().int().min(0);
 
@@ -61,7 +63,7 @@ export const FleetHealthSystemSchema = z.strictObject({
   open: z.strictObject({ alert: COUNT, note: COUNT, warning: COUNT }),
   silencedUntil: TIME.nullable(),
   sleeps: z.boolean(),
-  status: z.enum(['unpaired', 'never_seen', 'needs_attention', 'asleep', 'up']),
+  status: z.enum(['unpaired', 'never_seen', 'needs_you', 'asleep', 'up']),
   system: z.string(),
   vitalsAt: TIME.nullable(),
 });
