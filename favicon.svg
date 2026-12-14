@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" stroke-linecap="round" stroke-linejoin="round" width="32" height="32" role="img" aria-label="Heimdall">
+  <rect width="16" height="16" rx="3" fill="#faf7e9"/>
+  <path d="M1.5 5L4 3V7.5L6 7V9.5Q4 10.2 4 14H1.5ZM14.5 5L12 3V7.5L10 7V9.5Q12 10.2 12 14H14.5Z" fill="#115963" stroke="none"/>
+  <path d="M8 1.5L9 4L11 5L9 6L8 8.5L7 6L5 5L7 4Z" fill="#d94129" stroke="none"/>
+  <path d="M5 14C5 9 11 9 11 14H9Q8 10 7 14Z" fill="#159e9e" stroke="none"/>
+</svg>

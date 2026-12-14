@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" stroke-linecap="round" stroke-linejoin="round" width="512" height="512" role="img" aria-label="Heimdall">
+  <rect width="160" height="160" rx="36" fill="#faf7e9"/>
+  <g transform="translate(6 6) scale(.925)">
+    <g transform="translate(0 8)">
+      <path d="M19 59H44V78Q54 67 70 65V88Q43 96 43 131H19Z" fill="#115963" stroke="none"/>
+      <path d="M19 52V35L44 19V52Z" fill="#159e9e" stroke="none"/>
+      <g transform="translate(160 0) scale(-1 1)">
+        <path d="M19 59H44V78Q54 67 70 65V88Q43 96 43 131H19Z" fill="#115963" stroke="none"/>
+        <path d="M19 52V35L44 19V52Z" fill="#159e9e" stroke="none"/>
+      </g>
+      <path d="M49 131Q51 94 80 94Q109 94 111 131H94Q94 111 80 111Q66 111 66 131Z" fill="#159e9e" stroke="none"/>
+      <path d="M63 46L74 44L80 13L86 44L97 46L86 50L80 74L74 50Z" fill="#d94129" stroke="none"/>
+    </g>
+  </g>
+</svg>
