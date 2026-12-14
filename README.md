@@ -21,9 +21,9 @@ You or your provisioner can [record Services and scheduled jobs](docs/spec.md#re
 The dashboard has no login. [Keep it on a private network only you can access](docs/spec.md#trust).
 
 1. [Install the binaries](docs/releasing.md#install-a-binary) for Macs with Apple silicon or Linux on x64 or ARM64.
-2. [Connect the Hub to PostgreSQL](#running-the-hub) and start it.
+2. [Connect the Hub to PostgreSQL](#running-the-hub). The Hub listens on `127.0.0.1` by default. For Collectors on other machines, set the Hub’s `host` to its private network address or forward traffic from your private network to the local listener. Start the Hub.
 3. [Start the dashboard](#running-the-dashboard) on the same machine.
-4. [Configure the Collector](#running-the-collector) and [pair your first machine](#pairing-a-new-system).
+4. [Configure the Collector](#running-the-collector) with the Hub’s URL. Use `http://127.0.0.1:8080` for a local Hub with the default settings or the Hub’s private URL for a remote connection. Then [pair your first machine](#pairing-a-new-system).
 
 ## Development
 
