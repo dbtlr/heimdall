@@ -380,9 +380,10 @@ const readAgentsSnapshot = async (tx: SQL, input: AgentsInput): Promise<AgentsOv
 
 // Stored totals can lag request pricing until the Hub refreshes them
 // (ADR-0016). Every range reads on one connection: at production scale
-// (10,000 Sessions) the 30-day read takes about 0.6 s, as a Session wholly
+// (10,000 Sessions, 10M requests, linked processes, and a 2.24M-request
+// crossing Session) the 30-day read takes about 0.8 s, as a Session wholly
 // inside a chart bar reuses the model totals its row already read, and a
 // Session crossing an edge reads the stored intervals, by model or by role,
-// pricing only the requests in an interval the edge cuts.
+// pricing and classifying only the requests in an interval the edge cuts.
 export const readAgentsOverview = (sql: SQL, input: AgentsInput) =>
   readSnapshot(sql, (tx) => readAgentsSnapshot(tx, input));
