@@ -62,6 +62,16 @@ The [Services page](dashboard/services-and-jobs.md) brings together state, stops
 
 Home combines System health and agent work. Activity replaces Timeline and Compare. Maintenance groups package updates and reboot notes. System, Agents, Jobs, and project pages provide the detail behind the overview. [Hub status and Doctor](dashboard/check-the-hub.md) show how the Hub itself is running.
 
+## M12: Hub administration and MCP
+
+An operator runs a standalone Hub from the dashboard after local setup, and agents get bounded reads of the fleet.
+
+- The dashboard serves a read-only Model Context Protocol server at `/mcp` ([ADR-0027](decisions/0027-the-dashboard-serves-read-only-mcp-over-stateless-http.md)). Its first tool, `fleet_health`, answers which Systems need attention and when each was last seen, from the read Home uses, so an agent reads a Condition at alert with its System and level without parsing a push.
+- Later tools read a System's Vitals, Services, and jobs, the Doctor statistics, and bounded Session cost summaries.
+- Order: reads first, shared between the dashboard and MCP; then authorization for browsers and clients, before anything changes the Hub; then settings the Hub keeps in PostgreSQL; then retention and purging a retired System.
+
+Size: large. Sharp edges: authorizing changes the same way across the dashboard, the command line, and MCP, and moving live configuration without changing what a running Hub judges by.
+
 ## Later
 
 A watcher outside the Hub’s System and longer-term availability history for Systems and Services remain separate from the original dashboard work.

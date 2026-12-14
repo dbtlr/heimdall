@@ -50,6 +50,7 @@ const connect = async (database: () => Promise<SQL>) => {
   return {
     client: connected.client,
     errors,
+    url: connected.url,
     [Symbol.asyncDispose]: () => connected[Symbol.asyncDispose](),
   };
 };
@@ -228,4 +229,62 @@ test('the /mcp route answers an MCP client, and answers GET with 405', async () 
 
   expect((await mcp.client.listTools()).tools.map(({ name }) => name)).toEqual(['fleet_health']);
   expect((await fetch(mcp.url)).status).toBe(405);
+});
+
+// What a client on the 2026-07-28 revision sends with every request, where an
+// earlier one opens with a handshake instead.
+const CURRENT = {
+  headers: { 'mcp-method': 'tools/list', 'mcp-protocol-version': '2026-07-28' },
+  params: {
+    _meta: {
+      'io.modelcontextprotocol/clientCapabilities': {},
+      'io.modelcontextprotocol/clientInfo': { name: 'heimdall-test', version: '0.0.0' },
+      'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+    },
+  },
+};
+
+test.each([
+  ['a 2025 revision', {}, undefined],
+  ['the 2026-07-28 revision', CURRENT.headers, CURRENT.params],
+])(
+  'a request on %s gets one JSON body, never an event stream',
+  async (_revision, headers, params) => {
+    await using h = await startHub();
+    await using mcp = await connectTo(h);
+
+    const listed = await fetch(mcp.url, {
+      body: JSON.stringify({ id: 1, jsonrpc: '2.0', method: 'tools/list', params }),
+      headers: {
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+        ...headers,
+      },
+      method: 'POST',
+    });
+
+    expect(listed.status).toBe(200);
+    expect(listed.headers.get('content-type')).toStartWith('application/json');
+    expect(await listed.json()).toMatchObject({
+      id: 1,
+      result: { tools: [{ name: 'fleet_health' }] },
+    });
+  },
+);
+
+test('a notification gets 202 with no body', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h);
+
+  const notified = await fetch(mcp.url, {
+    body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    headers: {
+      accept: 'application/json, text/event-stream',
+      'content-type': 'application/json',
+    },
+    method: 'POST',
+  });
+
+  expect(notified.status).toBe(202);
+  expect(await notified.text()).toBe('');
 });

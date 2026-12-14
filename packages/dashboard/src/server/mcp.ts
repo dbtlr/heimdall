@@ -1,6 +1,11 @@
 import { FleetHealthQuerySchema, FleetHealthReadSchema } from '@heimdall/schema';
-import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
-import type { CallToolResult, McpHttpHandler } from '@modelcontextprotocol/server';
+import {
+  createMcpHandler,
+  isLegacyRequest,
+  McpServer,
+  WebStandardStreamableHTTPServerTransport,
+} from '@modelcontextprotocol/server';
+import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { SQL } from 'bun';
 
 import { DASHBOARD_VERSION } from '../version.ts';
@@ -69,7 +74,41 @@ const server = ({ database, now, onError }: McpInput) => {
   return mcp;
 };
 
+// One request of a client on a protocol revision from 2025, answered with one
+// JSON body by a server and transport of its own. The SDK's own stateless
+// serving of those revisions answers over an event stream instead.
+const answerLegacy = async (input: McpInput, request: Request): Promise<Response> => {
+  const mcp = server(input);
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    enableJsonResponse: true,
+    sessionIdGenerator: undefined,
+  });
+  await mcp.connect(transport);
+  try {
+    return await transport.handleRequest(request);
+  } finally {
+    await mcp.close();
+  }
+};
+
 // The handler `/mcp` answers with. Each request gets a server of its own, so
-// nothing is kept between requests.
-export const mcpHandler = (input: McpInput): McpHttpHandler =>
-  createMcpHandler(() => server(input), { onerror: input.onError });
+// nothing is kept between requests, and only POST carries a message.
+export const mcpHandler = (input: McpInput): { fetch: (request: Request) => Promise<Response> } => {
+  const current = createMcpHandler(() => server(input), {
+    legacy: 'reject',
+    onerror: input.onError,
+  });
+  return {
+    fetch: async (request) => {
+      if (request.method !== 'POST') {
+        return new Response('Only POST is answered here.', {
+          headers: { allow: 'POST', 'content-type': 'text/plain; charset=utf-8' },
+          status: 405,
+        });
+      }
+      return (await isLegacyRequest(request))
+        ? answerLegacy(input, request)
+        : current.fetch(request);
+    },
+  };
+};
