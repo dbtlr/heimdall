@@ -978,6 +978,68 @@ The dashboard serves Service stops at `GET /api/v1/service-stops[?system=<name>]
 
 Stops sort by System, then Service, each by code unit, then by `stoppedAt` newest first. `startedAt`, `result`, and `exitStatus` can be null. Times are UTC ISO 8601 with milliseconds. `stoppedAt`, `startedAt`, and `sentAt` are on the System's clock, and `receivedAt` is on the Hub's. A database that cannot be opened or read answers 503. Other methods answer 405, with HEAD answered from GET as for the records read.
 
+## MCP server
+
+The dashboard answers Model Context Protocol (MCP) clients at `/mcp`, so an agent can ask about the fleet without a database role or a push to parse ([ADR-0027](decisions/0027-the-dashboard-serves-read-only-mcp-over-stateless-http.md)). The Hub does not serve it. The endpoint has the same trust as the dashboard's pages and needs no token.
+
+The transport is Streamable HTTP, stateless. A client sends each JSON-RPC message as a `POST` with `content-type: application/json` and gets one JSON body back. The server keeps no session, opens no event stream, and sends nothing a client did not ask for, so `GET` and `DELETE` answer 405. It names itself `heimdall` with the dashboard's version, and answers the protocol revisions its SDK serves.
+
+The server offers tools only: no resource and no prompt. Every tool is read-only and says so in its annotations. A tool's input is a strict object, so a key it does not declare, or a value of another type, is refused. A refusal, or a read that fails, is a tool result with `isError` true and one sentence of text, never an empty answer. A result that succeeds carries the answer as `structuredContent`, which the tool's output schema describes, and the same JSON as text. Times are UTC ISO 8601 with milliseconds, and a time the Hub does not hold is null.
+
+### Fleet health
+
+`fleet_health` answers which Systems need attention and when the Hub last heard from each, from the snapshot the dashboard's Home reads. Its schemas live in `packages/schema/src/fleet-health-read.ts`.
+
+Its input has two optional fields. `system` names one System exactly, paired or not, and the answer holds that System alone. `unpaired`, when true, adds the Systems that are no longer paired to an answer about the whole fleet. A `system` the Hub does not hold is refused, naming it.
+
+```json
+{"now": "2026-12-14T16:00:00.000Z",
+ "systems": [
+   {"system": "server-1", "status": "needs_attention",
+    "lastSeenAt": "2026-12-14T15:59:48.000Z", "sleeps": false,
+    "silencedUntil": null, "vitalsAt": "2026-12-14T15:59:45.000Z",
+    "open": {"alert": 1, "warning": 0, "note": 0},
+    "conditions": [
+      {"id": "812", "kind": "low_disk", "level": "alert", "subject": "/",
+       "reason": "4.1 GiB free of 100.0 GiB (4.1%).",
+       "raisedAt": "2026-12-14T15:31:00.000Z",
+       "evidence": "current", "evidenceAt": "2026-12-14T15:59:45.000Z"}],
+    "evidenceGaps": []},
+   {"system": "laptop-1", "status": "never_seen", "lastSeenAt": null,
+    "sleeps": false, "silencedUntil": null, "vitalsAt": null,
+    "open": {"alert": 0, "warning": 0, "note": 0},
+    "conditions": [], "evidenceGaps": []}],
+ "omitted": {"systems": 0, "conditions": 0, "evidenceGaps": 0},
+ "unpairedSystems": 1}
+```
+
+`now` is the dashboard's clock when it read. `unpairedSystems` counts the Systems the Hub holds that are no longer paired, asked for or not.
+
+Each entry of `systems` is one System:
+
+- `status` is the first of these that holds: `unpaired` when the System is no longer paired; `never_seen` when the Hub has never heard from it; `needs_attention` when it has an open Condition at warning or alert; `asleep` when it sleeps and the Hub last heard from it more than 2 minutes ago; otherwise `up`. A note never makes a System need attention. The dashboard decides its status word by the same rule, and shows `needs_attention` as Needs you.
+- `lastSeenAt` is its [Last seen](glossary.md), null for a System the Hub has never heard from. A status of `up` says only that nothing above holds, so `lastSeenAt` beside `now` says how recent that is.
+- `sleeps` is what its Collector last said, false when it never said.
+- `silencedUntil` is when the Hub's silence on its alerts ends, null when none holds. A silence changes no status, count, or Condition.
+- `vitalsAt` is the time of its newest Vitals sample, null when it never sent one.
+- `open` counts its open Conditions at each level. The counts are complete whatever the answer leaves out.
+- `conditions` lists its open Conditions, alerts first, then warnings, then notes, each newest raised first.
+- `evidenceGaps` lists what the dashboard, not the Hub, found missing, newest first.
+
+A Condition has the `id` its dashboard page opens by, at `/systems/<system>/conditions/<id>`, its `kind` as the Hub stores it, the `level` the Hub set, and `raisedAt`. `subject` is what the Condition is about as the dashboard labels it: a mount, a file's path, a Service, a job, a package source, or a process by name and PID, and empty for one about the whole System. `reason` is the Hub's latest reason, as its alert carries it. `evidence` says how far the evidence behind the Condition holds at `now`, and `evidenceAt` when that evidence arrived, null when none has:
+
+- `current` when the evidence is recent and confirms the Condition. A set of checks or job runs and a Vitals sample are recent for 2 hours, a clock offset for 10 minutes, and a package or reboot observation for 24 hours, with package metadata no older than 7 days. A Condition about what the Hub itself received is always current: stale System, Reports rejected, and Service restarted.
+- `old` when the evidence arrived longer ago than that, or never.
+- `unknown` when the evidence is recent but cannot confirm the Condition, such as a file the Collector could not read, a Service whose latest checks show it neither stopped nor unhealthy, or a process the Hub's last judgment did not cover.
+
+The level is the Hub's whatever the evidence: evidence that is `old` or `unknown` neither clears a Condition nor lowers it. Only `current` evidence confirms it still holds.
+
+An evidence gap has a `kind`, a `subject`, `since`, `evidence`, and `evidenceAt`, and no level, since the Hub raises no Condition for it. `file_unreadable` is a recorded file the Collector could not read, so whether it drifted is unknown; its `subject` is the file's path. `checks_missing` is a set of results that stopped arriving while the System kept reporting; its `subject` is `checks` for Service and file checks, or `runs` for job runs.
+
+An answer holds at most 100 Systems, 200 Conditions, and 200 evidence gaps. Systems are ordered paired first, then by their worst open level, alert first and those with no open Condition last, then by name in code-unit order, and the first 100 are kept. Among the Systems kept, the 200 Conditions kept are the first by level, then newest raised, and the 200 evidence gaps kept are the newest. `omitted` counts what each cap dropped, and each is 0 when nothing was. A System whose `open` counts exceed its `conditions` lost some to the cap; ask again with `system` to read them.
+
+A fleet with no System answers with an empty `systems`. A database that cannot be read is a tool error that says the dashboard cannot answer right now.
+
 ## Agent Session transcripts
 
 A System captures transcripts only from the sources its Collector configuration lists ([ADR-0013](decisions/0013-transcripts-upload-as-acknowledged-chunks-into-postgresql.md)). Capture is off until a source is listed:
@@ -1412,7 +1474,7 @@ The provisioner forgets the Service first, with `heimdall-collector forget servi
 
 ## Trust
 
-Collectors send Reports with their System's token, but the dashboard, its records read included, has no authentication; it relies on a tailnet only its operator can reach. Its database holds every transcript, including anything an agent read. Authentication, and handling of secrets in transcripts, come before Heimdall is used anywhere else.
+Collectors send Reports with their System's token, but the dashboard, its records read included, has no authentication; it relies on a tailnet only its operator can reach. Its [MCP server](#mcp-server) is one of those reads, with the same trust. Its database holds every transcript, including anything an agent read. Authentication, and handling of secrets in transcripts, come before Heimdall is used anywhere else.
 
 The Hub's database has two readers. The Hub's own role reads everything, transcripts included, and [ADR-0009](decisions/0009-collectors-pair-with-the-hub.md) treats that access as trusted. The insight reader is narrower: a role the provisioner creates and names in the Hub's configuration, which reads the [`insight` views](#the-insight-views) and nothing else ([ADR-0014](decisions/0014-session-insight-is-a-rebuildable-projection-read-through-insight-views.md)). It cannot read the tables beneath them, so no transcript, token, or Pairing code, and Vitals and Harness processes only as the views show them, and it cannot write to any table or view. Each view is a security barrier, so the reader's own filters run only on the rows a view shows: no error or function a filter raises can show a row a view hides, such as a Session a delete is deriving again or a deleted generation's path. A view a migration creates or replaces says `WITH (security_barrier = true)` each time, since CREATE OR REPLACE VIEW resets it, and a test fails for any `insight` view without it. A view calls only functions that read no table: a security-invoker function that reads a table beneath the views would deny the reader. The views carry facts and locators, not transcript content. A few columns are text as the Harness or the Collector wrote it rather than an id: the working directories, repository, and branches in `insight.sessions`, a Harness process's working directory and repository in `insight.harness_processes` and `insight.vitals_processes`, and the paths of transcript files. Raw transcript lines reach a reader only through [`heimdall-hub transcripts show`](#upload-protocol), on the Hub's System. [Querying the insight views](insight-reader.md) describes the role, its configuration, and example queries.
 
