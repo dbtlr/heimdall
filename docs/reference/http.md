@@ -66,7 +66,8 @@ The dashboard has no login. The read routes accept GET and HEAD. Other methods r
 | --- | --- |
 | A JSON-RPC request | 200 with one JSON body. The server never opens an event stream. |
 | A JSON-RPC notification | 202 with no body |
-| A request to listen for changes | A JSON-RPC error. The server sends no notifications. |
+| A request to listen for changes | 200 with a JSON-RPC error, code -32601. The server sends no notifications. |
+| An `Accept` header without both types, on a 2025 protocol revision | 406 |
 | Any method but POST | 405 |
 
 The server keeps no session. It offers one read-only tool, [`fleet_health`](../spec.md#fleet-health). A refused input or a failed read is a tool result with `isError` set, inside a 200 response.

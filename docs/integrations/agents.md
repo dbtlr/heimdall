@@ -16,13 +16,13 @@ flowchart TD
     D -->|Reads one snapshot| P
 ```
 
-The server is read-only. It keeps no session and pushes nothing, so an agent that wants to notice a new alert asks again.
+The server is read-only. It keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
 
 ## Before you start
 
 - Make sure the dashboard is running. These examples run on the dashboard's System with the default address and port.
 - Keep the dashboard on your private network. The MCP server has no login, like the pages. Anyone who can open the dashboard can call it.
-- For an agent on another System, use an address that System can reach in place of `127.0.0.1:3000`. See [private access](../hosting/README.md).
+- For an agent on another System, use an address that System can reach in place of `127.0.0.1:3000`. See [private access](../hosting/README.md#open-the-dashboard-from-another-device).
 
 ## Check the endpoint
 
@@ -35,7 +35,7 @@ curl -fsS http://127.0.0.1:3000/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-This excerpt from an HTTP 200 response shows the one tool. It omits the description and schemas.
+This excerpt from an HTTP 200 response shows the one tool. It omits the title, description, annotations, and schemas.
 
 ```json
 { "result": { "tools": [{ "name": "fleet_health" }] }, "jsonrpc": "2.0", "id": 1 }
@@ -89,7 +89,7 @@ Another Harness takes the same address in its own MCP configuration. Choose the 
 | One System, paired or not | `"system": "laptop-1"` |
 | Unpaired Systems as well | `"unpaired": true` |
 
-This excerpt shows a System with one alert. It omits the other fields.
+This excerpt shows a System with one Condition at alert. It omits the other fields.
 
 ```json
 {
@@ -121,7 +121,7 @@ Check these fields before you act on an answer.
 | `status` | `needs_you` means an open Condition at warning or alert. | `up` means only that no such Condition is open. Compare `lastSeenAt` with `now`. |
 | `lastSeenAt` | The System's [Last seen](../glossary.md). | It advances on a rejected Report. A System the Hub never heard from has `null` here and `never_seen` as its status. |
 | `level` | The level the Hub set. | Old evidence never lowers it. |
-| `evidence` | `current`, `old`, or `unknown`. | `old` or `unknown` means the Condition may no longer hold, or may hold unseen. |
+| `evidence` | `current`, `old`, or `unknown`. | `current` means the evidence is recent, not that it repeated the failure. A Drift, low disk, or job Condition is `current` on recency alone. |
 | `open` | A complete count for each level. | `note` includes notes that **Home** leaves to **Services** and **Maintenance**. |
 
 An answer holds at most 100 Systems and 200 Conditions. `omitted` counts what the answer left out. To read every Condition on one System, pass `system`.

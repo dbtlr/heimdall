@@ -64,7 +64,7 @@ Home combines System health and agent work. Activity replaces Timeline and Compa
 
 ## M12: Hub administration and MCP
 
-The first part gives agents a bounded read of the fleet. The dashboard serves a [read-only MCP server](integrations/agents.md) whose `fleet_health` tool answers from the snapshot Home reads. An agent learns which Systems need attention, at what level, and how fresh the evidence is, without parsing a push ([ADR-0027](decisions/0027-the-dashboard-serves-read-only-mcp-over-stateless-http.md)).
+The milestone lets an operator run a standalone Hub from the dashboard after local setup, and gives agents bounded reads of the fleet. The first part is a read for agents. The dashboard serves a [read-only MCP server](integrations/agents.md) whose `fleet_health` tool answers from the snapshot Home reads. An agent learns which Systems need attention, at what level, and how fresh the evidence is, without parsing a push ([ADR-0027](decisions/0027-the-dashboard-serves-read-only-mcp-over-stateless-http.md)).
 
 ## Later
 
