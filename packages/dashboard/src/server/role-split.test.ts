@@ -169,3 +169,76 @@ test('readSnapshot runs readRoleSplit with JIT disabled', async () => {
   });
   expect(probe?.jit).toBe('off');
 });
+
+test('readRoleSplit over a narrow period probes only the period’s Sessions in role totals and sessions', async () => {
+  await using h = await startHub({ fresh: true });
+  await h.db.sql`INSERT INTO systems (name) VALUES ('server-1')`;
+  await h.db.sql`
+    INSERT INTO model_prices (model, valid_from, source, input_per_mtok, output_per_mtok, context_window)
+    VALUES ('test-model', '2020-01-01', 'bundled', 1, 2, 2000000)
+  `;
+  const oldTime = new Date(NOW - 14 * DAY_MS);
+  await h.db.sql`
+    INSERT INTO current_parsers (harness, version) VALUES ('claude-code', 1)
+    ON CONFLICT (harness) DO NOTHING
+  `;
+  await h.db.sql`
+    INSERT INTO projected_sessions (harness, parser_version, system, source, session_id, started_at, ended_at, first_request_at, last_request_at)
+    SELECT 'claude-code', 1, 'server-1', 'claude-code', 'old-' || n, ${oldTime}, ${oldTime}, ${oldTime}, ${oldTime}
+    FROM generate_series(1, 1000) n
+  `;
+  await h.db.sql`
+    INSERT INTO session_keys (harness, system, source, session_id)
+    SELECT 'claude-code', 'server-1', 'claude-code', 'old-' || n FROM generate_series(1, 1000) n
+  `;
+  await h.db.sql`
+    INSERT INTO stored_session_spans (harness, system, source, session_id, first_request_at, last_request_at, session_key)
+    SELECT k.harness, k.system, k.source, k.session_id, ${oldTime}, ${oldTime}, k.id
+    FROM session_keys k WHERE k.session_id LIKE 'old-%'
+  `;
+  await h.db.sql`
+    INSERT INTO stored_session_totals (
+      harness, system, source, session_id, requests, input_tokens, output_tokens, reasoning_tokens,
+      cache_read_tokens, cache_write_tokens, cache_write_5m_tokens, cache_write_1h_tokens,
+      cost_usd, priced_cost_usd, unpriced_requests, session_key
+    )
+    SELECT k.harness, k.system, k.source, k.session_id, 1, 1000000, 0, 0, 0, 0, 0, 0, 1, 1, 0, k.id
+    FROM session_keys k WHERE k.session_id LIKE 'old-%'
+  `;
+  await h.db.sql`
+    INSERT INTO stored_session_role_totals (
+      harness, system, source, session_id, role_class, seat, requests, cost_usd, priced_cost_usd, unpriced_requests, session_key
+    )
+    SELECT k.harness, k.system, k.source, k.session_id, 'main', NULL, 1, 1, 1, 0, k.id
+    FROM session_keys k WHERE k.session_id LIKE 'old-%'
+  `;
+  await addSession(h.db.sql, { ...dollar, id: 'today-1', requests: [-HOUR_S] });
+  await refreshed(h.db.sql);
+  await h.db
+    .sql`ANALYZE stored_session_spans, stored_session_role_totals, projected_sessions`.simple();
+
+  const today = { from: new Date(NOW - 3 * HOUR_S * 1000), to: new Date(NOW) };
+  const { roleTuples, sessionTuples, split } = await readSnapshot(h.db.sql, async (tx) => {
+    const readCounts = async () => {
+      const rows: { relname: string; tuples: number }[] = await tx`
+        SELECT relname, (seq_tup_read + idx_tup_fetch)::int AS tuples
+        FROM pg_stat_xact_user_tables
+        WHERE relname IN ('stored_session_role_totals', 'projected_sessions')
+      `;
+      return Object.fromEntries(rows.map((r) => [r.relname, r.tuples]));
+    };
+    const before = await readCounts();
+    const result = await readRoleSplit(tx, today);
+    const after = await readCounts();
+    return {
+      roleTuples:
+        (after.stored_session_role_totals ?? 0) - (before.stored_session_role_totals ?? 0),
+      sessionTuples: (after.projected_sessions ?? 0) - (before.projected_sessions ?? 0),
+      split: result,
+    };
+  });
+
+  expect(split.classes).toEqual({ delegated: none, main: cost(1), review: none });
+  expect(roleTuples).toBeLessThanOrEqual(10);
+  expect(sessionTuples).toBeLessThanOrEqual(10);
+});

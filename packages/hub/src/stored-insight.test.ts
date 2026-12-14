@@ -618,6 +618,137 @@ describe('refreshing', () => {
     expect(await window()).toEqual(windowSplit(2));
   });
 
+  test('window role totals read only the requests in cut bins, not the rest of the Session', async () => {
+    await using db = await migratedDatabase({ fresh: true });
+    await db.sql`INSERT INTO systems (name, last_seen_at) VALUES ('laptop-1', now())`.simple();
+    await price(db.sql, 1);
+    const earlier = Array.from({ length: 500 }, (_, i) => -3600 + i);
+    await addSession(db.sql, {
+      id: 's1',
+      inputTokens: 1_000_000,
+      model: 'priced-model',
+      outputTokens: 0,
+      requests: [...earlier, 20, { agentId: 'unheld', at: 25 }, 320, 330],
+      subagents: [{ agentId: 'reviewer', requests: [-3600, 350] }],
+    });
+    await db.sql`
+      UPDATE projected_subagents SET role = 'review', seat = 'security', role_source = 'tag'
+      WHERE session_id = 's1' AND agent_id = 'reviewer'
+    `;
+    expect(await refreshSessionInsight(db.sql)).toBe(1);
+    await db.sql`ANALYZE projected_requests, projected_subagents, projected_sessions`.simple();
+
+    const { rows, scanned } = await db.sql.begin(async (tx) => {
+      const [before]: { tuples: number }[] = await tx`
+        SELECT (seq_tup_read + idx_tup_fetch)::int AS tuples
+        FROM pg_stat_xact_user_tables WHERE relname = 'projected_requests'
+      `;
+      const result = await tx`
+        SELECT role_class, seat, requests::int, priced_cost_usd::float8, unpriced_requests::int
+        FROM session_window_role_totals('claude-code', 'laptop-1', 'claude-code', 's1', ${at(15)}, ${at(600)})
+        ORDER BY role_class, seat
+      `;
+      const [after]: { tuples: number }[] = await tx`
+        SELECT (seq_tup_read + idx_tup_fetch)::int AS tuples
+        FROM pg_stat_xact_user_tables WHERE relname = 'projected_requests'
+      `;
+      return {
+        rows: [...result],
+        scanned: (after?.tuples ?? 0) - (before?.tuples ?? 0),
+      };
+    });
+
+    expect(rows).toEqual([
+      roleTotals('delegated', 1, 1),
+      roleTotals('main', 3, 1),
+      roleTotals('review', 1, 1, 'security'),
+    ]);
+    // Only the two requests inside the cut bin [15 s, 300 s) are read from
+    // projected_requests; the 501 earlier requests are untouched.
+    expect(scanned).toBeLessThanOrEqual(10);
+  });
+
+  test('window role totals match insight.conversation_roles across inheritance, cycles, unheld agents, missing sessions, and rederivation', async () => {
+    await using db = await database();
+    await price(db.sql, 1);
+    const spawnCall = 's1-call-0';
+    await addSession(db.sql, {
+      id: 's1',
+      inputTokens: 1_000_000,
+      model: 'priced-model',
+      outputTokens: 0,
+      requests: [20, { agentId: 'unheld', at: 21 }],
+      subagents: [
+        { agentId: 'sec', requests: [22] },
+        { agentId: 'sec-child', parentAgentId: 'sec', requests: [23] },
+        { agentId: 'sec-spawned', requests: [24] },
+        { agentId: 'seatless-review', parentAgentId: 'sec', requests: [25] },
+        { agentId: 'cyc-a', parentAgentId: 'cyc-b', requests: [26] },
+        { agentId: 'cyc-b', parentAgentId: 'cyc-a', requests: [27] },
+      ],
+      toolCalls: [{ agentId: 'sec', at: 22, name: 'Agent' }],
+    });
+    await db.sql`
+      UPDATE projected_sessions SET role = 'review', seat = 'verifier', role_source = 'tag'
+      WHERE session_id = 's1';
+      UPDATE projected_subagents SET role = 'review', seat = 'security', role_source = 'tag'
+      WHERE session_id = 's1' AND agent_id = 'sec';
+      UPDATE projected_subagents SET role = 'review', seat = NULL, role_source = 'tag'
+      WHERE session_id = 's1' AND agent_id = 'seatless-review';
+    `.simple();
+    await db.sql`
+      UPDATE projected_subagents SET tool_use_id = ${spawnCall}
+      WHERE session_id = 's1' AND agent_id = 'sec-spawned'
+    `;
+    expect(await refreshSessionInsight(db.sql)).toBe(1);
+
+    // Every request falls in the cut bin [15 s, 300 s), so every conversation is
+    // classified through the live cut-bin path.
+    const window = () => db.sql`
+      SELECT role_class, seat, requests::int, priced_cost_usd::float8, unpriced_requests::int
+      FROM session_window_role_totals('claude-code', 'laptop-1', 'claude-code', 's1', ${at(15)}, ${at(300)})
+      ORDER BY role_class, seat NULLS LAST
+    `;
+    const fromView = await db.sql`
+      SELECT c.role_class, c.seat, count(*)::int AS requests,
+             sum(r.cost_usd)::float8 AS priced_cost_usd,
+             count(*) FILTER (WHERE r.cost_usd IS NULL)::int AS unpriced_requests
+      FROM insight.requests r
+      JOIN insight.conversation_roles c
+        ON (c.harness, c.system, c.source, c.session_id) = (r.harness, r.system, r.source, r.session_id)
+       AND (c.agent_id IS NULL) = (r.agent_id IS NULL)
+       AND coalesce(c.agent_id, '') = coalesce(r.agent_id, '')
+      WHERE r.session_id = 's1'
+      GROUP BY c.role_class, c.seat
+      ORDER BY c.role_class, c.seat NULLS LAST
+    `;
+    expect(await window()).toEqual([...fromView]);
+    // Literal check: sec + sec-child + sec-spawned -> security (3);
+    // main + unheld + cyc-a + cyc-b -> verifier (4); seatless-review -> null (1).
+    expect(await window()).toEqual([
+      roleTotals('review', 3, 1, 'security'),
+      roleTotals('review', 4, 1, 'verifier'),
+      roleTotals('review', 1, 1),
+    ]);
+
+    // While re-deriving, no rows are returned.
+    await db.sql`
+      INSERT INTO rederiving_sessions (harness, system, source, session_id)
+      VALUES ('claude-code', 'laptop-1', 'claude-code', 's1')
+    `;
+    expect(await window()).toEqual([]);
+    await db.sql`DELETE FROM rederiving_sessions WHERE session_id = 's1'`;
+
+    // Without a projected_sessions row, main and unheld drop out while held
+    // subagents stay classified (falling back to delegated when untagged).
+    await db.sql`DELETE FROM projected_sessions WHERE session_id = 's1'`;
+    expect(await window()).toEqual([
+      roleTotals('delegated', 2, 1),
+      roleTotals('review', 3, 1, 'security'),
+      roleTotals('review', 1, 1),
+    ]);
+  });
+
   test('window model and tool totals count every request and call of a Session whose stored totals are gone without a stale mark', async () => {
     await using db = await database();
     await addSession(db.sql, {
