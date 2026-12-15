@@ -85,6 +85,17 @@ Use **Services** to check status words and marks together. Tab through the rows 
 
 [Check Hub capacity](../../docs/dashboard/check-the-hub.md#check-capacity-in-doctor) explains the chart dates, limits, and gaps.
 
+## Check layout while Inter loads
+
+Use the [sample fleet](#seed-a-scratch-database) and [serve a production build](#run). Keep the scratch database URL set in the server shell. From the repository root in another shell, install Chromium for the first run and pass the local dashboard URL to the check.
+
+```sh
+bun run --cwd packages/dashboard playwright-core install --only-shell chromium
+bun packages/dashboard/scripts/check-inter.ts http://127.0.0.1:3000
+```
+
+The [check](scripts/check-inter.ts) delays the font at 390 px with JavaScript on and off. It fails if the Activity time axis or Home’s Systems section moves when Inter loads. If it fails, check which local fallback the browser used and compare line breaks before and after the swap.
+
 ## Mobile status area
 
 The viewport uses `viewport-fit=cover`. Keep the fixed surface above the mobile header opaque and free of filters. Safari samples that surface while the page scrolls. A pseudo-element or a `theme-color` tag alone cannot provide the same target.

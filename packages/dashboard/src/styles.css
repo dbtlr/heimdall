@@ -2,6 +2,31 @@
 @import 'tw-animate-css';
 @import '@fontsource-variable/inter';
 
+/* Match line wrapping on Activity and Home while Inter loads. Arial and
+   Liberation Sans need less adjustment in bold. Divide Inter's ascent and
+   descent (1984 and 494 units per 2048) by each scale to keep the baseline. */
+@font-face {
+  font-family: 'Inter Fallback';
+  src: local('Arial'), local('Liberation Sans'), local('Roboto');
+  size-adjust: 108%;
+  ascent-override: 89.7%;
+  descent-override: 22.33%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: 'Inter Fallback';
+  /* WebKit on Linux resolves family names at the requested weight. */
+  src:
+    local('Arial Bold'), local('Liberation Sans Bold'), local('Roboto Bold'), local('Arial'),
+    local('Liberation Sans'), local('Roboto');
+  font-weight: 700;
+  size-adjust: 102%;
+  ascent-override: 94.98%;
+  descent-override: 23.65%;
+  line-gap-override: 0%;
+}
+
 /* Dusk is the default theme; `html.light` forces Daylight. `dark:` utilities
    follow Dusk. */
 @custom-variant dark (&:is(.dark *));
@@ -184,7 +209,7 @@
 }
 
 @theme inline {
-  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Inter Variable', 'Inter Fallback', ui-sans-serif, system-ui, sans-serif;
   --font-serif: Georgia, 'Times New Roman', serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --color-background: var(--background);
