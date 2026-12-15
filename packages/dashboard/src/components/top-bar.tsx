@@ -39,7 +39,7 @@ function SectionLink({
     className: cn(
       'flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[15px] text-muted-foreground hover:text-foreground',
       current &&
-        'bg-secondary font-semibold text-foreground shadow-[inset_0_0_0_1px_rgb(255_246_221/0.16)]',
+        'bg-secondary font-semibold text-foreground inset-ring-1 inset-ring-bar-wordmark/16',
     ),
   };
   const content = (

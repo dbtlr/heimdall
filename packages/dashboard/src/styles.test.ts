@@ -113,6 +113,9 @@ describe.each(['dusk', 'daylight'] as const)('%s', (theme) => {
   test('colors that must not be confused are distinct', () => {
     expect(apart(tokens, 'chart-3', 'harness-other')).toBe(true);
     expect(apart(tokens, 'series-2', 'review-1')).toBe(true);
+    // The pin and Fable request ticks are both 1 px wide. The two palettes
+    // separate them by 1.49:1 or more, in addition to the pin's halo.
+    expect(contrast(tokens, 'select', 'series-2')).toBeGreaterThanOrEqual(1.49);
     expect(apart(tokens, 'role-delegated', 'series-1')).toBe(true);
     expect(apart(tokens, 'chart-3', 'muted-foreground')).toBe(true);
   });

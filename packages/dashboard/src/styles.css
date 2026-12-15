@@ -62,7 +62,7 @@
   --input: var(--border);
   --ring: var(--link);
   /* What is selected: a sample, a request, a tab, a breakdown row, a filter. */
-  --select: #9d8cff;
+  --select: #c6afff;
   /* Data that carries no level, Harness, or series: CPU and memory lines,
      meters, and the neutral marks of a trace, a timeline, or a breakdown. */
   --plot: #92a5bd;

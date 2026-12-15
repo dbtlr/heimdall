@@ -86,7 +86,7 @@ export const Route = createRootRoute({
             Touch and narrow layouts need 6px even when the top safe area is zero. */}
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-x-0 top-0 z-30 h-[max(6px,env(safe-area-inset-top))] bg-bar sm:bg-background sm:pointer-fine:h-[env(safe-area-inset-top)]"
+          className="pointer-events-none fixed inset-x-0 top-0 z-30 h-[max(6px,env(safe-area-inset-top))] bg-bar sm:pointer-fine:h-[env(safe-area-inset-top)]"
         />
         {/* The update watcher sits in the shell, outside the root route, so it keeps
             watching while any route, the root included, shows an error. */}
