@@ -1,0 +1,1 @@
+- **Heimdall runs on Loom 0.21** (HMD-414). The Hub, Collector, and dashboard read the same configuration files, take the same commands, and print the same output as on Loom 0.20.
