@@ -1,3 +1,4 @@
+import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
 import { createRootRoute, HeadContent, Link, Outlet, Scripts } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
@@ -53,6 +54,13 @@ export const Route = createRootRoute({
     // The icons are files in public/ at fixed paths: mobile Safari showed no
     // icon for an SVG inlined in the page, and wants the PNG apple-touch-icon.
     links: [
+      {
+        as: 'font',
+        crossOrigin: 'anonymous',
+        href: interLatin,
+        rel: 'preload',
+        type: 'font/woff2',
+      },
       { href: appCss, rel: 'stylesheet' },
       { href: '/favicon.ico', rel: 'icon', sizes: '16x16 32x32' },
       { href: '/favicon.svg', rel: 'icon', type: 'image/svg+xml' },
