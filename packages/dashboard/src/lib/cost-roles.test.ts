@@ -20,7 +20,7 @@ describe('role classes and labels', () => {
       ['Main', 'Review', 'Delegated'],
     );
     expect([costClassColor('main'), costClassColor('delegated'), costClassColor('review')]).toEqual(
-      ['var(--plot)', 'var(--series-1)', 'var(--review-1)'],
+      ['var(--plot)', 'var(--role-delegated)', 'var(--review-1)'],
     );
   });
 

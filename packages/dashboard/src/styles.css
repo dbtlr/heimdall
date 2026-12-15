@@ -2,23 +2,40 @@
 @import 'tw-animate-css';
 @import '@fontsource-variable/inter';
 
-/* The dashboard is dark only. */
+/* Dusk is the default theme; `html.light` forces Daylight. `dark:` utilities
+   follow Dusk. */
 @custom-variant dark (&:is(.dark *));
 
 /* The Slate visual system's tokens, as shadcn's CSS variables. Each color is
-   written once; a token that shares it refers to the one that holds it.
-   Components take colors from these through the Tailwind theme below, never as
-   literals. */
-:root {
-  /* Three surface steps: the page, the top and bottom bars, and cards. A
-     card's gradient runs from its top to its bottom color. */
+   written once per theme; a token that shares it refers to the one that holds
+   it. Components take colors from these through the Tailwind theme below,
+   never as literals.
+
+   This block holds Dusk. `:root.light` overrides its base colors for
+   Daylight, and the tokens that refer to them follow. `.bar-ink` restarts from
+   Dusk on the plum header and phone tab bar, so their ink never follows the
+   page's theme. */
+:root,
+.bar-ink {
+  /* Three surface steps: the page, the plum bar, and cards. A card's gradient
+     runs from its top to its bottom color. */
   --background: #0a0f18;
-  --bar: #0e1420;
   --card: #131a27;
   --card-top: #161d2b;
   --card-bottom: #111723;
   --card-gradient: linear-gradient(180deg, var(--card-top), var(--card-bottom));
   --card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 10px 24px -14px rgb(0 0 0 / 0.8);
+  /* A raised notice floating over the page. */
+  --float-shadow: 0 10px 30px rgb(0 0 0 / 0.6);
+
+  /* The header and phone tab bar, the same in both themes: a plum gradient
+     between two stops, a cream serif wordmark, and the bridge's trim and star. */
+  --bar: #231d36;
+  --bar-end: #302343;
+  --bar-gradient: linear-gradient(110deg, var(--bar) 10%, var(--bar-end) 66%, var(--bar));
+  --bar-wordmark: #fff6dd;
+  --bar-trim: #67decb;
+  --bar-star: #ff9269;
 
   --foreground: #e8edf6;
   --card-foreground: var(--foreground);
@@ -33,55 +50,149 @@
   --secondary-foreground: var(--foreground);
   --muted: var(--secondary);
   --muted-foreground: #9aa6bd;
-  /* Text quieter than muted: units, scale labels, times beside a value. */
+  /* Text quieter than muted: units, scale labels, times beside a value. Not
+     for essential facts. */
   --dim: #66738c;
+  /* Hover on a row or option. */
   --accent: var(--secondary);
   --accent-foreground: var(--foreground);
   --destructive: var(--status-critical);
   --border: #222c40;
+  /* A field's edge. */
   --input: var(--border);
   --ring: var(--link);
   /* What is selected: a sample, a request, a tab, a breakdown row, a filter. */
-  --select: #9d8cff;
+  --select: #c6afff;
   /* Data that carries no level, Harness, or series: CPU and memory lines,
      meters, and the neutral marks of a trace, a timeline, or a breakdown. */
-  --plot: #8fa3c8;
+  --plot: #92a5bd;
+  /* A missing interval on a trace, and the rule under the pointer. */
+  --gap-shade: rgb(255 255 255 / 0.035);
+  --hover-mark: var(--chart-other);
+  /* Text on a solid Harness or series fill. */
+  --on-fill: #0a0f18;
   --radius: 0.5rem;
 
-  /* Claude Code, Codex and Antigravity. Other Harnesses share the third color. */
-  --chart-1: #5b9dff;
-  --chart-2: #f0763a;
-  --chart-3: var(--muted-foreground);
-  /* Series for breakdowns that are not by Harness, and for models. */
-  --series-1: #2bb3a6;
-  --series-2: #e07bc0;
-  --series-3: #4cc9e0;
+  /* Claude Code, Codex and Antigravity (jade). Other Harnesses take the
+     neutral --harness-other. */
+  --chart-1: #69acff;
+  --chart-2: #ff945c;
+  --chart-3: #50dfa0;
+  --harness-other: #a4a6b0;
+  /* Series for breakdowns that are not by Harness, and for models. The second
+     is indigo, apart from review's orchid. */
+  --series-1: #2badad;
+  --series-2: #9785ff;
+  --series-3: #71cbef;
   --series-4: #b9c86a;
   --series-5: #c8a98a;
   /* The rest of a breakdown, past the five series: a neutral that is no series. */
-  --chart-other: #5c6882;
+  --chart-other: #6c7891;
+  /* Delegated work in a cost split by role. Main is --plot. */
+  --role-delegated: #4d7be1;
   /* Review seats in a cost split by role: the three costliest seats get their
-     own shade of one pink, the rest share the darkest, and an unknown seat is
-     hatched. Main is --plot and delegated is --series-1. */
-  --review-1: #e07bc0;
-  --review-2: #f4b3de;
-  --review-3: #b65a9b;
-  --review-other: #874275;
-  --review-unknown: repeating-linear-gradient(135deg, #e07bc0 0 2px, #4a2f45 2px 5px);
+     own shade of one orchid, the rest share --review-other, and an unknown seat
+     is hatched. CSS draws the hatch with --review-unknown and SVG with a
+     pattern of the same two colors. */
+  --review-1: #ed8dcb;
+  --review-2: #ffb9e1;
+  --review-3: #c765a6;
+  --review-other: #a65a90;
+  --review-hatch-stripe: var(--review-1);
+  --review-hatch-gap: #4a2f45;
+  --review-unknown: repeating-linear-gradient(
+    135deg,
+    var(--review-hatch-stripe) 0 2px,
+    var(--review-hatch-gap) 2px 5px
+  );
 
-  /* Status, from good to critical: ok, note, warning, alert. */
+  /* Status marks, from good to critical. In the Hub's levels: note is
+     --status-warning, warning is --status-serious, and alert is
+     --status-critical. Each has a text color of its own for words beside the
+     mark. */
   --status-good: #3ecf8e;
   --status-warning: #f5b83d;
   --status-serious: #ff8a4c;
   --status-critical: #ff5d5d;
+  --status-good-text: #8be2bb;
+  --status-warning-text: #f8ca6e;
+  --status-serious-text: #ffad82;
+  --status-critical-text: #ff9696;
+}
+
+/* Daylight: warm white surfaces and darker ink for every role. */
+:root.light {
+  --background: #fbfaf7;
+  --card: #ffffff;
+  --card-top: #ffffff;
+  --card-bottom: #ffffff;
+  --card-shadow: 0 1px 2px rgb(37 32 56 / 0.06), 0 8px 20px -16px rgb(37 32 56 / 0.3);
+  --float-shadow: 0 10px 30px rgb(37 32 56 / 0.22);
+  --foreground: #252038;
+  --link: #335598;
+  --secondary: #eeebf3;
+  --muted-foreground: #59586d;
+  --dim: #6c6a7e;
+  --border: #d5d1dc;
+  --select: #64459a;
+  --plot: #6b788c;
+  --gap-shade: rgb(37 32 56 / 0.05);
+  --on-fill: #ffffff;
+  --chart-1: #2666bd;
+  --chart-2: #b8490b;
+  --chart-3: #00854f;
+  --harness-other: #70707e;
+  --series-1: #00636b;
+  --series-2: #635bf0;
+  --series-3: #3b7fa9;
+  --series-4: #778139;
+  --series-5: #8a6a48;
+  --chart-other: #8a889a;
+  --role-delegated: #182f75;
+  --review-1: #a43585;
+  --review-2: #cb61a6;
+  --review-3: #732360;
+  --review-other: #4f1842;
+  --review-hatch-gap: #f6e3ef;
+  --status-good: #087054;
+  --status-warning: #805900;
+  --status-serious: #a34607;
+  --status-critical: #b52946;
+  --status-good-text: var(--status-good);
+  --status-warning-text: var(--status-warning);
+  --status-serious-text: var(--status-serious);
+  --status-critical-text: var(--status-critical);
+}
+
+/* The header's ink on the plum bar: fields, the current section, popovers
+   and edges in plum, over the Dusk tokens above. */
+.bar-ink {
+  --background: #151127;
+  --foreground: #ffffff;
+  --muted-foreground: #c1bdd3;
+  --dim: #b0aac6;
+  --secondary: #493b5b;
+  --accent: #493b5b;
+  --border: #43375a;
+  --input: #796d8e;
+  --card: #251e38;
+  --card-top: #2b2340;
+  --card-bottom: #221b33;
+  --card-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 10px 24px -14px rgb(0 0 0 / 0.8);
+  color: var(--foreground);
+  color-scheme: dark;
 }
 
 @theme inline {
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-serif: Georgia, 'Times New Roman', serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-bar: var(--bar);
+  --color-bar-wordmark: var(--bar-wordmark);
+  --color-bar-trim: var(--bar-trim);
+  --color-bar-star: var(--bar-star);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
@@ -102,14 +213,23 @@
   --color-link: var(--link);
   --color-select: var(--select);
   --color-plot: var(--plot);
+  --color-gap-shade: var(--gap-shade);
+  --color-hover-mark: var(--hover-mark);
+  --color-on-fill: var(--on-fill);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
   --color-chart-other: var(--chart-other);
+  --color-harness-other: var(--harness-other);
+  --color-role-delegated: var(--role-delegated);
   --color-status-good: var(--status-good);
   --color-status-warning: var(--status-warning);
   --color-status-serious: var(--status-serious);
   --color-status-critical: var(--status-critical);
+  --color-status-good-text: var(--status-good-text);
+  --color-status-warning-text: var(--status-warning-text);
+  --color-status-serious-text: var(--status-serious-text);
+  --color-status-critical-text: var(--status-critical-text);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -124,14 +244,24 @@
   box-shadow: var(--card-shadow);
 }
 
+/* The plum bar's surface: its gradient over the solid start color. */
+@utility bar-surface {
+  background-color: var(--bar);
+  background-image: var(--bar-gradient);
+}
+
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
 
   html {
     @apply bg-background;
     color-scheme: dark;
+  }
+
+  html.light {
+    color-scheme: light;
   }
 
   /* Figures that stack in a column or update in place opt in to tabular-nums.

@@ -38,7 +38,8 @@ function SectionLink({
     'aria-current': current ? ('page' as const) : undefined,
     className: cn(
       'flex min-h-9 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[15px] text-muted-foreground hover:text-foreground',
-      current && 'bg-secondary font-semibold text-foreground',
+      current &&
+        'bg-secondary font-semibold text-foreground inset-ring-1 inset-ring-bar-wordmark/16',
     ),
   };
   const content = (
@@ -51,6 +52,27 @@ function SectionLink({
     <Link {...shared} to={SECTION_PATHS[section]}>
       {content}
     </Link>
+  );
+}
+
+// Heimdall's bridge and star, drawn in the bar's cream, trim, and star colors.
+// The geometry is the app icon's.
+function BridgeMark() {
+  return (
+    <svg aria-hidden="true" className="size-[31px] flex-none" viewBox="14 5 132 132">
+      <g className="fill-bar-trim">
+        <g>
+          <path className="fill-bar-wordmark" d="M19 59H44V78Q54 67 70 65V88Q43 96 43 131H19Z" />
+          <path d="M19 52V35L44 19V52Z" />
+        </g>
+        <g transform="translate(160) scale(-1 1)">
+          <path className="fill-bar-wordmark" d="M19 59H44V78Q54 67 70 65V88Q43 96 43 131H19Z" />
+          <path d="M19 52V35L44 19V52Z" />
+        </g>
+        <path d="M49 131Q51 94 80 94Q109 94 111 131H94Q94 111 80 111Q66 111 66 131Z" />
+      </g>
+      <path className="fill-bar-star" d="M63 46L74 44L80 13L86 44L97 46L86 50L80 74L74 50Z" />
+    </svg>
   );
 }
 
@@ -69,14 +91,17 @@ export function TopBar({
   const location = useRouterState({ select: (state) => state.location });
   const active = sectionOf(location.pathname);
   return (
-    <header className="border-b bg-bar pt-[env(safe-area-inset-top)]">
+    <header className="bar-ink bar-surface pt-[env(safe-area-inset-top)]">
       <div
         className={cn(
           contentFrame('wide'),
           'flex min-h-[50px] flex-wrap items-center gap-x-3.5 py-2 lg:flex-nowrap',
         )}
       >
-        <span className="text-lg font-bold tracking-[0.02em] sm:text-base">Heimdall</span>
+        <span className="flex items-center gap-[9px] font-serif text-[21px] font-bold tracking-[-0.025em] text-bar-wordmark">
+          <BridgeMark />
+          Heimdall
+        </span>
         <nav
           aria-label="Main navigation"
           className="order-last -mx-2.5 hidden basis-full gap-0.5 overflow-x-auto pt-1 sm:flex lg:order-none lg:mx-0 lg:basis-auto lg:pt-0"

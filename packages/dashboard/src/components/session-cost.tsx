@@ -131,8 +131,8 @@ function RunningCost({ lanes, view }: { lanes: readonly AgentLane[]; view: Sessi
               patternUnits="userSpaceOnUse"
               width={5}
             >
-              <rect fill="#4a2f45" height={5} width={5} />
-              <rect fill="#e07bc0" height={5} width={2} />
+              <rect fill="var(--review-hatch-gap)" height={5} width={5} />
+              <rect fill="var(--review-hatch-stripe)" height={5} width={2} />
             </pattern>
           </defs>
           <XAxis allowDataOverflow dataKey="t" domain={domain} hide type="number" />

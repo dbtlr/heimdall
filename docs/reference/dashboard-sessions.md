@@ -51,7 +51,7 @@ The System lanes show concurrent Sessions separately. Process CPU and peak memor
 
 The launch card appears when a Session has a role, a launcher, or Sessions it launched. A launcher ID can be missing, refer to multiple Sessions, or point back to the Session itself. When the dashboard cannot resolve the ID, the card explains why.
 
-**Cost by role** groups requests into main, review by seat, and delegated work. A conversation can inherit the role above it. With more than six known seats, the list keeps the five costliest and groups the rest. An unknown seat stays separate. A role inferred from a T3 preamble alone supplies no launcher or review seat. See [session tags and roles](../sessions/roles.md).
+**Cost by role** groups requests into main, review by seat, and delegated work. A conversation can inherit the role above it. With more than six known seats, the list keeps the five costliest and groups the rest. Review seats use shades of orchid. Hatching marks review work with an unknown seat. A role inferred from a T3 preamble alone supplies no launcher or review seat. See [session tags and roles](../sessions/roles.md).
 
 ## Refresh lag
 

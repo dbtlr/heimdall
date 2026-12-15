@@ -55,7 +55,7 @@ describe('roleRunningCost', () => {
       { color: 'var(--plot)', key: 'main', label: 'main conversation · implementation' },
       { color: 'var(--review-1)', key: 's0', label: 'review · architect' },
       { color: 'var(--review-2)', key: 's1', label: 'review · breaker' },
-      { color: 'var(--series-1)', key: 'delegated', label: 'delegated subagents' },
+      { color: 'var(--role-delegated)', key: 'delegated', label: 'delegated subagents' },
     ]);
     expect(split.points.at(-1)).toEqual({ delegated: 3, main: 1, s0: 7, s1: 4, t: 5 });
     expect(split.points.map((point) => point.t)).toEqual([1, 2, 3, 4, 5]);

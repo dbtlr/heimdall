@@ -22,7 +22,7 @@ export function GapShades({
     const label = gapLabel(gap, { sleeps, window });
     return (
       <div
-        className="absolute inset-y-0 bg-white/[0.035]"
+        className="absolute inset-y-0 bg-gap-shade"
         key={gap.from}
         style={{ left: `${String(left)}%`, width: `${String(width)}%` }}
       >

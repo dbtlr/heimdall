@@ -104,7 +104,7 @@ export function DetailTrack({
       <Mark className="w-[5px] -translate-x-1/2 bg-select/25" x={selectedX} />
       <Mark className="w-px -translate-x-1/2 bg-select" x={selectedX} />
       {hovered !== undefined && inWindow(hovered, window) && (
-        <Mark className="w-px bg-white/30" x={xPercent(hovered, window)} />
+        <Mark className="w-px bg-hover-mark" x={xPercent(hovered, window)} />
       )}
     </div>
   );

@@ -39,7 +39,7 @@ const statusColor = (system: SystemNavigation[number]) => {
   if (system.level !== undefined) {
     return MARK_COLOR[system.level];
   }
-  return system.status === 'up' ? 'text-status-good' : 'text-muted-foreground';
+  return system.status === 'up' ? 'text-status-good-text' : 'text-muted-foreground';
 };
 
 // The System's local navigation stays visible: its name and status, a chip for
@@ -63,7 +63,7 @@ export function SystemNavigationHeader({
   }, [current]);
   return (
     // Under the top bar, it sticks below the strip that paints the status area.
-    <header className="sticky top-[max(6px,env(safe-area-inset-top))] z-20 border-b bg-bar sm:bg-background sm:pointer-fine:top-[env(safe-area-inset-top)]">
+    <header className="sticky top-[max(6px,env(safe-area-inset-top))] z-20 border-b bg-background sm:pointer-fine:top-[env(safe-area-inset-top)]">
       <div className={contentFrame('wide')}>
         <div className="flex min-h-14 items-center gap-3">
           <Link
@@ -112,6 +112,7 @@ export function SystemNavigationHeader({
                 className={cn(
                   'size-2.5 rounded-full',
                   statusColor(system),
+                  system.name === current && 'ring-2 ring-background',
                   system.status === 'up' || system.level !== undefined
                     ? 'bg-current'
                     : 'border-2 border-current',

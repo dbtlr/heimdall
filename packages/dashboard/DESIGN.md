@@ -45,15 +45,31 @@ On a phone, keep the short Home briefing, bottom navigation, and safe areas. Ope
 
 ## Use Slate consistently
 
-Reuse a shared component first. Compose it or add an option before creating another. Keep Slate's dark navy surfaces and Inter. [The stylesheet](src/styles.css) owns the values. Use its semantic tokens, not colors sampled from a mock.
+Reuse a shared component first. Compose it or add an option before creating another. Use Dusk's navy surfaces or Daylight's warm white surfaces. Keep the plum gradient, bridge and star, and cream serif Heimdall wordmark in both themes. Use Inter for interface text and readings. [The stylesheet](src/styles.css) owns the values. Use its semantic tokens, not colors sampled from a mock.
+
+Keep header ink independent of page ink. Give surfaces, borders, focus, links, selection, hover, plot gaps, level marks, labels and text on fills their own roles. Check the rendered combinations, including gradients and translucent fills. Require 4.5:1 for ordinary text and 3:1 for meaningful graphics and focus indicators. Keep status words visible alongside shapes, including when evidence is unknown.
 
 - **Layout.** Use [contentFrame](src/lib/layout.ts). Left-align names and right-align readings. Reserve space for failure labels so columns stay put on refresh. Separate comparable rows with spacing and rules. Use a [card](src/components/ui/card.tsx) for a distinct task such as an inspector, not for each value or inside another card.
 - **Type.** Give each desktop destination one visible page title. Start with 24 px semibold for the title, 16 px sentence-case headings, 14 px rows, and 12–13 px supporting text. Use foreground or muted foreground, not `--dim`, for essential qualifiers, times, and actions. Apply tabular figures only to aligned readings and clocks. Inter's tabular hyphen spreads names like `server-1` apart. Reserve monospace for literals such as paths and versions.
 - **Status.** Pair words with [ConditionGlyph](src/components/condition-glyph.tsx) and [MARK_COLOR](src/components/attention-status.tsx): red square for alert, orange triangle for warning, amber diamond for note, green ring for cleared, muted hollow ring for unknown. A green dot marks a healthy reporting System. A moon marks expected sleep. Neither hides an open warning or alert.
-- **Charts.** Use `--plot` for neutral measurements. Color a resource by its own Condition only. Reserve `--chart-1` through `--chart-3` for Harnesses. Use `--series-*` for other breakdowns and the dedicated review shades for seats. Match legend marks to lines and bars. Label units and scales. Distinguish the latest sample from a bucket average.
+- **Charts.** Use `--plot` for neutral measurements. Color a resource by its own Condition only. Reserve `--chart-1` through `--chart-3` for Harnesses. Give Antigravity jade (`--chart-3`) and unknown Harnesses neutral gray (`--harness-other`). Use `--series-*` for other breakdowns, including indigo for the second series. Use `--role-delegated` for delegated work and reserve orchid shades for review. Match CSS and SVG hatching for an unknown seat. Match legend marks to lines and bars. Label units and scales. Distinguish the latest sample from a bucket average.
 - **Time.** Reuse the [Activity axis](src/components/activity-axis.tsx). Align ticks across lanes. Break lines at gaps. Retain the trace up to sleep and mark the known sleep interval, without shading earlier missing samples as sleep.
 - **Navigation.** Use `--link` for navigation and `--select` for choices and pins. An available update is neither a selection nor a Condition. Follow the [Services table](src/components/services-table.tsx) for a single link covering a row, with a visible action and keyboard focus. Give distinct actions separate named targets. Never rely on hover alone.
 - **Controls.** Use [segmented controls](src/components/range-picker.tsx) for exclusive choices and [filter chips](src/components/filter-sheet.tsx) for narrowing results. Give primary view and range controls a 44 px target and show selection with more than hue. Preserve shareable views, filters, and pins in the URL so Back restores context.
+
+## Choose the interaction
+
+Follow [ADR-0028](../../docs/decisions/0028-dashboard-interactions-use-ui-sdk.md). Extend the existing component for the action first.
+
+| Operator action | Start here | Who owns the behavior |
+| --- | --- | --- |
+| Open a Service or change a shareable view | [Services table](src/components/services-table.tsx), [range picker](src/components/range-picker.tsx) or [Agents breakdown](src/components/agents-breakdown.tsx) | A router link preserves the destination in the address. |
+| Run a command or remove a filter | [Filter sheet](src/components/filter-sheet.tsx) | A named native button invokes the feature's action. |
+| Choose one local view | Native radio group or shared exclusive choice pattern | The group manages keyboard selection. The feature owns the value. |
+| Apply or cancel filters | [Service filters](src/components/service-filters.tsx) and the filter sheet | The pattern composes a dialog primitive that manages focus and dismissal. The feature owns the draft and commits the URL on Apply. |
+| Read evidence | [Condition glyph](src/components/condition-glyph.tsx) and [attention status](src/components/attention-status.tsx) | The feature supplies the recorded fact. Shared components render its mark and words. |
+
+As controls adopt UI SDK, keep SDK imports in primitives under `src/components/ui`. Compose them in `src/components/patterns`. Keep chart rendering in the existing Recharts adapter. The same styling can apply to a link and a local choice while each retains its own semantics.
 
 ## Review the changed paths
 

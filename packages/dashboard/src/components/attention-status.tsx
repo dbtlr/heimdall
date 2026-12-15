@@ -15,20 +15,20 @@ import type { LaneStatus } from '../server/fleet-overview-types.ts';
 // The text colour of each status word.
 export const STATUS_COLOR: Record<LaneStatus, string> = {
   asleep: 'text-muted-foreground',
-  needs_you: 'text-[color-mix(in_srgb,var(--status-serious)_70%,white)]',
+  needs_you: 'text-status-serious-text',
   never_seen: 'text-muted-foreground',
   unpaired:
     'rounded-[10px] border border-dashed border-muted-foreground px-[7px] text-muted-foreground',
-  up: 'text-[color-mix(in_srgb,var(--status-good)_60%,white)]',
+  up: 'text-status-good-text',
 };
 
 // Stored Hub levels keep their color regardless of evidence freshness.
 // Evidence without a Hub Condition uses the muted color.
 export const MARK_COLOR: Record<ConditionLevel | 'unknown', string> = {
-  alert: 'text-[color-mix(in_srgb,var(--status-critical)_65%,white)]',
-  note: 'text-[color-mix(in_srgb,var(--status-warning)_75%,white)]',
+  alert: 'text-status-critical-text',
+  note: 'text-status-warning-text',
   unknown: 'text-muted-foreground',
-  warning: 'text-[color-mix(in_srgb,var(--status-serious)_70%,white)]',
+  warning: 'text-status-serious-text',
 };
 
 // The worst open warning or alert names the System's status, even with old

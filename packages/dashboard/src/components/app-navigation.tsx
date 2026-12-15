@@ -35,7 +35,7 @@ export function ServicesBadge({ corner = false }: { corner?: boolean }) {
         className={
           corner
             ? 'absolute top-1 left-1/2 ml-1.5 min-w-4 rounded-full bg-primary px-1 text-center text-[11px] leading-4 font-semibold text-primary-foreground tabular-nums ring-2 ring-bar'
-            : 'rounded-full bg-primary/15 px-1.5 text-xs font-semibold text-primary tabular-nums'
+            : 'rounded-full bg-primary/15 px-1.5 text-xs font-semibold text-foreground tabular-nums'
         }
       >
         {count}
@@ -47,7 +47,7 @@ export function ServicesBadge({ corner = false }: { corner?: boolean }) {
 
 // The phone's navigation: a raised tab bar at the bottom with an icon over each
 // label, Home, Services, Agents, Activity, and More, and the tab the page
-// belongs to in the primary color.
+// belongs to in the primary color. It shares the top bar's plum ink.
 export function AppNavigation() {
   const location = useRouterState({ select: (state) => state.location });
   const active = phoneTabOf(location.pathname);
@@ -55,7 +55,7 @@ export function AppNavigation() {
     <nav
       aria-label="Main navigation"
       data-bottom-bar
-      className="fixed inset-x-0 bottom-0 z-40 flex border-t bg-bar/92 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgb(0_0_0/0.35)] backdrop-blur-lg"
+      className="bar-ink fixed inset-x-0 bottom-0 z-40 flex border-t bg-bar/92 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgb(0_0_0/0.35)] backdrop-blur-lg"
     >
       {PHONE_TABS.map(({ key, label }) => {
         const Icon = TAB_ICONS[key];

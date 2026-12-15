@@ -1,0 +1,1 @@
+- **Services shows a status word beside each mark** (HMD-397). You can distinguish a failed check, a restart and missing evidence without relying on color. Linked process labels are easier to read, and Antigravity has a distinct color from unknown Harnesses.
