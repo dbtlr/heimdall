@@ -3,6 +3,7 @@ import { createRootRoute, HeadContent, Link, Outlet, Scripts } from '@tanstack/r
 import type { ReactNode } from 'react';
 
 import { AppNavigation, ServiceAttentionCount } from '../components/app-navigation.tsx';
+import { AppearanceScript, AppearanceWatcher } from '../components/appearance.tsx';
 import { AutoRefresh } from '../components/auto-refresh.tsx';
 import { NavigationProgress } from '../components/navigation-progress.tsx';
 import { TopBar } from '../components/top-bar.tsx';
@@ -85,8 +86,11 @@ export const Route = createRootRoute({
     return { count, fleet, hubVersion };
   },
   shellComponent: ({ children }: { children: ReactNode }) => (
-    <html className="dark" lang="en">
+    // The server renders Dusk, the default. The appearance script may swap the
+    // class before the body paints, so hydration leaves the class alone.
+    <html className="dark" lang="en" suppressHydrationWarning>
       <head>
+        <AppearanceScript />
         <HeadContent />
       </head>
       <body className="pb-[calc(4.5rem+env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] sm:pb-0">
@@ -98,6 +102,7 @@ export const Route = createRootRoute({
         />
         {/* The update watcher sits in the shell, outside the root route, so it keeps
             watching while any route, the root included, shows an error. */}
+        <AppearanceWatcher />
         <UpdateWatcher>{children}</UpdateWatcher>
         <Scripts />
       </body>

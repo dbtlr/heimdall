@@ -111,6 +111,18 @@ At note level, Pending update and Reboot required appear on Maintenance. At warn
 
 See [Hub runtime status](../spec.md#hub-runtime-status) for timing rules and [Doctor](../dashboard/check-the-hub.md#check-capacity-in-doctor) for interpreting the history.
 
+## Appearance
+
+The dashboard opens in Dusk, its dark theme. A browser can store a different appearance for the dashboard’s address on that device. The page applies the stored appearance before its first frame.
+
+| Stored value | Theme |
+| --- | --- |
+| `dark`, none, or an unknown value | Dusk |
+| `light` | Daylight |
+| `system` | Follows the device’s light or dark setting, including changes while the page is open |
+
+The value is under the `heimdall:appearance` key in the browser’s local storage. If the browser blocks storage, or JavaScript is off, the page uses Dusk. A change in one tab applies to the other open tabs. The header and phone tab bar keep their plum colors in both themes. No page control sets the appearance yet.
+
 ## Page refresh and build updates
 
 | Event | Behavior |

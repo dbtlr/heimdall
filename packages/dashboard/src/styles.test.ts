@@ -146,3 +146,13 @@ test('the hatch for an unknown review seat is drawn from shared tokens', () => {
     expect(contrast(tokens, 'review-hatch-stripe', 'review-hatch-gap')).toBeGreaterThanOrEqual(3);
   }
 });
+
+test('the installed app’s chrome matches the plum header, and its splash the default theme', async () => {
+  const manifest = (await Bun.file(
+    new URL('../public/manifest.webmanifest', import.meta.url),
+  ).json()) as { background_color: string; theme_color: string };
+  expect(manifest.theme_color).toBe(hex(themes.dusk, 'bar'));
+  expect(manifest.theme_color).toBe(hex(themes.daylight, 'bar'));
+  // Dusk opens until More offers the choice (HMD-404).
+  expect(manifest.background_color).toBe(hex(themes.dusk, 'background'));
+});
