@@ -84,7 +84,11 @@ function TodayCost({ agents }: { agents: HomeAgents }) {
       </p>
       <p className="text-[13px] text-muted-foreground">
         today
-        {usualByNow !== undefined && ` · usually ${usualText(usualByNow)} by now`}
+        {usualByNow !== undefined && (
+          <span className="block sm:inline">
+            <span className="hidden sm:inline"> · </span>usually {usualText(usualByNow)} by now
+          </span>
+        )}
       </p>
     </div>
   );

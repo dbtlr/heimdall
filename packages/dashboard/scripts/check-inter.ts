@@ -1,19 +1,32 @@
 // Check the production build against the sample fleet in a cold browser context
-// per visit. Home gets the browser's zone up front to isolate the font swap.
+// per visit, in Dusk and, with JavaScript, Daylight. Home gets the browser's
+// zone up front to isolate the font swap.
 import assert from 'node:assert/strict';
 
 import { chromium } from 'playwright-core';
+
+import { APPEARANCE_KEY } from '../src/lib/appearance.ts';
 
 const origin = process.argv[2];
 assert(origin, 'Pass the URL of a seeded dashboard build.');
 const browser = await chromium.launch();
 
-async function checkSwap(path: string, selector: string, javaScriptEnabled: boolean) {
+async function checkSwap(
+  path: string,
+  selector: string,
+  javaScriptEnabled: boolean,
+  theme: 'dark' | 'light',
+) {
   const page = await browser.newPage({
     javaScriptEnabled,
     timezoneId: 'UTC',
     viewport: { height: 844, width: 390 },
   });
+  if (theme === 'light') {
+    // An earlier visit stored Light. A JSON response loads no font.
+    await page.goto(new URL('/api/health', origin).href);
+    await page.evaluate((key) => localStorage.setItem(key, 'light'), APPEARANCE_KEY);
+  }
   const font = Promise.withResolvers<void>();
   const requests: string[] = [];
   await page.route('**/*.woff2', async (route) => {
@@ -41,14 +54,23 @@ async function checkSwap(path: string, selector: string, javaScriptEnabled: bool
     .evaluate((link: HTMLLinkElement) => link.href);
   assert.equal(requests.filter((url) => url === preload).length, 1, 'Expected one font request');
   const after = await top();
-  assert.equal(after, before, `${path} moved ${String(after - before)} px when Inter loaded`);
+  const label = `${path} in ${theme}${javaScriptEnabled ? '' : ' without JavaScript'}`;
+  assert.equal(after, before, `${label} moved ${String(after - before)} px when Inter loaded`);
+  assert.equal(await page.evaluate(() => document.documentElement.className), theme, label);
 }
 
 try {
   await Promise.all(
-    [true, false].flatMap((js) => [
-      checkSwap('/activity', 'section[aria-label="Shared time axis"]', js),
-      checkSwap('/?zone=UTC', 'section[aria-label="Systems"]', js),
+    // Without JavaScript the stored choice cannot apply, so the page is Dusk.
+    (
+      [
+        [true, 'dark'],
+        [true, 'light'],
+        [false, 'dark'],
+      ] as const
+    ).flatMap(([js, theme]) => [
+      checkSwap('/activity', 'section[aria-label="Shared time axis"]', js, theme),
+      checkSwap('/?zone=UTC', 'section[aria-label="Systems"]', js, theme),
     ]),
   );
 } finally {

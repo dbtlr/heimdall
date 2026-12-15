@@ -27,7 +27,8 @@
   line-gap-override: 0%;
 }
 
-/* Dusk is the default theme; `html.light` forces Daylight. `dark:` utilities
+/* Dusk is the default theme. The appearance resolver (src/lib/appearance.ts) sets
+   exactly one of `html.dark` and `html.light` before first paint. `dark:` utilities
    follow Dusk. */
 @custom-variant dark (&:is(.dark *));
 

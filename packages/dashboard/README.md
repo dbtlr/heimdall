@@ -77,7 +77,14 @@ The [dashboard guide](../../docs/dashboard/README.md) links to tasks and the [pa
 
 ## Check both themes
 
-The dashboard opens in Dusk. To check Daylight during development, replace the `dark` class on `<html>` with `light` in the browser inspector. Reload to restore Dusk. The header keeps its own colors in both themes.
+The dashboard opens in Dusk. Each browser keeps its appearance under the `heimdall:appearance` key in local storage: `system`, `light`, or `dark`. The [resolver](src/lib/appearance.ts) runs from an inline script in `<head>` before the body paints. After hydration it applies changes from other tabs and, under `system` only, device changes. A missing, unknown, or unreadable value opens in Dusk. Until **More** offers the choice, set it in the browser console on the dashboard’s address.
+
+```js
+localStorage.setItem('heimdall:appearance', 'light');
+location.reload();
+```
+
+Use `dark` for Dusk and `system` to follow the device. To return to the default, run `localStorage.removeItem('heimdall:appearance')` and reload. The header and phone tab bar keep their plum colors in both themes. Use a test origin, such as a different port, so a choice does not reach the dashboard you use every day.
 
 Use **Services** to check status words and marks together. Tab through the rows and check the focus indicator. On a Session’s **Cost** tab, check the process labels against the solid Harness fills. Use the [contrast thresholds](DESIGN.md#use-slate-consistently) on the rendered backgrounds.
 
@@ -94,13 +101,34 @@ bun run --cwd packages/dashboard playwright-core install --only-shell chromium
 bun packages/dashboard/scripts/check-inter.ts http://127.0.0.1:3000
 ```
 
-The [check](scripts/check-inter.ts) delays the font at 390 px with JavaScript on and off. It fails if the Activity time axis or Home’s Systems section moves when Inter loads. If it fails, check which local fallback the browser used and compare line breaks before and after the swap.
+The [check](scripts/check-inter.ts) delays the font at 390 px in Dusk and Daylight with JavaScript, and in Dusk without it. It fails if the Activity time axis or Home’s Systems section moves when Inter loads. If it fails, check which local fallback the browser used and compare line breaks before and after the swap.
+
+## Check the theme on first paint
+
+Use the same seeded production build. From the repository root, pass the local dashboard URL to the check.
+
+```sh
+bun packages/dashboard/scripts/check-appearance.ts http://127.0.0.1:3000
+```
+
+The [check](scripts/check-appearance.ts) opens **Services** in a new browser context for each case. It prints one line for each case and fails if any of these is untrue:
+
+- With no stored choice, the dashboard opens in Dusk on a light device. A stored `light`, `dark`, or `system` applies before the body is parsed and stays in effect through hydration. The check also reloads the page to confirm that `light` persists.
+- Under `system`, the page follows a device change. Under `light` or `dark`, it does not.
+- An unknown value, or storage that throws, opens in Dusk without a page error.
+- A choice another tab stores applies without a reload.
+- Without JavaScript, the page shows Dusk.
+- The header and status area stay plum at 390, 768, 1024, and 1440 px in both themes.
+
+Against `bun run dev`, the check also fails on React hydration warnings. Production builds do not log them.
 
 ## Mobile status area
 
 The viewport uses `viewport-fit=cover`. Keep the fixed surface above the mobile header opaque and free of filters. Safari samples that surface while the page scrolls. A pseudo-element or a `theme-color` tag alone cannot provide the same target.
 
 Narrow screens and coarse pointers get at least six pixels of coverage. Wide screens with a fine pointer use the reported top inset. Respect the side and bottom safe areas too.
+
+The surface uses the plum `--bar` in both themes. The [manifest](public/manifest.webmanifest) uses the same color for `theme_color`, so installed-app chrome matches the header. Its `background_color` is the Dusk page, the default theme. A test in [styles.test.ts](src/styles.test.ts) keeps both colors in step with the stylesheet.
 
 After layout changes, check the status area in an installed web app on a real iPhone. Desktop emulation can check spacing and scrolling alone.
 
