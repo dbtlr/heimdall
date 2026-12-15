@@ -16,7 +16,7 @@ export type MomentRead =
   | { moment: PinnedMoment; state: 'ready' }
   | { state: 'loading' };
 
-const HEADING = 'mb-1.5 text-[11px] font-semibold tracking-[0.08em] text-dim uppercase';
+const HEADING = 'mb-1.5 text-[13px] font-semibold text-muted-foreground';
 
 // The pinned moment's sessions as lines: Harness bar, project and System, and
 // the cost and length of the whole Session, first request to latest.
@@ -171,7 +171,7 @@ export function PinnedMomentBody({
     <>
       <header className="flex flex-wrap items-baseline gap-x-3">
         <h2 className="text-sm font-semibold">Pinned · {formatDated(pin.at, now, timeZone)}</h2>
-        <span className="hidden text-[13px] text-dim sm:inline">
+        <span className="hidden text-[13px] text-muted-foreground sm:inline">
           drag the line or pick a change
         </span>
         <button

@@ -17,6 +17,7 @@ import { formatSpanShort } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import type { Attention } from '../server/attention-types.ts';
 import { AttentionSubject, MARK_COLOR } from './attention-status.tsx';
+import { CommandLiteral } from './command-literal.tsx';
 import { ConditionGlyph } from './condition-glyph.tsx';
 import { DateTime, PhraseText } from './date-time.tsx';
 
@@ -39,9 +40,6 @@ const HEADINGS = [
 // observed, how long it has been open, the latest check, and the way to open it.
 const TABLE_ROW =
   'lg:grid lg:min-h-0 lg:grid-cols-[16px_11rem_15rem_minmax(0,1fr)_5.5rem_7rem_auto] lg:items-baseline lg:gap-x-4 lg:py-2';
-
-const COMMAND =
-  'mt-1 block rounded bg-background px-2 py-1 font-mono text-[12.5px] break-all whitespace-pre-wrap';
 
 // A label that names a value on a narrow screen, where the column headings are gone.
 function Label({ children }: { children: string }) {
@@ -260,9 +258,7 @@ function NextStep({ item }: { item: Attention }) {
     <li key={step.title}>
       <b className="font-semibold">{step.title}.</b> {step.text}
       {step.commands.map((command) => (
-        <code className={COMMAND} key={command}>
-          {command}
-        </code>
+        <CommandLiteral key={command}>{command}</CommandLiteral>
       ))}
     </li>
   ));

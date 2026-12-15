@@ -72,9 +72,7 @@ export function SystemNavigationHeader({
           >
             ‹ Systems
           </Link>
-          <h1 className="min-w-0 flex-1 truncate text-[22px] font-semibold" title={current}>
-            {current}
-          </h1>
+          <h1 className="min-w-0 flex-1 text-2xl font-semibold wrap-anywhere">{current}</h1>
           {selected !== undefined && (
             <span
               className={cn(

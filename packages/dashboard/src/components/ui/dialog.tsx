@@ -1,0 +1,61 @@
+import {
+  Dialog as SdkDialog,
+  DialogBackdrop as SdkDialogBackdrop,
+  DialogClose as SdkDialogClose,
+  DialogContent as SdkDialogContent,
+  DialogTitle as SdkDialogTitle,
+  DialogTrigger as SdkDialogTrigger,
+} from '@ui-sdk/react/dialog';
+import type { ComponentProps } from 'react';
+
+import { cn } from '../../lib/utils.ts';
+import { BUTTON_LOOKS } from './button-look.ts';
+import type { ButtonLook } from './button-look.ts';
+
+// A modal task over the page. On a small touch screen it opens as a sheet
+// from the bottom that a swipe dismisses; elsewhere it sits at the bottom of a
+// narrow window and in the middle of a wide one. Escape and a press outside
+// dismiss it, and focus returns to the trigger.
+export function Dialog(props: ComponentProps<typeof SdkDialog>) {
+  return <SdkDialog presentation="auto" {...props} />;
+}
+
+export function DialogTrigger({
+  className,
+  look = 'quiet',
+  ...props
+}: ComponentProps<typeof SdkDialogTrigger> & { look?: ButtonLook }) {
+  return <SdkDialogTrigger className={cn(BUTTON_LOOKS[look], className)} {...props} />;
+}
+
+export function DialogBackdrop({ className, ...props }: ComponentProps<typeof SdkDialogBackdrop>) {
+  return <SdkDialogBackdrop className={cn('fixed inset-0 bg-black/60', className)} {...props} />;
+}
+
+// The content's three rows: a header, a body that scrolls, and actions that
+// stay in reach. Safe areas pad the sides and the bottom.
+export function DialogContent({ className, ...props }: ComponentProps<typeof SdkDialogContent>) {
+  return (
+    <SdkDialogContent
+      className={cn(
+        'grid max-h-[min(85dvh,var(--available-height,85dvh))] w-full grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden border bg-background p-0 pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] text-foreground shadow-[var(--float-shadow)] outline-none',
+        'rounded-t-2xl data-[presentation=dialog]:fixed data-[presentation=dialog]:inset-x-0 data-[presentation=dialog]:top-auto data-[presentation=dialog]:bottom-0 data-[presentation=dialog]:m-0',
+        'sm:data-[presentation=dialog]:inset-0 sm:data-[presentation=dialog]:m-auto sm:data-[presentation=dialog]:h-fit sm:data-[presentation=dialog]:max-w-lg sm:data-[presentation=dialog]:rounded-2xl',
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export function DialogTitle({ className, ...props }: ComponentProps<typeof SdkDialogTitle>) {
+  return <SdkDialogTitle className={cn('text-base font-semibold', className)} {...props} />;
+}
+
+export function DialogClose({
+  className,
+  look = 'quiet',
+  ...props
+}: ComponentProps<typeof SdkDialogClose> & { look?: ButtonLook }) {
+  return <SdkDialogClose className={cn(BUTTON_LOOKS[look], className)} {...props} />;
+}

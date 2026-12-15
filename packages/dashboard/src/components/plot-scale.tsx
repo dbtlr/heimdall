@@ -64,7 +64,7 @@ function ScaleTicks({
       {scaleTicks(domain).map(({ value, y }) => (
         <span
           className={cn(
-            'absolute text-xs leading-none text-dim tabular-nums',
+            'absolute text-xs leading-none text-muted-foreground tabular-nums',
             beside ? 'right-full mr-1.5 whitespace-nowrap' : cn('left-1', BACKING),
             tickShift(y),
           )}

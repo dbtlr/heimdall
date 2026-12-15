@@ -1,6 +1,10 @@
+import { deepEqual } from '@tanstack/react-router';
+import { useState } from 'react';
+
 import { filterServices, SERVICE_STATUS_FILTERS, serviceFilterCounts } from '../lib/services.ts';
 import type { ServiceFilters, ServiceStatusFilter, ServiceSummary } from '../lib/services.ts';
-import { ActiveFilters, FilterControl, FilterSheet, toggle } from './filter-sheet.tsx';
+import { ActiveFilters } from './patterns/active-filters.tsx';
+import { FilterDialog } from './patterns/filter-dialog.tsx';
 
 const STATUS_NAMES: Record<ServiceStatusFilter, string> = {
   down: 'Down',
@@ -12,45 +16,40 @@ const STATUS_NAMES: Record<ServiceStatusFilter, string> = {
 const emptyFilters = (): ServiceFilters => ({ status: [], system: [] });
 const isStatus = (value: string): value is ServiceStatusFilter =>
   SERVICE_STATUS_FILTERS.some((known) => known === value);
+const without = <T,>(values: T[], value: T) => values.filter((item) => item !== value);
 
 type FilterProps = { filters: ServiceFilters; onChange: (filters: ServiceFilters) => void };
 
-const toggleIn = (filters: ServiceFilters, section: string, value: string): ServiceFilters => {
-  if (section === 'status' && isStatus(value)) {
-    return { ...filters, status: toggle(filters.status, value) };
+const withGroup = (filters: ServiceFilters, group: string, values: string[]): ServiceFilters => {
+  if (group === 'status') {
+    return { ...filters, status: values.filter(isStatus) };
   }
-  return section === 'system' ? { ...filters, system: toggle(filters.system, value) } : filters;
+  return group === 'system' ? { ...filters, system: values } : filters;
 };
 
-const sheetFor = (rows: readonly ServiceSummary[], filters: ServiceFilters) => {
+// Each count applies only the other group's filters to that choice.
+const groupsFor = (rows: readonly ServiceSummary[], filters: ServiceFilters) => {
   const counts = serviceFilterCounts(rows, filters);
-  return {
-    sections: [
-      {
-        chips: SERVICE_STATUS_FILTERS.map((status) => ({
-          count: counts.status[status],
-          label: STATUS_NAMES[status],
-          selected: filters.status.includes(status),
-          value: status,
-        })),
-        key: 'status',
-        title: 'Status',
-      },
-      {
-        chips: Object.keys(counts.system)
-          .toSorted((a, b) => a.localeCompare(b))
-          .map((system) => ({
-            count: counts.system[system] ?? 0,
-            label: system,
-            selected: filters.system.includes(system),
-            value: system,
-          })),
-        key: 'system',
-        title: 'System',
-      },
-    ],
-    shown: filterServices(rows, filters).length,
-  };
+  return [
+    {
+      choices: SERVICE_STATUS_FILTERS.map((status) => ({
+        count: counts.status[status],
+        label: STATUS_NAMES[status],
+        value: status,
+      })),
+      key: 'status',
+      selected: filters.status,
+      title: 'Status',
+    },
+    {
+      choices: Object.keys(counts.system)
+        .toSorted((a, b) => a.localeCompare(b))
+        .map((system) => ({ count: counts.system[system] ?? 0, label: system, value: system })),
+      key: 'system',
+      selected: filters.system,
+      title: 'System',
+    },
+  ];
 };
 
 export function ActiveServiceFilters({ filters, onChange }: FilterProps) {
@@ -61,12 +60,12 @@ export function ActiveServiceFilters({ filters, onChange }: FilterProps) {
         ...filters.status.map((status) => ({
           key: `status:${status}`,
           label: STATUS_NAMES[status],
-          remove: () => onChange({ ...filters, status: toggle(filters.status, status) }),
+          remove: () => onChange({ ...filters, status: without(filters.status, status) }),
         })),
         ...filters.system.map((system) => ({
           key: `system:${system}`,
           label: system,
-          remove: () => onChange({ ...filters, system: toggle(filters.system, system) }),
+          remove: () => onChange({ ...filters, system: without(filters.system, system) }),
         })),
       ]}
     />
@@ -75,50 +74,32 @@ export function ActiveServiceFilters({ filters, onChange }: FilterProps) {
 
 const NOUN = { one: 'Service', other: 'Services' };
 
-export function ServiceFilterSheet({
-  filters,
-  onApply,
-  onChange,
-  onClose,
-  open,
-  rows,
-}: FilterProps & {
-  onApply: () => void;
-  onClose: () => void;
-  open: boolean;
-  rows: readonly ServiceSummary[];
-}) {
-  return (
-    <FilterSheet
-      {...sheetFor(rows, filters)}
-      noun={NOUN}
-      onApply={onApply}
-      onClear={() => onChange(emptyFilters())}
-      onClose={onClose}
-      onToggle={(section, value) => onChange(toggleIn(filters, section, value))}
-      open={open}
-      title="Filter Services"
-      titleId="service-filter-title"
-    />
-  );
-}
-
+// Filter on the Services page. Choices stay a draft until Apply hands them to
+// `onChange`, which writes the URL.
 export function ServicesFilters({
   filters,
   onChange,
   rows,
 }: FilterProps & { rows: readonly ServiceSummary[] }) {
+  const [applied, setApplied] = useState(filters);
+  const [draft, setDraft] = useState(filters);
+  // Back and Forward can change the URL while the sheet stays open.
+  // A refresh with the same filters must preserve edits in progress.
+  if (!deepEqual(applied, filters)) {
+    setApplied(filters);
+    setDraft(filters);
+  }
   return (
-    <FilterControl
+    <FilterDialog
       activeCount={filters.status.length + filters.system.length}
-      empty={emptyFilters}
-      filters={filters}
+      groups={groupsFor(rows, draft)}
       noun={NOUN}
-      onChange={onChange}
-      sheetFor={(draft) => sheetFor(rows, draft)}
+      onApply={() => onChange(draft)}
+      onClear={() => setDraft(emptyFilters())}
+      onGroupChange={(group, values) => setDraft(withGroup(draft, group, values))}
+      onOpen={() => setDraft(filters)}
+      shown={filterServices(rows, draft).length}
       title="Filter Services"
-      titleId="service-filter-title"
-      toggleIn={toggleIn}
     />
   );
 }

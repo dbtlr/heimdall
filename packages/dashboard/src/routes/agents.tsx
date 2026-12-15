@@ -70,7 +70,7 @@ function Agents() {
     <main className={`${contentFrame('wide')} pb-8`}>
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 pt-5 pb-4 sm:pt-6">
         <div>
-          <h1 className="text-[24px] font-semibold sm:text-[28px]">Agents</h1>
+          <h1 className="text-2xl font-semibold">Agents</h1>
           {ready && (
             <p className="hidden text-sm text-muted-foreground sm:block">
               List price · {overview.sessionCount}{' '}

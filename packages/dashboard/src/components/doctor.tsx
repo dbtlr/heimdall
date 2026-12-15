@@ -2,8 +2,7 @@ import { dailyReadings, names, passSummary, readingText, stamp } from '../lib/do
 import type { DailyPoint } from '../lib/doctor.ts';
 import { formatDate, formatDateYear } from '../lib/time.ts';
 import type { ScaleLevel, ScaleRead, ScaleReading, Statistic } from '../server/scale-types.ts';
-import { MARK_COLOR, STATUS_COLOR } from './attention-status.tsx';
-import { ConditionGlyph } from './condition-glyph.tsx';
+import { StatusLabel, statusInk } from './patterns/status-label.tsx';
 import { ScaleChart } from './scale-chart.tsx';
 import { Card } from './ui/card.tsx';
 
@@ -20,12 +19,11 @@ function Level({ level, change = false }: { level: ScaleLevel; change?: boolean 
   if (level === 'unevaluated') {
     return <span className={muted}>Unevaluated</span>;
   }
-  const color = level === 'clear' ? STATUS_COLOR.up : MARK_COLOR[level];
+  const mark = level === 'clear' ? 'cleared' : level;
   return (
-    <span className={`inline-flex items-center gap-1.5 font-semibold ${color}`}>
-      <ConditionGlyph kind={level === 'clear' ? 'cleared' : level} />
+    <StatusLabel className={`font-semibold ${statusInk(mark)}`} mark={mark}>
       {change && level === 'clear' ? 'Cleared' : levels[level]}
-    </span>
+    </StatusLabel>
   );
 }
 

@@ -31,7 +31,7 @@ export function HomeCard({
   return (
     <section aria-labelledby={id} className="min-w-0 card-surface rounded-xl border px-4 py-3.5">
       <div className="mb-2 flex items-baseline justify-between gap-3">
-        <h2 className="text-[11px] font-semibold tracking-[0.08em] text-dim uppercase" id={id}>
+        <h2 className="text-[13px] font-semibold text-muted-foreground" id={id}>
           {title}
         </h2>
         {link}
@@ -64,7 +64,9 @@ function SystemLinks({
           to="/systems/$name/conditions/$id"
         >
           {system}
-          {count !== undefined && <span className="ml-1 tabular-nums text-dim">{count}</span>}
+          {count !== undefined && (
+            <span className="ml-1 tabular-nums text-muted-foreground">{count}</span>
+          )}
         </Link>
       ))}
     </p>

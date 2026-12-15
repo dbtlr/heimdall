@@ -29,7 +29,7 @@ function Systems() {
   return (
     <main className={`${contentFrame('wide')} pb-8`}>
       <div className="flex items-baseline justify-between gap-3 pt-5 pb-4 sm:pt-6">
-        <h1 className="text-[24px] font-semibold sm:text-[28px]">Systems</h1>
+        <h1 className="text-2xl font-semibold">Systems</h1>
         <p className="text-sm text-muted-foreground">
           {glance.lanes.length} paired {glance.lanes.length === 1 ? 'System' : 'Systems'}
         </p>
@@ -42,7 +42,7 @@ function Systems() {
       />
       {showUnpaired && (
         <section className="mt-6">
-          <h2 className="mb-3 text-lg font-semibold">Unpaired, history kept</h2>
+          <h2 className="mb-3 text-base font-semibold">Unpaired, history kept</h2>
           {glance.unpairedLanes.length === 0 ? (
             <p>No System is unpaired.</p>
           ) : (

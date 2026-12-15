@@ -11,10 +11,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AppNavigation, ServiceAttentionCount } from './app-navigation.tsx';
 import { TopBar } from './top-bar.tsx';
 
-const render = async () => {
+const render = async (count = 2) => {
   const root = createRootRoute({
     component: () => (
-      <ServiceAttentionCount value={2}>
+      <ServiceAttentionCount value={count}>
         <TopBar
           fleet={undefined}
           loadJumpIndex={() =>
@@ -51,9 +51,14 @@ test('the header draws the bridge, star, and serif wordmark on the plum bar', as
   expect(header).toContain('role="combobox"');
 });
 
-test('the phone tab bar shares the header ink', async () => {
-  const html = await render();
-  expect(html).toMatch(
-    /<nav aria-label="Main navigation" data-bottom-bar="true" class="[^"]*\bbar-ink\b/u,
-  );
+const tabBar = (html: string) => /<nav[^>]*data-bottom-bar[\s\S]*?<\/nav>/u.exec(html)?.[0] ?? '';
+
+test('the phone bar announces the Services count and hides the badge at zero', async () => {
+  const populated = tabBar(await render(123));
+  expect(populated).toContain('>123</span>');
+  expect(populated).toContain('123 Services down or restarted');
+  const empty = tabBar(await render(0));
+  expect(empty).toContain('>Services</span>');
+  expect(empty).not.toContain('>0</span>');
+  expect(empty).not.toContain('Services down or restarted');
 });

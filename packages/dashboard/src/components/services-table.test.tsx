@@ -103,3 +103,21 @@ test('the row link names the Service and points at its status once', async () =>
   }
   expect(rows.cache).toContain('href="/systems/laptop-1/services/cache"');
 });
+
+test('a long System name and version wrap on a phone instead of being cut off', async () => {
+  const rows = await render();
+  for (const html of Object.values(rows)) {
+    expect(html).not.toContain('text-ellipsis');
+    expect(html).not.toContain('whitespace-nowrap');
+  }
+  // A version is a literal.
+  expect(rows.api).toMatch(/class="[^"]*font-mono[^"]*"[^>]*>1\.2\.0/u);
+  expect(rows.cache).not.toContain('font-mono');
+});
+
+test('each row shows the action its link takes', async () => {
+  const rows = await render();
+  for (const html of Object.values(rows)) {
+    expect(text(html)).toContain('View checks');
+  }
+});

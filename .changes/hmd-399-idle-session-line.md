@@ -1,0 +1,1 @@
+- **Home no longer shifts when Inter loads beside an idle Session** (HMD-399). On a phone, “The latest ended … ago” now starts its own line, so a two-digit age no longer changes how the sentence wraps as the font arrives.

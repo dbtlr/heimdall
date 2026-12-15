@@ -61,7 +61,7 @@ function DayBars({ days, timeZone }: { days: readonly DayCost[]; timeZone: strin
           );
         })}
       </div>
-      <p className="mt-1 text-right text-xs text-dim">last 7 days</p>
+      <p className="mt-1 text-right text-xs text-muted-foreground">last 7 days</p>
     </div>
   );
 }
@@ -177,8 +177,15 @@ function Running({ agents, now }: { agents: HomeAgents; now: number }) {
     return (
       <p className="mt-3 border-t pt-2.5 text-[13px] text-muted-foreground lg:mt-0 lg:border-t-0 lg:pt-2">
         No Session is running.
-        {agents.latestRequestAt !== undefined &&
-          ` The latest ended ${formatSpan(Math.max(0, now - agents.latestRequestAt))} ago.`}
+        {agents.latestRequestAt !== undefined && (
+          // Its own line on a phone: run together, the sentence sits where
+          // Inter and its fallback break it differently, and Home shifts as
+          // Inter loads.
+          <span className="block lg:inline">
+            <span className="hidden lg:inline"> </span>The latest ended{' '}
+            {formatSpan(Math.max(0, now - agents.latestRequestAt))} ago.
+          </span>
+        )}
       </p>
     );
   }

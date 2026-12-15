@@ -1,7 +1,7 @@
 // Check the production build's theme against the sample fleet, one cold
 // browser context per case: the first frame, hydration, reload, device
-// changes, explicit choices, unusable storage, and the plum header and status
-// area at each review width.
+// changes, explicit choices, unusable storage, the plum header and status
+// area at each review width, and the phone tab bar in each theme.
 import assert from 'node:assert/strict';
 
 import { chromium } from 'playwright-core';
@@ -12,11 +12,36 @@ import { APPEARANCE_KEY } from '../src/lib/appearance.ts';
 const origin = process.argv[2];
 assert(origin, 'Pass the URL of a seeded dashboard build.');
 const PATH = '/services';
-const WIDTHS = [390, 768, 1024, 1440];
 // The page in each theme, and the plum bar in both, as computed colors.
 const PAGE = { dark: 'rgb(10, 15, 24)', light: 'rgb(251, 250, 247)' } as const;
 const BAR = 'rgb(35, 29, 54)';
 type Scheme = keyof typeof PAGE;
+// Phone widths show the tab bar; from 640 px the top bar holds the sections.
+const PHONE_WIDTHS = [320, 390, 430];
+const WIDE_WIDTHS = [640, 768, 1024, 1440];
+// The tab bar as rendered: Daylight's opaque page surface under a fine rule,
+// with the current tab in link ink, bolder and with a heavier stroke, and
+// Dusk's translucent plum, shadow, blur and plum ink, as Dusk drew it before.
+const TAB_BAR = {
+  dark: {
+    backdropFilter: 'blur(16px)',
+    background: 'oklab(0.250641 0.0189016 -0.0428684 / 0.92)',
+    badge: { background: 'rgb(127, 176, 255)', color: 'rgb(21, 17, 39)', ring: BAR },
+    borderTop: '1px solid rgb(67, 55, 90)',
+    current: { color: 'rgb(127, 176, 255)', stroke: '2px', weight: '600' },
+    other: { color: 'rgb(193, 189, 211)', stroke: '2px', weight: '500' },
+    shadow: true,
+  },
+  light: {
+    backdropFilter: 'none',
+    background: PAGE.light,
+    badge: { background: 'rgb(51, 85, 152)', color: PAGE.light, ring: PAGE.light },
+    borderTop: '1px solid rgb(213, 209, 220)',
+    current: { color: 'rgb(51, 85, 152)', stroke: '2.75px', weight: '700' },
+    other: { color: 'rgb(89, 88, 109)', stroke: '2px', weight: '400' },
+    shadow: false,
+  },
+} as const;
 
 const browser = await chromium.launch();
 
@@ -150,6 +175,139 @@ const expectFirstFrame = async (page: Page, scheme: Scheme, label: string) => {
   await expectTheme(page, scheme, label);
 };
 
+// The tab bar as the browser draws it, or `undefined` when it is not shown.
+// `badgeText` replaces the Services count first, to try a longer one.
+const tabBarShown = (page: Page, badgeText?: string) =>
+  page.evaluate((text) => {
+    const bar = document.querySelector<HTMLElement>('[data-bottom-bar]');
+    if (bar === null || !bar.checkVisibility()) {
+      return undefined;
+    }
+    const style = getComputedStyle(bar);
+    const links = [...bar.querySelectorAll('a')];
+    const badge = links
+      .find((link) => link.getAttribute('href') === '/services')
+      ?.querySelector<HTMLElement>('span[aria-hidden="true"]');
+    if (badge !== null && badge !== undefined && text !== undefined) {
+      badge.textContent = text;
+    }
+    const badgeIndex = links.findIndex((link) => link.contains(badge ?? null));
+    const nextIcon = links[badgeIndex + 1]?.querySelector('svg');
+    return {
+      backdropFilter: style.backdropFilter,
+      background: style.backgroundColor,
+      badge:
+        badge === null || badge === undefined
+          ? undefined
+          : {
+              background: getComputedStyle(badge).backgroundColor,
+              clearsNextIcon:
+                nextIcon === null ||
+                nextIcon === undefined ||
+                badge.getBoundingClientRect().right <= nextIcon.getBoundingClientRect().left,
+              color: getComputedStyle(badge).color,
+              shadow: getComputedStyle(badge).boxShadow,
+            },
+      borderTop: `${style.borderTopWidth} ${style.borderTopStyle} ${style.borderTopColor}`,
+      bottom: bar.getBoundingClientRect().bottom,
+      shadow: style.boxShadow,
+      tabs: links.map((link) => ({
+        color: getComputedStyle(link).color,
+        current: link.getAttribute('aria-current') === 'page',
+        fontSize: getComputedStyle(link).fontSize,
+        height: link.getBoundingClientRect().height,
+        label: link.querySelector(':scope > span:last-child')?.textContent,
+        letterSpacing: getComputedStyle(link).letterSpacing,
+        stroke: getComputedStyle(link.querySelector('svg') ?? link).strokeWidth,
+        weight: getComputedStyle(link).fontWeight,
+        width: link.getBoundingClientRect().width,
+      })),
+      width: bar.getBoundingClientRect().width,
+    };
+  }, badgeText);
+
+// The outline a keyboard user sees on a tab.
+const tabFocus = async (page: Page, href: string) => {
+  await page.keyboard.press('Tab');
+  await page.locator(`[data-bottom-bar] a[href="${href}"]`).focus();
+  return page.evaluate(() => {
+    const focused = document.activeElement;
+    if (focused === null) {
+      return undefined;
+    }
+    const { outlineColor, outlineStyle, outlineWidth } = getComputedStyle(focused);
+    return {
+      focusVisible: focused.matches(':focus-visible'),
+      outlineColor,
+      outlineStyle,
+      outlineWidth,
+    };
+  });
+};
+
+const expectTabBar = async (page: Page, scheme: Scheme, width: number, label: string) => {
+  const expected = TAB_BAR[scheme];
+  const bar = await tabBarShown(page, '123');
+  assert(bar, `${label}: the tab bar is hidden`);
+  const { badge, tabs, ...surface } = bar;
+  assert.deepEqual(
+    {
+      backdropFilter: surface.backdropFilter,
+      background: surface.background,
+      borderTop: surface.borderTop,
+      shadow: surface.shadow !== 'none',
+    },
+    {
+      backdropFilter: expected.backdropFilter,
+      background: expected.background,
+      borderTop: expected.borderTop,
+      shadow: expected.shadow,
+    },
+    `${label}: the tab bar's surface`,
+  );
+  assert.equal(surface.width, width, `${label}: the tab bar spans the width`);
+  assert.equal(surface.bottom, 844, `${label}: the tab bar sits on the bottom edge`);
+  assert.deepEqual(
+    tabs.map(({ label: name, current }) => ({ current, name })),
+    ['Home', 'Services', 'Agents', 'Activity', 'More'].map((name) => ({
+      current: name === 'Services',
+      name,
+    })),
+    `${label}: the five tabs, with Services current`,
+  );
+  for (const tab of tabs) {
+    const look = tab.current ? expected.current : expected.other;
+    assert.deepEqual(
+      { color: tab.color, stroke: tab.stroke, weight: tab.weight },
+      look,
+      `${label}: ${tab.label ?? ''}`,
+    );
+    assert.equal(tab.fontSize, '13px', `${label}: ${tab.label ?? ''} type size`);
+    assert.equal(tab.letterSpacing, '0.26px', `${label}: ${tab.label ?? ''} tracking`);
+    assert(tab.height >= 56, `${label}: ${tab.label ?? ''} is ${String(tab.height)} px tall`);
+    assert(
+      Math.abs(tab.width - (tabs[0]?.width ?? 0)) < 0.5,
+      `${label}: ${tab.label ?? ''} is not as wide as the others`,
+    );
+  }
+  assert(badge, `${label}: the seeded fleet shows a Services badge`);
+  assert.equal(badge.background, expected.badge.background, `${label}: badge fill`);
+  assert.equal(badge.color, expected.badge.color, `${label}: badge count`);
+  assert(
+    badge.shadow.includes(`${expected.badge.ring} 0px 0px 0px 2px`),
+    `${label}: badge ring is ${badge.shadow}`,
+  );
+  assert(badge.clearsNextIcon, `${label}: a three-digit badge overlaps the Agents icon`);
+  const focus = await tabFocus(page, '/agents');
+  assert(
+    focus?.focusVisible === true &&
+      focus.outlineStyle !== 'none' &&
+      Number.parseFloat(focus.outlineWidth) > 0,
+    `${label}: no focus ring`,
+  );
+  assert.equal(focus.outlineColor, expected.current.color, `${label}: focus ring color`);
+};
+
 const cases: Record<string, () => Promise<void>> = {
   'Dark paints Dusk on a light device': async () => {
     const { context, errors } = await open({ device: 'light', stored: 'dark' });
@@ -207,15 +365,38 @@ const cases: Record<string, () => Promise<void>> = {
     await expectFirstFrame(await visit(context), 'dark', 'default');
     assert.deepEqual(errors, []);
   },
-  'the header and status area stay plum at every review width': async () => {
-    await Promise.all(
-      WIDTHS.flatMap((width) =>
+  'the header stays plum and only the phone bar follows the theme below 640 px': async () => {
+    const results = await Promise.allSettled(
+      [...PHONE_WIDTHS, ...WIDE_WIDTHS].flatMap((width) =>
         (['dark', 'light'] as const).map(async (scheme) => {
-          const { context } = await open({ device: 'dark', stored: scheme, width });
-          await expectTheme(await visit(context), scheme, `${scheme} at ${String(width)} px`);
+          const label = `${scheme} at ${String(width)} px`;
+          const { context, errors } = await open({ device: 'dark', stored: scheme, width });
+          try {
+            const page = await visit(context);
+            await expectTheme(page, scheme, label);
+            if (WIDE_WIDTHS.includes(width)) {
+              assert.equal(await tabBarShown(page), undefined, `${label}: the tab bar is shown`);
+            } else {
+              await expectTabBar(page, scheme, width, label);
+              // Scrolled, the status area still covers the top and the tab bar the bottom.
+              await page.mouse.wheel(0, 2000);
+              await page.waitForTimeout(100);
+              await expectTheme(page, scheme, `${label} after scrolling`);
+              assert.equal((await tabBarShown(page))?.bottom, 844, `${label}: scrolled tab bar`);
+            }
+            assert.deepEqual(errors, []);
+          } finally {
+            await context.close();
+          }
         }),
       ),
     );
+    const failures = results.flatMap((result) =>
+      result.status === 'rejected' ? [String(result.reason)] : [],
+    );
+    if (failures.length > 0) {
+      assert.fail(failures.join('\n'));
+    }
   },
   'without JavaScript the page shows Dusk': async () => {
     const { context } = await open({ device: 'light', javaScriptEnabled: false });

@@ -11,6 +11,46 @@ const origin = process.argv[2];
 assert(origin, 'Pass the URL of a seeded dashboard build.');
 const browser = await chromium.launch();
 
+// Every element above `selector` that holds text of its own: its text, its
+// height and how many lines its text breaks into. Comparing this before and
+// after the swap names what moved.
+type Block = { height: number; lines: number; text: string };
+const blocksAbove = (selector: string): Block[] => {
+  const target = document.querySelector(selector);
+  if (target === null) {
+    return [];
+  }
+  return [...document.body.querySelectorAll('*')]
+    .filter(
+      (element) =>
+        element.compareDocumentPosition(target) === Node.DOCUMENT_POSITION_FOLLOWING &&
+        [...element.childNodes].some(
+          (node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? '').trim() !== '',
+        ),
+    )
+    .map((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const tops = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top)));
+      return {
+        height: element.getBoundingClientRect().height,
+        lines: tops.size,
+        text: (element.textContent ?? '').replaceAll(/\s+/gu, ' ').trim().slice(0, 120),
+      };
+    });
+};
+
+// The blocks whose height or line count changed, as lines of a message.
+const changed = (before: Block[], after: Block[]) =>
+  before.flatMap((block, index) => {
+    const now = after[index];
+    return now === undefined || (now.height === block.height && now.lines === block.lines)
+      ? []
+      : [
+          `"${block.text}": ${String(block.lines)} → ${String(now.lines)} lines, ${String(block.height)} → ${String(now.height)} px`,
+        ];
+  });
+
 async function checkSwap(
   path: string,
   selector: string,
@@ -40,6 +80,7 @@ async function checkSwap(
   // Hold the response through first paint, past the browser's block period.
   await page.waitForTimeout(500);
   const before = await top();
+  const blocksBefore = await page.evaluate(blocksAbove, selector);
   assert.equal(await page.evaluate(() => document.fonts.status), 'loading');
   font.resolve();
   const loaded = await page.evaluate(async () => {
@@ -55,7 +96,12 @@ async function checkSwap(
   assert.equal(requests.filter((url) => url === preload).length, 1, 'Expected one font request');
   const after = await top();
   const label = `${path} in ${theme}${javaScriptEnabled ? '' : ' without JavaScript'}`;
-  assert.equal(after, before, `${label} moved ${String(after - before)} px when Inter loaded`);
+  const moved = changed(blocksBefore, await page.evaluate(blocksAbove, selector));
+  assert.equal(
+    after,
+    before,
+    [`${label} moved ${String(after - before)} px when Inter loaded`, ...moved].join('\n  '),
+  );
   assert.equal(await page.evaluate(() => document.documentElement.className), theme, label);
 }
 

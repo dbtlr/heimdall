@@ -12,6 +12,7 @@ When writing or reviewing documentation, follow the [writing and visual guide](d
 - [docs/roadmap.md](docs/roadmap.md): milestones, v1 scope, and what is deliberately out of it.
 - [docs/spec.md](docs/spec.md): the roles and contracts any provisioner follows.
 - Before mocking, implementing, or reviewing dashboard UI, read [the dashboard design contract](packages/dashboard/DESIGN.md). Apply its signal and layout rules to the changed screens and run the relevant review checks.
+- Before changing a dashboard control, read [the dashboard agent guide](packages/dashboard/AGENTS.md). It points to the pinned ui-sdk skill in `skills/ui-sdk` and the guide installed with the package.
 
 ## Boundaries
 

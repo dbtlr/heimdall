@@ -263,7 +263,9 @@ export function JumpBox({
               <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
                 {itemContext(item)}
               </span>
-              <span className="shrink-0 text-xs text-dim">{KIND_NAMES[item.kind]}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {KIND_NAMES[item.kind]}
+              </span>
             </li>
           ))}
       </ul>

@@ -13,6 +13,7 @@ import type {
   SessionsPage,
   SortDirection,
 } from '../server/agents-overview-types.ts';
+import { FilterPillLabel } from './patterns/filter-pill.tsx';
 
 // A Session lists a model it used; it sits in a project, on a System, or of a Harness.
 const filterPreposition = (by: AgentsBreakdown) => (by === 'model' ? 'using' : 'in');
@@ -366,15 +367,12 @@ export function AgentsSessions({
           <span className="text-muted-foreground">Sessions {preposition}</span>
           <Link
             aria-label={`Show all Sessions, not only those ${preposition} ${pick}`}
-            className="inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border border-select bg-select/15 px-3 break-all"
+            className="group flex min-h-11 max-w-full items-center"
             resetScroll={false}
             search={(previous) => ({ ...previous, page: undefined, pick: undefined })}
             to="."
           >
-            {pick}
-            <svg aria-hidden="true" height="9" viewBox="0 0 10 10" width="9">
-              <path d="M1 1l8 8M9 1l-8 8" fill="none" stroke="currentColor" strokeWidth="1.6" />
-            </svg>
+            <FilterPillLabel>{pick}</FilterPillLabel>
           </Link>
         </p>
       )}

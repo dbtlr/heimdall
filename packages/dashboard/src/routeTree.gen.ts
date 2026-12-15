@@ -23,6 +23,7 @@ import { Route as ServicesRouteImport } from './routes/services'
 import { Route as TimelineRouteImport } from './routes/timeline'
 import { Route as ApiHealthRouteImport } from './routes/api.health'
 import { Route as ApiVersionRouteImport } from './routes/api.version'
+import { Route as DevPatternsRouteImport } from './routes/dev.patterns'
 import { Route as ProjectsNameRouteImport } from './routes/projects.$name'
 import { Route as SystemsIndexRouteImport } from './routes/systems.index'
 import { Route as SystemsNameRouteImport } from './routes/systems.$name'
@@ -105,6 +106,11 @@ const ApiVersionRoute = ApiVersionRouteImport.update({
   path: '/api/version',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DevPatternsRoute = DevPatternsRouteImport.update({
+  id: '/dev/patterns',
+  path: '/dev/patterns',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ProjectsNameRoute = ProjectsNameRouteImport.update({
   id: '/projects/$name',
   path: '/projects/$name',
@@ -178,6 +184,7 @@ export interface FileRoutesByFullPath {
   '/timeline': typeof TimelineRoute
   '/api/health': typeof ApiHealthRoute
   '/api/version': typeof ApiVersionRoute
+  '/dev/patterns': typeof DevPatternsRoute
   '/projects/$name': typeof ProjectsNameRoute
   '/systems/$name': typeof SystemsNameRoute
   '/systems/': typeof SystemsIndexRoute
@@ -205,6 +212,7 @@ export interface FileRoutesByTo {
   '/timeline': typeof TimelineRoute
   '/api/health': typeof ApiHealthRoute
   '/api/version': typeof ApiVersionRoute
+  '/dev/patterns': typeof DevPatternsRoute
   '/projects/$name': typeof ProjectsNameRoute
   '/systems/$name': typeof SystemsNameRoute
   '/systems': typeof SystemsIndexRoute
@@ -233,6 +241,7 @@ export interface FileRoutesById {
   '/timeline': typeof TimelineRoute
   '/api/health': typeof ApiHealthRoute
   '/api/version': typeof ApiVersionRoute
+  '/dev/patterns': typeof DevPatternsRoute
   '/projects/$name': typeof ProjectsNameRoute
   '/systems/$name': typeof SystemsNameRoute
   '/systems/': typeof SystemsIndexRoute
@@ -262,6 +271,7 @@ export interface FileRouteTypes {
     | '/timeline'
     | '/api/health'
     | '/api/version'
+    | '/dev/patterns'
     | '/projects/$name'
     | '/systems/$name'
     | '/systems/'
@@ -289,6 +299,7 @@ export interface FileRouteTypes {
     | '/timeline'
     | '/api/health'
     | '/api/version'
+    | '/dev/patterns'
     | '/projects/$name'
     | '/systems/$name'
     | '/systems'
@@ -316,6 +327,7 @@ export interface FileRouteTypes {
     | '/timeline'
     | '/api/health'
     | '/api/version'
+    | '/dev/patterns'
     | '/projects/$name'
     | '/systems/$name'
     | '/systems/'
@@ -344,6 +356,7 @@ export interface RootRouteChildren {
   TimelineRoute: typeof TimelineRoute
   ApiHealthRoute: typeof ApiHealthRoute
   ApiVersionRoute: typeof ApiVersionRoute
+  DevPatternsRoute: typeof DevPatternsRoute
   ProjectsNameRoute: typeof ProjectsNameRoute
   SystemsNameRoute: typeof SystemsNameRoute
   SystemsIndexRoute: typeof SystemsIndexRoute
@@ -457,6 +470,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiVersionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/dev/patterns': {
+      id: '/dev/patterns'
+      path: '/dev/patterns'
+      fullPath: '/dev/patterns'
+      preLoaderRoute: typeof DevPatternsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/projects/$name': {
       id: '/projects/$name'
       path: '/projects/$name'
@@ -552,6 +572,7 @@ const rootRouteChildren: RootRouteChildren = {
   TimelineRoute: TimelineRoute,
   ApiHealthRoute: ApiHealthRoute,
   ApiVersionRoute: ApiVersionRoute,
+  DevPatternsRoute: DevPatternsRoute,
   ProjectsNameRoute: ProjectsNameRoute,
   SystemsNameRoute: SystemsNameRoute,
   SystemsIndexRoute: SystemsIndexRoute,
