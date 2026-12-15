@@ -1,0 +1,68 @@
+---
+description: "The dashboard's shared controls: which pattern answers each operator action, where its example lives, and how to test and upgrade UI SDK."
+---
+
+# Dashboard pattern catalog
+
+Use this catalog before you add a control. Find the operator's action, then extend the pattern that answers it. The [design contract](../../../DESIGN.md) sets the look and the signals. [ADR-0028](../../../../../docs/decisions/0028-dashboard-interactions-use-ui-sdk.md) explains why UI SDK supplies the behavior.
+
+## Find the pattern for an action
+
+| Operator action | Pattern | Semantics | Example |
+| --- | --- | --- | --- |
+| Change a shareable view, such as a range or a kind | [View links](view-links.tsx) | Router links. `aria-current` marks the view in force. Back restores the last view. | `ViewLinksExample`, [range picker](../range-picker.tsx), [Activity kinds](../activity-filters.tsx) |
+| Choose one local view, such as what a list shows | [Exclusive choice](exclusive-choice.tsx) | A radio group with one tab stop. The arrow keys move the choice. | `ExclusiveChoiceExample`, [Session Trace](../session-trace.tsx) |
+| Narrow a list, then apply or cancel | [Filter dialog](filter-dialog.tsx) | A modal dialog. Each group of choices is a toggle group. The feature keeps a draft and updates the URL only when the operator presses **Show**. | `FilterPatternsExample`, [Services filters](../service-filters.tsx) |
+| Remove one filter, or all of them | [Active filters](active-filters.tsx) | A named button for each filter. Two or more filters add **Clear all**. | `FilterPatternsExample` |
+| Read a status | [Status label](status-label.tsx) | The shared mark beside a visible word. The word takes the level's readable ink, or muted ink for a fact that asks for no action. | `StatusLabelExample`, [Services table](../services-table.tsx), [Doctor](../doctor.tsx), [Condition detail](../condition-detail.tsx) |
+| Pick a key of a chart to filter a list | A router link per key, as the [Agents breakdown](../agents-breakdown.tsx) uses | The pick lives in the URL. `aria-current` marks the picked key. A long name wraps. | [Agents breakdown](../agents-breakdown.tsx) |
+| Show a filter kept in the URL | `FilterPillLabel` from [filter pill](filter-pill.tsx), inside a router link | The link removes the filter and names that action. | [Agents Sessions](../agents-sessions.tsx) |
+| Open a Service, a Condition or a System | A router link, such as the [Services table](../services-table.tsx) row | Native navigation. The row shows where the link goes, such as **View checks**, without hover. | — |
+
+The examples live in [examples.tsx](examples.tsx). Open `/dev/patterns` on the development server to try them. A production build answers 404 at that path and leaves the examples out.
+
+## Keep each layer to its job
+
+- **Primitives** in [`../ui`](../ui) are the only modules that import UI SDK components and behaviors. The [global stylesheet](../../styles.css) imports `@ui-sdk/core/layer.css` before Tailwind. Each one applies Heimdall's tokens and owns keyboard, focus and dismissal. [segment-look.ts](../ui/segment-look.ts) and [button-look.ts](../ui/button-look.ts) hold looks that native elements share without loading UI SDK. The first is the compact choice look that links and the segmented control share: a 44 px target, a flat 26 px selection, 12 px labels and a weight change.
+- **Patterns** in this directory compose primitives into one named interaction. They take data and callbacks. They do not read the URL or the database.
+- **Type and figures.** A page title is 24 px, a section heading 16 px in sentence case, a row 14 px and supporting text 12–13 px. Use tabular figures only on aligned readings and clocks, never on a name. Set versions, paths and other literals in monospace.
+- **Features** supply rows, counts, labels and URL state. They choose a pattern and keep domain rules, such as what a filter matches.
+
+Lint enforces the import rule. [The boundary test](../../../scripts/import-boundary.test.ts) proves that a pattern, a feature, a route, a server module or a test outside `ui` fails when it imports UI SDK. It also proves that a primitive fails when it imports a package root, an internal or compiled path, or the agent bridge.
+
+## Test a pattern
+
+1. Add focused cases to [patterns.test.tsx](../ui/patterns.test.tsx). The file sits in `ui` because only that directory may import the test-only agent bridge. Drive each control by keyboard or pointer, and with an agent step that names it.
+2. Check what the test document cannot show in a real browser. Serve a production build of the [sample fleet](../../../README.md#seed-a-scratch-database), then run the control check. It covers server rendering, focus return, the URL and Back, a touch sheet, right to left, 44 px targets and 4.5:1 text in both themes at four widths.
+
+   ```sh
+   bun packages/dashboard/scripts/check-controls.ts http://127.0.0.1:3000
+   ```
+
+3. Measure what the changed routes load, before and after the change.
+
+   ```sh
+   bun packages/dashboard/scripts/measure-routes.ts http://127.0.0.1:3000
+   ```
+
+## Upgrade UI SDK
+
+The two packages, the lockfile, the skill copy and the agent guide change together in one pull request.
+
+1. From the repository root, change both exact pins in one command. If a release-age policy blocks the install, stop and ask. Do not change the policy.
+
+   ```sh
+   (cd packages/dashboard && bun add --exact @ui-sdk/react@<version> @ui-sdk/core@<version>)
+   ```
+
+2. Read the new Quick Start in `packages/dashboard/node_modules/@ui-sdk/react/docs/llms.txt`. Compare the skill and the license with the copies in `skills/`. Carry any local edit forward first.
+3. Replace the whole skill tree, so files the release removed also go.
+
+   ```sh
+   rm -r skills/ui-sdk
+   cp -R packages/dashboard/node_modules/@ui-sdk/core/skills/ui-sdk skills/ui-sdk
+   cp packages/dashboard/node_modules/@ui-sdk/core/LICENSE skills/ui-sdk.LICENSE
+   ```
+
+4. Update [the dashboard agent guide](../../../AGENTS.md) if the Quick Start changed its advice. Check that `.agents/skills/ui-sdk` and `.claude/skills/ui-sdk` still link to `../../skills/ui-sdk`.
+5. Run `bun run verify`, the control check and the route measurement. The [setup check](../../../scripts/ui-sdk-setup.test.ts) fails on a pin, version, skill file, link or guide instruction that drifted.

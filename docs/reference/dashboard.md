@@ -59,7 +59,7 @@ Home and Systems hide unpaired Systems by default. Adding `?unpaired` shows thei
 
 The Services list includes recorded Services on paired Systems. A forgotten Service stays in the list while a Service down Condition or Service restarted note is open.
 
-Each row shows a status word and a mark. The first applicable row in this table determines the status.
+Each row shows a status word and a mark, and **View checks** names where the row's link goes. On a phone, a long System name or version wraps. An available update appears under the installed version as **Update** and the new version. The first applicable row in this table determines the status.
 
 | Status | Evidence |
 | --- | --- |
@@ -71,6 +71,10 @@ Each row shows a status word and a mark. The first applicable row in this table 
 The **Services** badge counts each down or restarted Service once per System. Home’s **Services up** figure can include a restarted Service with passing checks. For a sleeping System, that figure uses the last known checks. An open Service down Condition always excludes the Service.
 
 The **Updates** filter overlaps the status filters. An available update leaves the status unchanged. The list puts down and restarted Services first, then remaining Services with updates, then up and unknown Services. The URL keeps the `status` and `system` selections.
+
+**Filter** opens a dialog with two groups, **Status** and **System**. Each status count includes Services on the selected Systems. Each System count includes Services with any selected status. An empty group imposes no restriction. Counts include zero. **Show** gives the total for the current draft and applies it when pressed.
+
+**Cancel**, Escape, a press outside the dialog, or a swipe down on a phone discards the draft. Each applied filter has a remove button above the list. Two or more filters add **Clear all**. Back restores the previous filters. If the dialog is open, its choices follow the restored filters.
 
 ### Availability
 
@@ -121,7 +125,7 @@ The dashboard opens in Dusk, its dark theme. A browser can store a different app
 | `light` | Daylight |
 | `system` | Follows the device’s light or dark setting, including changes while the page is open |
 
-The value is under the `heimdall:appearance` key in the browser’s local storage. If the browser blocks storage, or JavaScript is off, the page uses Dusk. A change in one tab applies to the other open tabs. The header and phone tab bar keep their plum colors in both themes. No page control sets the appearance yet.
+The value is under the `heimdall:appearance` key in the browser’s local storage. If the browser blocks storage, or JavaScript is off, the page uses Dusk. A change in one tab applies to the other open tabs. The header keeps its plum colors in both themes. The phone tab bar is plum in Dusk. In Daylight it uses the page’s warm white surface, and the current tab is bolder with a heavier icon. No page control sets the appearance yet.
 
 ## Page refresh and build updates
 

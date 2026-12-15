@@ -13,14 +13,16 @@ import { formatCost, formatSpan } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import type { SessionRequest, SessionToolCall, SessionView } from '../server/session-view-types.ts';
 import { DateTime, PhraseText } from './date-time.tsx';
+import { ExclusiveChoice } from './patterns/exclusive-choice.tsx';
+import type { ChoiceOption } from './patterns/exclusive-choice.tsx';
 import { sessionWindow } from './session-timeline.tsx';
 import { SpanLabels } from './span-labels.tsx';
 
-const FILTERS: { filter: TraceFilter; label: string }[] = [
-  { filter: 'everything', label: 'Everything' },
-  { filter: 'main', label: 'Main conversation' },
-  { filter: 'subagents', label: 'Subagents' },
-  { filter: 'tools', label: 'Requests with tool calls' },
+const FILTERS: ChoiceOption<TraceFilter>[] = [
+  { label: 'Everything', value: 'everything' },
+  { label: 'Main conversation', value: 'main' },
+  { label: 'Subagents', value: 'subagents' },
+  { label: 'Requests with tool calls', value: 'tools' },
 ];
 
 // A folded subagent shows this many of its requests until asked for the rest.
@@ -351,22 +353,13 @@ export function SessionTrace({
             </p>
           )}
           {narrowed === undefined && (
-            <div className="flex flex-wrap gap-1" role="group" aria-label="Show">
-              {FILTERS.map(({ filter, label }) => (
-                <button
-                  aria-pressed={search.filter === filter}
-                  className={cn(
-                    'rounded-[4px] px-2.5 py-1 text-[12.5px] text-muted-foreground',
-                    search.filter === filter && 'bg-accent text-foreground',
-                  )}
-                  key={filter}
-                  onClick={() => go({ filter })}
-                  type="button"
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <ExclusiveChoice
+              className="-my-2"
+              label="Show"
+              onChange={(filter) => go({ filter })}
+              options={FILTERS}
+              value={search.filter}
+            />
           )}
         </div>
         {narrowed === undefined

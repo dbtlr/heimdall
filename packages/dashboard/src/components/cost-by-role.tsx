@@ -27,9 +27,7 @@ function Seats({ seats }: { seats: readonly SeatRow[] }) {
           key={seat.key}
         >
           <Swatch className="h-2 w-3.5 shrink-0 rounded-[2px]" color={seat.shade} />
-          <span className="min-w-0 truncate" title={seat.name}>
-            {seat.name}
-          </span>
+          <span className="min-w-0 wrap-anywhere">{seat.name}</span>
           <span className="ml-auto shrink-0 pl-3 font-semibold tabular-nums">
             {formatCost(seat.costUsd)}
           </span>

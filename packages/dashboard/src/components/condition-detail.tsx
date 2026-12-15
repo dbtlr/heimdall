@@ -1,17 +1,15 @@
 import type { ConditionDetailView, HistoryRow } from '../lib/condition-detail.ts';
 import { cn } from '../lib/utils.ts';
-import { MARK_COLOR } from './attention-status.tsx';
+import { CommandLiteral } from './command-literal.tsx';
 import { ConditionChart } from './condition-chart.tsx';
 import { ConditionGlyph } from './condition-glyph.tsx';
 import { DateTime, PhraseText } from './date-time.tsx';
 import { MemoryHolders } from './memory-holders.tsx';
+import { StatusLabel } from './patterns/status-label.tsx';
 import { VitalsWindowCard } from './vitals-window.tsx';
 
 const CHIP =
   'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-sm font-semibold';
-
-const COMMAND =
-  'mt-1 block rounded bg-background px-2 py-1 font-mono text-[12.5px] break-all whitespace-pre-wrap';
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -19,16 +17,16 @@ const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1
 function Heading({ view }: { view: ConditionDetailView }) {
   return (
     <header className="min-w-0">
-      <h1 className="text-[26px] leading-tight font-semibold wrap-anywhere">{view.title}</h1>
+      <h1 className="text-2xl leading-tight font-semibold wrap-anywhere">{view.title}</h1>
       <p className="mt-2 flex flex-wrap items-center gap-2">
-        <span className={cn(CHIP, MARK_COLOR[view.level])}>
-          <ConditionGlyph kind={view.level} />
-          {capitalize(view.level)}
+        <span className={CHIP}>
+          <StatusLabel mark={view.level}>{capitalize(view.level)}</StatusLabel>
         </span>
         {view.cleared && (
-          <span className={cn(CHIP, 'text-muted-foreground')}>
-            <ConditionGlyph kind="cleared" />
-            Cleared
+          <span className={CHIP}>
+            <StatusLabel className="text-muted-foreground" mark="cleared">
+              Cleared
+            </StatusLabel>
           </span>
         )}
       </p>
@@ -160,9 +158,7 @@ function NextStep({ nextStep }: { nextStep: NonNullable<ConditionDetailView['nex
             {step.text}
           </p>
           {step.commands.map((command) => (
-            <code className={COMMAND} key={command}>
-              {command}
-            </code>
+            <CommandLiteral key={command}>{command}</CommandLiteral>
           ))}
         </div>
       ))}

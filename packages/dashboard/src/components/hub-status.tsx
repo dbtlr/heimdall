@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import type { Phrase } from '../lib/phrase.ts';
+import { cn } from '../lib/utils.ts';
 import type { HubCheck, HubStatus, HubTable } from '../server/hub-status-types.ts';
 import { PhraseText } from './date-time.tsx';
 
@@ -74,7 +75,9 @@ function Check({ check }: { check: HubCheck }) {
   );
 }
 
-function Table({ table }: { table: HubTable }) {
+// One table of the Hub's status. The first column names each row; the others
+// hold readings, which align in tabular figures.
+export function HubTableSection({ table }: { table: HubTable }) {
   return (
     <section className="mt-5 overflow-hidden rounded-xl border card-surface">
       <h2 className="flex items-baseline justify-between gap-3 px-4 py-3 text-base font-semibold">
@@ -96,11 +99,11 @@ function Table({ table }: { table: HubTable }) {
               ))}
             </tr>
           </thead>
-          <tbody className="divide-y tabular-nums">
+          <tbody className="divide-y">
             {table.rows.map((row, i) => (
               <tr key={i}>
                 {row.map((cell, j) => (
-                  <td className="px-4 py-2 align-top" key={j}>
+                  <td className={cn('px-4 py-2 align-top', j > 0 && 'tabular-nums')} key={j}>
                     <PhraseText phrase={cell} />
                   </td>
                 ))}
@@ -147,7 +150,7 @@ export function HubStatusContent({ status }: { status: HubStatus }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-3 pt-5 pb-3 sm:pt-6">
-        <h1 className="text-2xl font-semibold sm:text-[28px]">Hub status</h1>
+        <h1 className="text-2xl font-semibold">Hub status</h1>
         <span className="rounded-full border px-3 py-1 text-sm">{verdict}</span>
       </div>
       <p className="mb-5 text-sm text-muted-foreground">
@@ -163,7 +166,7 @@ export function HubStatusContent({ status }: { status: HubStatus }) {
       </section>
       <FoldOnPhone label={listText(titles)}>
         {status.tables.map((table) => (
-          <Table key={table.title} table={table} />
+          <HubTableSection key={table.title} table={table} />
         ))}
       </FoldOnPhone>
       {status.details.length > 0 && (
@@ -172,7 +175,7 @@ export function HubStatusContent({ status }: { status: HubStatus }) {
             Details: {listText(status.details.map((t) => t.title.toLowerCase()))}
           </summary>
           {status.details.map((table) => (
-            <Table key={table.title} table={table} />
+            <HubTableSection key={table.title} table={table} />
           ))}
         </details>
       )}

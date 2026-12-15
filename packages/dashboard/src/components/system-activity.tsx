@@ -11,7 +11,7 @@ export function SystemActivity({ activity, system }: { activity: Activity; syste
   return (
     <>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 className="text-lg font-semibold">Activity</h2>
+        <h2 className="text-base font-semibold">Activity</h2>
         <Link className="text-sm text-link hover:underline" search={{ system }} to="/activity">
           Longer ranges and filters →
         </Link>

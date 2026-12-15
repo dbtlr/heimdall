@@ -110,7 +110,7 @@ export function SessionTitle({
   view: Pick<SessionView, 'branch' | 'harness' | 'project' | 'system'>;
 }) {
   return (
-    <h1 className="text-[19px] font-semibold sm:text-[22px]">
+    <h1 className="text-2xl leading-tight font-semibold wrap-anywhere">
       <Link className="text-muted-foreground" to="/agents">
         Agents
       </Link>{' '}

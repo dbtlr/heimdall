@@ -1,8 +1,8 @@
 import { Link } from '@tanstack/react-router';
 
-import { cn } from '../lib/utils.ts';
 import { ACTIVITY_KINDS, ACTIVITY_RANGES } from '../server/activity-types.ts';
 import type { ActivityKind, ActivityRange } from '../server/activity-types.ts';
+import { viewLink, ViewLinkLabel, ViewLinks } from './patterns/view-links.tsx';
 
 export const KIND_NAMES: Record<ActivityKind, string> = {
   alert: 'Alerts sent',
@@ -14,8 +14,10 @@ export const KIND_NAMES: Record<ActivityKind, string> = {
 
 const RANGE_NAMES: Record<ActivityRange, string> = { '24h': '24 h', '30d': '30 d', '7d': '7 d' };
 
-const CHIP = 'flex min-h-11 items-center rounded-full border px-3 text-sm';
-const CHOSEN = 'border-select bg-select/15 text-select';
+// A kind's count, readable at zero: a link that would show nothing stays usable.
+const Count = ({ value }: { value: number }) => (
+  <span className="font-normal text-muted-foreground tabular-nums">{value}</span>
+);
 
 // A chip per kind, with a count of what it would show, and All with its own
 // count of the lines every kind shows, which is not the kinds' sum when a line
@@ -28,34 +30,31 @@ export function KindChips({
   current: ActivityKind | undefined;
 }) {
   return (
-    <nav aria-label="Kind" className="flex flex-wrap gap-2">
+    <ViewLinks label="Kind">
       <Link
-        aria-current={current === undefined ? 'page' : undefined}
-        className={cn(CHIP, current === undefined ? CHOSEN : 'bg-secondary')}
+        {...viewLink(current === undefined)}
         resetScroll={false}
         search={(previous) => ({ ...previous, kind: undefined })}
         to="."
       >
-        All <span className="ml-1.5 text-xs tabular-nums">{counts.total}</span>
+        <ViewLinkLabel>
+          All <Count value={counts.total} />
+        </ViewLinkLabel>
       </Link>
       {ACTIVITY_KINDS.map((kind) => (
         <Link
-          aria-current={kind === current ? 'page' : undefined}
-          className={cn(
-            CHIP,
-            kind === current ? CHOSEN : 'bg-secondary',
-            counts.kind[kind] === 0 && kind !== current && 'opacity-40',
-          )}
+          {...viewLink(kind === current)}
           key={kind}
           resetScroll={false}
           search={(previous) => ({ ...previous, kind })}
           to="."
         >
-          {KIND_NAMES[kind]}{' '}
-          <span className="ml-1.5 text-xs tabular-nums">{counts.kind[kind]}</span>
+          <ViewLinkLabel>
+            {KIND_NAMES[kind]} <Count value={counts.kind[kind]} />
+          </ViewLinkLabel>
         </Link>
       ))}
-    </nav>
+    </ViewLinks>
   );
 }
 
@@ -94,25 +93,21 @@ export function SystemSelect({
   );
 }
 
-// The segmented control that picks how far back the page looks.
+// The links that pick how far back the page looks.
 export function ActivityRangePicker({ current }: { current: ActivityRange }) {
   return (
-    <nav aria-label="Range" className="inline-flex overflow-hidden rounded-md border text-[13px]">
+    <ViewLinks label="Range">
       {ACTIVITY_RANGES.map((range) => (
         <Link
-          aria-current={range === current ? 'page' : undefined}
-          className={cn(
-            'flex min-h-11 items-center px-[11px] py-1 text-muted-foreground',
-            range === current && 'bg-secondary text-foreground',
-          )}
+          {...viewLink(range === current)}
           key={range}
           resetScroll={false}
           search={(previous) => ({ ...previous, range })}
           to="."
         >
-          {RANGE_NAMES[range]}
+          <ViewLinkLabel>{RANGE_NAMES[range]}</ViewLinkLabel>
         </Link>
       ))}
-    </nav>
+    </ViewLinks>
   );
 }

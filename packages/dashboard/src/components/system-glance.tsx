@@ -28,7 +28,7 @@ export function SystemGlance({
   ];
   return (
     <section aria-label="Last reported Vitals" className="my-4">
-      <h2 className="mb-2 text-lg font-semibold">Last reported</h2>
+      <h2 className="mb-2 text-base font-semibold">Last reported</h2>
       <p className="mb-2 text-sm text-muted-foreground">
         Sample time <DateTime at={latest.t} format="when" now={now} />.
       </p>

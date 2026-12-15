@@ -54,7 +54,7 @@ function More() {
   const { fleet, hubVersion } = useLoaderData({ from: '__root__' });
   return (
     <main className={`${contentFrame('narrow')} pb-8`}>
-      <h1 className="pt-5 pb-4 text-[24px] font-semibold sm:pt-6 sm:text-[28px]">More</h1>
+      <h1 className="pt-5 pb-4 text-2xl font-semibold sm:pt-6">More</h1>
       <ul className="divide-y rounded-xl border card-surface">
         <li>
           <Link className={ROW} to="/systems">

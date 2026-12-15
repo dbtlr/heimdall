@@ -234,7 +234,7 @@ export function SystemFacts({
 
 const WIDE_CARD = 'min-w-0 card-surface rounded-xl border px-4 py-3.5';
 
-const WIDE_HEADING = 'mb-1.5 text-[11px] font-semibold tracking-[0.08em] text-dim uppercase';
+const WIDE_HEADING = 'mb-1.5 text-[13px] font-semibold text-muted-foreground';
 
 // The card of each disk's use, under the charts on a wide screen: used of
 // total with a tick at each band the Hub judges disks by, the Low disk level

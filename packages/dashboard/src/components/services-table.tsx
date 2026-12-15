@@ -4,8 +4,8 @@ import { useId } from 'react';
 import { whenAt } from '../lib/phrase.ts';
 import type { ServiceStatus, ServiceSummary } from '../lib/services.ts';
 import { formatSpanShort } from '../lib/time.ts';
-import { ConditionGlyph } from './condition-glyph.tsx';
 import { PhraseText } from './date-time.tsx';
+import { StatusLabel } from './patterns/status-label.tsx';
 import { InstalledVersion } from './service-version.tsx';
 
 // Each status's shared mark: a Service down is an alert, a restart is a note
@@ -20,30 +20,40 @@ const MARK: Record<ServiceStatus, 'alert' | 'note' | 'unknown' | 'up'> = {
 // A row's status in words beside its mark, with the evidence for it: how long
 // a Service has been down, or when it last restarted.
 function StatusLine({ id, now, row }: { id: string; now: number; row: ServiceSummary }) {
+  const mark = MARK[row.status];
   return (
-    <p className="mt-0.5 flex items-center gap-1.5 text-sm text-muted-foreground" id={id}>
-      <ConditionGlyph kind={MARK[row.status]} />
+    <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-sm" id={id}>
       {row.status === 'down' && (
-        <span className="font-semibold text-status-critical-text tabular-nums">
+        <StatusLabel className="font-semibold text-status-critical-text tabular-nums" mark={mark}>
           Down{row.downSince === undefined ? '' : ` ${formatSpanShort(now - row.downSince)}`}
-        </span>
+        </StatusLabel>
       )}
       {row.status === 'restarted' && (
-        <span>
+        <StatusLabel className="text-muted-foreground" mark={mark}>
           Restarted
           {row.latestStopAt !== undefined && (
             <PhraseText phrase={[' ', whenAt(row.latestStopAt, now)]} />
           )}
-        </span>
+        </StatusLabel>
       )}
-      {row.status === 'unknown' && <span>Unknown</span>}
-      {row.status === 'up' && <span>Up</span>}
+      {row.status === 'unknown' && (
+        <StatusLabel className="text-muted-foreground" mark={mark}>
+          Unknown
+        </StatusLabel>
+      )}
+      {row.status === 'up' && (
+        <StatusLabel className="text-muted-foreground" mark={mark}>
+          Up
+        </StatusLabel>
+      )}
     </p>
   );
 }
 
 // One Service: a single link covers the row, and its status line describes it,
 // so focus announces the status once and reading the row does not repeat it.
+// The row names where the link goes, without hover. Long System names and
+// versions wrap rather than being cut off.
 function ServiceRow({ now, row }: { now: number; row: ServiceSummary }) {
   const statusId = useId();
   return (
@@ -58,21 +68,20 @@ function ServiceRow({ now, row }: { now: number; row: ServiceSummary }) {
           {row.name}
         </Link>
         <StatusLine id={statusId} now={now} row={row} />
+        <span aria-hidden="true" className="mt-1 block text-[13px] text-link">
+          View checks ›
+        </span>
       </td>
-      <td
-        className="max-w-36 overflow-hidden px-2 py-4 align-top text-ellipsis whitespace-nowrap text-muted-foreground sm:max-w-none sm:overflow-visible sm:px-3 sm:whitespace-normal sm:wrap-anywhere"
-        title={row.system}
-      >
+      <td className="px-2 py-4 align-top text-muted-foreground wrap-anywhere sm:px-3">
         {row.system}
       </td>
-      <td
-        className="max-w-28 overflow-hidden px-2 py-4 align-top text-ellipsis whitespace-nowrap sm:max-w-none sm:overflow-visible sm:px-3 sm:whitespace-normal sm:wrap-anywhere"
-        title={row.version ?? 'unknown'}
-      >
-        <InstalledVersion version={row.version} />
+      <td className="px-2 py-4 align-top wrap-anywhere sm:px-3">
+        <span className="text-[13px]">
+          <InstalledVersion version={row.version} />
+        </span>
         {row.update !== undefined && (
-          <span className="block overflow-hidden text-sm text-ellipsis text-muted-foreground">
-            → {row.update}
+          <span className="block text-[13px] text-muted-foreground">
+            Update <span className="font-mono">{row.update}</span>
           </span>
         )}
       </td>

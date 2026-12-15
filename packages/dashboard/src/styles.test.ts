@@ -23,11 +23,11 @@ const block = (selector: string): Record<string, string> => {
   throw new Error(`styles.css has no block for ${selector}`);
 };
 
-const dusk = block(':root, .bar-ink');
+const dusk = block(':root, .bar-ink, .dark .tab-bar-ink');
 const themes = {
   daylight: { ...dusk, ...block(':root.light') },
   dusk,
-  header: { ...dusk, ...block('.bar-ink') },
+  header: { ...dusk, ...block('.bar-ink, .dark .tab-bar-ink') },
 };
 type Tokens = Record<string, string>;
 
@@ -133,7 +133,7 @@ test('the plum header keeps its own ink, the same in both themes', () => {
   expect(failing(header, ['ring', 'input', ...LEVELS.map((l) => `status-${l}`)], bar, 3)).toEqual(
     [],
   );
-  // Daylight changes the page, not the bar.
+  // The plum header keeps its colors in both themes.
   for (const name of ['bar', 'bar-end', 'bar-wordmark']) {
     expect(hex(themes.daylight, name)).toBe(hex(themes.dusk, name));
   }
@@ -155,4 +155,10 @@ test('the installed app’s chrome matches the plum header, and its splash the d
   expect(manifest.theme_color).toBe(hex(themes.daylight, 'bar'));
   // Dusk opens until More offers the choice (HMD-404).
   expect(manifest.background_color).toBe(hex(themes.dusk, 'background'));
+});
+
+test('the phone Services badge count has readable ink against its fill', () => {
+  for (const tokens of [themes.daylight, themes.header]) {
+    expect(contrast(tokens, 'primary-foreground', 'primary')).toBeGreaterThanOrEqual(4.5);
+  }
 });

@@ -219,7 +219,7 @@ export function AgentsChart({
         </ScaledPlot>
         {/* Each label sits centered under the bar of the hour or day it names;
             Today's ends at the chart's edge. */}
-        <div aria-hidden="true" className="flex gap-[3px] pt-1 pl-8 text-xs text-dim">
+        <div aria-hidden="true" className="flex gap-[3px] pt-1 pl-8 text-xs text-muted-foreground">
           {buckets.map((bucket, index) => (
             <span className="relative h-4 min-w-0 flex-1" key={bucket.start}>
               <span

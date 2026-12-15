@@ -1,3 +1,6 @@
+/* UI SDK's layer order and its rules for server-rendered markup before it
+   hydrates. It comes before Tailwind so the dashboard's styles win. */
+@import '@ui-sdk/core/layer.css';
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import '@fontsource-variable/inter';
@@ -39,10 +42,12 @@
 
    This block holds Dusk. `:root.light` overrides its base colors for
    Daylight, and the tokens that refer to them follow. `.bar-ink` restarts from
-   Dusk on the plum header and phone tab bar, so their ink never follows the
-   page's theme. */
+   Dusk on the plum header, so its ink never follows the page's theme.
+   `.tab-bar-ink` does the same for the phone tab bar in Dusk only; in Daylight
+   the tab bar takes the page's surface and ink. */
 :root,
-.bar-ink {
+.bar-ink,
+.dark .tab-bar-ink {
   /* Three surface steps: the page, the plum bar, and cards. A card's gradient
      runs from its top to its bottom color. */
   --background: #0a0f18;
@@ -54,8 +59,9 @@
   /* A raised notice floating over the page. */
   --float-shadow: 0 10px 30px rgb(0 0 0 / 0.6);
 
-  /* The header and phone tab bar, the same in both themes: a plum gradient
-     between two stops, a cream serif wordmark, and the bridge's trim and star. */
+  /* The header, the same in both themes, and the phone tab bar in Dusk: a plum
+     gradient between two stops, a cream serif wordmark, and the bridge's trim
+     and star. */
   --bar: #231d36;
   --bar-end: #302343;
   --bar-gradient: linear-gradient(110deg, var(--bar) 10%, var(--bar-end) 66%, var(--bar));
@@ -146,6 +152,12 @@
   --status-critical-text: #ff9696;
 }
 
+/* The Dusk phone tab bar's shadow on the page. It lives outside the block
+   above so the bar's ink cannot reset it. Daylight's tab bar casts none. */
+:root {
+  --bar-shadow: 0 -8px 24px rgb(0 0 0 / 0.35);
+}
+
 /* Daylight: warm white surfaces and darker ink for every role. */
 :root.light {
   --background: #fbfaf7;
@@ -190,9 +202,10 @@
   --status-critical-text: var(--status-critical);
 }
 
-/* The header's ink on the plum bar: fields, the current section, popovers
-   and edges in plum, over the Dusk tokens above. */
-.bar-ink {
+/* The header's ink on the plum bar, and the phone tab bar's in Dusk: fields,
+   the current section, popovers and edges in plum, over the Dusk tokens above. */
+.bar-ink,
+.dark .tab-bar-ink {
   --background: #151127;
   --foreground: #ffffff;
   --muted-foreground: #c1bdd3;

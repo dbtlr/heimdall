@@ -107,7 +107,7 @@ function Home() {
       </Link>
       {showUnpaired && (
         <section className="mt-4">
-          <h2 className="mb-3 text-lg font-semibold">Unpaired, history kept</h2>
+          <h2 className="mb-3 text-base font-semibold">Unpaired, history kept</h2>
           {home.unpairedLanes.length === 0 ? (
             <p>No System is unpaired.</p>
           ) : (

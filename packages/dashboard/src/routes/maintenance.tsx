@@ -15,7 +15,7 @@ function MaintenancePage() {
   const maintenance = Route.useLoaderData();
   return (
     <main className={`${contentFrame('wide')} pb-8`}>
-      <h1 className="pt-5 pb-1 text-[24px] font-semibold sm:pt-6 sm:text-[28px]">Maintenance</h1>
+      <h1 className="pt-5 pb-1 text-2xl font-semibold sm:pt-6">Maintenance</h1>
       <MaintenanceCards maintenance={maintenance} />
     </main>
   );

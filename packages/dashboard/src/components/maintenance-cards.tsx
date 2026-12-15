@@ -24,7 +24,7 @@ import { MARK_COLOR } from './attention-status.tsx';
 
 const CHIP = 'flex-none rounded-full bg-status-warning/15 px-2 py-0.5 text-xs whitespace-nowrap';
 
-const HEADING = 'text-[11px] font-semibold tracking-[0.08em] text-dim uppercase';
+const HEADING = 'text-[13px] font-semibold text-muted-foreground';
 
 // A package: its name, its installation when the System's packages of its
 // manager are pending in more than one, the versions it would move between,

@@ -15,6 +15,7 @@ import type { Attention } from '../server/attention-types.ts';
 import type { ClearedCondition, LeadEvidence } from '../server/home-types.ts';
 import { AttentionLink } from './attention-link.tsx';
 import { MARK_COLOR } from './attention-status.tsx';
+import { CommandLiteral } from './command-literal.tsx';
 import { ChartSection } from './condition-detail.tsx';
 import { ConditionGlyph } from './condition-glyph.tsx';
 import { PhraseText } from './date-time.tsx';
@@ -38,9 +39,6 @@ const CHIP: Record<'alert' | 'warning', string> = {
   alert: 'bg-status-critical/15',
   warning: 'bg-status-serious/15',
 };
-
-const COMMAND =
-  'mt-1 block rounded bg-background px-2 py-1 font-mono text-[12.5px] break-all whitespace-pre-wrap';
 
 const ROW = 'flex min-w-0 items-baseline justify-between gap-3 border-t py-1.5 first:border-t-0';
 
@@ -86,9 +84,7 @@ function FirstStep({ item }: { item: Attention }) {
         <b className="font-semibold">Next step.</b> {step.text}
       </p>
       {step.commands.map((command) => (
-        <code className={COMMAND} key={command}>
-          {command}
-        </code>
+        <CommandLiteral key={command}>{command}</CommandLiteral>
       ))}
     </div>
   );
@@ -243,7 +239,7 @@ function OtherItem({ item, now }: { item: Attention; now: number }) {
       >
         <ConditionGlyph kind={item.level ?? 'unknown'} />
         <span className="min-w-0 flex-1 truncate">{itemTitle(item)}</span>
-        <span className="flex-none text-xs text-dim tabular-nums">
+        <span className="flex-none text-xs text-muted-foreground tabular-nums">
           open {formatSpanShort(Math.max(0, now - item.firstDetected))}
         </span>
       </AttentionLink>
@@ -383,10 +379,7 @@ export function NeedsAttention({
             lead === undefined ? 'lg:contents' : 'lg:col-span-full',
           )}
         >
-          <h2
-            className="text-[11px] font-semibold tracking-[0.08em] text-dim uppercase"
-            id="needs-attention"
-          >
+          <h2 className="text-[13px] font-semibold text-muted-foreground" id="needs-attention">
             Needs attention
           </h2>
           <Link

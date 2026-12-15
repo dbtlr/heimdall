@@ -128,7 +128,7 @@ function Line({
     >
       {onPick === undefined ? (
         <time
-          className="pt-px text-[13px] text-dim tabular-nums"
+          className="pt-px text-[13px] text-muted-foreground tabular-nums"
           dateTime={new Date(line.at).toISOString()}
         >
           {formatClock(line.at, timeZone)}
@@ -137,7 +137,7 @@ function Line({
         <button
           aria-label={`Pin ${formatClock(line.at, timeZone)} on the axis`}
           aria-pressed={pinned}
-          className="self-start pt-px text-left text-[13px] text-dim tabular-nums hover:text-foreground"
+          className="self-start pt-px text-left text-[13px] text-muted-foreground tabular-nums hover:text-foreground"
           onClick={() => {
             onPick(line);
           }}
@@ -206,9 +206,7 @@ export function ActivityListBody({
         // The same day can head two groups only if lines arrive out of order.
         // oxlint-disable-next-line react/no-array-index-key
         <section className="mt-5 first:mt-0" key={`${String(index)}-${String(group.key)}`}>
-          <h2 className="mb-1 text-[11px] font-semibold tracking-[0.08em] text-dim uppercase">
-            {group.heading}
-          </h2>
+          <h2 className="mb-1 text-[13px] font-semibold text-muted-foreground">{group.heading}</h2>
           <ol>
             {group.entries.map((line) => (
               <Line

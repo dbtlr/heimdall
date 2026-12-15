@@ -237,7 +237,7 @@ function SystemPage() {
         {charts && (
           <div className="lg:hidden">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-semibold">
+              <h2 className="text-base font-semibold">
                 {search.tab === 'vitals' ? 'Vitals' : 'Sessions'}
               </h2>
               <RangePicker current={detail.range} />
@@ -265,7 +265,7 @@ function SystemPage() {
         )}
         {search.tab === 'records' && (
           <>
-            <h2 className="text-lg font-semibold">Records</h2>
+            <h2 className="text-base font-semibold">Records</h2>
             {detail.harnesses !== undefined && (
               <SystemFacts detail={{ ...detail, latest: undefined }} />
             )}

@@ -14,7 +14,7 @@ export function SystemOpenConditions({ items, now }: { items: readonly Attention
   const attention = withoutNotesShownElsewhere(items);
   return (
     <>
-      <h2 className="mb-2 text-lg font-semibold">Open Conditions</h2>
+      <h2 className="mb-2 text-base font-semibold">Open Conditions</h2>
       {attention.length === 0 ? (
         <p className="card-surface rounded-xl border p-4 text-base">
           No open Condition or uncertain evidence.
@@ -38,7 +38,7 @@ export function SystemMaintenance({ items, now }: { items: readonly Attention[];
   }
   return (
     <section className="mt-4">
-      <h2 className="mb-2 text-lg font-semibold">Maintenance</h2>
+      <h2 className="mb-2 text-base font-semibold">Maintenance</h2>
       <ul className="card-surface rounded-xl border px-4 py-1.5 text-[13px]">
         {notes.map((item) => (
           <li className="border-t first:border-t-0" key={item.conditionId}>
@@ -48,7 +48,7 @@ export function SystemMaintenance({ items, now }: { items: readonly Attention[];
             >
               <ConditionGlyph kind="note" />
               <span className="min-w-0 flex-1 wrap-anywhere">{itemName(item)}</span>
-              <span className="flex-none text-xs text-dim tabular-nums">
+              <span className="flex-none text-xs text-muted-foreground tabular-nums">
                 open {formatSpanShort(Math.max(0, now - item.firstDetected))}
               </span>
             </AttentionLink>

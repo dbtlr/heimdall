@@ -8,6 +8,8 @@ import { formatCost } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import { AGENTS_BREAKDOWNS } from '../server/agents-overview-types.ts';
 import type { AgentsBreakdown } from '../server/agents-overview-types.ts';
+import { viewLink, ViewLinkLabel, ViewLinks } from './patterns/view-links.tsx';
+import { BUTTON_LOOKS } from './ui/button-look.ts';
 
 export const SWITCH_LABELS: Record<AgentsBreakdown, string> = {
   harness: 'Harness',
@@ -16,28 +18,24 @@ export const SWITCH_LABELS: Record<AgentsBreakdown, string> = {
   system: 'System',
 };
 
-// The segmented switch between the four ways to split the cost. Choosing one
-// clears the pick, which belongs to the previous key.
+// The links between the four ways to split the cost. Choosing one clears the
+// pick, which belongs to the previous key, and replaces the history entry.
 export function AgentsBreakdownSwitch({ current }: { current: AgentsBreakdown }) {
   return (
-    <nav aria-label="Break down by" className="flex rounded-[10px] border bg-background p-[3px]">
+    <ViewLinks label="Break down by">
       {AGENTS_BREAKDOWNS.map((by) => (
         <Link
-          aria-current={by === current ? 'true' : undefined}
-          className={cn(
-            'flex min-h-11 items-center justify-center rounded-lg px-3 text-[15px] text-muted-foreground',
-            by === current && 'bg-accent font-semibold text-foreground',
-          )}
+          {...viewLink(by === current)}
           key={by}
           replace
           resetScroll={false}
           search={(previous) => ({ ...previous, by, page: undefined, pick: undefined })}
           to="."
         >
-          {SWITCH_LABELS[by]}
+          <ViewLinkLabel>{SWITCH_LABELS[by]}</ViewLinkLabel>
         </Link>
       ))}
-    </nav>
+    </ViewLinks>
   );
 }
 
@@ -49,15 +47,16 @@ const costText = (row: BreakdownRow) => {
 };
 
 // One key of the legend: its color, name, cost, and share. Tapping it picks
-// the key, which filters the Sessions; tapping the picked key clears it.
+// the key, which filters the Sessions; tapping the picked key clears it. A
+// long name wraps rather than hiding behind a tooltip.
 function LegendKey({ picked, row }: { picked: boolean; row: BreakdownRow }) {
   return (
     <li>
       <Link
         aria-current={picked ? 'true' : undefined}
         className={cn(
-          'flex min-h-11 max-w-full items-center gap-2 rounded-lg border px-2.5 text-sm transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-          picked && 'border-select bg-select/15',
+          'flex min-h-11 max-w-full items-center gap-x-2 rounded-lg border px-2.5 py-1 text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+          picked && 'border-select bg-secondary font-semibold',
         )}
         resetScroll={false}
         search={(previous) => ({
@@ -65,7 +64,6 @@ function LegendKey({ picked, row }: { picked: boolean; row: BreakdownRow }) {
           page: undefined,
           pick: picked ? undefined : row.key,
         })}
-        title={row.name}
         to="."
       >
         <span
@@ -73,7 +71,7 @@ function LegendKey({ picked, row }: { picked: boolean; row: BreakdownRow }) {
           className="size-2.5 shrink-0 rounded-[3px]"
           style={{ background: row.color }}
         />
-        <span className="min-w-0 truncate">{row.name}</span>
+        <span className="min-w-0 wrap-anywhere">{row.name}</span>
         <b
           className={cn(
             'shrink-0 font-semibold tabular-nums',
@@ -118,7 +116,7 @@ export function AgentsLegend({
             <li>
               <button
                 aria-expanded={expanded}
-                className="min-h-11 rounded-lg px-2.5 text-sm text-muted-foreground"
+                className={BUTTON_LOOKS.text}
                 onClick={() => {
                   setExpanded(!expanded);
                 }}
@@ -134,7 +132,9 @@ export function AgentsLegend({
             Open {pick} ›
           </Link>
         )}
-        <span className="hidden text-sm text-dim sm:inline">Pick a key to filter the table</span>
+        <span className="hidden text-sm text-muted-foreground sm:inline">
+          Pick a key to filter the table
+        </span>
       </div>
       {rows.some((row) => row.pricing !== 'exact') && (
         <p className="mt-2 text-sm text-muted-foreground">

@@ -3,12 +3,17 @@ import type { ListedService } from '../server/system-detail-types.ts';
 // A Service's installed version as the Hub derived it, or a muted "unknown"
 // when it could not.
 export function InstalledVersion({ version }: { version: string | null }) {
-  return version ?? <span className="text-muted-foreground">unknown</span>;
+  return version === null ? (
+    <span className="text-muted-foreground">unknown</span>
+  ) : (
+    <span className="font-mono">{version}</span>
+  );
 }
 
-// A Service's installed version and, when one is offered, the update to it in
-// the violet accent tag. A long version, such as an image digest, wraps inside
-// a narrow card.
+// A Service's installed version and, when one is offered, the update to it,
+// named in words: an update is neither a selection nor a Condition, so it
+// takes neutral ink. A long version, such as an image digest, wraps inside a
+// narrow card.
 export function ServiceVersion({
   service,
 }: {
@@ -17,15 +22,12 @@ export function ServiceVersion({
   const { update, version } = service;
   return (
     <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-      <span className="font-mono text-xs wrap-anywhere text-muted-foreground tabular-nums">
+      <span className="text-xs wrap-anywhere text-muted-foreground">
         <InstalledVersion version={version} />
       </span>
       {update !== undefined && (
-        <span
-          className="rounded-md bg-select/15 px-1.5 font-mono text-xs wrap-anywhere text-select tabular-nums"
-          data-update={update}
-        >
-          → {update}
+        <span className="text-xs wrap-anywhere text-foreground" data-update={update}>
+          Update <span className="font-mono">{update}</span>
         </span>
       )}
     </span>

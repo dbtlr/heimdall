@@ -84,11 +84,7 @@ function ProcessList({ processes }: { processes: readonly BucketProcess[] }) {
 }
 
 function Heading({ children }: { children: ReactNode }) {
-  return (
-    <p className="mt-3.5 mb-2 text-[11px] font-semibold tracking-[0.08em] text-dim uppercase">
-      {children}
-    </p>
-  );
+  return <p className="mt-3.5 mb-2 text-[13px] font-semibold text-muted-foreground">{children}</p>;
 }
 
 // The panel that inspects one bucket of a long range: its CPU, memory, and
@@ -130,7 +126,7 @@ export function BucketInspector({
               pinned {bucket.bucketMs >= DAY_MS ? 'day' : 'bucket'}
             </span>
           </p>
-          <p className="mb-2 text-[11.5px] text-dim">
+          <p className="mb-2 text-xs text-muted-foreground">
             One {widthWords(bucket.bucketMs)} bucket:{' '}
             {bucket.rollups === 0 ? 'no Vitals' : `${String(bucket.rollups)} five-minute rollups`}
           </p>

@@ -84,7 +84,7 @@ localStorage.setItem('heimdall:appearance', 'light');
 location.reload();
 ```
 
-Use `dark` for Dusk and `system` to follow the device. To return to the default, run `localStorage.removeItem('heimdall:appearance')` and reload. The header and phone tab bar keep their plum colors in both themes. Use a test origin, such as a different port, so a choice does not reach the dashboard you use every day.
+Use `dark` for Dusk and `system` to follow the device. To return to the default, run `localStorage.removeItem('heimdall:appearance')` and reload. The header keeps its plum colors in both themes. The phone tab bar is plum in Dusk and warm white in Daylight. Use a test origin, such as a different port, so a choice does not reach the dashboard you use every day.
 
 Use **Services** to check status words and marks together. Tab through the rows and check the focus indicator. On a Session’s **Cost** tab, check the process labels against the solid Harness fills. Use the [contrast thresholds](DESIGN.md#use-slate-consistently) on the rendered backgrounds.
 
@@ -101,7 +101,7 @@ bun run --cwd packages/dashboard playwright-core install --only-shell chromium
 bun packages/dashboard/scripts/check-inter.ts http://127.0.0.1:3000
 ```
 
-The [check](scripts/check-inter.ts) delays the font at 390 px in Dusk and Daylight with JavaScript, and in Dusk without it. It fails if the Activity time axis or Home’s Systems section moves when Inter loads. If it fails, check which local fallback the browser used and compare line breaks before and after the swap.
+The [check](scripts/check-inter.ts) delays the font at 390 px in Dusk and Daylight with JavaScript, and in Dusk without it. It fails if the Activity time axis or Home’s Systems section moves when Inter loads. A failure lists each text block above the section whose line count or height changed, with its text. Check which local fallback the browser used, then keep that text off a line break that the two faces place differently.
 
 ## Check the theme on first paint
 
@@ -119,8 +119,25 @@ The [check](scripts/check-appearance.ts) opens **Services** in a new browser con
 - A choice another tab stores applies without a reload.
 - Without JavaScript, the page shows Dusk.
 - The header and status area stay plum at 390, 768, 1024, and 1440 px in both themes.
+- At 320, 390, and 430 px, the phone tab bar is warm white in Daylight and plum in Dusk. The check compares each surface, the tab ink, weights, and icon strokes, the Services badge and its ring, the focus ring, and the 56 px targets. It also checks that a three-digit badge clears the next icon and that the bar stays at the bottom after scrolling. From 640 px the bar is hidden.
 
 Against `bun run dev`, the check also fails on React hydration warnings. Production builds do not log them.
+
+## Check the shared controls
+
+The [pattern catalog](src/components/patterns/README.md) lists the shared controls. On the development server, open `/dev/patterns` to try one example of each. Use the same seeded production build to check them in a browser.
+
+```sh
+bun packages/dashboard/scripts/check-controls.ts http://127.0.0.1:3000
+```
+
+The [check](scripts/check-controls.ts) opens **Services** and a Session's **Trace** in new browser contexts. It fails if the server omits **Filter** or the checked **Show** choice, if Escape, **Cancel** or a press outside changes the URL, or if focus does not return to **Filter**. It also checks **Show** in the Services dialog, Back, a touch sheet, right to left, 44 px targets and 4.5:1 text in Dusk and Daylight at 390, 768, 1024 and 1440 px.
+
+To compare what a change costs, run the [route measurement](scripts/measure-routes.ts) before and after it. It prints the scripts, styles and fonts each pilot route loads, and any console warning.
+
+```sh
+bun packages/dashboard/scripts/measure-routes.ts http://127.0.0.1:3000
+```
 
 ## Mobile status area
 

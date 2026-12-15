@@ -112,7 +112,7 @@ export function SampleInspector({
               <b className="font-semibold">{sample.load1.toFixed(1)}</b>
             </dd>
           </dl>
-          <p className="mt-3.5 mb-2 text-[11px] font-semibold tracking-[0.08em] text-dim uppercase">
+          <p className="mt-3.5 mb-2 text-[13px] font-semibold text-muted-foreground">
             Harness processes
           </p>
           {sample.processes.length === 0 && sample.unlinked.length === 0 ? (

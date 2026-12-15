@@ -23,7 +23,9 @@ function Figure({ children, label, of }: { children: ReactNode; label: string; o
       <dt className="text-[13px] text-muted-foreground">{label}</dt>
       <dd className="text-[19px] leading-tight font-semibold tabular-nums">
         {children}
-        {of !== undefined && <span className="text-[13px] font-normal text-dim"> / {of}</span>}
+        {of !== undefined && (
+          <span className="text-[13px] font-normal text-muted-foreground"> / {of}</span>
+        )}
       </dd>
     </div>
   );
