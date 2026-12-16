@@ -10,6 +10,8 @@ import { issueCode } from '../pairing.ts';
 import { storeToken } from '../tokens.ts';
 import { migratedDatabase } from './postgres.ts';
 
+export { startTestServer, stopTestServer } from './postgres.ts';
+
 // Revokes a System's token, as `heimdall-hub unpair` does.
 export { unpair } from '../pairing.ts';
 

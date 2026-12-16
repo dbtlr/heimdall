@@ -21,7 +21,7 @@ export default defineConfig({
   optimizeDeps: { exclude: ['bun'] },
   plugins: [
     tailwindcss(),
-    tanstackStart(),
+    tanstackStart({ router: { routeFileIgnorePattern: '\\.test\\.tsx?$' } }),
     nitro({ preset: 'standard', serveStatic: 'inline' }),
     // React's plugin must come after Start's.
     viteReact(),

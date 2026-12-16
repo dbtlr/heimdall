@@ -1,6 +1,5 @@
-import { refreshSessionInsight, startHub } from '@heimdall/hub/testing';
+import { refreshSessionInsight, startHub, stopTestServer } from '@heimdall/hub/testing';
 
-import { stopTestServer } from '../../hub/src/testing/postgres.ts';
 import { AGENTS_RANGES } from '../src/server/agents-overview-types.ts';
 import { readAgentsOverview } from '../src/server/agents-overview.ts';
 

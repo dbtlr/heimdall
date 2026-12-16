@@ -1,13 +1,11 @@
 import { beforeAll, expect, test } from 'bun:test';
 
-import { startHub } from '@heimdall/hub/testing';
+import { startHub, startTestServer } from '@heimdall/hub/testing';
 
 import { readSnapshot, settleAll } from './snapshot.ts';
 
 // A test run on its own would otherwise pay for `initdb` within its timeout.
-beforeAll(async () => {
-  await using _h = await startHub();
-}, 60_000);
+beforeAll(startTestServer, 60_000);
 
 test('a snapshot reads in one repeatable-read transaction with JIT off, and a failed read propagates', async () => {
   await using h = await startHub();

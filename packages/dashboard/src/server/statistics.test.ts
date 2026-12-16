@@ -396,7 +396,7 @@ test('refresh pages share API cursors and count whole-window outcomes and losses
 });
 
 test('the statistics tools refuse invalid inputs with the API’s reason and refuse an unmigrated Hub', async () => {
-  await using h = await startHub();
+  await using h = await startHub({ fresh: true });
   await using mcp = await connectTo(h);
   const window = { from: '2026-12-01T00:00Z', to: '2026-12-02T00:00Z' };
   const check = async (name: string, args: Record<string, string>, reason?: string) => {
