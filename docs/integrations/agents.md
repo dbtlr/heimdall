@@ -4,7 +4,7 @@ description: "Connect a coding agent to the dashboard's MCP server to investigat
 
 # Let an agent read fleet health and Session costs
 
-Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can also check the Hub’s refresh work in **Doctor** and estimate the list-price cost of Sessions in **Agents**. Each tool reads one snapshot using the same data as the corresponding dashboard page. The agent needs no database role and no push to parse.
+Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each tool reads one snapshot. The agent needs no database role and no push to parse.
 
 The dashboard serves a Model Context Protocol (MCP) server at `/mcp`. The agent's Harness starts each request, and the dashboard reads the Hub's database to answer.
 

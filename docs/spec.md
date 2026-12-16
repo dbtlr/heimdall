@@ -1217,9 +1217,9 @@ An answer holds at most 200 jobs, the first 200 in that order. `omitted.jobs` co
 
 ### Hub statistics
 
-Three tools let an agent read what Doctor shows about the Hub's archive and refresh work. They read the statistics with the same reads as the [statistics API](#statistics-api). `hub_statistics` answers with each statistic's latest reading, `hub_statistics_daily` with stored daily readings, and `hub_refresh_passes` with refresh passes. Their schemas live in `packages/schema/src/statistics-read.ts`.
+The three tools share the [statistics API](#statistics-api) reads. `hub_statistics` and `hub_statistics_daily` return the latest and daily readings shown in Doctor. `hub_refresh_passes` returns individual refresh passes from the API. Their schemas live in `packages/schema/src/statistics-read.ts`.
 
-The answers hold aggregates only, as the API's do: no System or Session identifier, transcript path, content, or error text. A reading, a pass, `summarizedThrough`, `expectedThrough`, and `pending` have the API's form and meaning. A tool's pages are smaller than the API's, so an answer fits in an agent's context. A cursor names a position, not a page, so a cursor from the API works in the matching tool, and the reverse. Each answer opens with `now`, the dashboard's clock when it read. `pending` and `expectedThrough` are judged as of `now`.
+The answers hold aggregates only, as the API's do: no System or Session identifier, transcript path, content, or error text. A reading, a pass, `summarizedThrough`, `expectedThrough`, and `pending` have the API's form and meaning. A tool's pages are smaller than the API's, so an answer fits in an agent's context. A cursor names a position, not a page, so a cursor from the API works in the matching tool, and the reverse. Each answer includes `now`, the dashboard's clock at the time of the read. `pending` and `expectedThrough` are judged as of `now`.
 
 Each of these answers with a tool error of one sentence:
 
