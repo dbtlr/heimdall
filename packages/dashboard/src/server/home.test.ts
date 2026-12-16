@@ -2,11 +2,11 @@ import { describe, expect, test } from 'bun:test';
 
 import { NOW, push, report, startHub, storeToken, timeline, unpair } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
-import type { SQL } from 'bun';
 
 import { changeWords } from '../lib/home-changes.ts';
 import { maintenanceCard } from '../lib/home-maintenance.ts';
 import { maintenanceSummary } from '../lib/maintenance.ts';
+import { countingSql } from './counting-sql.ts';
 import { readHome } from './home.ts';
 import { readMaintenance } from './maintenance.ts';
 
@@ -96,31 +96,6 @@ const recordJob = async (h: Hub, system: string, name: string, exitStatus?: numb
       VALUES (${system}, ${name}, ${run}::text::jsonb)
     `;
   }
-};
-
-const counting = (sql: SQL) => {
-  let statements = 0;
-  const wrap = (target: SQL): SQL =>
-    new Proxy(target, {
-      apply: (fn, _this, args: unknown[]) => {
-        const [first] = args;
-        if (Array.isArray(first) && 'raw' in first) {
-          statements += 1;
-        }
-        return Reflect.apply(fn, target, args);
-      },
-      get: (held, property) => {
-        const value: unknown = Reflect.get(held, property, held);
-        if (property === 'begin' && typeof value === 'function') {
-          return (...args: unknown[]) => {
-            const work = args.at(-1) as (tx: SQL) => unknown;
-            return Reflect.apply(value, held, [...args.slice(0, -1), (tx: SQL) => work(wrap(tx))]);
-          };
-        }
-        return typeof value === 'function' ? value.bind(held) : value;
-      },
-    });
-  return { sql: wrap(sql), statements: () => statements };
 };
 
 describe('readHome', () => {
@@ -342,7 +317,7 @@ describe('readHome', () => {
   test('executes a constant number of SQL statements regardless of fleet size', async () => {
     await using h = await startHub();
     const statementsFor = async () => {
-      const counted = counting(h.db.sql);
+      const counted = countingSql(h.db.sql);
       await readHome(counted.sql, { now: NOW, timeZone: 'Europe/Berlin', unpaired: false });
       return counted.statements();
     };
