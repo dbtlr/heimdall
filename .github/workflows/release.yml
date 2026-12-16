@@ -62,8 +62,9 @@ jobs:
           fi
 
       # The Collector's Vitals are platform code, so its tests run on every
-      # target. The Hub's tests need PostgreSQL and run in CI on linux-x64.
+      # target. On pull requests, CI already runs the full suite on linux-x64.
       - name: Test on the target platform
+        if: github.ref_type == 'tag' || matrix.target != 'linux-x64'
         run: bun test packages/schema packages/collector packages/release
 
       # The dashboard's pages, server functions, and assets build into one
@@ -94,10 +95,12 @@ jobs:
           done
 
       - uses: actions/upload-artifact@v7
+        if: github.ref_type == 'tag'
         with:
           name: heimdall-${{ matrix.target }}
           path: dist/heimdall-*-${{ matrix.target }}
           if-no-files-found: error
+          retention-days: 7
 
   publish:
     needs: build

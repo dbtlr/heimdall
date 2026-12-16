@@ -162,6 +162,10 @@ export const startTestServer = async () => {
   await testServer();
 };
 
+// Starts the test server if needed and returns its base connection URL, so a
+// multi-process test runner can share one throwaway cluster across shards.
+export const testServerUrl = () => testServer();
+
 const SHARED_APP = 'heimdall_shared';
 
 // A single migrated template database cloned with CREATE DATABASE ... TEMPLATE
@@ -273,11 +277,56 @@ const createShared = async () => {
           ];
     }),
   );
+  // Forbid permanent DDL on the shared database so forgetting `{ fresh: true }`
+  // fails at the offending test instead of corrupting a later file. Temporary
+  // tables (`pg_temp*`) stay allowed, and `reset` opts in via `heimdall.allow_ddl`.
+  try {
+    await own.unsafe(`
+      BEGIN;
+      SET LOCAL heimdall.allow_ddl = 'on';
+      CREATE FUNCTION public._heimdall_forbid_shared_ddl() RETURNS event_trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF current_setting('heimdall.allow_ddl', true) = 'on' THEN
+          RETURN;
+        END IF;
+        IF EXISTS (
+          SELECT 1 FROM pg_event_trigger_ddl_commands()
+          WHERE schema_name IS NULL OR schema_name NOT LIKE 'pg\\_temp%'
+        ) THEN
+          RAISE EXCEPTION 'DDL (%) on the shared test database is forbidden; pass { fresh: true } to migratedDatabase() or startHub()', tg_tag;
+        END IF;
+      END;
+      $$;
+      CREATE FUNCTION public._heimdall_forbid_shared_drop() RETURNS event_trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF current_setting('heimdall.allow_ddl', true) = 'on' THEN
+          RETURN;
+        END IF;
+        IF EXISTS (
+          SELECT 1 FROM pg_event_trigger_dropped_objects()
+          WHERE NOT is_temporary
+        ) THEN
+          RAISE EXCEPTION 'DDL (%) on the shared test database is forbidden; pass { fresh: true } to migratedDatabase() or startHub()', tg_tag;
+        END IF;
+      END;
+      $$;
+      CREATE EVENT TRIGGER _heimdall_forbid_shared_ddl ON ddl_command_end
+        EXECUTE FUNCTION public._heimdall_forbid_shared_ddl();
+      CREATE EVENT TRIGGER _heimdall_forbid_shared_drop ON sql_drop
+        EXECUTE FUNCTION public._heimdall_forbid_shared_drop();
+      COMMIT;
+    `);
+  } catch (error) {
+    await own.close().catch(() => undefined);
+    await db[Symbol.asyncDispose]().catch(() => undefined);
+    throw error;
+  }
   const reset = [
     // End any extra connections an earlier test opened (leaving the reused shared pool intact).
     `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
      WHERE datname = current_database() AND pid <> pg_backend_pid() AND application_name <> '${SHARED_APP}'`,
     'BEGIN',
+    "SET LOCAL heimdall.allow_ddl = 'on'",
     'SET LOCAL session_replication_role = replica',
     `DO $$
      DECLARE
