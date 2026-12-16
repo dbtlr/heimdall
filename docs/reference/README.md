@@ -5,6 +5,7 @@
 | Flags, environment variables, file keys, and defaults | [Configuration](configuration.md) |
 | Service commands, log paths, and restart behavior | [Services](services.md) |
 | Pairing, health, and Report responses | [HTTP endpoints](http.md) |
+| MCP tool inputs and limits | [MCP server](http.md#mcp-server) |
 | Dashboard pages and behavior | [Dashboard](dashboard.md) |
 | Provisioner input and limits | [Record fields](../spec.md#fields) |
 | Alert levels, recovery, and history | [Condition levels](../spec.md#condition-levels-and-history) and [System Conditions](../spec.md#system-conditions) |

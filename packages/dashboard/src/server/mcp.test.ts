@@ -3,13 +3,13 @@ import { expect, test } from 'bun:test';
 import { NOW, push, report, startHub, timeline, unpair } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 import { FleetHealthReadSchema } from '@heimdall/schema';
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import type { SQL } from 'bun';
+import type { Client } from '@modelcontextprotocol/client';
 
 import { Route } from '../routes/mcp.ts';
 import { readFleetGlance } from './fleet-overview.ts';
-import { mcpHandler } from './mcp.ts';
+import { connect, connectThrough, connectTo, textOf } from './mcp-testing.ts';
 
+const TOOL_NAMES = ['fleet_health', 'system_vitals', 'system_services', 'system_jobs'];
 const MINUTE = 60_000;
 
 const { addCondition } = timeline(NOW);
@@ -23,42 +23,6 @@ const hear = async (h: Hub, system: string, receivedAt = NOW) => {
   });
   expect(response.status).toBe(200);
 };
-
-// An MCP client connected over loopback to `answer`, as a client reaches the
-// dashboard.
-const connectThrough = async (answer: (request: Request) => Promise<Response>) => {
-  const server = Bun.serve({ fetch: answer, hostname: '127.0.0.1', port: 0 });
-  const url = new URL('/mcp', server.url);
-  const client = new Client({ name: 'heimdall-test', version: '0.0.0' });
-  await client.connect(new StreamableHTTPClientTransport(url));
-  return {
-    client,
-    url,
-    [Symbol.asyncDispose]: async () => {
-      await client.close();
-      await server.stop(true);
-    },
-  };
-};
-
-// A client of the dashboard's MCP handler reading `database` at `NOW`.
-// `errors` holds what the handler reported.
-const connect = async (database: () => Promise<SQL>) => {
-  const errors: unknown[] = [];
-  const handler = mcpHandler({ database, now: () => NOW, onError: (error) => errors.push(error) });
-  const connected = await connectThrough((request) => handler.fetch(request));
-  return {
-    client: connected.client,
-    errors,
-    url: connected.url,
-    [Symbol.asyncDispose]: () => connected[Symbol.asyncDispose](),
-  };
-};
-
-const connectTo = (h: Hub) => connect(() => Promise.resolve(h.db.sql));
-
-const textOf = (result: Awaited<ReturnType<Client['callTool']>>) =>
-  result.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
 
 // The tool's answer to `input`, which must be one the contract's schema takes.
 const health = async (client: Client, input: Record<string, unknown> = {}) => {
@@ -121,14 +85,18 @@ test('an alert is read with its System, level and reason, as the fleet glance ho
   );
 });
 
-test('the server offers one read-only tool, and no resource or prompt', async () => {
+test('the server offers four read-only tools, and no resource or prompt', async () => {
   await using h = await startHub();
   await using mcp = await connectTo(h);
 
   const { tools } = await mcp.client.listTools();
 
-  expect(tools.map(({ name }) => name)).toEqual(['fleet_health']);
-  expect(tools[0]?.annotations).toMatchObject({ destructiveHint: false, readOnlyHint: true });
+  expect(tools.map(({ name }) => name)).toEqual(TOOL_NAMES);
+  for (const tool of tools) {
+    expect(tool.annotations).toMatchObject({ destructiveHint: false, readOnlyHint: true });
+    expect(tool.inputSchema.additionalProperties).toBe(false);
+    expect(tool.outputSchema?.additionalProperties).toBe(false);
+  }
   expect(Object.keys(mcp.client.getServerCapabilities() ?? {})).toEqual(['tools']);
   expect(mcp.client.getServerVersion()?.name).toBe('heimdall');
 });
@@ -208,11 +176,11 @@ test.each([
   expect(mcp.errors).toEqual([]);
 });
 
-test('a database that cannot be read is a tool error, never an empty fleet', async () => {
+test.each(TOOL_NAMES)('%s returns a tool error when the database cannot be read', async (name) => {
   const down = new Error('connection refused');
   await using mcp = await connect(() => Promise.reject(down));
 
-  const result = await mcp.client.callTool({ arguments: {}, name: 'fleet_health' });
+  const result = await mcp.client.callTool({ arguments: { system: 'laptop-1' }, name });
 
   expect(result.isError).toBe(true);
   expect(result.structuredContent).toBeUndefined();
@@ -227,7 +195,7 @@ test('the /mcp route answers an MCP client, and answers GET with 405', async () 
   const route = any as (context: { request: Request }) => Promise<Response>;
   await using mcp = await connectThrough((request) => route({ request }));
 
-  expect((await mcp.client.listTools()).tools.map(({ name }) => name)).toEqual(['fleet_health']);
+  expect((await mcp.client.listTools()).tools.map(({ name }) => name)).toEqual(TOOL_NAMES);
   expect((await fetch(mcp.url)).status).toBe(405);
 });
 
@@ -267,7 +235,7 @@ test.each([
     expect(listed.headers.get('content-type')).toStartWith('application/json');
     expect(await listed.json()).toMatchObject({
       id: 1,
-      result: { tools: [{ name: 'fleet_health' }] },
+      result: { tools: TOOL_NAMES.map((name) => ({ name })) },
     });
   },
 );

@@ -3,6 +3,7 @@
 // Systems page's tiles read as a glance; and the ranges a System page shows.
 // Times are epoch milliseconds.
 
+import { SYSTEM_RANGES } from '@heimdall/schema';
 import type { ConditionKind, ConditionLevel, ConditionTransition } from '@heimdall/schema';
 
 import type { Attention } from './attention-types.ts';
@@ -11,7 +12,7 @@ import type { Disk } from './system-detail-types.ts';
 // The System page's ranges. Up to 7 d its charts draw the Hub's 5-minute
 // rollups as they are; the long ranges re-bin them into wider buckets, since
 // the raw samples behind the inspector are kept only 14 days (ADR-0008).
-export const RANGES = ['6h', '12h', '24h', '7d', '30d', '1y'] as const;
+export const RANGES = SYSTEM_RANGES;
 export type Range = (typeof RANGES)[number];
 
 export const LONG_RANGES = ['30d', '1y'] as const;

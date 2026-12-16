@@ -187,8 +187,10 @@ type SystemRow = {
   collector_platform: string | null;
   collector_version: string | null;
   last_seen_at: Date | null;
+  needs_attention: boolean;
   paired: boolean;
   sleeps: boolean | null;
+  time_zone: string | null;
 };
 
 type LatestRow = {
@@ -202,6 +204,29 @@ type LatestRow = {
   t: Date;
   uptime_seconds: number;
 };
+
+// Identity and status apply even before the first Report or after unpairing.
+export const readSystemRow = async (sql: SQL, name: string) => {
+  const [system]: SystemRow[] = await sql`
+    SELECT s.time_zone, s.cpu_cores, s.last_seen_at, s.sleeps,
+           s.collector_platform, s.collector_arch, s.collector_version,
+           p.system IS NOT NULL AS paired,
+           EXISTS (SELECT 1 FROM conditions
+                   WHERE system = ${name} AND cleared_at IS NULL AND level <> 'note') AS needs_attention
+    FROM paired_systems p
+    FULL JOIN systems s ON s.name = p.system
+    WHERE coalesce(p.system, s.name) = ${name}
+  `;
+  return system;
+};
+
+export const readLatestSample = (sql: SQL, name: string): Promise<LatestRow[]> => sql`
+  SELECT t, cpu_busy_percent, memory_total_bytes::float8 AS memory_total_bytes,
+         memory_used_bytes::float8 AS memory_used_bytes, uptime_seconds,
+         load_1, load_5, load_15, disks
+  FROM vitals_samples WHERE system = ${name}
+  ORDER BY t DESC LIMIT 1
+`;
 
 type VitalsRow = BucketRow & {
   load: number;
@@ -487,13 +512,7 @@ const readSystemDetailSnapshot = async (
     timeZone = 'UTC',
   }: { name: string; now: number; range: Range; timeZone?: string | undefined },
 ): Promise<SystemDetail | undefined> => {
-  const [system]: SystemRow[] = await sql`
-    SELECT s.cpu_cores, s.last_seen_at, s.sleeps, s.collector_platform, s.collector_arch, s.collector_version,
-           p.system IS NOT NULL AS paired
-    FROM paired_systems p
-    FULL JOIN systems s ON s.name = p.system
-    WHERE coalesce(p.system, s.name) = ${name}
-  `;
+  const system = await readSystemRow(sql, name);
   if (system === undefined) {
     return undefined;
   }
@@ -514,7 +533,6 @@ const readSystemDetailSnapshot = async (
     cores,
     stretches,
     marks,
-    open,
     silenced,
     changes,
     limits,
@@ -526,20 +544,13 @@ const readSystemDetailSnapshot = async (
     CoresRow[],
     StretchRow[],
     ConditionRow[],
-    { n: number }[],
     Map<string, number>,
     ServiceChange[],
     ConditionLimitSet | undefined,
     DiskTrend[],
   ] = await Promise.all([
     sql`SELECT installs FROM harness_installs WHERE system = ${name}`,
-    sql`
-      SELECT t, cpu_busy_percent, memory_total_bytes::float8 AS memory_total_bytes,
-             memory_used_bytes::float8 AS memory_used_bytes, uptime_seconds,
-             load_1, load_5, load_15, disks
-      FROM vitals_samples WHERE system = ${name}
-      ORDER BY t DESC LIMIT 1
-    `,
+    readLatestSample(sql, name),
     edges === undefined
       ? readVitalsRollups(sql, { from, name, to: now })
       : readVitalsBuckets(sql, { edges: edges.buckets, name, to: now }),
@@ -574,7 +585,6 @@ const readSystemDetailSnapshot = async (
         AND (cleared_at IS NULL OR (raised_at <= ${toAt} AND cleared_at >= ${laneFrom}))
       ORDER BY raised_at, id
     `,
-    sql`SELECT count(*)::int AS n FROM conditions WHERE system = ${name} AND cleared_at IS NULL AND level <> 'note'`,
     readSilencedUntil(sql, { now, systems: [name] }),
     readServiceChanges(sql, { now, since: changesFrom, system: name }),
     readConditionLimits(sql, name),
@@ -671,7 +681,7 @@ const readSystemDetailSnapshot = async (
     silencedUntil: silenced.get(name),
     sleeps,
     status: laneStatus({
-      hasOpenCondition: (open[0]?.n ?? 0) > 0,
+      hasOpenCondition: system.needs_attention,
       lastSeenAt,
       now,
       paired: system.paired,

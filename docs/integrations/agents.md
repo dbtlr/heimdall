@@ -1,10 +1,10 @@
 ---
-description: "Connect a coding agent to the dashboard's MCP server and ask which Systems need attention."
+description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Vitals, Services, and jobs."
 ---
 
 # Let an agent read fleet health
 
-Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. The agent reads the same snapshot as **Home**. It needs no database role and no push to parse.
+Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can then investigate a System’s Vitals, Services, and jobs. Each tool reads one snapshot using the same data as the corresponding dashboard page. The agent needs no database role and no push to parse.
 
 The dashboard serves a Model Context Protocol (MCP) server at `/mcp`. The agent's Harness starts each request, and the dashboard reads the Hub's database to answer.
 
@@ -35,10 +35,21 @@ curl -fsS http://127.0.0.1:3000/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-This excerpt from an HTTP 200 response shows the one tool. It omits the title, description, annotations, and schemas.
+This excerpt from an HTTP 200 response shows the tool names. It omits the titles, descriptions, annotations, and schemas.
 
 ```json
-{ "result": { "tools": [{ "name": "fleet_health" }] }, "jsonrpc": "2.0", "id": 1 }
+{
+  "result": {
+    "tools": [
+      { "name": "fleet_health" },
+      { "name": "system_vitals" },
+      { "name": "system_services" },
+      { "name": "system_jobs" }
+    ]
+  },
+  "jsonrpc": "2.0",
+  "id": 1
+}
 ```
 
 If the request fails with 406, check that the `accept` header names both types.
@@ -69,7 +80,7 @@ If the request fails with 406, check that the `accept` header names both types.
    heimdall: http://127.0.0.1:3000/mcp (HTTP) - ✔ Connected
    ```
 
-3. Start Claude Code in that project and ask a question the tool answers, such as "Which Systems need attention?"
+3. Start Claude Code in that project and ask "Which Systems need attention?"
 
    Claude Code asks for permission before the first call to `fleet_health`.
 
@@ -124,10 +135,28 @@ Check these fields before you act on an answer.
 | `evidence` | `current`, `old`, or `unknown`. | `current` means the evidence is recent, not that it repeated the failure. A Drift, low disk, or job Condition is `current` on recency alone. |
 | `open` | A complete count for each level. | `note` includes notes that **Home** leaves to **Services** and **Maintenance**. |
 
-An answer holds at most 100 Systems and 200 Conditions. `omitted` counts what the answer left out. To give one System the whole limit, pass `system`. The limit still applies, so check `omitted` in that answer too.
+An answer holds at most 100 Systems, 200 Conditions, and 200 evidence gaps. `omitted` counts what the answer left out. To give one System the whole limit, pass `system`. The limit still applies, so check `omitted` in that answer too.
 
 An unknown System name or a database the dashboard cannot read returns a tool error with a one-sentence reason. Neither returns an empty fleet.
 
-See the [MCP server](../spec.md#mcp-server) contract for every field, the ordering, and the limits.
+## Investigate one System
+
+Use the exact `system` from `fleet_health`, even for an unpaired System. Each call reads a new snapshot. Compare `now` and `lastSeenAt` before you treat an observation as current.
+
+| Ask the agent | Tool | Example arguments |
+| --- | --- | --- |
+| Did CPU or memory use rise in the last six hours? | `system_vitals` | `{"system":"server-1","range":"6h"}` |
+| Is the web Service up after its restart? | `system_services` | `{"system":"server-1","service":"web"}` |
+| Did the backup run when scheduled? | `system_jobs` | `{"system":"server-1","job":"backup"}` |
+
+For **Vitals**, check `samples` beside each average. A gap means the Hub has no Vitals for those buckets. The bucket containing the end of the window can still be empty and never counts as a gap. To inspect a peak, shorten `range` and set `until` just after it. The `latest` sample can fall outside the window.
+
+For a **Service**, check its own `status`. A Service can be `up` with a `restarted` note. An open Service down takes precedence. If the status is `unknown`, look at `checksAt` and the last checks. Missing or old checks cannot establish that the Service is up.
+
+For a **job**, check `runsAt` and `runsKnown`. If `runsKnown` is false, the Hub cannot judge the latest runs. A job can become `overdue` before its first run. A missed time during sleep can appear before the job is overdue because the Hub waits for awake time.
+
+Check `omitted` before treating a list as complete. If it counts Services or jobs, ask again with the exact `service` or `job`. Each job lists up to 14 runs. `omittedRuns` counts older runs. When history is unknown, `runs`, `missed`, and `omittedRuns` are all `null`.
+
+See the [tool inputs and limits](../reference/http.md#mcp-server) and the [MCP server](../spec.md#mcp-server) contract for every field and the ordering.
 
 [Integrations](README.md) · [User guide](../README.md)

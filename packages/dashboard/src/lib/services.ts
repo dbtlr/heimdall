@@ -19,6 +19,15 @@ export type ServiceSummary = {
 const allUp = (checks: readonly { state: string }[]) =>
   checks.length > 0 && checks.every(({ state }) => state === 'up');
 
+// A restart describes a past stop. Only Service down and current checks
+// decide the status now.
+export const currentServiceStatus = (checks: readonly { state: string }[], down: boolean) => {
+  if (down) {
+    return 'down';
+  }
+  return allUp(checks) ? 'up' : 'unknown';
+};
+
 // Stored Conditions take precedence; checks alone establish up only when all pass.
 export const serviceStatus = ({
   checks,
@@ -29,13 +38,8 @@ export const serviceStatus = ({
   downSince: number | undefined;
   restarted: boolean;
 }): ServiceStatus => {
-  if (downSince !== undefined) {
-    return 'down';
-  }
-  if (restarted) {
-    return 'restarted';
-  }
-  return allUp(checks) ? 'up' : 'unknown';
+  const current = currentServiceStatus(checks, downSince !== undefined);
+  return restarted && current !== 'down' ? 'restarted' : current;
 };
 
 // Whether a Service counts as up in its System's figures: never while Service

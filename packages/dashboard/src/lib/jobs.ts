@@ -1,7 +1,7 @@
 // What the Jobs page says about each job: the strip of its last runs, with the
 // runs it missed, and when its latest run started and how long it took.
 
-import { scheduledTimesBetween } from '@heimdall/schema';
+import { scheduledTimesBetween, SYSTEM_MAX_RUNS } from '@heimdall/schema';
 
 import type { HomeJob } from '../server/home-types.ts';
 import type { JobsRow } from '../server/jobs-types.ts';
@@ -11,7 +11,7 @@ import type { Phrase } from './phrase.ts';
 import { formatSpan } from './time.ts';
 
 // How many cells a job's strip shows.
-export const STRIP_RUNS = 14;
+export const STRIP_RUNS = SYSTEM_MAX_RUNS;
 
 // How long the Hub waits, in awake time, for a run after a scheduled time
 // before it raises Job overdue, when the job's record sets no grace period.
