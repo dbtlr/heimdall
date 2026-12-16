@@ -147,20 +147,24 @@ export const scheduleWords = (schedule: readonly ScheduleEntry[]): string => {
   return `${String(schedule.length)} scheduled ${schedule.length === 1 ? 'time' : 'times'}`;
 };
 
-// A job's schedule and how its latest run went. Bad when it is failing, a
-// warning when it is overdue, unknown when it has never run.
+// A job's schedule, how its latest run went, and whether it is overdue. Bad
+// when it is failing, a warning when it is overdue, even before its first run,
+// and otherwise unknown when it has never run.
 export const jobLine = (job: RecordedJob, now: number): { state: RecordState; text: Phrase } => {
   const schedule = `${scheduleWords(job.schedule)}.`;
   const run = job.latestRun;
+  const overdue = job.open.includes('job_overdue');
   if (run === undefined) {
-    return { state: 'unknown', text: [`${schedule} No run recorded yet.`] };
+    return {
+      state: overdue ? 'warning' : 'unknown',
+      text: [`${schedule} No run recorded yet.${overdue ? ' Overdue.' : ''}`],
+    };
   }
   const took = formatSpan(run.finished - run.started);
   const outcome =
     run.exitStatus === 0
       ? `succeeded in ${took}`
       : `failed with exit status ${String(run.exitStatus)} after ${took}`;
-  const overdue = job.open.includes('job_overdue');
   let state: RecordState = 'good';
   if (job.open.includes('job_failing') || run.exitStatus !== 0) {
     state = 'bad';
