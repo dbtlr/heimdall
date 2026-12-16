@@ -1,0 +1,1 @@
+- **System detail shows an overdue job before its first run** (HMD-357). The job's Records row and its Jobs card on the System page now show the warning mark and say "No run recorded yet. Overdue.", matching Home and Jobs. Before, they showed only that no run was recorded.
