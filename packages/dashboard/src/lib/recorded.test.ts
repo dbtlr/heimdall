@@ -16,7 +16,7 @@ const job = (more: Partial<RecordedJob> = {}): RecordedJob => ({
 });
 
 // The words of a line, with any time shown as a marker, since times render
-// in the System's zone.
+// in the browser's zone.
 const words = (line: ReturnType<typeof jobLine>) =>
   line.text.map((part) => (typeof part === 'string' ? part : '<time>')).join('');
 
