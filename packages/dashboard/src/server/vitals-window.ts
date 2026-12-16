@@ -4,7 +4,13 @@ import type { SQL } from 'bun';
 import { vitalsBuckets } from '../lib/vitals-window.ts';
 import type { VitalsPoint, VitalsWindow } from './vitals-window-types.ts';
 
-type Reading = { bucket: Date; cpu: number | null; load: number | null; memory: number | null };
+type Reading = {
+  samples: number;
+  bucket: Date;
+  cpu: number | null;
+  load: number | null;
+  memory: number | null;
+};
 
 // The platform the System's Collector last reported, if any.
 export const readPlatform = async (sql: SQL, system: string): Promise<string | undefined> => {
@@ -25,7 +31,7 @@ type Read = { from: number; system: string; to: number; widthMs: number };
 const readSamples = (sql: SQL, { from, system, to, widthMs }: Read): Promise<Reading[]> => sql`
   SELECT date_bin(make_interval(secs => ${widthMs / 1000}), t,
                   timestamptz '1970-01-01 00:00:00+00') AS bucket,
-         avg(cpu_busy_percent)::float8 AS cpu,
+         count(*)::int AS samples, avg(cpu_busy_percent)::float8 AS cpu,
          avg(memory_used_bytes::float8 / NULLIF(memory_total_bytes, 0) * 100)::float8 AS memory,
          avg(load_1)::float8 AS load
   FROM vitals_samples
@@ -39,7 +45,7 @@ const readSamples = (sql: SQL, { from, system, to, widthMs }: Read): Promise<Rea
 const readRollups = (sql: SQL, { from, system, to, widthMs }: Read): Promise<Reading[]> => sql`
   SELECT date_bin(make_interval(secs => ${widthMs / 1000}), bucket,
                   timestamptz '1970-01-01 00:00:00+00') AS bucket,
-         (sum(cpu_busy_sum) / NULLIF(sum(samples), 0))::float8 AS cpu,
+         sum(samples)::int AS samples, (sum(cpu_busy_sum) / NULLIF(sum(samples), 0))::float8 AS cpu,
          (sum(memory_used_sum) / NULLIF(sum(samples), 0) / NULLIF(max(memory_total_max), 0) * 100)::float8 AS memory,
          (sum(load_1_sum) / NULLIF(sum(samples), 0))::float8 AS load
   FROM vitals_rollups
@@ -53,7 +59,7 @@ const readRollups = (sql: SQL, { from, system, to, widthMs }: Read): Promise<Rea
 // samples while the window is short and within their retention, else from the
 // 5-minute rollups. `to` is held to `now`. The caller passes the limits the Hub
 // judges the System by and its platform, which it reads for itself. Read-only.
-export const readVitalsWindow = async (
+export const readVitalsBuckets = async (
   sql: SQL,
   {
     from,
@@ -70,7 +76,7 @@ export const readVitalsWindow = async (
     system: string;
     to: number;
   },
-): Promise<VitalsWindow> => {
+): Promise<Omit<VitalsWindow, 'points'> & { rows: Reading[] }> => {
   const end = Math.min(to, now);
   const { bucketMs, source } = vitalsBuckets({ from, to: end }, now);
   const rows = await (source === 'samples' ? readSamples : readRollups)(sql, {
@@ -79,13 +85,6 @@ export const readVitalsWindow = async (
     to: end,
     widthMs: bucketMs,
   });
-  const points: VitalsPoint[] = rows.map((row) => ({
-    cpu: row.cpu,
-    load: row.load,
-    memory: row.memory,
-    // The bucket's middle, held inside the window.
-    t: Math.min(end, Math.max(from, row.bucket.getTime() + bucketMs / 2)),
-  }));
   return {
     bucketMs,
     from,
@@ -93,8 +92,26 @@ export const readVitalsWindow = async (
       cpuPercent: limits?.cpu.percent,
       memoryPercent: platform === 'darwin' ? undefined : limits?.memory.percent,
     },
-    points,
+    rows,
     source,
     to: end,
   };
+};
+
+// Charts place a bucket at its middle, held inside the window. MCP uses the
+// same readings with each bucket's start and sample count.
+export const readVitalsWindow = async (
+  sql: SQL,
+  input: Parameters<typeof readVitalsBuckets>[1],
+): Promise<VitalsWindow> => {
+  const { rows, ...window } = await readVitalsBuckets(sql, input);
+  const { bucketMs, from, to: end } = window;
+  const points: VitalsPoint[] = rows.map((row) => ({
+    cpu: row.cpu,
+    load: row.load,
+    memory: row.memory,
+    // The bucket's middle, held inside the window.
+    t: Math.min(end, Math.max(from, row.bucket.getTime() + bucketMs / 2)),
+  }));
+  return { ...window, points };
 };

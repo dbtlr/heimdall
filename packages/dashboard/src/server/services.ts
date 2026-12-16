@@ -57,11 +57,33 @@ type ServiceRow = UpstreamCheckRow & {
 
 // Held checks say a Service is up only while its System is heard from and the
 // checks are not old beside its Last seen, the rule that raises checks missing.
-const currentChecks = (row: ServiceRow, now: number): boolean =>
+export const currentChecks = (
+  row: Pick<ServiceRow, 'last_seen_at' | 'checks_received_at'>,
+  now: number,
+): boolean =>
   row.last_seen_at !== null &&
   row.checks_received_at !== null &&
   now - row.last_seen_at.getTime() <= QUIET_AFTER_MS &&
   row.last_seen_at.getTime() - row.checks_received_at.getTime() <= OLD_EVIDENCE_MS;
+
+// The open Conditions, newest stop and installed version for each Service
+// in `r`, independent of any window selected for its history.
+export const latestServiceEvidence = (sql: SQL) => sql`
+    LEFT JOIN conditions down ON down.system = r.system AND down.subject = r.name
+      AND down.kind = 'service_down' AND down.cleared_at IS NULL
+    LEFT JOIN conditions note ON note.system = r.system AND note.subject = r.name
+      AND note.kind = 'service_restarted' AND note.cleared_at IS NULL
+    LEFT JOIN LATERAL (
+      SELECT stopped_at FROM service_stops
+      WHERE system = r.system AND service = r.name
+      ORDER BY stopped_at DESC LIMIT 1
+    ) stop ON true
+    LEFT JOIN LATERAL (
+      SELECT version, upstream FROM service_versions
+      WHERE system = r.system AND service = r.name
+      ORDER BY first_seen_at DESC LIMIT 1
+    ) installed ON true
+`;
 
 // Recorded Services and open Service Conditions on paired Systems, with checks and latest
 // stop, installed version, available update, and what dates that update, in one statement.
@@ -74,34 +96,14 @@ const readServiceRows = (
   { dated, system = null }: { dated: boolean; system?: string | null | undefined },
 ): Promise<ServiceRow[]> => sql`
     SELECT r.system, r.name, c.services, c.received_at AS checks_received_at, s.last_seen_at, s.sleeps,
-           down.raised_at AS down_since,
-           EXISTS (
-             SELECT 1 FROM conditions n
-             WHERE n.system = r.system AND n.subject = r.name
-               AND n.kind = 'service_restarted' AND n.cleared_at IS NULL
-           ) AS restarted,
+           down.raised_at AS down_since, note.id IS NOT NULL AS restarted,
            stop.stopped_at AS latest_stop_at, installed.version, installed.upstream,
            upstream.releases, upstream.checked_at, upstream.succeeded_at, upstream.failure,
            managers.observations, found.found, history.history
     FROM (${serviceSubjects(sql, system ?? undefined)}) r
     LEFT JOIN systems s ON s.name = r.system
     LEFT JOIN check_sets c ON c.system = r.system
-    LEFT JOIN LATERAL (
-      SELECT raised_at FROM conditions
-      WHERE system = r.system AND subject = r.name
-        AND kind = 'service_down' AND cleared_at IS NULL
-      ORDER BY raised_at DESC LIMIT 1
-    ) down ON true
-    LEFT JOIN LATERAL (
-      SELECT stopped_at FROM service_stops
-      WHERE system = r.system AND service = r.name
-      ORDER BY stopped_at DESC LIMIT 1
-    ) stop ON true
-    LEFT JOIN LATERAL (
-      SELECT version, upstream FROM service_versions
-      WHERE system = r.system AND service = r.name
-      ORDER BY first_seen_at DESC LIMIT 1
-    ) installed ON true
+    ${latestServiceEvidence(sql)}
     LEFT JOIN upstream_checks upstream ON upstream.upstream = installed.upstream
     LEFT JOIN LATERAL (
       SELECT jsonb_agg(observation ORDER BY manager, installation) AS observations

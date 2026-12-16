@@ -1,4 +1,13 @@
-import { FleetHealthQuerySchema, FleetHealthReadSchema } from '@heimdall/schema';
+import {
+  FleetHealthQuerySchema,
+  FleetHealthReadSchema,
+  SystemJobsQuerySchema,
+  SystemJobsReadSchema,
+  SystemServicesQuerySchema,
+  SystemServicesReadSchema,
+  SystemVitalsQuerySchema,
+  SystemVitalsReadSchema,
+} from '@heimdall/schema';
 import {
   createMcpHandler,
   isLegacyRequest,
@@ -12,6 +21,7 @@ import { DASHBOARD_VERSION } from '../version.ts';
 import { readFleetHealth } from './fleet-health.ts';
 import { field } from './hub-rows.ts';
 import { UNAVAILABLE } from './read-answer.ts';
+import { readSystemJobs, readSystemServices, readSystemVitals } from './system-read.ts';
 
 // The dashboard's MCP server (ADR-0027): read-only tools over stateless
 // Streamable HTTP, each answering from the read a page uses. The spec's MCP
@@ -45,36 +55,82 @@ const server = ({ database, now, onError }: McpInput) => {
     { name: 'heimdall', version: DASHBOARD_VERSION },
     { capabilities: { tools: { listChanged: false } } },
   );
+  const annotations = {
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+    readOnlyHint: true,
+  };
+  const answer = async <Query extends { system?: string | undefined }>(
+    query: Query,
+    read: (
+      sql: SQL,
+      input: { query: Query; now: number },
+    ) => Promise<Record<string, unknown> | string | undefined>,
+  ): Promise<CallToolResult> => {
+    try {
+      const result = await read(await database(), { now: now(), query });
+      if (result === undefined) {
+        return refusal(`The Hub holds no System named ${JSON.stringify(query.system)}.`);
+      }
+      if (typeof result === 'string') {
+        return refusal(result);
+      }
+      return {
+        content: [{ text: JSON.stringify(result), type: 'text' }],
+        structuredContent: result,
+      };
+    } catch (error) {
+      onError(error);
+      return refusal(UNAVAILABLE);
+    }
+  };
   mcp.registerTool(
     'fleet_health',
     {
-      annotations: {
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false,
-        readOnlyHint: true,
-      },
+      annotations,
       description: FLEET_HEALTH_DESCRIPTION,
       inputSchema: FleetHealthQuerySchema,
       outputSchema: FleetHealthReadSchema,
       title: 'Fleet health',
     },
-    async (query): Promise<CallToolResult> => {
-      let answer: Awaited<ReturnType<typeof readFleetHealth>>;
-      try {
-        answer = await readFleetHealth(await database(), { now: now(), query });
-      } catch (error) {
-        onError(error);
-        return refusal(UNAVAILABLE);
-      }
-      if (answer === undefined) {
-        return refusal(`The Hub holds no System named ${JSON.stringify(query.system)}.`);
-      }
-      return {
-        content: [{ text: JSON.stringify(answer), type: 'text' }],
-        structuredContent: answer,
-      };
+    (query) => answer(query, readFleetHealth),
+  );
+  mcp.registerTool(
+    'system_vitals',
+    {
+      annotations,
+      description:
+        'CPU, memory and load averages, sample counts and gaps for one System. Up to 181 points. Shorten range to see peaks. The latest sample is independent of the window and lists up to 64 disks.',
+      inputSchema: SystemVitalsQuerySchema,
+      outputSchema: SystemVitalsReadSchema,
+      title: 'System Vitals',
     },
+    (query) => answer(query, readSystemVitals),
+  );
+  mcp.registerTool(
+    'system_services',
+    {
+      annotations,
+      description:
+        'Current Service status, latest checks and open down and restart Conditions on one System. A restart alone does not mean down. Up to 200 Services and 200 newest stops. Narrow by service or range.',
+      inputSchema: SystemServicesQuerySchema,
+      outputSchema: SystemServicesReadSchema,
+      title: 'System Services',
+    },
+    (query) => answer(query, readSystemServices),
+  );
+  mcp.registerTool(
+    'system_jobs',
+    {
+      annotations,
+      description:
+        'Recorded jobs on one System, their state, next scheduled time, latest runs and missed times. Up to 200 jobs and 14 runs per job. Narrow by job. A null history means earlier runs are unknown.',
+      inputSchema: SystemJobsQuerySchema,
+      outputSchema: SystemJobsReadSchema,
+      title: 'System jobs',
+    },
+    (query) => answer(query, readSystemJobs),
   );
   return mcp;
 };

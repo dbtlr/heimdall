@@ -125,6 +125,28 @@ export type {
   FleetHealthSystem,
 } from './fleet-health-read.ts';
 export {
+  SYSTEM_MAX_DISKS,
+  SYSTEM_MAX_JOBS,
+  SYSTEM_MAX_RUNS,
+  SYSTEM_MAX_SERVICES,
+  SYSTEM_MAX_STOPS,
+  SYSTEM_RANGES,
+  SystemJobsQuerySchema,
+  SystemJobsReadSchema,
+  SystemServicesQuerySchema,
+  SystemServicesReadSchema,
+  SystemVitalsQuerySchema,
+  SystemVitalsReadSchema,
+} from './system-read.ts';
+export type {
+  SystemJobsQuery,
+  SystemJobsRead,
+  SystemServicesQuery,
+  SystemServicesRead,
+  SystemVitalsQuery,
+  SystemVitalsRead,
+} from './system-read.ts';
+export {
   StatisticPassSchema,
   StatisticReadingSchema,
   StatisticsDailyReadSchema,

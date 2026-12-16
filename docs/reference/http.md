@@ -70,6 +70,19 @@ The dashboard has no login. The read routes accept GET and HEAD. Other methods r
 | An `Accept` header without both types, on a 2025 protocol revision | 406 |
 | Any method but POST | 405 |
 
-The server keeps no session. It offers one read-only tool, [`fleet_health`](../spec.md#fleet-health). A refused input or a failed read is a tool result with `isError` set, inside a 200 response.
+The server keeps no session. Each read-only tool returns the same JSON as `structuredContent` and as text. A refused input or a failed read returns a tool result with `isError` set inside a 200 response.
+
+| Tool | Inputs | Maximum per answer |
+| --- | --- | --- |
+| [`fleet_health`](../spec.md#fleet-health) | Optional `system` or `unpaired` (default `false`) | 100 Systems, 200 Conditions, 200 evidence gaps |
+| [`system_vitals`](../spec.md#system-vitals) | Required `system`, optional `range` (default `12h`) and `until` (default `now`) | 181 points, 90 gaps, 64 mounts in the latest sample |
+| [`system_services`](../spec.md#system-services) | Required `system`, optional `service` and `range` (default `24h`) | 200 Services and the 200 newest matching stops |
+| [`system_jobs`](../spec.md#system-jobs) | Required `system`, optional `job` | 200 jobs, each with its latest 14 runs and missed times from the last 14 cells on **Jobs** |
+
+Names match exactly. A named System can be unpaired. `range` accepts `6h`, `12h`, `24h`, `7d`, `30d`, or `1y`. Give `until` as an ISO 8601 date and time with `Z` or an offset. A future end becomes `now`. A Vitals window that starts more than a year ago is refused.
+
+The Service window ends at `now` and includes ongoing stops however old. The Hub keeps completed stops for 90 days.
+
+There is no paging. `omitted` counts entries the caps dropped. Narrow by name or shorten the window. Each job’s `omittedRuns` counts distinct older runs, or is `null` for unknown history. Naming a job keeps the 14-run limit.
 
 [Read a record back](../integrations/records.md) · [Connect an agent](../integrations/agents.md) · [Reference](README.md)
