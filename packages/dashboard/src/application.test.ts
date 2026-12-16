@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -196,6 +196,19 @@ test('serve without a built app says how to build it, and exits 1', async () => 
     expect(stderr).toContain('Could not load the built dashboard (Cannot find module)');
     expect(stderr).toContain('bun run --cwd packages/dashboard build');
     expect(code).toBe(1);
+  });
+});
+
+test('serve gives Bun a 60-second idle timeout by default', async () => {
+  await withHome(async (home) => {
+    const serve = spyOn(Bun, 'serve');
+    try {
+      await invoke(['serve', '--port', '0'], { home });
+
+      expect(serve).toHaveBeenCalledWith(expect.objectContaining({ idleTimeout: 60 }));
+    } finally {
+      serve.mockRestore();
+    }
   });
 });
 
