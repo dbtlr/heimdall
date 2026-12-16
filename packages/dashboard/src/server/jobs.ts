@@ -1,6 +1,6 @@
 // What the Jobs page reads. Three statements over every paired System, so
 // their count does not grow with Systems or jobs. History supplies at most
-// STRIP_RUNS stored runs per job. A separate lookup finds the earliest
+// STRIP_RUNS stored runs per job, which also give a selected job its runs. A separate lookup finds the earliest
 // start in the backlog received since the job was first mirrored, which
 // can move the cutoff for missed runs earlier.
 
@@ -12,7 +12,8 @@ import { DEFAULT_GRACE_MINUTES, jobStrip, STRIP_RUNS } from '../lib/jobs.ts';
 import { inSnapshot } from './fleet-overview.ts';
 import { field, scheduleOf, text, toRun } from './hub-rows.ts';
 import type { RunRow } from './hub-rows.ts';
-import type { Jobs, JobsRow } from './jobs-types.ts';
+import type { JobSelection, Jobs, JobsRow, JobsSelection } from './jobs-types.ts';
+import { settleAll } from './snapshot.ts';
 import type { JobRun } from './system-detail-types.ts';
 
 const DAY_MS = 86_400_000;
@@ -116,6 +117,14 @@ const missedSince = ({
   return Math.max(existed, held);
 };
 
+// A job's runs, newest first: the stored history, with the latest run the Hub
+// mirrors added when the history does not hold it yet. A run is the same run
+// as a stored one when it started at the same time.
+const runsOf = (latestRun: JobRun | undefined, history: readonly JobRun[]): JobRun[] =>
+  latestRun === undefined || history.some(({ started }) => started === latestRun.started)
+    ? [...history]
+    : [latestRun, ...history].toSorted((a, b) => b.started - a.started);
+
 // The job as the page lists it. Its latest run and state come from the latest
 // run the Hub mirrors and the job Conditions, as on Home and in the Hub's
 // judgment; the history lists the earlier runs, with the latest run added when
@@ -180,10 +189,7 @@ const jobRow = (
       ? history.map(({ started }) => started)
       : [row.oldest_backlog_run?.getTime() ?? Infinity];
   const existed = Math.min(row.first_mirrored_at?.getTime() ?? now - HISTORY_MS, ...earlierRuns);
-  const runs =
-    latestRun === undefined || history.some(({ started }) => started === latestRun.started)
-      ? history
-      : [latestRun, ...history];
+  const runs = runsOf(latestRun, history);
   return {
     ...home,
     graceMinutes: grace,
@@ -219,10 +225,45 @@ const jobRow = (
   };
 };
 
+// The selected job's latest STRIP_RUNS runs from the rows already read, or
+// not found when the selected System is not paired or records no job of that
+// name.
+const selectedJob = (
+  selection: JobSelection,
+  {
+    historyOf,
+    rows,
+    sendingHistory,
+  }: {
+    historyOf: (row: JobRow) => JobRun[];
+    rows: readonly JobRow[];
+    sendingHistory: ReadonlySet<string>;
+  },
+): JobsSelection => {
+  const row = rows.find(
+    ({ name, system }) => system === selection.system && name === selection.job,
+  );
+  if (row === undefined) {
+    return { ...selection, found: false };
+  }
+  const latestRun = row.latest_run === null ? undefined : toRun(row.latest_run);
+  return {
+    ...selection,
+    found: true,
+    runs: sendingHistory.has(row.system)
+      ? runsOf(latestRun, historyOf(row)).slice(0, STRIP_RUNS)
+      : undefined,
+  };
+};
+
 // Every job a paired System's provisioner recorded, failing first, then
-// overdue, then by latest run, at `now`.
-const readJobsSnapshot = async (sql: SQL, now: number): Promise<Jobs> => {
-  const [rows, open, stored] = await Promise.all([
+// overdue, then by latest run, at `now`, with the selected job's runs when
+// the page selects one. Selecting adds no statement.
+const readJobsSnapshot = async (
+  sql: SQL,
+  { now, selection }: { now: number; selection?: JobSelection | undefined },
+): Promise<Jobs> => {
+  const [rows, open, stored] = await settleAll([
     readJobRows(sql),
     readOpenJobConditions(sql),
     readStoredRuns(sql),
@@ -238,21 +279,25 @@ const readJobsSnapshot = async (sql: SQL, now: number): Promise<Jobs> => {
   // A Collector sends every run it keeps, so a System with a stored run of any
   // job it records sends the history, and its other jobs have none to send.
   const sendingHistory = new Set(stored.map(({ system }) => system));
-  return {
-    jobs: orderJobs(
-      rows.map((row) =>
-        jobRow(row, {
-          history: (historyOf.get(keyOf(row.system, row.name)) ?? []).toSorted(
-            (a, b) => b.started - a.started,
-          ),
-          now,
-          opened,
-          sendsHistory: sendingHistory.has(row.system),
-        }),
-      ),
+  const historyFor = (row: JobRow) =>
+    (historyOf.get(keyOf(row.system, row.name)) ?? []).toSorted((a, b) => b.started - a.started);
+  const jobs = orderJobs(
+    rows.map((row) =>
+      jobRow(row, {
+        history: historyFor(row),
+        now,
+        opened,
+        sendsHistory: sendingHistory.has(row.system),
+      }),
     ),
-    now,
-  };
+  );
+  return selection === undefined
+    ? { jobs, now }
+    : {
+        jobs,
+        now,
+        selection: selectedJob(selection, { historyOf: historyFor, rows, sendingHistory }),
+      };
 };
 
 // One snapshot, so a run stored between the reads cannot leave a job's state
