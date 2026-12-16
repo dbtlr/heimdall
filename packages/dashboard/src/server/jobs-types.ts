@@ -39,15 +39,16 @@ export type JobSelection = { job: string; system: string };
 // with its exit status and finish: never a scheduled time no run answered,
 // which only the strip shows. `runs` is undefined when the System sends no run
 // history, as for the strip, and empty when it does and the job has not run.
-// `found` is false when no paired System records the job.
+// `found` is false when the selected System is not paired or records no job of
+// that name, even when another System records one.
 export type JobsSelection = JobSelection &
   ({ found: false } | { found: true; runs: JobRun[] | undefined });
 
 // Every job, and the selected one's runs when the page selects one.
 export type Jobs = { jobs: JobsRow[]; now: number; selection?: JobsSelection };
 
-// A job name as a provisioner records one: up to 256 characters, none of them
-// control characters.
+// A value that can name a job: well-formed text of up to 256 characters with
+// no control characters, which admits every name a provisioner can record.
 const isJobName = (name: unknown): name is string =>
   typeof name === 'string' && name.length <= 256 && /^\P{Cc}+$/u.test(name) && name.isWellFormed();
 

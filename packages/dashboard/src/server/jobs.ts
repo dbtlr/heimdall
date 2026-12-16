@@ -226,7 +226,8 @@ const jobRow = (
 };
 
 // The selected job's latest STRIP_RUNS runs from the rows already read, or
-// not found when no paired System records it.
+// not found when the selected System is not paired or records no job of that
+// name.
 const selectedJob = (
   selection: JobSelection,
   {
