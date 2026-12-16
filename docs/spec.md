@@ -1078,14 +1078,14 @@ Its input has three fields. `system` is required. `range` defaults to `12h`, as 
     "memoryPercent": 65.6, "load1": 0.74}],
  "gaps": [
    {"from": "2026-12-14T07:20:00.000Z", "to": "2026-12-14T07:35:00.000Z"},
-   {"from": "2026-12-14T13:15:00.000Z", "to": "2026-12-14T15:55:00.000Z"}],
+   {"from": "2026-12-14T13:15:00.000Z", "to": "2026-12-14T16:00:00.000Z"}],
  "omitted": {"disks": 0}}
 ```
 
 The example shows only the last two of its points.
 
 - `cpuCores` is the logical CPU count the Collector last reported, null until it reports one. It is the scale for `load1`.
-- `latest` is the newest raw sample, whatever the window, and null for a System that never sent one. `load` holds the 1-, 5-, and 15-minute load averages. `disks` lists the sample's mounts in the order the sample holds them.
+- `latest` is the newest raw sample, whatever the window, and null when the Hub holds no raw sample. `load` holds the 1-, 5-, and 15-minute load averages. `disks` lists the sample's mounts in the order the sample holds them.
 - `limits` holds the CPU and memory percent the Hub judges the System by now, each null when the Hub stores none. Memory is null for a macOS System, which the Hub judges by kernel pressure.
 - `window` gives the window's `range`, `from`, and `to`, the width of its buckets as `bucketMs`, and `source`: `samples` when the points average raw samples, `rollups` when they average 5-minute rollups.
 - `points` holds one entry for each bucket in which the Hub holds Vitals, oldest first. `at` is the bucket's start. `samples` counts the samples the bucket averages. `cpuPercent` is the average busy CPU, `memoryPercent` the average memory used of the System's total, and `load1` the average 1-minute load. A value is null when the bucket has no reading of it.
@@ -1095,7 +1095,8 @@ A window's buckets are the narrowest of the widths the Condition and Service pag
 
 | `range` | Bucket | Read from |
 | --- | --- | --- |
-| `6h` | 2 minutes | Raw samples, or 5-minute rollups when the window starts more than 14 days before `now` |
+| `6h` starting within the last 14 days | 2 minutes | Raw samples |
+| `6h` starting earlier | 5 minutes | 5-minute rollups |
 | `12h` | 5 minutes | 5-minute rollups |
 | `24h` | 10 minutes | 5-minute rollups |
 | `7d` | 1 hour | 5-minute rollups |
@@ -1152,13 +1153,13 @@ Its input has three fields. `system` is required. `service` names one Service ex
 
 - `recorded` is true while the System's provisioner records the Service. `supervisor` is the one its record names, `none` when the record names none, and null for a Service no longer recorded.
 - `version` is its [installed version](glossary.md), null while unknown.
-- `status` is the first of these that holds. `down` while Service down is open, whatever the checks say. `up` when the System's checks are current and every check of the Service is up. Otherwise `unknown`. Checks are current while the Hub last heard from the System no more than 2 minutes ago, and they arrived no more than 2 hours before that. A Service on a System that sleeps or went quiet therefore reads `unknown`, with the checks it last held. So does one whose check has failed for less than the 2 minutes of awake time that [Service down](#service-down) waits for, with the failing check in `checks`. Service restarted never changes `status`. This differs from the Services page, which shows a Service with an open Service restarted as restarted in place of up or unknown.
+- `status` is the first of these that holds. `down` while Service down is open, whatever the checks say. `up` when the System's checks are current and every check of the Service is up. Otherwise `unknown`. Checks are current while the Hub last heard from the System no more than 2 minutes ago, and they arrived no more than 2 hours before that. Without an open Service down, a Service on a System that is asleep or went quiet reads `unknown`, with the checks it last held. So does one whose check has failed for less than the 2 minutes of awake time that [Service down](#service-down) waits for, with the failing check in `checks`. Service restarted never changes `status`. This differs from the Services page, which shows a Service with an open Service restarted as restarted in place of up or unknown.
 - `down` is the open Service down, and `restarted` the open Service restarted note, each null when none is open. Each has the Condition's `id`, `raisedAt`, and the Hub's latest `reason`.
 - `checks` lists the Service's checks as the Hub last held them, however old, the supervisor check first. Each has its `check`, `state` (`up`, `stopped`, `unhealthy`, `unknown`, or `unchecked`), `detail`, and `since`, on the System's clock.
 - `latestStopAt` is the `stoppedAt` of the newest stop the Hub holds of the Service, however long before the window, and null when it holds none.
 - `stopsInWindow` counts the Service's stops that `stops` would list without its cap.
 
-`stops` lists the Service stops whose `stoppedAt` falls in the window, and any stop still under way however old, newest `stoppedAt` first. With `service`, it lists that Service's stops alone. Each has the fields of the Service stops read except `system`, `paired`, and `sentAt`. `stoppedAt` and `startedAt` are on the System's clock, and `receivedAt` is on the Hub's. The Hub keeps stops for 90 days, so a `30d` or `1y` window ends its list there, except for a stop still under way.
+`stops` lists the Service stops whose `stoppedAt` falls in the window, and any stop still under way however old, newest `stoppedAt` first. With `service`, it lists that Service's stops alone. Each has the fields of the Service stops read except `system`, `paired`, and `sentAt`. `stoppedAt` and `startedAt` are on the System's clock, and `receivedAt` is on the Hub's. The Hub keeps completed stops for 90 days. A `1y` window can include older stops only if they are still under way.
 
 An answer holds at most 200 Services and 200 stops. Services are ordered `down` first, then those with an open Service restarted, then `unknown`, then `up`, each by name in code-unit order, and the first 200 are kept. The 200 newest stops are kept. `omitted.services` and `omitted.stops` count what each cap dropped, and each is 0 when nothing was.
 
@@ -1202,7 +1203,7 @@ The example shows only two of `rotate-logs`'s runs.
 `jobs` lists each job the System records, in the Jobs page's order: failing first, then overdue, then by latest run, newest first, with jobs that never ran last, then by name. An unpaired System's jobs are listed as its records were left.
 
 - `graceMinutes` is the awake time the Hub waits after a scheduled time before it raises Job overdue.
-- `state` is the Jobs page's word, the first of these that holds. `failing` when the latest run exited with a status other than 0, or Job failing is open. `overdue` while Job overdue is open. `ok` when the job has run. `due` when it has never run and is not overdue. A job whose first scheduled time passed with no run therefore reads `overdue` with a null `latestRun`, and only a job still waiting for its first time reads `due`.
+- `state` is the Jobs page's word, the first of these that holds. `failing` when the latest run exited with a status other than 0, or Job failing is open. `overdue` while Job overdue is open. `ok` when the job has run. `due` when it has never run and is not overdue. Before the first run, `latestRun` is null. The job stays `due` through its awake-time grace period and reads `overdue` when the Hub raises Job overdue.
 - `stateSince` is when that state began: the latest run's finish for `failing` and `ok`, and the Job overdue's raise for `overdue`. It is null for `due`, and for a `failing` job with no run the Hub mirrors.
 - `latestRun` is the latest run the Hub mirrors, with `startedAt` and `finishedAt` on the System's clock, and null when it mirrors none.
 - `nextDueAt` is the job's next scheduled time after `now`, and null when the time zone is unknown or the schedule names no time. `wasDueAt` is the scheduled time an overdue job missed, the latest one its grace has passed since on the wall clock, and null when the job is not overdue.
