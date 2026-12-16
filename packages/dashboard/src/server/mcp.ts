@@ -1,6 +1,14 @@
 import {
   FleetHealthQuerySchema,
   FleetHealthReadSchema,
+  HubRefreshPassesQuerySchema,
+  HubRefreshPassesReadSchema,
+  HubStatisticsDailyQuerySchema,
+  HubStatisticsDailyReadSchema,
+  HubStatisticsQuerySchema,
+  HubStatisticsReadSchema,
+  SessionCostsQuerySchema,
+  SessionCostsReadSchema,
   SystemJobsQuerySchema,
   SystemJobsReadSchema,
   SystemServicesQuerySchema,
@@ -21,6 +29,8 @@ import { DASHBOARD_VERSION } from '../version.ts';
 import { readFleetHealth } from './fleet-health.ts';
 import { field } from './hub-rows.ts';
 import { UNAVAILABLE } from './read-answer.ts';
+import { readSessionCosts } from './session-costs.ts';
+import { readHubRefreshPasses, readHubStatistics, readHubStatisticsDaily } from './statistics.ts';
 import { readSystemJobs, readSystemServices, readSystemVitals } from './system-read.ts';
 
 // The dashboard's MCP server (ADR-0027): read-only tools over stateless
@@ -61,7 +71,7 @@ const server = ({ database, now, onError }: McpInput) => {
     openWorldHint: false,
     readOnlyHint: true,
   };
-  const answer = async <Query extends { system?: string | undefined }>(
+  const answer = async <Query extends object>(
     query: Query,
     read: (
       sql: SQL,
@@ -71,7 +81,7 @@ const server = ({ database, now, onError }: McpInput) => {
     try {
       const result = await read(await database(), { now: now(), query });
       if (result === undefined) {
-        return refusal(`The Hub holds no System named ${JSON.stringify(query.system)}.`);
+        return refusal(`The Hub holds no System named ${JSON.stringify(field(query, 'system'))}.`);
       }
       if (typeof result === 'string') {
         return refusal(result);
@@ -131,6 +141,54 @@ const server = ({ database, now, onError }: McpInput) => {
       title: 'System jobs',
     },
     (query) => answer(query, readSystemJobs),
+  );
+  mcp.registerTool(
+    'hub_statistics',
+    {
+      annotations,
+      description:
+        "Doctor's latest readings for all 13 Hub statistics, including quality, levels and pending collection. A missing reading is null. These levels describe capacity, separate from System health.",
+      inputSchema: HubStatisticsQuerySchema,
+      outputSchema: HubStatisticsReadSchema,
+      title: 'Hub statistics',
+    },
+    (query) => answer(query, readHubStatistics),
+  );
+  mcp.registerTool(
+    'hub_statistics_daily',
+    {
+      annotations,
+      description:
+        'Up to 100 daily Doctor readings and 100 gaps. Use inclusive UTC days (YYYY-MM-DD) and statistic to narrow gaps. Pass next as after to continue readings. Every page covers the same gap range.',
+      inputSchema: HubStatisticsDailyQuerySchema,
+      outputSchema: HubStatisticsDailyReadSchema,
+      title: 'Daily Hub statistics',
+    },
+    (query) => answer(query, readHubStatisticsDaily),
+  );
+  mcp.registerTool(
+    'hub_refresh_passes',
+    {
+      annotations,
+      description:
+        'Read up to 200 Hub refresh passes in execution order. Pass next as after to continue. Outcomes, Hub runs and skipped ordinals cover the whole window. Only the last 14 days are retained.',
+      inputSchema: HubRefreshPassesQuerySchema,
+      outputSchema: HubRefreshPassesReadSchema,
+      title: 'Hub refresh passes',
+    },
+    (query) => answer(query, readHubRefreshPasses),
+  );
+  mcp.registerTool(
+    'session_costs',
+    {
+      annotations,
+      description:
+        'Agents list-price estimates in USD, including subagents. A null costUsd means pricedCostUsd is a lower bound. Period totals and chart cover every matching Session. Up to 50 breakdown rows and 25 Sessions per page, each with up to 10 models.',
+      inputSchema: SessionCostsQuerySchema,
+      outputSchema: SessionCostsReadSchema,
+      title: 'Session list-price costs',
+    },
+    (query) => answer(query, readSessionCosts),
   );
   return mcp;
 };

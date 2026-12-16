@@ -1,23 +1,6 @@
-export const SCALE_GROUPS = [
-  { items: ['sessions', 'requests'], name: 'Archive' },
-  { items: ['eligible', 'pending_ranges', 'set_aside', 'oldest_wait_ms'], name: 'Refresh queue' },
-  {
-    items: [
-      'longest_pressure_run',
-      'peak_ms',
-      'peak_eligible',
-      'success',
-      'session_failure',
-      'abort',
-    ],
-    name: 'Refresh passes',
-  },
-] as const;
+import { STATISTICS } from '@heimdall/schema';
 
-export const STATISTICS = [
-  'max_requests',
-  ...SCALE_GROUPS.flatMap((group) => group.items),
-] as const;
+export { SCALE_GROUPS, STATISTICS } from '@heimdall/schema';
 export type Statistic = (typeof STATISTICS)[number];
 export const SCALE_DAYS = { '1y': 365, '30d': 30, '7d': 7 };
 export type ScaleRange = keyof typeof SCALE_DAYS;

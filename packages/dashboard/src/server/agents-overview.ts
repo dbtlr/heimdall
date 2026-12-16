@@ -30,6 +30,7 @@ export type Period = {
   from: Date;
   lastRequestFrom?: Date;
   project?: string | undefined;
+  system?: string | undefined;
   to: Date;
 };
 
@@ -65,7 +66,7 @@ type ModelRow = [
 // window model totals supply both figures and can reuse stored intervals.
 const readSessionRows = (
   sql: SQL,
-  { from, lastRequestFrom = from, project, to }: Period,
+  { from, lastRequestFrom = from, project, system, to }: Period,
 ): Promise<SessionRow[]> => {
   // The brief windows for Today and Running have few keys. Keep each totals
   // read on its key even when the archive's statistics favor a table scan.
@@ -80,7 +81,7 @@ const readSessionRows = (
           ) x`
     : sql`JOIN insight.session_totals x USING (harness, system, source, session_id)`;
   return sql`
-  WITH spans AS MATERIALIZED (${sessionSpans(sql, { from: lastRequestFrom, project, to })}),
+  WITH spans AS MATERIALIZED (${sessionSpans(sql, { from: lastRequestFrom, project, system, to })}),
   totals AS (
     SELECT k.harness, k.system, k.source, k.session_id, k.first_request_at, k.last_request_at,
            x.requests, x.priced_cost_usd, x.unpriced_requests,
@@ -278,6 +279,21 @@ export const agentsPeriod = ({
 const readEarlierDays = (sql: SQL, now: number, timeZone: string) =>
   readDayCosts(sql, localDays(now, timeZone, USUAL_DAYS + 1).slice(0, -1));
 
+// The Agents table and chart read matching spans. Share the whole Sessions'
+// stored model totals with the chart, and reprice only crossing windows.
+export const readPeriodCosts = async (
+  sql: SQL,
+  period: Period,
+  input: { now: number; range: AgentsRange; timeZone: string },
+) => {
+  const details = readSessionDetails(sql, period);
+  const [{ missedTags, models, sessions }, chart] = await settleBoth(
+    details,
+    readCostChart(sql, { ...input, period, whole: details.then(({ whole }) => whole) }),
+  );
+  return { chart, missedTags, models, sessions };
+};
+
 const readPeriodDetails = async (
   sql: SQL,
   {
@@ -299,17 +315,9 @@ const readPeriodDetails = async (
   // and chart stay at the period's own end to agree with them.
   const period = { ...agentsPeriod({ now, range, timeZone }), project };
   const listed = project === undefined ? sessionsPeriod(period, now) : period;
-  const details = readSessionDetails(sql, listed);
-  const [{ missedTags, models, sessions }, running, chart, earlier] = await settleAll([
-    details,
+  const [{ chart, missedTags, models, sessions }, running, earlier] = await settleAll([
+    readPeriodCosts(sql, listed, { now, range, timeZone }),
     readRunningSessions(sql, { now, project }),
-    readCostChart(sql, {
-      now,
-      period: listed,
-      range,
-      timeZone,
-      whole: details.then(({ whole }) => whole),
-    }),
     earlierDays ?? (project === undefined ? readEarlierDays(sql, now, timeZone) : []),
   ]);
   const overview: PeriodOverview = {

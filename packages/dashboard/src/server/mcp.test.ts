@@ -9,7 +9,16 @@ import { Route } from '../routes/mcp.ts';
 import { readFleetGlance } from './fleet-overview.ts';
 import { connect, connectThrough, connectTo, textOf } from './mcp-testing.ts';
 
-const TOOL_NAMES = ['fleet_health', 'system_vitals', 'system_services', 'system_jobs'];
+const TOOL_NAMES = [
+  'fleet_health',
+  'system_vitals',
+  'system_services',
+  'system_jobs',
+  'hub_statistics',
+  'hub_statistics_daily',
+  'hub_refresh_passes',
+  'session_costs',
+];
 const MINUTE = 60_000;
 
 const { addCondition } = timeline(NOW);
@@ -85,7 +94,7 @@ test('an alert is read with its System, level and reason, as the fleet glance ho
   );
 });
 
-test('the server offers four read-only tools, and no resource or prompt', async () => {
+test('the server offers read-only tools, and no resource or prompt', async () => {
   await using h = await startHub();
   await using mcp = await connectTo(h);
 
@@ -180,7 +189,12 @@ test.each(TOOL_NAMES)('%s returns a tool error when the database cannot be read'
   const down = new Error('connection refused');
   await using mcp = await connect(() => Promise.reject(down));
 
-  const result = await mcp.client.callTool({ arguments: { system: 'laptop-1' }, name });
+  const args = name.startsWith('hub_') ? {} : { system: 'laptop-1' };
+  const result = await mcp.client.callTool({
+    arguments:
+      name === 'hub_refresh_passes' ? { from: '2026-12-12T12:00Z', to: '2026-12-12T13:00Z' } : args,
+    name,
+  });
 
   expect(result.isError).toBe(true);
   expect(result.structuredContent).toBeUndefined();

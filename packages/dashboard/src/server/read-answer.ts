@@ -16,6 +16,8 @@ export const unpairedParam = (url: URL): boolean | Response => {
   return unpaired.length > 0;
 };
 
+export const singleParamError = (name: string) => `Give ${name} once, with a non-empty value.`;
+
 // A route's own parameters, each given at most once and never empty, or a
 // 400 naming the first that is not.
 export const singleParams = <K extends string>(
@@ -26,7 +28,7 @@ export const singleParams = <K extends string>(
   for (const name of names) {
     const values = url.searchParams.getAll(name);
     if (values.length > 1 || values.some((value) => value === '')) {
-      return plain(400, `Give ${name} once, with a non-empty value.`);
+      return plain(400, singleParamError(name));
     }
     if (values[0] !== undefined) {
       params[name] = values[0];
