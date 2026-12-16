@@ -20,7 +20,7 @@ jobs:
     # The Hub's tests need a PostgreSQL server; they create and drop their own databases.
     services:
       postgres:
-        image: postgres:18
+        image: mirror.gcr.io/library/postgres:18
         env:
           POSTGRES_PASSWORD: postgres
         ports:

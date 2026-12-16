@@ -8,8 +8,9 @@ import { migrate } from '../migrations.ts';
 
 // The server tests run against: the one `HEIMDALL_TEST_DATABASE_URL` names, or
 // else a throwaway cluster started from the `initdb` and `pg_ctl` on PATH on
-// first use. The test preload stops it after the last test, and a later run
-// stops it if this run is killed first.
+// first use. The test preload stops it after the last test (or `scripts/test.ts`
+// stops the cluster it started across shards), and a later run stops it if this
+// run is killed first.
 let server: Promise<URL> | undefined;
 let stopThrowawayCluster: (() => Promise<void>) | undefined;
 
@@ -277,9 +278,11 @@ const createShared = async () => {
           ];
     }),
   );
-  // Forbid permanent DDL on the shared database so forgetting `{ fresh: true }`
-  // fails at the offending test instead of corrupting a later file. Temporary
-  // tables (`pg_temp*`) stay allowed, and `reset` opts in via `heimdall.allow_ddl`.
+  // Forbid permanent transactional DDL on the shared database so forgetting
+  // `{ fresh: true }` fails at the offending test instead of corrupting a later
+  // file (non-transactional DDL such as `CREATE INDEX CONCURRENTLY` can still
+  // leave an invalid index behind). Temporary tables (`pg_temp*`) stay allowed,
+  // and `reset` opts in via `heimdall.allow_ddl`.
   try {
     await own.unsafe(`
       BEGIN;

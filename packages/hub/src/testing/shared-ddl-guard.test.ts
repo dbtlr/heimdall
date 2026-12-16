@@ -8,7 +8,8 @@ beforeAll(startTestServer, 60_000);
 test('the shared test database refuses permanent DDL, allows temporary tables, and leaves { fresh: true } open to DDL', async () => {
   await using db = await migratedDatabase();
 
-  // Temporary tables are session-scoped and never leak across leases.
+  // Temporary tables are allowed on the shared database, provided the test drops
+  // them before releasing the pooled connection.
   await db.sql.unsafe(`
     CREATE TEMPORARY TABLE scratch_check AS SELECT 1 AS n;
     DROP TABLE scratch_check;

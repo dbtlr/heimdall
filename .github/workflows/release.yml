@@ -62,7 +62,8 @@ jobs:
           fi
 
       # The Collector's Vitals are platform code, so its tests run on every
-      # target. On pull requests, CI already runs the full suite on linux-x64.
+      # target. On pull requests targeting main, CI already runs the full suite
+      # on linux-x64.
       - name: Test on the target platform
         if: github.ref_type == 'tag' || matrix.target != 'linux-x64'
         run: bun test packages/schema packages/collector packages/release
