@@ -1091,7 +1091,7 @@ The example shows only the last two of its points.
 - `points` holds one entry for each bucket in which the Hub holds Vitals, oldest first. `at` is the bucket's start. `samples` counts the samples the bucket averages. `cpuPercent` is the average busy CPU, `memoryPercent` the average memory used of the System's total, and `load1` the average 1-minute load. A value is null when the bucket has no reading of it.
 - `gaps` lists each run of buckets with no Vitals, oldest first, from the start of its first bucket to the end of its last.
 
-A window's buckets are the narrowest of the widths the Condition and Service pages use that cover the window in at most 180 buckets. Buckets align to the epoch in UTC, so the first one can start before `from`. They run from the bucket that holds `from` through the bucket that holds `to`, so an answer holds at most 181 points and 91 gaps:
+A window's buckets are the narrowest of the widths the Condition and Service pages use that cover the window in at most 180 buckets. Buckets align to the epoch in UTC, so the first one can start before `from`. They run from the bucket that holds `from` through the bucket that holds `to`, so an answer holds at most 181 points and 90 gaps:
 
 | `range` | Bucket | Read from |
 | --- | --- | --- |
@@ -1103,7 +1103,7 @@ A window's buckets are the narrowest of the widths the Condition and Service pag
 | `30d` | 6 hours | 5-minute rollups |
 | `1y` | 3 days | 5-minute rollups |
 
-A Collector takes a sample every 15 seconds while its System is awake, so a full bucket holds its width divided by 15 seconds: 8 samples in 2 minutes and 20 in 5 minutes. A point with fewer samples covers part of its bucket. A gap says only that the Hub holds no Vitals there, not why: the System slept, was off, or its Collector stopped or could not deliver. The bucket that holds `now` is still filling and is never part of a gap. A point averages its bucket, so a short peak in a wide bucket reads lower than it was. To see that peak, ask for a shorter `range` with an `until` just after it.
+A Collector takes a sample every 15 seconds while its System is awake, so a full bucket holds its width divided by 15 seconds: 8 samples in 2 minutes and 20 in 5 minutes. A point with fewer samples covers part of its bucket. A gap says only that the Hub holds no Vitals there, not why: the System slept, was off, or its Collector stopped or could not deliver. The bucket containing `window.to` never counts as a gap. The window can end before that bucket's first sample, even when `until` is in the past. A point averages its bucket, so a short peak in a wide bucket reads lower than it was. To see that peak, ask for a shorter `range` with an `until` just after it.
 
 `disks` holds at most 64 mounts. `omitted.disks` counts the mounts the cap dropped, and is 0 when it dropped none.
 
@@ -1153,7 +1153,7 @@ Its input has three fields. `system` is required. `service` names one Service ex
 
 - `recorded` is true while the System's provisioner records the Service. `supervisor` is the one its record names, `none` when the record names none, and null for a Service no longer recorded.
 - `version` is its [installed version](glossary.md), null while unknown.
-- `status` is the first of these that holds. `down` while Service down is open, whatever the checks say. `up` when the System's checks are current and every check of the Service is up. Otherwise `unknown`. Checks are current while the Hub last heard from the System no more than 2 minutes ago, and they arrived no more than 2 hours before that. Without an open Service down, a Service on a System that is asleep or went quiet reads `unknown`, with the checks it last held. So does one whose check has failed for less than the 2 minutes of awake time that [Service down](#service-down) waits for, with the failing check in `checks`. Service restarted never changes `status`. This differs from the Services page, which shows a Service with an open Service restarted as restarted in place of up or unknown.
+- `status` is the first of these that holds. `down` while Service down is open, whatever the checks say. `up` when the System's checks are current, the Service has at least one check, and all its checks pass. Otherwise `unknown`. Checks are current while the Hub last heard from the System no more than 2 minutes ago, and they arrived no more than 2 hours before that. Without an open Service down, a Service on a System that is asleep or went quiet reads `unknown`, with the checks it last held. So does one whose check has failed for less than the 2 minutes of awake time that [Service down](#service-down) waits for, with the failing check in `checks`. Service restarted never changes `status`. This differs from the Services page, which shows a Service with an open Service restarted as restarted in place of up or unknown.
 - `down` is the open Service down, and `restarted` the open Service restarted note, each null when none is open. Each has the Condition's `id`, `raisedAt`, and the Hub's latest `reason`.
 - `checks` lists the Service's checks as the Hub last held them, however old, the supervisor check first. Each has its `check`, `state` (`up`, `stopped`, `unhealthy`, `unknown`, or `unchecked`), `detail`, and `since`, on the System's clock.
 - `latestStopAt` is the `stoppedAt` of the newest stop the Hub holds of the Service, however long before the window, and null when it holds none.
@@ -1180,23 +1180,23 @@ Its input has two fields. `system` is required. `job` names one job the System r
     "failing": null,
     "overdue": {"id": "888", "raisedAt": "2026-12-14T03:01:00.000Z",
       "reason": "Scheduled for 2026-12-14 03:00 Europe/Berlin; no successful run since."},
-    "runsKnown": true, "runs": [], "missed": ["2026-12-14T02:00:00.000Z"]},
+    "runsKnown": true, "omittedRuns": 0, "runs": [], "missed": ["2026-12-14T02:00:00.000Z"]},
    {"job": "rotate-logs", "graceMinutes": 60, "state": "ok",
-    "stateSince": "2026-12-13T23:15:02.480Z",
-    "latestRun": {"startedAt": "2026-12-13T23:15:00.120Z",
-      "finishedAt": "2026-12-13T23:15:02.480Z", "exitStatus": 0},
+    "stateSince": "2026-12-13T23:15:02.000Z",
+    "latestRun": {"startedAt": "2026-12-13T23:15:00.000Z",
+      "finishedAt": "2026-12-13T23:15:02.000Z", "exitStatus": 0},
     "nextDueAt": "2026-12-14T23:15:00.000Z", "wasDueAt": null,
-    "failing": null, "overdue": null, "runsKnown": true,
+    "failing": null, "overdue": null, "runsKnown": true, "omittedRuns": 76,
     "runs": [
-      {"startedAt": "2026-12-13T23:15:00.120Z",
-       "finishedAt": "2026-12-13T23:15:02.480Z", "exitStatus": 0},
-      {"startedAt": "2026-12-12T23:15:00.090Z",
-       "finishedAt": "2026-12-12T23:15:03.010Z", "exitStatus": 0}],
+      {"startedAt": "2026-12-13T23:15:00.000Z",
+       "finishedAt": "2026-12-13T23:15:02.000Z", "exitStatus": 0},
+      {"startedAt": "2026-12-12T23:15:00.000Z",
+       "finishedAt": "2026-12-12T23:15:03.000Z", "exitStatus": 0}],
     "missed": []}],
  "omitted": {"jobs": 0}}
 ```
 
-The example shows only two of `rotate-logs`'s runs.
+The example shows two of the 14 runs returned for `rotate-logs`. The Hub holds 76 older runs.
 
 `timeZone` is the System's IANA time zone, which its schedules are read in, and null while unknown. Without it, `nextDueAt` and `wasDueAt` are null and the Hub raises no Job overdue. `runsAt` is when the Hub received the System's latest job runs, on the Hub's clock, and null when it never has.
 
@@ -1210,6 +1210,7 @@ The example shows only two of `rotate-logs`'s runs.
 - `failing` and `overdue` are the open Job failing and Job overdue, each with its `id`, `raisedAt`, and the Hub's latest `reason`, and null when not open. Both can be open at once.
 - `runsKnown` is false while the Hub cannot judge the job's runs: the System has never sent runs, its latest runs were too large to send, or the Collector or the Hub could not read this job's runs. While it is false, the Hub leaves the job's Conditions as they are, so `state` can be older than the job's real runs.
 - `runs` lists the job's latest runs, at most 14, newest first. `missed` lists the scheduled times among the Jobs page's last 14 strip cells that no run answered, at most 14, newest first. Both are null when the System has sent no run history, as from an older Collector, so its earlier runs are unknown rather than missed. Otherwise each is empty when the job has not run, or missed no time. `missed` is also empty while the time zone is unknown. It reads the schedule against the runs by the wall clock, and no further back than the runs the Hub holds speak for. Job overdue waits for awake time instead, so a missed time raises nothing while the System slept through its grace.
+- `omittedRuns` counts the job's runs beyond the latest 14. Count each start time once across stored history and the mirrored latest run. The count is null when `runs` is null. Selecting one job keeps the same limit. Older runs are unavailable through this tool.
 
 An answer holds at most 200 jobs, the first 200 in that order. `omitted.jobs` counts the jobs the cap dropped, and is 0 when it dropped none.
 
