@@ -83,6 +83,35 @@ Names match exactly. A named System can be unpaired. `range` accepts `6h`, `12h`
 
 The Service window ends at `now` and includes ongoing stops however old. The Hub keeps completed stops for 90 days.
 
-There is no paging. `omitted` counts entries the caps dropped. Narrow by name or shorten the window. Each job’s `omittedRuns` counts distinct older runs, or is `null` for unknown history. Naming a job keeps the 14-run limit.
+These four tools have no paging. `omitted` counts entries the caps dropped. Narrow by name or shorten the window. Each job’s `omittedRuns` counts distinct older runs, or is `null` for unknown history. Naming a job keeps the 14-run limit.
+
+### Hub statistics
+
+| Tool | Inputs | Maximum per answer |
+| --- | --- | --- |
+| [`hub_statistics`](../spec.md#latest-statistics) | None | All 13 statistics, with `latest` null for a missing reading |
+| [`hub_statistics_daily`](../spec.md#daily-statistics) | Optional `statistic`, inclusive UTC dates `from` and `to` (`YYYY-MM-DD`), and `after` | 100 daily readings and 100 gaps |
+| [`hub_refresh_passes`](../spec.md#refresh-passes) | Required `from` (inclusive) and `to` (exclusive) as ISO 8601 times with `Z` or an offset. Optional `after` | 200 passes in a window of at most 14 days |
+
+Use the [statistics API](../spec.md#statistics-api) names and cursors. Repeat the same query with `after` set to `next` until `next` is null. Each page reads a fresh snapshot. `omitted.readings` and `omitted.passes` count entries after this page.
+
+Gaps and pass summaries cover the whole selection. The Hub retains daily readings for 365 days and passes for 14 days. Gaps start no earlier than the first retained reading of any statistic and end by `expectedThrough`. If `omitted.gaps` is positive, narrow the dates or select one statistic. An empty pass window outside retention gives no evidence of an idle Hub.
+
+### Session costs
+
+All [`session_costs`](../spec.md#session-costs) inputs are optional.
+
+| Input | Values | Default |
+| --- | --- | --- |
+| `range` | `today` from local midnight, `7d` for 168 hours, or `30d` for 720 hours | `today` |
+| `timeZone` | IANA time zone for midnight and chart buckets | `UTC` |
+| `project`, `system` | Exact names. Both filters apply to every figure, including Sessions retained after a System purge. | All |
+| `by` | `project`, `system`, `model`, or `harness` | `project` |
+| `sort` | `cost`, `started`, `duration`, or `requests`, descending with running Sessions first | `cost` |
+| `page` | Integer starting at 1 | 1 |
+
+Each page holds up to 25 Sessions with up to 10 models each. A page past `pages` has no Sessions. `omitted.sessions` counts all matching Sessions outside the page. `omitted.models` counts models dropped on this page. The breakdown holds up to 50 rows in descending order of priced cost. Narrow the selection if `omitted.rows` is positive.
+
+The totals and chart cover all matching requests, including subagents. The last bucket extends five minutes past `now` for clock differences. If a price is missing, `costUsd` is null and `pricedCostUsd` gives the lower bound in US dollars. Chart prices can change before stored totals catch up. See [Session time and list-price cost](dashboard-sessions.md).
 
 [Read a record back](../integrations/records.md) · [Connect an agent](../integrations/agents.md) · [Reference](README.md)

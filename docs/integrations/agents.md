@@ -1,10 +1,10 @@
 ---
-description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Vitals, Services, and jobs."
+description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs."
 ---
 
-# Let an agent read fleet health
+# Let an agent read fleet health and Session costs
 
-Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can then investigate a System’s Vitals, Services, and jobs. Each tool reads one snapshot using the same data as the corresponding dashboard page. The agent needs no database role and no push to parse.
+Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each tool reads one snapshot. The agent needs no database role and no push to parse.
 
 The dashboard serves a Model Context Protocol (MCP) server at `/mcp`. The agent's Harness starts each request, and the dashboard reads the Hub's database to answer.
 
@@ -44,7 +44,11 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
       { "name": "fleet_health" },
       { "name": "system_vitals" },
       { "name": "system_services" },
-      { "name": "system_jobs" }
+      { "name": "system_jobs" },
+      { "name": "hub_statistics" },
+      { "name": "hub_statistics_daily" },
+      { "name": "hub_refresh_passes" },
+      { "name": "session_costs" }
     ]
   },
   "jsonrpc": "2.0",
@@ -156,6 +160,28 @@ For a **Service**, check its own `status`. A Service can be `up` with a `restart
 For a **job**, check `runsAt` and `runsKnown`. If `runsKnown` is false, the Hub cannot judge the latest runs. A job can become `overdue` before its first run. A missed time during sleep can appear before the job is overdue because the Hub waits for awake time.
 
 Check `omitted` before treating a list as complete. If it counts Services or jobs, ask again with the exact `service` or `job`. Each job lists up to 14 runs. `omittedRuns` counts older runs. When history is unknown, `runs`, `missed`, and `omittedRuns` are all `null`.
+
+## Check whether the Hub kept up
+
+If **Agents** seems behind, ask the agent to check **Doctor**. These levels describe the Hub’s capacity. They do not change System health.
+
+1. Ask for `hub_statistics` with no arguments. Compare `summarizedThrough` with `expectedThrough`. If `pending` is true, the Hub still has time to finish yesterday’s summary.
+2. Ask for `hub_statistics_daily` with `{"statistic":"peak_eligible"}` to see each day’s peak number of Sessions waiting after a refresh pass. Check `quality` and `gaps`. A gap means the Hub recorded no reading. A `lower_bound` of 20 means at least 20 Sessions waited.
+3. For a recent peak, ask for `hub_refresh_passes` with a window around it. For example, use `{"from":"2026-12-12T00:00Z","to":"2026-12-13T00:00Z"}` for one UTC day. Choose a day in the last 14 days.
+
+Look for consecutive passes where `elapsedMs` reached `budgetMs` and `eligible` stayed above zero. If `summary.skippedOrdinals` is positive, some observations are missing. Use the daily `longest_pressure_run` reading for the Hub’s evaluation.
+
+## Estimate a project’s Session costs
+
+Ask the agent to call `session_costs` with the project name shown on **Agents**. These arguments split the last seven days by model.
+
+```json
+{ "range": "7d", "timeZone": "Europe/Berlin", "project": "webapp", "by": "model" }
+```
+
+Check `totals.unpricedRequests` first. If it is positive, `costUsd` is null. For example, a `pricedCostUsd` of 12 with three unpriced requests means **at least $12** at list prices. Check the model rows and [model prices](../sessions/prices.md) to see which estimates are incomplete.
+
+If no Sessions match, check the exact project name and period. Allow time for the Hub to [refresh Session totals](../reference/dashboard-sessions.md#refresh-lag). To narrow the result to one System, add `"system": "server-1"`. Retained Sessions still count after unpairing. Open the Session in the dashboard to investigate its requests. The tool returns no transcript content.
 
 See the [tool inputs and limits](../reference/http.md#mcp-server) and the [MCP server](../spec.md#mcp-server) contract for every field and the ordering.
 

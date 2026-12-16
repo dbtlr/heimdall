@@ -86,6 +86,11 @@ export const dailyReadings = (
   ORDER BY scale_daily.day, statistic COLLATE "C"
   ${limit === undefined ? tx`` : tx`LIMIT ${limit}`}`;
 
+// Doctor and daily gaps start at the first collection of any statistic.
+export const firstReadingDay = (tx: SQL, yesterday: number): Promise<{ day: number | null }[]> =>
+  tx`SELECT (min(day) - DATE '1970-01-01')::float8 * 86400000 AS day FROM scale_daily
+        WHERE statistic IN ${tx([...STATISTICS])} AND day <= ${isoDay(yesterday)}::date`;
+
 // UTC days are the days summarized, not the times the Hub evaluated them.
 export const readScale = (
   sql: SQL,
@@ -109,10 +114,7 @@ export const readScale = (
     const [newest, selected, [first]] = await settleAll([
       latestReadings(tx, yesterday),
       dailyReadings(tx, { statistic, to: yesterday }),
-      tx`SELECT (min(day) - DATE '1970-01-01')::float8 * 86400000 AS day FROM scale_daily
-        WHERE statistic IN ${tx([...STATISTICS])} AND day <= ${isoDay(yesterday)}::date` as Promise<
-        { day: number | null }[]
-      >,
+      firstReadingDay(tx, yesterday),
     ]);
     const latest = newest.toSorted((a, b) => a.day - b.day);
     const { to } = dueThrough(now, latest.at(-1)?.day);

@@ -629,7 +629,8 @@ recorded.
 The Hub measures archive growth and refresh work independently of System health
 ([ADR-0026](decisions/0026-the-hub-records-scale-history-and-reports-sustained-refresh-pressure.md)). It never sends a push for these measurements.
 [Doctor](dashboard/check-the-hub.md#check-capacity-in-doctor) shows the recorded history and
-level changes, and the [statistics API](#statistics-api) serves them to agents.
+level changes, and the [statistics API](#statistics-api) and the
+[Hub statistics](#hub-statistics) tools serve them to agents.
 Limits for statistics other than `max_requests` remain separate work.
 
 ### Refresh observations
@@ -1213,6 +1214,183 @@ The example shows two of the 14 runs returned for `rotate-logs`. The Hub holds 7
 - `omittedRuns` counts the job's runs beyond the latest 14. Count each start time once across stored history and the mirrored latest run. The count is null when `runs` is null. Selecting one job keeps the same limit. Older runs are unavailable through this tool.
 
 An answer holds at most 200 jobs, the first 200 in that order. `omitted.jobs` counts the jobs the cap dropped, and is 0 when it dropped none.
+
+### Hub statistics
+
+The three tools share the [statistics API](#statistics-api) reads. `hub_statistics` and `hub_statistics_daily` return the latest and daily readings shown in Doctor. `hub_refresh_passes` returns individual refresh passes from the API. Their schemas live in `packages/schema/src/statistics-read.ts`.
+
+The answers hold aggregates only, as the API's do: no System or Session identifier, transcript path, content, or error text. A reading, a pass, `summarizedThrough`, `expectedThrough`, and `pending` have the API's form and meaning. A tool's pages are smaller than the API's, so an answer fits in an agent's context. A cursor names a position, not a page, so a cursor from the API works in the matching tool, and the reverse. Each answer includes `now`, the dashboard's clock at the time of the read. `pending` and `expectedThrough` are judged as of `now`.
+
+Each of these answers with a tool error of one sentence:
+
+- A Hub that has not yet migrated to record scale levels, which says to upgrade the Hub.
+- A database that cannot be read, which says the dashboard cannot answer right now.
+- An input the statistics API refuses with 400, with the same reason: a day that does not exist, a daily `from` after its `to`, a time of another form, a passes `to` no later than its `from` or more than 14 days after it, or a cursor of another form.
+
+A statistic not listed in [Statistics API](#statistics-api), or a day not written `YYYY-MM-DD`, fails the input schema.
+
+#### Latest statistics
+
+`hub_statistics` takes no input. It answers with the API's latest read and `now`:
+
+```json
+{"now": "2026-12-15T00:30:00.000Z",
+ "summarizedThrough": "2026-12-13", "expectedThrough": "2026-12-13", "pending": true,
+ "statistics": [
+   {"statistic": "max_requests",
+    "latest": {"statistic": "max_requests", "day": "2026-12-13",
+      "observedAt": "2026-12-14T01:01:10.000Z", "quality": "complete",
+      "value": 9910, "unit": "requests", "warningLimit": 10000, "alertLimit": 30000,
+      "level": "clear", "levelSince": "2026-12-02T01:00:00.000Z",
+      "levelObservedAt": "2026-12-14T01:01:10.000Z", "changedFrom": null}}]}
+```
+
+The example shows the first of the 13 statistics. `statistics` always lists all 13, in the API's order, so the answer needs no cap. `latest` is null for a statistic the Hub holds no reading of.
+
+#### Daily statistics
+
+`hub_statistics_daily` answers with stored daily readings and the days that have none.
+
+Its input has four optional fields, as the API's daily read takes them. `statistic` keeps one statistic. `from` and `to` keep days on or after and on or before those dates. `after` is the cursor that `next` gave.
+
+```json
+{"now": "2026-12-15T00:30:00.000Z",
+ "summarizedThrough": "2026-12-13", "expectedThrough": "2026-12-13", "pending": true,
+ "readings": [
+   {"statistic": "max_requests", "day": "2026-12-08",
+    "observedAt": "2026-12-09T01:01:10.000Z", "quality": "complete",
+    "value": 9604, "unit": "requests", "warningLimit": 10000, "alertLimit": 30000,
+    "level": "clear", "levelSince": "2026-12-02T01:00:00.000Z",
+    "levelObservedAt": "2026-12-09T01:01:10.000Z", "changedFrom": null},
+   {"statistic": "max_requests", "day": "2026-12-09",
+    "observedAt": "2026-12-10T01:01:10.000Z", "quality": "complete",
+    "value": 9652, "unit": "requests", "warningLimit": 10000, "alertLimit": 30000,
+    "level": "clear", "levelSince": "2026-12-02T01:00:00.000Z",
+    "levelObservedAt": "2026-12-10T01:01:10.000Z", "changedFrom": null}],
+ "next": null,
+ "gaps": [{"statistic": "max_requests", "from": "2026-12-10", "to": "2026-12-10"}],
+ "omitted": {"readings": 0, "gaps": 0}}
+```
+
+The example answers `statistic` `max_requests`, `from` `2026-12-08`, and `to` `2026-12-14`. It shows the first two of five readings, for 8, 9, 11, 12, and 13 December. 10 December has no reading, so it is a gap. 14 December is not a gap: `pending` is true, so the Hub is not yet due to have summarized it.
+
+- `readings` holds the stored readings the input selects, in the API's order: oldest day first, then by statistic name in code-unit order. An answer holds at most 100 readings. When more remain, `next` names the cursor for the next page. Ask again with the same input and `after` set to it. `next` is null on the last page.
+- `omitted.readings` counts the selected readings after this page. It is 0 on the last page. Readings on earlier pages are not counted.
+- `gaps` lists, for each selected statistic, each run of consecutive days with no reading, from its first day to its last. The days checked run from `from` through `to`. Gap detection starts no earlier than the first day the Hub holds for any statistic, as in Doctor. Without `from`, it starts on that day. It ends at `expectedThrough` when `to` is absent or later. If the Hub holds no readings, `gaps` is empty. A night the Hub missed is a gap of every statistic. A missed point sample, which [Nightly observations](#nightly-observations) leaves absent, is a gap of that statistic alone. A gap is never a value of zero.
+- Gaps follow the statistic order of `hub_statistics`, starting with `max_requests`. Within each statistic, the oldest gap comes first. An answer holds at most 100 gaps, and `omitted.gaps` counts the gaps the cap dropped. Gaps and `omitted.gaps` describe the whole question, so every page of one question carries the same gaps while the readings do not change. To see the gaps the cap dropped, narrow `statistic`, `from`, or `to`.
+
+The Hub keeps daily readings for 365 days, so one question reads at most 13 × 366 rows to find its gaps.
+
+#### Refresh passes
+
+`hub_refresh_passes` answers with the refresh passes that finished in a window, and a summary of the whole window.
+
+Its input has three fields, as the API's passes read takes them. `from` and `to` are required and take the form that the [Service stops read](#service-stops-api) takes for `since`. `to` must be later than `from` and no more than 14 days after it. `after` is the cursor that `next` gave. The Hub keeps passes for 14 days. The window can extend outside retention or end after `now`. The answer covers only passes the Hub still holds. An empty interval outside retention says nothing about how busy the Hub was. Each page reads a fresh snapshot, so pruning can change the summary between calls.
+
+```json
+{"now": "2026-12-12T15:00:00.000Z",
+ "from": "2026-12-12T14:00:00.000Z", "to": "2026-12-12T15:00:00.000Z",
+ "passes": [
+   {"hubRun": "5f0c8e9a-3b7d-4c1e-9a2f-6d8b1e4c7a90", "ordinal": 412,
+    "finishedAt": "2026-12-12T14:00:13.120Z", "elapsedMs": 10012.4, "budgetMs": 10000,
+    "outcome": "success", "eligible": 37, "setAside": 1, "pendingRanges": 0}],
+ "next": "88123",
+ "summary": {"passes": 238,
+   "outcomes": {"success": 236, "session_failure": 1, "abort": 1},
+   "hubRuns": 2, "skippedOrdinals": 1},
+ "omitted": {"passes": 38}}
+```
+
+The example shows the first of 200 passes on the page.
+
+- `passes` holds the passes that finished at or after `from` and before `to`, in execution order. An answer holds at most 200 passes. `next` and `after` page through the rest as on the daily tool, and `omitted.passes` counts the passes after this page.
+- `summary` describes every pass in the window, whatever the page. `passes` counts them. `outcomes` counts them by outcome. `hubRuns` counts the distinct `hubRun` values among them, so a value above 1 means the Hub restarted in the window. `skippedOrdinals` counts the ordinals missing between consecutive passes of one `hubRun`, each a lost observation. A loss before a run's first pass in the window, or after its last, is not counted.
+- `from` and `to` repeat the window as UTC ISO 8601 times with milliseconds.
+
+The summary does not judge coverage or pressure. Those stay with the Hub's nightly evaluation, and `hub_statistics_daily` reads its results.
+
+Each of the three tools reads one snapshot and takes under a second with a full archive: 365 days of daily readings, and 14 days of passes, about 80,000 at one pass every 15 seconds.
+
+### Session costs
+
+`session_costs` answers what agent Sessions cost at list prices over one of the Agents page's periods. It splits the cost by project, System, model, or Harness, and lists the Sessions behind it. It answers from the read the Agents page uses: the period's Sessions and its cost chart ([Session time and list-price cost](reference/dashboard-sessions.md)). It leaves out the figures the page adds beside them: cost by role, Today's total on a longer period, **Usually by now**, and the running Sessions that had no request in the period. Its schemas live in `packages/schema/src/session-costs-read.ts`.
+
+Its input has seven optional fields:
+
+- `range` is one of the Agents page's periods: `today`, `7d`, or `30d`. It defaults to `today`. Other values fail the input schema.
+- `timeZone` is an IANA time zone, such as `Europe/Berlin`. It defaults to `UTC`. Today starts at local midnight in it, and the buckets are its local hours or days. A zone the dashboard does not know is refused, naming it.
+- `project` names one project exactly, as the Agents page names it ([ADR-0019](decisions/0019-a-sessions-project-is-the-git-repository-of-its-working-directory.md)).
+- `system` names one System exactly, paired or not. This filter uses the Session’s System name, even after [a purge that kept transcripts](#purging-a-retired-system).
+- `by` names the breakdown: `project`, `system`, `model`, or `harness`. It defaults to `project`.
+- `sort` orders the Sessions by `cost`, `started`, `duration`, or `requests`, each greatest or latest first. It defaults to `cost`.
+- `page` is a whole number from 1. It defaults to 1.
+
+An empty `project`, `system`, or `timeZone` fails the input schema.
+
+```json
+{"now": "2026-12-16T09:00:00.000Z",
+ "period": {"range": "7d", "timeZone": "Europe/Berlin",
+   "from": "2026-12-09T09:00:00.000Z", "to": "2026-12-16T09:05:00.000Z"},
+ "totals": {"sessions": 2, "systems": 2, "requests": 1840,
+   "pricedCostUsd": 41.27, "unpricedRequests": 12, "costUsd": null},
+ "buckets": [
+   {"from": "2026-12-14T23:00:00.000Z", "to": "2026-12-15T23:00:00.000Z",
+    "pricedCostUsd": 8.4, "unpricedRequests": 0},
+   {"from": "2026-12-15T23:00:00.000Z", "to": "2026-12-16T09:05:00.000Z",
+    "pricedCostUsd": 3.05, "unpricedRequests": 0}],
+ "breakdown": {"by": "project", "rows": [
+   {"key": "webapp", "requests": 1500, "pricedCostUsd": 35.1,
+    "unpricedRequests": 0, "costUsd": 35.1},
+   {"key": "notes", "requests": 340, "pricedCostUsd": 6.17,
+    "unpricedRequests": 12, "costUsd": null}]},
+ "sort": "cost", "page": 1, "pages": 1,
+ "sessions": [
+   {"system": "server-1", "harness": "claude-code", "source": "claude",
+    "sessionId": "4f1c2a9e-7b3d-4e8a-9c21-0d5b6e7f8a90",
+    "project": "webapp",
+    "firstRequestAt": "2026-12-08T21:14:03.000Z",
+    "lastRequestAt": "2026-12-16T08:58:41.000Z", "running": true,
+    "requests": 1500, "pricedCostUsd": 35.1, "unpricedRequests": 0, "costUsd": 35.1,
+    "topModel": "claude-opus-4-5", "models": ["claude-haiku-4-5", "claude-opus-4-5"]},
+   {"system": "laptop-1", "harness": "codex", "source": "codex",
+    "sessionId": "019b2c3d-4e5f-7a6b-8c9d-0e1f2a3b4c5d",
+    "project": "notes",
+    "firstRequestAt": "2026-12-12T10:02:00.000Z",
+    "lastRequestAt": "2026-12-12T11:40:00.000Z", "running": false,
+    "requests": 340, "pricedCostUsd": 6.17, "unpricedRequests": 12, "costUsd": null,
+    "topModel": "gpt-5.5", "models": ["gpt-5.5", "unknown"]}],
+ "omitted": {"rows": 0, "sessions": 0, "models": 0}}
+```
+
+The example shows the last two of the period's eight buckets. The first Session started before the period, so only its requests from `period.from` count. The second Session's requests for the reserved model `unknown` have no list price, so its cost and the period's are lower bounds.
+
+**The period.** `period.from` is local midnight in `timeZone` for `today`, and 168 or 720 hours before `now` for `7d` and `30d`. `period.to` is 5 minutes after `now`. A Collector whose clock runs ahead stamps a request after the dashboard's `now`, and the Agents page counts it while it is no more than 5 minutes ahead, so this answer counts it too. A request stamped later is not counted.
+
+**Which requests count.** A Session counts when it has a request in the period, including its subagents' requests and the Sessions of unpaired Systems. A Session wholly inside the period counts its stored totals. A Session that crosses `period.from` counts only its requests from `period.from`, and so does each bucket a Session crosses. `project` and `system` narrow every figure in the answer to the matching Sessions, and both together keep Sessions that match both. When no Sessions match, the tool returns zero totals, zero-valued chart buckets and empty breakdown and Session lists. A Session with no working directory has a null `project`, and `project` cannot select it. With `project`, the figures match that project's row on the Agents page. The project's own page ends its period at `now`, so it can leave out a request stamped ahead that this answer counts.
+
+**Refresh lag.** The Hub stores Session totals and spans and refreshes them about every 15 seconds ([ADR-0016](decisions/0016-session-stretches-and-totals-are-stored-and-refreshed.md)). A Session the refresh has not reached, a new one included, is absent until it does. After a price change, stored totals can lag until the Hub refreshes that Session.
+
+**Cost.** Amounts are [list-price cost](glossary.md) in US dollars, an estimate and not a bill, as the dashboard reads it. `requests` counts requests. `pricedCostUsd` sums the cost of the priced requests, so it is a lower bound while `unpricedRequests` is above 0. `costUsd` equals `pricedCostUsd` when no request is unpriced, and is null otherwise, so a partial sum never reads as the total. A group whose requests are all unpriced has a `pricedCostUsd` of 0 and a null `costUsd`.
+
+- `totals` covers every matching Session, whatever the page. `sessions` counts them, and `systems` counts the Systems they ran on.
+- `buckets` lists local hours for `today` and local days for `7d` and `30d`, oldest first. The first bucket starts at `period.from`. The last bucket contains `now` and extends to `period.to`. The five-minute clock allowance can cross the next hour or midnight without adding a bucket. A day can hold 23 or 25 hours where the clock changes.
+- Each bucket gives its `from`, `to`, `pricedCostUsd` and `unpricedRequests`. Once the Hub refreshes all counted Sessions, the bucket amounts and unpriced counts sum to the corresponding `totals`. As on the Agents page, a bucket can reflect new requests or prices before a whole Session's stored total catches up. See [Session time and list-price cost](reference/dashboard-sessions.md).
+- `breakdown.rows` holds one row for each `key` of the dimension that `by` names. A project, System, or Harness row sums its Sessions, and a model row sums the requests to that model. The `key` is null for Sessions with no working directory, or for requests with no model. The Harness key is its id, such as `claude-code`. Rows are ordered by `pricedCostUsd`, highest first, then by `key` in code-unit order, with the null key last. An answer holds at most 50 rows, and `omitted.rows` counts the rows the cap dropped. All rows, including the dropped ones, sum to `totals`.
+
+**Sessions.** `sessions` holds one page of the matching Sessions, 25 per page, in the order the Agents table uses. Running Sessions come first. Then the Sessions are ordered by `sort`, greatest or latest first, and a Session with no value for it comes last. Ties fall to `system`, `harness`, `source`, and `sessionId`, in code-unit order. `cost` sorts by `pricedCostUsd`, `started` by `firstRequestAt`, `duration` by `lastRequestAt` minus `firstRequestAt`, and `requests` by `requests`. `pages` counts the pages, and is at least 1. A `page` past the last one answers with an empty `sessions`, unlike the Agents page, which shows the first page. `omitted.sessions` counts the matching Sessions not on this page. Each page is a fresh snapshot, so a Session can move between pages as requests arrive.
+
+- `system`, `harness`, `source`, and `sessionId` identify the Session. Its dashboard page is `/systems/<system>/sessions/<harness>/<source>/<sessionId>`.
+- `project` is the Session's project, or null when unknown.
+- `firstRequestAt` is the Session's first request, which can be before the period. `lastRequestAt` is its latest request in the period.
+- `running` is true when its latest request is no more than 5 minutes before `now`, or after `now`.
+- `requests`, `pricedCostUsd`, `unpricedRequests`, and `costUsd` cover its requests in the period.
+- `topModel` is the model with the most requests in the period, the first in code-unit order on a tie. `models` lists the models with a request in the period, in code-unit order, at most 10 for each Session. Both use null for requests with no model. `omitted.models` counts the models the cap dropped across the page.
+
+The answer carries no working directory, branch, transcript path, request, tool call, skill, or content. To look further into one Session, open its dashboard page.
+
+Each of these answers with a tool error of one sentence: a `timeZone` refused as above, and a database that cannot be read, which says the dashboard cannot answer right now.
+
+Every answer reads one snapshot and takes under a second at production scale: 10,000 Sessions, 100,000 subagents, and 10 million requests, with a 30-day `range` and no narrowing.
 
 ## Agent Session transcripts
 

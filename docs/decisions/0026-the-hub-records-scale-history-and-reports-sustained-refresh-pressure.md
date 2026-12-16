@@ -4,7 +4,7 @@ title: ADR-0026 - The Hub records scale history and reports sustained refresh pr
 description: "The Hub keeps refresh passes for 14 days and daily scale summaries for a year. The dashboard's Doctor page and read API report threshold crossings without changing System health or sending pushes."
 status: accepted
 created: 2026-12-12
-modified: 2026-12-12
+modified: 2026-12-16
 ---
 
 # The Hub records scale history and reports sustained refresh pressure
@@ -73,3 +73,4 @@ Expose only aggregate measurements and their interpretation. Exclude Session ide
 ## Changelog
 
 - 2026-12-12: [Hub scale history](../spec.md#hub-scale-history) records aggregate observations of the Hub. These survive transcript deletion and System purge until normal expiry. All Session-level projections still follow transcript deletion.
+- 2026-12-16 — Addendum. The read-only [Hub statistics tools](../spec.md#hub-statistics) expose the same aggregate API through [MCP](0027-the-dashboard-serves-read-only-mcp-over-stateless-http.md). Capacity levels remain separate from System health, Conditions and pushes.

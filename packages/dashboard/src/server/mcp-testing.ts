@@ -22,11 +22,11 @@ export const connectThrough = async (answer: (request: Request) => Promise<Respo
   };
 };
 
-// A client of the dashboard's MCP handler reading `database` at `NOW`.
+// A client of the dashboard's MCP handler reading `database` at `now`.
 // `errors` holds what the handler reported.
-export const connect = async (database: () => Promise<SQL>) => {
+export const connect = async (database: () => Promise<SQL>, now = NOW) => {
   const errors: unknown[] = [];
-  const handler = mcpHandler({ database, now: () => NOW, onError: (error) => errors.push(error) });
+  const handler = mcpHandler({ database, now: () => now, onError: (error) => errors.push(error) });
   const connected = await connectThrough((request) => handler.fetch(request));
   return {
     client: connected.client,
@@ -36,7 +36,7 @@ export const connect = async (database: () => Promise<SQL>) => {
   };
 };
 
-export const connectTo = (h: Hub) => connect(() => Promise.resolve(h.db.sql));
+export const connectTo = (h: Hub, now = NOW) => connect(() => Promise.resolve(h.db.sql), now);
 
 export const textOf = (result: Awaited<ReturnType<Client['callTool']>>) =>
   result.content.map((part) => (part.type === 'text' ? part.text : '')).join('');

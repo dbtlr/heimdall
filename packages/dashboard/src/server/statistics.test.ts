@@ -3,6 +3,8 @@ import { expect, test } from 'bun:test';
 import { startHub } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 import {
+  HubRefreshPassesReadSchema,
+  HubStatisticsDailyReadSchema,
   StatisticsDailyReadSchema,
   StatisticsPassesReadSchema,
   StatisticsReadSchema,
@@ -10,7 +12,9 @@ import {
 
 import { Route as DailyRoute } from '../routes/api.v1.statistics_.daily.ts';
 import { Route as PassesRoute } from '../routes/api.v1.statistics_.passes.ts';
+import { connectTo, textOf } from './mcp-testing.ts';
 import { STATISTICS } from './scale-types.ts';
+import { readScale } from './scale.ts';
 import { statisticsAnswer, statisticsDailyAnswer, statisticsPassesAnswer } from './statistics.ts';
 
 const RUN = '5f0c8e9a-3b7d-4c1e-9a2f-6d8b1e4c7a90';
@@ -136,6 +140,16 @@ test('daily readings page in day and code-unit order, filter by statistic and da
   expect(first.next).not.toBeNull();
   const second = await daily(h, `?after=${first.next}`);
   expect(second.next).toBeNull();
+  await using mcp = await connectTo(h, Date.UTC(2026, 11, 11, 12));
+  const continued = await mcp.client.callTool({
+    arguments: { after: first.next },
+    name: 'hub_statistics_daily',
+  });
+  expect(continued.structuredContent).toMatchObject({
+    next: null,
+    omitted: { readings: 0 },
+    readings: second.readings,
+  });
   const keys = [...first.readings, ...second.readings].map((r) => `${r.day}.${r.statistic}`);
   expect(keys).toHaveLength(519);
   expect(new Set(keys).size).toBe(519);
@@ -174,6 +188,17 @@ test('passes read a bounded range in execution order, a page at a time', async (
   });
   const second = await passes(h, `${range}&after=${first.next}`);
   expect(second.next).toBeNull();
+  await using mcp = await connectTo(h);
+  const continued = await mcp.client.callTool({
+    arguments: { after: first.next, from: '2026-12-12T12:00:00Z', to: '2026-12-12T16:10:15Z' },
+    name: 'hub_refresh_passes',
+  });
+  expect(continued.structuredContent).toMatchObject({
+    next: null,
+    omitted: { passes: 0 },
+    passes: second.passes,
+    summary: { passes: 1001 },
+  });
   expect([...first.passes, ...second.passes].map((p) => p.ordinal)).toEqual(
     Array.from({ length: 1001 }, (_, n) => n),
   );
@@ -254,4 +279,167 @@ test('a database that cannot be read answers 503 and reaches the error log', asy
   expect(response.status).toBe(503);
   expect(await response.text()).toBe('The dashboard cannot answer right now; try again later.');
   expect(errors).toEqual([new Error('No database URL')]);
+});
+
+test('hub_statistics shares Doctor and the API’s latest evidence while collection is pending', async () => {
+  await using h = await startHub();
+  const now = Date.UTC(2026, 11, 14, 0, 30);
+  await h.db.sql`INSERT INTO scale_daily (day, statistic, observed_at, quality, value, unit)
+    VALUES ('2026-12-12','peak_ms','2026-12-13 00:05Z','lower_bound',12000,'ms')`;
+  await using mcp = await connectTo(h, now);
+  const result = await mcp.client.callTool({ arguments: {}, name: 'hub_statistics' });
+  const doctor = await readScale(h.db.sql, { now, range: '7d', statistic: 'peak_ms' });
+  expect(result.structuredContent).toEqual({
+    ...(await latest(h, now)),
+    now: new Date(now).toISOString(),
+  });
+  expect(JSON.parse(textOf(result))).toEqual(result.structuredContent);
+  expect(result.structuredContent).toMatchObject({ expectedThrough: '2026-12-12', pending: true });
+  expect(doctor?.latest).toMatchObject([{ quality: 'lower_bound', unit: 'ms', value: 12000 }]);
+});
+
+test('daily gaps start with Doctor’s first day across statistics and skip pending days', async () => {
+  await using h = await startHub();
+  const now = Date.UTC(2026, 11, 14, 0, 30);
+  await using mcp = await connectTo(h, now);
+  const query = { from: '2026-01-01', statistic: 'sessions', to: '2026-12-13' };
+  const read = async () =>
+    (await mcp.client.callTool({ arguments: query, name: 'hub_statistics_daily' }))
+      .structuredContent;
+  expect(await read()).toMatchObject({ gaps: [], readings: [] });
+  await h.db.sql`INSERT INTO scale_daily (day, statistic, observed_at, quality, value) VALUES
+    ('2026-12-08','requests','2026-12-09 00:05Z','complete',20),
+    ('2026-12-10','sessions','2026-12-11 00:05Z','complete',1),
+    ('2026-12-12','sessions','2026-12-13 00:05Z','unknown',null)`;
+  const doctor = await readScale(h.db.sql, { now, range: '7d', statistic: 'sessions' });
+  expect(doctor?.from).toBe(Date.UTC(2026, 11, 8));
+  expect(await read()).toEqual({
+    ...(await daily(h, '?statistic=sessions')),
+    expectedThrough: '2026-12-12',
+    gaps: [
+      { from: '2026-12-08', statistic: 'sessions', to: '2026-12-09' },
+      { from: '2026-12-11', statistic: 'sessions', to: '2026-12-11' },
+    ],
+    now: new Date(now).toISOString(),
+    omitted: { gaps: 0, readings: 0 },
+    pending: true,
+    summarizedThrough: '2026-12-12',
+  });
+});
+
+test('daily cursors cross interfaces without moving or reordering the capped gaps', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h, Date.UTC(2026, 11, 21, 12));
+  // 40 days of alternating readings and gaps for all 13 statistics.
+  await h.db.sql`INSERT INTO scale_daily (day, statistic, observed_at, quality, value)
+    SELECT date '2026-11-11'+d, s, now(), 'complete', 1
+    FROM generate_series(0,38,2) d, unnest(${[...STATISTICS]}::text[]) s`;
+  const page = async (args: Record<string, string>) =>
+    HubStatisticsDailyReadSchema.parse(
+      (await mcp.client.callTool({ arguments: args, name: 'hub_statistics_daily' }))
+        .structuredContent,
+    );
+  const first = await page({});
+  expect(first.omitted).toEqual({ gaps: 160, readings: 160 });
+  expect(first.gaps).toHaveLength(100);
+  expect(first.gaps[0]).toEqual({
+    from: '2026-11-12',
+    statistic: 'max_requests',
+    to: '2026-11-12',
+  });
+  expect(first.gaps[20]?.statistic).toBe('sessions');
+  const api = await daily(h, `?after=${first.next}`);
+  const second = await page({ after: first.next ?? '' });
+  expect(second.readings).toEqual(api.readings.slice(0, 100));
+  expect(second.gaps).toEqual(first.gaps);
+  expect(second.omitted).toEqual({ gaps: 160, readings: 60 });
+  const last = await page({ after: second.next ?? '' });
+  expect(last.readings).toEqual(api.readings.slice(100));
+  expect(last.next).toBeNull();
+  expect(last.omitted).toEqual({ gaps: 160, readings: 0 });
+});
+
+test('refresh pages share API cursors and count whole-window outcomes and losses across a page boundary', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h);
+  const input = { from: '2026-12-12T13:00+01:00', to: '2026-12-12T13:00Z' };
+  const page = async (after?: string) =>
+    HubRefreshPassesReadSchema.parse(
+      (await mcp.client.callTool({ arguments: { ...input, after }, name: 'hub_refresh_passes' }))
+        .structuredContent,
+    );
+  await h.db.sql`INSERT INTO scale_passes
+    (hub_run, ordinal, finished_at, elapsed_ms, budget_ms, outcome, eligible, set_aside, pending_ranges)
+    SELECT CASE WHEN n=201 THEN '11111111-1111-1111-1111-111111111111'::uuid ELSE ${RUN}::uuid END,
+      CASE WHEN n=201 THEN 12 WHEN n>=200 THEN n+3 ELSE n END,
+      '2026-12-12 12:00Z'::timestamptz + n * interval '1 second',100,10000,
+      CASE n WHEN 1 THEN 'session_failure' WHEN 200 THEN 'abort' ELSE 'success' END,1,0,0
+    FROM generate_series(-1,201) n`;
+  const first = await page();
+  expect(first.passes).toHaveLength(200);
+  expect(first.from).toBe('2026-12-12T12:00:00.000Z');
+  expect(first.to).toBe('2026-12-12T13:00:00.000Z');
+  expect(first.summary).toEqual({
+    hubRuns: 2,
+    outcomes: { abort: 1, session_failure: 1, success: 200 },
+    passes: 202,
+    skippedOrdinals: 3,
+  });
+  expect(first.omitted.passes).toBe(2);
+  const second = await page(first.next ?? '');
+  expect(second.summary).toEqual(first.summary);
+  expect(second.omitted.passes).toBe(0);
+  expect(second.next).toBeNull();
+  expect(second.passes).toEqual(
+    (await passes(h, `?from=2026-12-12T12:00Z&to=2026-12-12T13:00Z&after=${first.next}`)).passes,
+  );
+});
+
+test('the statistics tools refuse invalid inputs with the API’s reason and refuse an unmigrated Hub', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h);
+  const window = { from: '2026-12-01T00:00Z', to: '2026-12-02T00:00Z' };
+  const check = async (name: string, args: Record<string, string>, reason?: string) => {
+    const result = await mcp.client.callTool({ arguments: args, name });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+    if (reason !== undefined) {
+      expect(textOf(result)).toBe(reason);
+    }
+  };
+  const compare = async (kind: 'daily' | 'passes', args: Record<string, string>) => {
+    const answer = kind === 'daily' ? statisticsDailyAnswer : statisticsPassesAnswer;
+    const response = await answer({
+      database: unread,
+      onError: rethrow,
+      url: new URL(`http://dashboard.test/?${new URLSearchParams(args)}`),
+    });
+    expect(response.status).toBe(400);
+    await check(
+      kind === 'daily' ? 'hub_statistics_daily' : 'hub_refresh_passes',
+      args,
+      await response.text(),
+    );
+  };
+  await Promise.all([
+    check('hub_statistics', { system: 'server-1' }),
+    check('hub_statistics_daily', { statistic: 'trailing' }),
+    check('hub_statistics_daily', { from: '2026-12-1' }),
+    check('hub_refresh_passes', { from: window.from }),
+    compare('daily', { from: '2026-02-30' }),
+    compare('daily', { from: '2026-12-03', to: '2026-12-01' }),
+    compare('daily', { after: 'bad' }),
+    compare('daily', { after: '' }),
+    compare('passes', { ...window, from: '' }),
+    compare('passes', { ...window, to: '2026-12-16T00:00Z' }),
+    compare('passes', { ...window, to: window.from }),
+    compare('passes', { ...window, to: '2026-12-02' }),
+    compare('passes', { ...window, after: '01' }),
+  ]);
+  await h.db.sql`ALTER TABLE scale_daily RENAME COLUMN level TO old_level`;
+  const upgrade = 'The Hub has not yet migrated to record scale levels; upgrade the Hub.';
+  await check('hub_statistics', {}, upgrade);
+  await check('hub_statistics_daily', {}, upgrade);
+  await check('hub_refresh_passes', window, upgrade);
+  expect(mcp.errors).toEqual([]);
 });

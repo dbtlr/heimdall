@@ -147,6 +147,17 @@ export type {
   SystemVitalsRead,
 } from './system-read.ts';
 export {
+  HUB_REFRESH_MAX_PASSES,
+  HUB_STATISTICS_MAX_GAPS,
+  HUB_STATISTICS_MAX_READINGS,
+  HubRefreshPassesQuerySchema,
+  HubRefreshPassesReadSchema,
+  HubStatisticsDailyQuerySchema,
+  HubStatisticsDailyReadSchema,
+  HubStatisticsQuerySchema,
+  HubStatisticsReadSchema,
+  SCALE_GROUPS,
+  STATISTICS,
   StatisticPassSchema,
   StatisticReadingSchema,
   StatisticsDailyReadSchema,
@@ -154,6 +165,12 @@ export {
   StatisticsReadSchema,
 } from './statistics-read.ts';
 export type {
+  HubRefreshPassesQuery,
+  HubRefreshPassesRead,
+  HubStatisticsDailyQuery,
+  HubStatisticsDailyRead,
+  HubStatisticsQuery,
+  HubStatisticsRead,
   StatisticPass,
   StatisticReading,
   StatisticsDailyRead,
@@ -229,3 +246,10 @@ export {
 } from './upstream-versions.ts';
 export type { ParsedVersion, UpdateStatus } from './upstream-versions.ts';
 export { latestScheduledTime, nextScheduledTime, scheduledTimesBetween } from './schedule.ts';
+export {
+  SESSION_COSTS_MAX_MODELS,
+  SESSION_COSTS_MAX_ROWS,
+  SessionCostsQuerySchema,
+  SessionCostsReadSchema,
+} from './session-costs-read.ts';
+export type { SessionCostsQuery, SessionCostsRead } from './session-costs-read.ts';

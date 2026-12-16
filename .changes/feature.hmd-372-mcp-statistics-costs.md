@@ -1,0 +1,1 @@
+- **Agents can check Hub statistics and Session costs over MCP** (HMD-372). Ask for Doctor’s latest readings, gaps in daily history, or refresh passes. Estimate list-price cost by project, System, model, or Harness and see how many requests lack a price.

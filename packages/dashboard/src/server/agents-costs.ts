@@ -107,7 +107,7 @@ export const readCells = async (
 // the stored intervals inside each bucket. Call it inside a snapshot.
 const readCrossingCells = async (
   sql: SQL,
-  { from, project, to }: Period,
+  { from, project, system, to }: Period,
   buckets: CostChart['buckets'],
 ): Promise<CellRow[]> => {
   const windows = JSON.stringify(
@@ -134,7 +134,7 @@ const readCrossingCells = async (
       SELECT k.*,
              width_bucket(k.first_request_at, e.edges) = width_bucket(k.last_request_at, e.edges)
                AND width_bucket(k.first_request_at, e.edges) BETWEEN 1 AND e.windows AS whole
-      FROM (${sessionSpans(sql, { from, project, to })}) k, edges e
+      FROM (${sessionSpans(sql, { from, project, system, to })}) k, edges e
     ),
     -- Each Session's metadata, read once by its key.
     keyed AS MATERIALIZED (
