@@ -75,6 +75,40 @@ test('a failed observation warns and leaves a gap without undoing refresh work',
   ]);
 });
 
+test('an overlapping Hub cannot spend an earlier ID on a loss that happened after reservation', async () => {
+  await using db = await migratedDatabase();
+  await using home = await tempHome();
+  const warnings: string[] = [];
+  const warn = (message: string) => warnings.push(message);
+  const client = new SQL(db.url.href);
+  const lose = refreshWithHistory(client, warn, home.path);
+  await client.close();
+
+  // Delay the response from PostgreSQL until the other Hub has lost a pass.
+  let delayed = false;
+  const afterReservation = async (rows: unknown) => {
+    expect(await lose().catch((error: unknown) => error)).toBeInstanceOf(Error);
+    return rows;
+  };
+  const overlap = new Proxy(db.sql, {
+    apply: (query, receiver, args: [TemplateStringsArray, ...unknown[]]) => {
+      const result = Reflect.apply(query, receiver, args);
+      if (delayed || !args[0].join('').includes('nextval')) {
+        return result;
+      }
+      delayed = true;
+      return Promise.resolve(result).then(afterReservation);
+    },
+  });
+  await refreshWithHistory(overlap, warn, home.path)();
+  await refreshWithHistory(db.sql, warn, home.path)();
+  expect(await db.sql`SELECT id::int FROM scale_passes ORDER BY id`).toEqual([
+    { id: 1 },
+    { id: 3 },
+  ]);
+  expect(warnings).toHaveLength(1);
+});
+
 test('serve recovers a pending gap once and only for the affected database', async () => {
   await using db = await migratedDatabase();
   await using other = await migratedDatabase({ fresh: true });

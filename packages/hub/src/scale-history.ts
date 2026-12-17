@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { servicePaths } from '@heimdall/service';
@@ -25,9 +25,19 @@ const reserveId = async (sql: SQL) => {
   return slot.id;
 };
 
+const missingMarker = (error: unknown) =>
+  error instanceof Error && 'code' in error && error.code === 'ENOENT';
+
 // A failed reservation leaves no sequence gap and the ordinal resets on
 // restart. Keep one marker until PostgreSQL has reserved an ID we can skip.
 const observationId = async (sql: SQL, marker: string, warn: (message: string) => void) => {
+  // Another Hub can lose a pass while nextval is in flight. An earlier ID
+  // would put that gap on the wrong side of midnight.
+  const pending = await stat(marker).catch((error: unknown) => {
+    if (!missingMarker(error)) {
+      warn(`Could not check refresh gap marker: ${describeError(error)}`);
+    }
+  });
   let id: string;
   try {
     id = await reserveId(sql);
@@ -40,10 +50,13 @@ const observationId = async (sql: SQL, marker: string, warn: (message: string) =
     }
     throw error;
   }
+  if (!pending) {
+    return id;
+  }
   try {
     await unlink(marker);
   } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+    if (!missingMarker(error)) {
       warn(`Could not clear refresh gap marker: ${describeError(error)}`);
     }
     return id;
