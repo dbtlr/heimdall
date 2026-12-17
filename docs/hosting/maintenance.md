@@ -10,7 +10,7 @@
 
 Keep the Collector’s state directory through upgrades. It contains the identity, queued samples, records, and any transcript backlog. A normal upgrade keeps the pairing.
 
-Keep the Hub account’s `~/.local/state/heimdall/` directory too. If PostgreSQL was unavailable, a pending refresh marker there tells Doctor about a gap in the measurements. Restart with the same database host, port and name so the Hub can recover that gap. If the Hub logs a marker error, check that the Hub account can read and write this directory.
+Keep the Hub account’s `~/.local/state/heimdall/` directory too. If PostgreSQL was unavailable, the Hub can use a marker there to record a gap. Doctor shows the incomplete coverage after the nightly check. Restart with the same database host, port and name so the Hub can recover that gap. If the Hub logs a marker error, check that the Hub account can read and write this directory.
 
 ## Move the Hub or rotate a token
 
