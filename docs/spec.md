@@ -655,8 +655,9 @@ the surrounding finishes, including both UTC days if it crosses midnight.
 The Hub counts only recorded outcomes. A gap alone adds no abort.
 
 Recovery across restarts requires the same state directory and database
-address. If the Hub cannot keep or read the marker, it warns and continues
-refreshing. A short gap may then go undetected after a restart.
+address. If the Hub cannot save or clear the marker, it warns and continues
+refreshing. A short gap may then go undetected after a restart. If the Hub
+clears the marker on a later pass, the gap appears at that later time.
 
 A pass contributes to pressure if it spent at least its work budget and left
 eligible Sessions (fewer than three attempts). Record the longest consecutive
