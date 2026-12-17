@@ -644,6 +644,20 @@ can cover many Sessions or overlap another range. Its count stays separate.
 A failed observation warns and leaves a gap without rolling back refresh work.
 A missing ordinal or known recording failure breaks coverage even within 70 seconds.
 
+The Hub reserves a pass ID before it writes the observation. If it cannot
+reserve the ID, it leaves a marker in `~/.local/state/heimdall/`. The marker
+belongs to the configured database host, port and database name. It contains
+no credentials. The next recorder using that state and database, including
+after a restart, leaves an unused ID before storing another observation.
+It clears the marker only after reserving the unused ID. Several consecutive
+losses need only one gap. A gap breaks coverage across the interval between
+the surrounding finishes, including both UTC days if it crosses midnight.
+The Hub counts only recorded outcomes. A gap alone adds no abort.
+
+Recovery across restarts requires the same state directory and database
+address. If the Hub cannot keep or read the marker, it warns and continues
+refreshing. A short gap may then go undetected after a restart.
+
 A pass contributes to pressure if it spent at least its work budget and left
 eligible Sessions (fewer than three attempts). Record the longest consecutive
 run reached in each UTC day, counting a pass on its finish day. Carry the
