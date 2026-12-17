@@ -1,10 +1,12 @@
 import { beforeAll, expect, test } from 'bun:test';
 
+import { tempHome } from '@heimdall/service/testing';
 import { SQL } from 'bun';
 
 import { purgeSystem } from './purge.ts';
 import { collectScale, refreshWithHistory, summarizePasses } from './scale-history.ts';
 import type { RefreshPass } from './scale-history.ts';
+import { configArgs, hubConfig, invoke } from './testing/cli.ts';
 import { migratedDatabase, startTestServer } from './testing/postgres.ts';
 import { timeline } from './testing/timeline.ts';
 import { deleteTranscripts } from './transcripts.ts';
@@ -50,9 +52,10 @@ test('archive volume follows visible requests across conversations, moves, re-de
 
 test('a failed observation warns and leaves a gap without undoing refresh work', async () => {
   await using db = await migratedDatabase({ fresh: true });
+  await using home = await tempHome();
   const { sql } = db;
   const warnings: string[] = [];
-  const refresh = refreshWithHistory(sql, (message) => warnings.push(message));
+  const refresh = refreshWithHistory(sql, (message) => warnings.push(message), home.path);
   await refresh();
   await sql`ALTER VIEW scale_queue RENAME TO unavailable_queue`;
   await sql`INSERT INTO stale_sessions (harness,system,source,session_id,stretches,totals)
@@ -62,7 +65,7 @@ test('a failed observation warns and leaves a gap without undoing refresh work',
   expect(warnings).toHaveLength(1);
   await sql`ALTER VIEW unavailable_queue RENAME TO scale_queue`;
   await sql`ALTER FUNCTION pick_stale_sessions(jsonb,integer) RENAME TO unavailable`;
-  const restarted = refreshWithHistory(sql, (message) => warnings.push(message));
+  const restarted = refreshWithHistory(sql, (message) => warnings.push(message), home.path);
   expect(await restarted().catch((error: unknown) => error)).toBeInstanceOf(Error);
   expect(
     await sql`SELECT id::int,ordinal,outcome,budget_ms,eligible FROM scale_passes ORDER BY id`,
@@ -72,9 +75,79 @@ test('a failed observation warns and leaves a gap without undoing refresh work',
   ]);
 });
 
+test('serve recovers a pending gap once and only for the affected database', async () => {
+  await using db = await migratedDatabase();
+  await using other = await migratedDatabase({ fresh: true });
+  await using home = await tempHome();
+  const warnings: string[] = [];
+  const warn = (message: string) => warnings.push(message);
+  const client = new SQL(db.url.href);
+  const fail = refreshWithHistory(client, warn, home.path);
+  await client.close();
+  expect(await fail().catch((error: unknown) => error)).toBeInstanceOf(Error);
+  expect(await fail().catch((error: unknown) => error)).toBeInstanceOf(Error);
+
+  await refreshWithHistory(other.sql, warn, home.path)();
+  expect(await other.sql`SELECT id::int FROM scale_passes`).toEqual([{ id: 1 }]);
+  await using config = await hubConfig(db);
+  const { code } = await invoke(['serve', ...configArgs(config)], { env: { HOME: home.path } });
+  expect(code).toBe(130);
+  await refreshWithHistory(db.sql, warn, home.path)();
+  expect(await db.sql`SELECT id::int FROM scale_passes ORDER BY id`).toEqual([
+    { id: 2 },
+    { id: 3 },
+  ]);
+  expect(warnings).toHaveLength(2);
+});
+
 // Check both midnights. The neighboring finishes establish coverage only.
 const minute = 60_000;
 const day = 1440 * minute;
+
+test('a loss before ID allocation survives restart and breaks coverage on both sides of midnight', async () => {
+  await using db = await migratedDatabase();
+  await using home = await tempHome();
+  const { sql } = db;
+  const warnings: string[] = [];
+  const warn = (message: string) => warnings.push(message);
+  // Surround the restart with continuous one-minute observations, including
+  // the neighboring finishes that establish coverage at the outer boundaries.
+  const fill = (start: number, count: number) => sql`
+    INSERT INTO scale_passes (hub_run,ordinal,finished_at,elapsed_ms,budget_ms,outcome,eligible,set_aside,pending_ranges)
+    SELECT ${crypto.randomUUID()}, i+1, ${new Date(start)}::timestamptz + i*interval '1 minute',
+           10000,10000,'success',1,0,0
+    FROM generate_series(0,${count - 1}::int) i ORDER BY i`;
+  await fill(midnight - day - 30000, 1440);
+  const client = new SQL(db.url.href);
+  const first = refreshWithHistory(client, warn, home.path);
+  await first();
+  await client.close();
+  expect(await first().catch((error: unknown) => error)).toBeInstanceOf(Error);
+  expect(warnings).toHaveLength(1);
+  await refreshWithHistory(sql, warn, home.path)();
+  await sql`UPDATE scale_passes SET finished_at = ${new Date(midnight)}::timestamptz
+    + CASE WHEN id=1441 THEN -interval '30 seconds' ELSE interval '30 seconds' END WHERE id>=1441`;
+  await fill(midnight + 90000, 1440);
+  await collectScale(sql, midnight + day + 2 * minute, warn);
+  expect(
+    await sql`
+    SELECT day::text, value, quality FROM scale_daily
+    WHERE statistic='abort' AND day>='2026-12-11' ORDER BY day`,
+  ).toEqual([
+    { day: '2026-12-11', quality: 'lower_bound', value: 0 },
+    { day: '2026-12-12', quality: 'lower_bound', value: 0 },
+  ]);
+  expect(
+    await sql`
+    SELECT statistic, value, quality FROM scale_daily WHERE day='2026-12-12'
+    AND statistic IN ('longest_pressure_run','sessions','success') ORDER BY statistic`,
+  ).toEqual([
+    { quality: 'lower_bound', statistic: 'longest_pressure_run', value: 1439 },
+    { quality: 'complete', statistic: 'sessions', value: 0 },
+    { quality: 'lower_bound', statistic: 'success', value: 1440 },
+  ]);
+});
+
 const passes = (): RefreshPass[] =>
   Array.from({ length: 1442 }, (_, i) => ({
     budget_ms: 10000,

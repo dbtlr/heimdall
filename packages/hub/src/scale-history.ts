@@ -1,3 +1,8 @@
+import { createHash } from 'node:crypto';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+
+import { servicePaths } from '@heimdall/service';
 import type { SQL, TransactionSQL } from 'bun';
 
 import { describeError } from './errors.ts';
@@ -7,9 +12,50 @@ import { REFRESH_BUDGET_MS, refreshSessionInsight, SessionRefreshError } from '.
 
 type Outcome = 'success' | 'session_failure' | 'abort';
 
-// Each serve process owns one recorder. Its ordinal survives an observation
-// that could not even connect. The database sequence also spans restarts.
-export const refreshWithHistory = (sql: SQL, warn: (message: string) => void) => {
+const gapMarker = (sql: SQL, home: string) => {
+  const { hostname, port, database } = sql.options;
+  const key = createHash('sha256')
+    .update(JSON.stringify([hostname?.toLowerCase(), port, database]))
+    .digest('hex');
+  return join(dirname(servicePaths('hub', home).log), `refresh-gap-${key}`);
+};
+
+const reserveId = async (sql: SQL) => {
+  const [slot]: [{ id: string }] = await sql`SELECT nextval('scale_passes_id_seq') AS id`;
+  return slot.id;
+};
+
+// A failed reservation leaves no sequence gap and the ordinal resets on
+// restart. Keep one marker until PostgreSQL has reserved an ID we can skip.
+const observationId = async (sql: SQL, marker: string, warn: (message: string) => void) => {
+  let id: string;
+  try {
+    id = await reserveId(sql);
+  } catch (error) {
+    try {
+      await mkdir(dirname(marker), { mode: 0o700, recursive: true });
+      await writeFile(marker, '', { flag: 'a', mode: 0o600 });
+    } catch (failure) {
+      warn(`Could not save refresh gap marker: ${describeError(failure)}`);
+    }
+    throw error;
+  }
+  try {
+    await unlink(marker);
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+      warn(`Could not clear refresh gap marker: ${describeError(error)}`);
+    }
+    return id;
+  }
+  // Even if the next reservation fails, the unused ID already proves loss.
+  return reserveId(sql);
+};
+
+// Each serve process owns one recorder. Its ordinal catches gaps within a
+// run and the database sequence carries gaps across restarts.
+export const refreshWithHistory = (sql: SQL, warn: (message: string) => void, home: string) => {
+  const marker = gapMarker(sql, home);
   const run = crypto.randomUUID();
   let ordinal = 0;
   return async () => {
@@ -27,11 +73,11 @@ export const refreshWithHistory = (sql: SQL, warn: (message: string) => void) =>
       try {
         // Reserve the sequence number before reading the queue. Even a failed
         // read followed by a restart must leave a detectable hole.
-        const [slot]: [{ id: string }] = await sql`SELECT nextval('scale_passes_id_seq') AS id`;
+        const id = await observationId(sql, marker, warn);
         await sql`
           INSERT INTO scale_passes (id, hub_run, ordinal, finished_at, elapsed_ms, budget_ms,
                                    outcome, eligible, set_aside, pending_ranges)
-          SELECT ${slot.id}, ${run}, ${ordinal}, ${finished}, ${elapsed}, ${REFRESH_BUDGET_MS},
+          SELECT ${id}, ${run}, ${ordinal}, ${finished}, ${elapsed}, ${REFRESH_BUDGET_MS},
                  ${outcome}, eligible, set_aside, pending_ranges FROM scale_queue
         `;
       } catch (error) {
