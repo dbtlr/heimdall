@@ -158,6 +158,7 @@ export const sessionsPage = (
   const start = (shown - 1) * SESSIONS_PER_PAGE;
   return {
     page: shown,
+    running: sorted.filter(({ lastRequestAt }) => isRunning(lastRequestAt, now)).length,
     sessions: sorted.slice(start, start + SESSIONS_PER_PAGE),
     total: sorted.length,
   };

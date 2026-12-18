@@ -11,7 +11,7 @@ import { LEGEND_SHOWN, NEUTRAL_COLOR } from './agents-breakdown.ts';
 import type { BreakdownRow } from './agents-breakdown.ts';
 import { niceDomain } from './chart-scale.ts';
 import type { Domain } from './chart-scale.ts';
-import { formatClock } from './time.ts';
+import { formatClock, formatCost } from './time.ts';
 
 // The bars for a period from `from` to `now` in `timeZone`: the Today range
 // has one per local hour since midnight, the current hour included and still
@@ -105,6 +105,39 @@ export const barStacks = (
       .toSorted((a, b) => rank(a.key) - rank(b.key));
     return { segments, total: segments.reduce((sum, segment) => sum + segment.pricedCostUsd, 0) };
   });
+};
+
+// Each key's priced cost per bar, from the same cells as the stacks, its
+// requests per bar with no list price, and the most any key cost in one bar,
+// which Compare models scales every row to.
+export const keySeries = (
+  cells: readonly CostCell[],
+  bucketCount: number,
+  by: AgentsBreakdown,
+): { most: number; unpriced: Map<string, number[]>; values: Map<string, number[]> } => {
+  const values = new Map<string, number[]>();
+  const unpriced = new Map<string, number[]>();
+  const add = (into: Map<string, number[]>, key: string, bucket: number, amount: number) => {
+    const series = into.get(key) ?? Array.from({ length: bucketCount }, () => 0);
+    series[bucket] = (series[bucket] ?? 0) + amount;
+    into.set(key, series);
+  };
+  for (const cell of cells) {
+    const key = keyOf(by, cell);
+    add(values, key, cell.bucket, cell.pricedCostUsd);
+    add(unpriced, key, cell.bucket, cell.unpricedRequests);
+  }
+  const most = Math.max(0, ...[...values.values()].flat());
+  return { most, unpriced, values };
+};
+
+// One bar's amount in words: a lower bound while some of its requests had no
+// list price, and "No list price" when none of the cost is known.
+export const binAmountText = (pricedCostUsd: number, unpricedRequests: number): string => {
+  if (unpricedRequests === 0) {
+    return formatCost(pricedCostUsd);
+  }
+  return pricedCostUsd > 0 ? `At least ${formatCost(pricedCostUsd)}` : 'No list price';
 };
 
 // The value scale: from $0 to a whole multiple of two steps at or above

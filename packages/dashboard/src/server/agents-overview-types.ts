@@ -59,8 +59,19 @@ export type SessionsQuery = {
   sort: SessionSort;
 };
 
-// One page of the Sessions that match the query, and how many match in all.
-export type SessionsPage = { page: number; sessions: AgentsSession[]; total: number };
+// One page of the Sessions that match the query, how many match in all, and
+// how many of those are running.
+export type SessionsPage = {
+  page: number;
+  running: number;
+  sessions: AgentsSession[];
+  total: number;
+};
+
+// What the cost card shows: spend over time split by the chosen breakdown,
+// or each model's cost per bar on one scale.
+export const COST_VIEWS = ['spend', 'models'] as const;
+export type CostView = (typeof COST_VIEWS)[number];
 
 // `model` is NO_KEY for requests with an empty model.
 export type ModelTotals = PeriodTotals & { model: string };
@@ -117,7 +128,19 @@ export type PeriodOverview = {
   usualByNow: number | undefined;
 };
 
-export type AgentsOverview = PeriodOverview & {
+// A running Session, priced over its whole life, with its requests in each
+// bin of `AgentsOverview.recentEdges`, oldest first, subagents and every model
+// included. A bin that ended before the Session's first request is null: the
+// Session had not begun, which is no evidence of zero requests.
+export type RunningSession = AgentsSession & { recentRequests: (number | null)[] };
+
+export type AgentsOverview = Omit<PeriodOverview, 'running'> & {
+  // The edges of the running strip's twelve five-minute bins, epoch ms: the
+  // last bin starts at the five-minute mark before `now` and ends at the clock
+  // tolerance past it, so a request stamped slightly ahead counts in it.
+  recentEdges: number[];
+  // The Sessions running at `now`, most expensive first.
+  running: RunningSession[];
   // The period's Sessions with a role, and those that missed their session tag.
   missedTags: MissedTags;
   // The period's cost by role, summing to `totals`.

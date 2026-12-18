@@ -603,13 +603,7 @@ export function ProjectDossier({ view }: { view: ProjectView }) {
         periodName={overview.range === 'today' ? 'Today' : rangeName(overview.range)}
         split={view.roleSplit}
       />
-      <AgentsChart
-        belowPlot={<ProjectLanes view={view} />}
-        by="harness"
-        dossier
-        overview={overview}
-        pick={undefined}
-      />
+      <AgentsChart belowPlot={<ProjectLanes view={view} />} overview={overview} />
       <ProjectLists view={view} />
       <ProjectSessions view={view} />
       <p className="text-xs text-muted-foreground">

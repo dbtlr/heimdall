@@ -329,3 +329,36 @@ test('totals models per request (including empty model), sorts models by code un
     unpricedRequests: 1,
   });
 });
+
+test('a running Session carries its last hour of requests in twelve five-minute bins, all models and subagents, with no bin before its first request', async () => {
+  await using h = await start();
+  await h.db.sql`
+    INSERT INTO model_prices (model, valid_from, source, input_per_mtok, output_per_mtok, context_window)
+    VALUES ('other-model', '2020-01-01', 'bundled', 1, 2, 2000000)
+  `;
+  // Offsets from 12:00; the page is read at 12:02, so the bins run from 11:05
+  // and the last one holds 12:00 until the clock tolerance past now, 12:07,
+  // which still counts.
+  await addSession(h.db.sql, {
+    id: 'steady',
+    model: 'test-model',
+    requests: [-7200, -3000, -2990, { at: -60, model: 'other-model' }, 150, 420],
+    subagentRequests: [-30],
+    system: 'server-1',
+  });
+  await addSession(h.db.sql, { id: 'fresh', requests: [-400, -100], system: 'laptop-1' });
+  await addSession(h.db.sql, { id: 'stopped', requests: [-900], system: 'laptop-1' });
+
+  const now = NOW + 120_000;
+  const overview = await readAgentsOverview(h.db.sql, { now, range: 'today', timeZone: 'UTC' });
+  expect(overview.recentEdges[0]).toBe(NOW - 55 * 60_000);
+  expect(overview.recentEdges.at(-2)).toBe(NOW);
+  expect(overview.recentEdges.at(-1)).toBe(now + 5 * 60_000);
+  const bins = Object.fromEntries(
+    overview.running.map(({ recentRequests, sessionId }) => [sessionId, recentRequests]),
+  );
+  expect(bins).toEqual({
+    fresh: [null, null, null, null, null, null, null, null, null, 1, 1, 0],
+    steady: [0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2],
+  });
+});

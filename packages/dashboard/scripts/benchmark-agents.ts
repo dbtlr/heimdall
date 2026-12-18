@@ -2,6 +2,7 @@ import { refreshSessionInsight, startHub, stopTestServer } from '@heimdall/hub/t
 
 import { AGENTS_RANGES } from '../src/server/agents-overview-types.ts';
 import { readAgentsOverview } from '../src/server/agents-overview.ts';
+import { countingSql } from '../src/server/counting-sql.ts';
 
 // Uses the test harness's disposable database, never the dashboard's database URL.
 // Run from the repository root: bun packages/dashboard/scripts/benchmark-agents.ts
@@ -63,6 +64,10 @@ try {
         }
       }
     }
+    // The statements one read sends and the bytes its answer takes as JSON.
+    const counted = countingSql(sql);
+    // oxlint-disable-next-line no-await-in-loop -- one counted read per range.
+    const answer = await readAgentsOverview(counted.sql, { now, range, timeZone: 'Europe/Berlin' });
     const first = durations[0] ?? 0;
     const warm = durations.slice(1).toSorted((a, b) => a - b);
     const worstMs = Math.round(Math.max(...durations));
@@ -70,7 +75,10 @@ try {
       JSON.stringify({
         firstMs: Math.round(first),
         medianMs: Math.round(warm[2] ?? 0),
+        payloadBytes: JSON.stringify(answer).length,
         range,
+        running: answer.running.length,
+        statements: counted.statements(),
         worstMs,
       }),
     );

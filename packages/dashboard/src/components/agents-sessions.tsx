@@ -14,26 +14,48 @@ import type {
   SortDirection,
 } from '../server/agents-overview-types.ts';
 import { FilterPillLabel } from './patterns/filter-pill.tsx';
+import { viewLink, ViewLinkLabel, ViewLinks } from './patterns/view-links.tsx';
 
 // A Session lists a model it used; it sits in a project, on a System, or of a Harness.
 const filterPreposition = (by: AgentsBreakdown) => (by === 'model' ? 'using' : 'in');
 
-const COLUMNS: { align?: 'right'; label: string; sort: SessionSort }[] = [
-  { label: 'Started', sort: 'started' },
-  { label: 'Project · branch', sort: 'project' },
-  { label: 'Harness', sort: 'harness' },
-  { label: 'Top model', sort: 'model' },
-  { label: 'System', sort: 'system' },
-  { align: 'right', label: 'Duration', sort: 'duration' },
-  { align: 'right', label: 'Requests', sort: 'requests' },
-  { align: 'right', label: 'Cost', sort: 'cost' },
+// The table's columns, each with the sorts its header offers: Model and
+// Harness share one column and keep a sort each.
+// Duration and Requests show from 1024 px, so a tablet keeps the amounts in view.
+type Column = {
+  align?: 'right';
+  label: string;
+  sorts: { label: string; sort: SessionSort }[];
+  wide?: boolean;
+};
+const sortable = (label: string, sort: SessionSort, align?: 'right'): Column => ({
+  ...(align === undefined ? {} : { align }),
+  label,
+  sorts: [{ label, sort }],
+});
+const WIDE_ONLY = 'hidden lg:table-cell';
+const COLUMNS: Column[] = [
+  sortable('Project · branch', 'project'),
+  sortable('Started', 'started'),
+  {
+    label: 'Model · Harness',
+    sorts: [
+      { label: 'Model', sort: 'model' },
+      { label: 'Harness', sort: 'harness' },
+    ],
+  },
+  sortable('System', 'system'),
+  { label: 'Last request', sorts: [] },
+  { ...sortable('Duration', 'duration', 'right'), wide: true },
+  { ...sortable('Requests', 'requests', 'right'), wide: true },
+  sortable('Cost', 'cost', 'right'),
 ];
 
-// The phone's sort switch: the three orders worth a tap.
-const PHONE_SORTS: { dir: SortDirection; label: string; sort: SessionSort }[] = [
-  { dir: 'desc', label: 'Newest', sort: 'started' },
+// The heading's sort switch: the two orders the page leads with. Both keep
+// running Sessions first.
+const HEADING_SORTS: { dir: SortDirection; label: string; sort: SessionSort }[] = [
+  { dir: 'desc', label: 'Latest start', sort: 'started' },
   { dir: 'desc', label: 'Cost', sort: 'cost' },
-  { dir: 'desc', label: 'Duration', sort: 'duration' },
 ];
 
 export const sessionKey = (session: AgentsSession) =>
@@ -105,44 +127,95 @@ export function CostText({ session }: { session: AgentsSession }) {
 
 const ARIA_SORT = { asc: 'ascending', desc: 'descending' } as const;
 
+function SortLink({
+  current,
+  label,
+  sort,
+}: {
+  current: { dir: SortDirection; sort: SessionSort };
+  label: string;
+  sort: SessionSort;
+}) {
+  const active = current.sort === sort;
+  return (
+    <Link
+      className={cn(
+        'inline-flex min-h-11 items-center gap-1 whitespace-nowrap hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
+        active && 'text-select',
+      )}
+      resetScroll={false}
+      search={(previous) => ({
+        ...previous,
+        ...sortSearch(nextSort(current, sort)),
+        page: undefined,
+      })}
+      to="."
+    >
+      {label}
+      {active && <span aria-hidden="true">{current.dir === 'asc' ? '▲' : '▼'}</span>}
+    </Link>
+  );
+}
+
 function SortHeader({
   column,
+  costLabel,
   current,
 }: {
-  column: (typeof COLUMNS)[number];
+  column: Column;
+  costLabel: string;
   current: { dir: SortDirection; sort: SessionSort };
 }) {
-  const active = current.sort === column.sort;
-  const next = nextSort(current, column.sort);
+  const active = column.sorts.find(({ sort }) => sort === current.sort);
+  const label = (text: string) => (text === 'Cost' ? costLabel : text);
   return (
     <th
-      aria-sort={active ? ARIA_SORT[current.dir] : undefined}
-      className={cn('px-2 font-medium', column.align === 'right' ? 'text-right' : 'text-left')}
+      aria-sort={active === undefined ? undefined : ARIA_SORT[current.dir]}
+      className={cn(
+        'px-2 font-medium',
+        column.align === 'right' ? 'text-right' : 'text-left',
+        column.wide === true && WIDE_ONLY,
+      )}
       scope="col"
     >
-      <Link
-        className={cn(
-          'inline-flex min-h-11 items-center gap-1 whitespace-nowrap hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-          active && 'text-select',
-        )}
-        resetScroll={false}
-        search={(previous) => ({ ...previous, ...sortSearch(next), page: undefined })}
-        to="."
-      >
-        {column.label}
-        {active && <span aria-hidden="true">{current.dir === 'asc' ? '▲' : '▼'}</span>}
-      </Link>
+      {column.sorts.length === 0 ? (
+        <span className="inline-flex min-h-11 items-center whitespace-nowrap">{column.label}</span>
+      ) : (
+        column.sorts.map(({ label: text, sort }, index) => (
+          <span key={sort}>
+            {index > 0 && <span aria-hidden="true"> · </span>}
+            <SortLink current={current} label={label(text)} sort={sort} />
+          </span>
+        ))
+      )}
     </th>
+  );
+}
+
+// When the Session's latest request was, with Running under it while that was
+// in the last five minutes.
+function LastRequest({ now, session, timeZone }: RowProps) {
+  return (
+    <>
+      <time className="tabular-nums" dateTime={new Date(session.lastRequestAt).toISOString()}>
+        {formatPast(session.lastRequestAt, now, timeZone)}
+      </time>
+      {isRunning(session.lastRequestAt, now) && <RunningTag className="block text-xs" />}
+    </>
+  );
+}
+
+function ModelName({ session }: { session: AgentsSession }) {
+  return session.topModel === undefined || session.topModel === NO_KEY ? (
+    <span className="text-muted-foreground">unknown model</span>
+  ) : (
+    <>{session.topModel}</>
   );
 }
 
 function SessionRow({ now, session, timeZone }: RowProps) {
   return (
     <tr className="relative border-b border-border/60 hover:bg-card focus-within:bg-card">
-      <td className="px-2 py-3 align-top whitespace-nowrap tabular-nums">
-        <Started now={now} session={session} timeZone={timeZone} />
-        {isRunning(session.lastRequestAt, now) && <RunningTag className="block text-xs" />}
-      </td>
       <td className="max-w-72 px-2 py-3 align-top break-words">
         <Link
           className="after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -152,8 +225,14 @@ function SessionRow({ now, session, timeZone }: RowProps) {
           <ProjectBranch session={session} />
         </Link>
       </td>
-      <td className="px-2 py-3 align-top whitespace-nowrap">
-        <span className="inline-flex items-center gap-2">
+      <td className="px-2 py-3 align-top whitespace-nowrap tabular-nums">
+        <Started now={now} session={session} timeZone={timeZone} />
+      </td>
+      <td className="max-w-56 px-2 py-3 align-top">
+        <span className="block font-mono text-sm wrap-anywhere">
+          <ModelName session={session} />
+        </span>
+        <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
           <span
             aria-hidden="true"
             className="size-2 shrink-0 rounded-full"
@@ -162,18 +241,18 @@ function SessionRow({ now, session, timeZone }: RowProps) {
           {harnessName(session.harness)}
         </span>
       </td>
-      <td className="max-w-48 px-2 py-3 align-top font-mono text-sm break-all">
-        {session.topModel === undefined || session.topModel === NO_KEY ? (
-          <span className="text-muted-foreground">unknown</span>
-        ) : (
-          session.topModel
-        )}
-      </td>
       <td className="px-2 py-3 align-top break-words text-muted-foreground">{session.system}</td>
-      <td className="px-2 py-3 text-right align-top whitespace-nowrap tabular-nums">
+      <td className="px-2 py-3 align-top whitespace-nowrap">
+        <LastRequest now={now} session={session} timeZone={timeZone} />
+      </td>
+      <td
+        className={cn('px-2 py-3 text-right align-top whitespace-nowrap tabular-nums', WIDE_ONLY)}
+      >
         {formatSpan(session.lastRequestAt - session.firstRequestAt)}
       </td>
-      <td className="px-2 py-3 text-right align-top tabular-nums">{session.requests}</td>
+      <td className={cn('px-2 py-3 text-right align-top tabular-nums', WIDE_ONLY)}>
+        {session.requests}
+      </td>
       <td className="px-2 py-3 text-right align-top font-semibold whitespace-nowrap tabular-nums">
         <CostText session={session} />
       </td>
@@ -201,9 +280,11 @@ function SessionCard({ now, session, timeZone }: RowProps) {
           <ProjectBranch session={session} />
         </Link>
         <p className="mt-0.5 text-sm break-words text-muted-foreground">
-          {harnessName(session.harness)} · {session.system} ·{' '}
-          <Started now={now} session={session} timeZone={timeZone} /> ·{' '}
-          {formatSpan(session.lastRequestAt - session.firstRequestAt)}
+          {harnessName(session.harness)} · {session.system} · <ModelName session={session} />
+        </p>
+        <p className="text-sm break-words text-muted-foreground">
+          Started <Started now={now} session={session} timeZone={timeZone} /> · Last request{' '}
+          {formatPast(session.lastRequestAt, now, timeZone)}
           {isRunning(session.lastRequestAt, now) && (
             <>
               {' · '}
@@ -219,31 +300,21 @@ function SessionCard({ now, session, timeZone }: RowProps) {
   );
 }
 
-function PhoneSortSwitch({ current }: { current: { dir: SortDirection; sort: SessionSort } }) {
+function HeadingSortSwitch({ current }: { current: { dir: SortDirection; sort: SessionSort } }) {
   return (
-    <nav
-      aria-label="Sort Sessions"
-      className="mb-2 inline-flex rounded-[10px] border bg-background p-[3px] sm:hidden"
-    >
-      {PHONE_SORTS.map((option) => {
-        const active = option.sort === current.sort && option.dir === current.dir;
-        return (
-          <Link
-            aria-current={active ? 'true' : undefined}
-            className={cn(
-              'flex min-h-11 items-center rounded-lg px-3 text-[15px] text-muted-foreground',
-              active && 'bg-accent font-semibold text-foreground',
-            )}
-            key={option.label}
-            resetScroll={false}
-            search={(previous) => ({ ...previous, ...sortSearch(option), page: undefined })}
-            to="."
-          >
-            {option.label}
-          </Link>
-        );
-      })}
-    </nav>
+    <ViewLinks label="Sort Sessions">
+      {HEADING_SORTS.map((option) => (
+        <Link
+          {...viewLink(option.sort === current.sort && option.dir === current.dir)}
+          key={option.label}
+          resetScroll={false}
+          search={(previous) => ({ ...previous, ...sortSearch(option), page: undefined })}
+          to="."
+        >
+          <ViewLinkLabel>{option.label}</ViewLinkLabel>
+        </Link>
+      ))}
+    </ViewLinks>
   );
 }
 
@@ -324,25 +395,38 @@ function Pager({ rangeText, table }: { rangeText: string; table: SessionsPage })
   );
 }
 
+const DIMENSION_LABELS: Record<AgentsBreakdown, string> = {
+  harness: 'Harness',
+  model: 'Model',
+  project: 'Project',
+  system: 'System',
+};
+
 // The Sessions of the period in a table, sortable by each column, and as
-// cards on a phone. `pick` names the breakdown row, of dimension `by`, the
-// list is filtered to, if any. `rangeText` finishes "of 96 Sessions …".
+// cards on a phone, running Sessions first in every order. `pick` names the
+// breakdown row, of dimension `by`, the list is filtered to, if any; the
+// heading then counts the matches of all `sessionCount`. `rangeText`
+// finishes "of 96 Sessions …" and `costLabel` heads the period's amounts.
 // Times are written in `timeZone`, the viewer's.
 export function AgentsSessions({
   by,
+  costLabel,
   dir,
   now,
   pick,
   rangeText,
+  sessionCount,
   sort,
   table,
   timeZone,
 }: {
   by: AgentsBreakdown;
+  costLabel: string;
   dir: SortDirection;
   now: number;
   pick?: string | undefined;
   rangeText: string;
+  sessionCount: number;
   sort: SessionSort;
   table: SessionsPage;
   timeZone: string;
@@ -354,17 +438,19 @@ export function AgentsSessions({
       aria-labelledby="agents-sessions-heading"
       className="card-surface rounded-xl border px-3 py-4 sm:px-4"
     >
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4">
         <h2 className="text-base font-semibold" id="agents-sessions-heading">
-          Sessions
+          Sessions{' '}
+          <span className="text-sm font-normal text-muted-foreground tabular-nums">
+            {table.total}
+            {pick === undefined ? '' : ` of ${String(sessionCount)}`} · {table.running} running
+          </span>
         </h2>
-        <p className="hidden text-xs text-muted-foreground sm:block">
-          running Sessions pin to the top
-        </p>
+        <HeadingSortSwitch current={current} />
       </div>
       {pick !== undefined && (
-        <p className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-muted-foreground">Sessions {preposition}</span>
+        <p className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted-foreground">{DIMENSION_LABELS[by]}</span>
           <Link
             aria-label={`Show all Sessions, not only those ${preposition} ${pick}`}
             className="group flex min-h-11 max-w-full items-center"
@@ -376,21 +462,29 @@ export function AgentsSessions({
           </Link>
         </p>
       )}
+      <p className="text-[13px] text-muted-foreground">
+        Running means a request in the last 5 minutes. Running Sessions appear first.
+        {by === 'model' && pick !== undefined && ' Session costs include all models.'}
+      </p>
       {table.sessions.length === 0 ? (
-        <p className="card-surface rounded-xl border px-4 py-5 text-muted-foreground">
+        <p className="mt-3 rounded-xl border px-4 py-5 text-muted-foreground">
           {pick === undefined
             ? 'No requests in this period.'
             : `No Sessions ${preposition} ${pick} in this period.`}
         </p>
       ) : (
         <>
-          <PhoneSortSwitch current={current} />
-          <div className="hidden overflow-x-auto sm:block">
+          <div className="mt-2 hidden overflow-x-auto sm:block">
             <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b text-xs text-muted-foreground">
                   {COLUMNS.map((column) => (
-                    <SortHeader column={column} current={current} key={column.sort} />
+                    <SortHeader
+                      column={column}
+                      costLabel={costLabel}
+                      current={current}
+                      key={column.label}
+                    />
                   ))}
                 </tr>
               </thead>
@@ -406,7 +500,7 @@ export function AgentsSessions({
               </tbody>
             </table>
           </div>
-          <ul className="sm:hidden">
+          <ul className="mt-2 sm:hidden">
             {table.sessions.map((session) => (
               <SessionCard
                 key={sessionKey(session)}

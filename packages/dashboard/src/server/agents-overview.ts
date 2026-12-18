@@ -14,9 +14,11 @@ import type {
   ModelTotals,
   PeriodOverview,
   PeriodTotals,
+  RunningSession,
   SessionsQuery,
 } from './agents-overview-types.ts';
 import { readDayCosts, USUAL_DAYS } from './day-costs.ts';
+import { edgeArray } from './edge-array.ts';
 import { projectOf } from './fleet-overview.ts';
 import type { MissedTags } from './role-split-types.ts';
 import { readRoleSplit } from './role-split.ts';
@@ -235,6 +237,66 @@ export const readRunningSessions = async (
   return sessions.filter(({ lastRequestAt }) => isRunning(lastRequestAt, now));
 };
 
+const BIN_MS = 5 * 60_000;
+const RECENT_BINS = 12;
+
+// The running strip's bin edges at `now`: twelve five-minute bins on the
+// epoch's five-minute marks, which are the local clock's in every zone, the
+// last holding `now` and stretching to `periodEnd`.
+export const recentEdges = (now: number): number[] => {
+  const lastStart = Math.floor(now / BIN_MS) * BIN_MS;
+  return [
+    ...Array.from(
+      { length: RECENT_BINS },
+      (_, index) => lastStart - (RECENT_BINS - 1 - index) * BIN_MS,
+    ),
+    periodEnd(now).getTime(),
+  ];
+};
+
+// Each running Session's requests per bin of `edges`, in one statement read
+// on each Session's key and time, so it costs the requests of the last hour
+// of the Sessions shown and no more. It counts requests without pricing
+// them, as the strip shows only counts. Call it inside a snapshot.
+export const readRecentRequests = async (
+  sql: SQL,
+  running: readonly AgentsSession[],
+  edges: readonly number[],
+): Promise<RunningSession[]> => {
+  if (running.length === 0) {
+    return [];
+  }
+  const rows: { bin: number; i: number; requests: number }[] = await sql`
+    SELECT k.i::int AS i,
+           -- The last edge is inclusive, as the period end is for Running.
+           least(width_bucket(r.at, ${edgeArray(edges)}::timestamptz[]), ${edges.length - 1})::int AS bin,
+           count(*)::int AS requests
+    FROM unnest(${running.map((s) => s.harness)}::text[], ${running.map((s) => s.system)}::text[],
+                ${running.map((s) => s.source)}::text[], ${running.map((s) => s.sessionId)}::text[])
+      WITH ORDINALITY AS k (harness, system, source, session_id, i)
+    CROSS JOIN LATERAL (
+      SELECT r.at FROM insight.request_agents r
+      WHERE (r.harness, r.system, r.source, r.session_id)
+          = (k.harness, k.system, k.source, k.session_id)
+        AND r.at >= ${new Date(edges[0] ?? 0)} AND r.at <= ${new Date(edges.at(-1) ?? 0)}
+      OFFSET 0
+    ) r
+    GROUP BY 1, 2
+  `;
+  return running.map((session, index) => {
+    const counts = edges
+      .slice(1)
+      .map((end): number | null => (end <= session.firstRequestAt ? null : 0));
+    for (const row of rows) {
+      const bin = row.bin - 1;
+      if (row.i === index + 1 && counts[bin] !== undefined) {
+        counts[bin] = (counts[bin] ?? 0) + row.requests;
+      }
+    }
+    return { ...session, recentRequests: counts };
+  });
+};
+
 // The sum of the Sessions' amounts, so a total always matches the amounts shown.
 export const periodTotals = (sessions: readonly PeriodTotals[]): PeriodTotals =>
   sessions.reduce(
@@ -378,10 +440,13 @@ const readAgentsSnapshot = async (tx: SQL, input: AgentsInput): Promise<AgentsOv
     figures,
   );
   const { missedTags, overview } = period;
+  const edges = recentEdges(input.now);
   return {
     ...overview,
     missedTags,
+    recentEdges: edges,
     roleSplit,
+    running: await readRecentRequests(tx, overview.running, edges),
     today: todays === undefined ? overview.totals : periodTotals(todays.sessions),
   };
 };

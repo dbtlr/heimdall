@@ -1,6 +1,7 @@
 import {
   AGENTS_BREAKDOWNS,
   AGENTS_RANGES,
+  COST_VIEWS,
   SESSION_SORTS,
 } from '../server/agents-overview-types.ts';
 import type { SessionsQuery, SortDirection } from '../server/agents-overview-types.ts';
@@ -53,15 +54,22 @@ export const agentsSearch = (search: Record<string, unknown>) => ({
   pick: validPick(search.pick),
   range: AGENTS_RANGES.find((range) => range === search.range) ?? 'today',
   sort: validSort(search.sort),
+  // Spend over time is the default, so it stays out of the address.
+  view: COST_VIEWS.find((view) => view === search.view && view !== 'spend'),
   zone: validZone(search.zone),
 });
+
+// The split the cost card and the pick use: Compare models compares models
+// whatever split Spend over time keeps in the address.
+export const breakdownOf = (search: Pick<ReturnType<typeof agentsSearch>, 'by' | 'view'>) =>
+  search.view === 'models' ? 'model' : search.by;
 
 // The Sessions table's query with its defaults filled in. The one place they
 // are: the table's default query is `sessionsQueryOf(agentsSearch({}))`.
 export const sessionsQueryOf = (search: ReturnType<typeof agentsSearch>): SessionsQuery => {
   const sort = search.sort ?? DEFAULT_SORT;
   return {
-    by: search.by,
+    by: breakdownOf(search),
     dir: search.dir ?? firstDirection(sort),
     page: search.page ?? 1,
     pick: search.pick,
