@@ -15,6 +15,8 @@ import type {
   HeldPackages,
   HomeJob,
   HomeServiceUpdate,
+  JobSuccess,
+  RecordedJob,
   ServiceChange,
 } from './home-types.ts';
 import { bySystem, conditionKind, scheduleOf, toRun } from './hub-rows.ts';
@@ -85,26 +87,55 @@ export const readHeldPackages = async (
 };
 
 type JobRow = {
+  has_run_set: boolean;
   latest_run: RunRow['latest_run'] | null;
+  latest_success: RunRow['latest_run'] | null;
   name: string;
   schedule: unknown;
   system: string;
   time_zone: string | null;
 };
 
+// A job's latest success as the Hub holds it: when it finished, `never` when
+// the System sends readable runs and the job has none that succeeded,
+// `unreported` when the Hub cannot say: no runs sent, runs over budget, or
+// this job's runs unreadable.
+const successOf = (row: JobRow): JobSuccess => {
+  const success = row.latest_success ?? (row.latest_run?.exitStatus === 0 ? row.latest_run : null);
+  if (success !== null) {
+    return { at: Date.parse(success.finished), kind: 'at' };
+  }
+  return { kind: row.has_run_set ? 'never' : 'unreported' };
+};
+
+// When a job that never ran is next scheduled, in its System's zone; undefined
+// once it has run or while the zone is unknown.
+const dueAtOf = (row: JobRow, now: number): number | undefined =>
+  row.latest_run !== null || row.time_zone === null
+    ? undefined
+    : nextScheduledTime({
+        after: now,
+        schedule: scheduleOf(row.schedule),
+        timeZone: row.time_zone,
+      });
+
 // Every job a paired System's provisioner recorded, with its latest run and
 // the Job failing and Job overdue Conditions open on it in `attention`; a job
 // that never ran is due at its next scheduled time in its System's zone. In
-// the order Home lists them.
-export const readHomeJobs = async (
+// the order Home lists them. One statement however many Systems or jobs.
+export const readRecordedJobs = async (
   sql: SQL,
   { attention, now }: { attention: readonly Attention[]; now: number },
-): Promise<HomeJob[]> => {
+): Promise<RecordedJob[]> => {
   const rows: JobRow[] = await sql`
-    SELECT r.system, r.name, r.record->'schedule' AS schedule, u.latest_run, s.time_zone
+    SELECT r.system, r.name, r.record->'schedule' AS schedule, u.latest_run, u.latest_success,
+           s.time_zone,
+           rs.system IS NOT NULL AND rs.over_budget_bytes IS NULL
+             AND NOT (rs.unreadable ? r.name) AS has_run_set
     FROM mirrored_records r
     JOIN paired_systems p ON p.system = r.system
     LEFT JOIN mirrored_runs u ON u.system = r.system AND u.job = r.name
+    LEFT JOIN run_sets rs ON rs.system = r.system
     LEFT JOIN systems s ON s.name = r.system
     WHERE r.kind = 'job'
   `;
@@ -113,25 +144,35 @@ export const readHomeJobs = async (
       (item) => item.kind === kind && item.system === row.system && item.subject === row.name,
     );
   return orderJobs(
-    rows.map((row) =>
-      homeJob({
-        dueAt:
-          row.latest_run !== null || row.time_zone === null
-            ? undefined
-            : nextScheduledTime({
-                after: now,
-                schedule: scheduleOf(row.schedule),
-                timeZone: row.time_zone,
-              }),
-        failing: open(row, 'job_failing') !== undefined,
-        latestRun: row.latest_run === null ? undefined : toRun(row.latest_run),
-        name: row.name,
-        overdueSince: open(row, 'job_overdue')?.firstDetected,
-        system: row.system,
-      }),
-    ),
+    rows.map((row): RecordedJob => {
+      const latestRun = row.latest_run === null ? undefined : toRun(row.latest_run);
+      return Object.assign(
+        homeJob({
+          dueAt: dueAtOf(row, now),
+          failing: open(row, 'job_failing') !== undefined,
+          latestRun,
+          name: row.name,
+          overdueSince: open(row, 'job_overdue')?.firstDetected,
+          system: row.system,
+        }),
+        { exitStatus: latestRun?.exitStatus, lastSuccess: successOf(row) },
+      );
+    }),
   );
 };
+
+// Every recorded job as Home's Jobs card lists it.
+export const readHomeJobs = async (
+  sql: SQL,
+  input: { attention: readonly Attention[]; now: number },
+): Promise<HomeJob[]> =>
+  (await readRecordedJobs(sql, input)).map(({ at, lastRunAt, name, state, system }) => ({
+    at,
+    lastRunAt,
+    name,
+    state,
+    system,
+  }));
 
 // Each Service change between `since` and `now`: every installed version that
 // replaced another, and every Service stop. A version first seen, or one now

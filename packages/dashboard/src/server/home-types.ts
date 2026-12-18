@@ -176,6 +176,16 @@ export type HomeJob = {
   system: string;
 };
 
+// What the Hub holds of a job's latest success: when it finished; `never` when
+// the System sends readable runs and none succeeded; `unreported` when the Hub
+// cannot say: no runs sent, runs over budget, or the job's runs unreadable.
+// Never a time of zero.
+export type JobSuccess = { at: number; kind: 'at' } | { kind: 'never' | 'unreported' };
+
+// A recorded job with its latest run's exit status, undefined when it never
+// ran, and its latest success.
+export type RecordedJob = HomeJob & { exitStatus: number | undefined; lastSuccess: JobSuccess };
+
 // `agents` is undefined until the viewer's time zone is known. `changes` are
 // the newest groups of the last CHANGES_SINCE_MS, newest first, and `jobs`
 // every recorded job in the order Home lists them.

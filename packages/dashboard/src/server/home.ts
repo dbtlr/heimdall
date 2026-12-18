@@ -29,6 +29,7 @@ import type {
 import { bySystem, conditionKind } from './hub-rows.ts';
 import { readServiceStops } from './service-stops.ts';
 import { readServiceGlance } from './services.ts';
+import type { ServiceCoverage } from './services.ts';
 
 type Input = { now: number; unpaired: boolean };
 
@@ -36,16 +37,22 @@ type Input = { now: number; unpaired: boolean };
 // it, and its Services; and each Service with an available update. Each part
 // is one statement over every System shown, so the count of statements does
 // not grow with the fleet. Call it inside a snapshot.
-const readTilesAndUpdates = async (
+// CPU reaches back `historyMs`, a day unless given. `coverage` is each
+// System's Services by status, from the same statement as their counts.
+export const readTilesAndUpdates = async (
   sql: SQL,
-  { now, unpaired }: Input,
-): Promise<{ tiles: SystemTiles; updates: AvailableUpdate[] }> => {
+  { historyMs = TILE_HISTORY_MS, now, unpaired }: Input & { historyMs?: number },
+): Promise<{
+  coverage: Map<string, ServiceCoverage>;
+  tiles: SystemTiles;
+  updates: AvailableUpdate[];
+}> => {
   const glance = await readGlanceSnapshot(sql, { now, unpaired });
-  const from = now - TILE_HISTORY_MS;
+  const from = now - historyMs;
   const names = [...glance.lanes, ...glance.unpairedLanes].map(({ name }) => name);
   const [buckets, services]: [BucketRow[], Awaited<ReturnType<typeof readServiceGlance>>] =
     names.length === 0
-      ? [[], { counts: new Map(), updates: [] }]
+      ? [[], { counts: new Map(), coverage: new Map(), updates: [] }]
       : await Promise.all([
           readCpuBuckets(sql, { from, names, to: now }),
           readServiceGlance(sql, now),
@@ -64,6 +71,7 @@ const readTilesAndUpdates = async (
     };
   };
   return {
+    coverage: services.coverage,
     tiles: {
       ...glance,
       from,

@@ -199,6 +199,31 @@ const serviceCountsOf = (rows: readonly ServiceRow[], now: number) => {
   return counts;
 };
 
+// What each paired System's Services say beyond how many are up: the ones
+// down, unknown, up only as last known while the System sleeps, and with a
+// restart note open. A restart changes no status, so it counts beside them.
+export type ServiceCoverage = {
+  down: number;
+  lastKnown: number;
+  restarted: number;
+  unknown: number;
+};
+
+const serviceCoverageOf = (rows: readonly ServiceRow[], now: number) => {
+  const coverage = new Map<string, ServiceCoverage>();
+  for (const row of rows) {
+    const { lastKnown, status } = serviceStatus(evidenceOf(row, now));
+    const held = coverage.get(row.system) ?? { down: 0, lastKnown: 0, restarted: 0, unknown: 0 };
+    coverage.set(row.system, {
+      down: held.down + Number(status === 'down'),
+      lastKnown: held.lastKnown + Number(lastKnown),
+      restarted: held.restarted + Number(row.restarted),
+      unknown: held.unknown + Number(status === 'unknown'),
+    });
+  }
+  return coverage;
+};
+
 // Each Service with an available update, as the Services page finds it.
 const availableUpdatesOf = (rows: readonly ServiceRow[], now: number): AvailableUpdate[] =>
   rows.flatMap((row) => {
@@ -225,14 +250,23 @@ const availableUpdatesOf = (rows: readonly ServiceRow[], now: number): Available
       : [];
   });
 
-// How many of each paired System's Services are up, out of all it has, and
-// each Service with an available update, from one statement.
+// How many of each paired System's Services are up, out of all it has, what
+// the rest are (`coverage`), and each Service with an available update, from
+// one statement.
 export const readServiceGlance = async (
   sql: SQL,
   now: number,
-): Promise<{ counts: Map<string, { total: number; up: number }>; updates: AvailableUpdate[] }> => {
+): Promise<{
+  counts: Map<string, { total: number; up: number }>;
+  coverage: Map<string, ServiceCoverage>;
+  updates: AvailableUpdate[];
+}> => {
   const rows = await readServiceRows(sql, { dated: true });
-  return { counts: serviceCountsOf(rows, now), updates: availableUpdatesOf(rows, now) };
+  return {
+    counts: serviceCountsOf(rows, now),
+    coverage: serviceCoverageOf(rows, now),
+    updates: availableUpdatesOf(rows, now),
+  };
 };
 
 // The Services attention badge: paired Services with an open Service down.

@@ -1,6 +1,7 @@
 import type { SQL } from 'bun';
 
 import { localDays, shownRunning, usualByNow } from '../lib/home-agents.ts';
+import type { AgentsSession } from './agents-overview-types.ts';
 import {
   periodEnd,
   periodTotals,
@@ -55,8 +56,15 @@ const readLatestRequestAt = async (sql: SQL, now: number): Promise<number | unde
 // Call it inside a snapshot.
 export const readHomeAgents = async (
   sql: SQL,
+  input: { now: number; timeZone: string },
+): Promise<HomeAgents> => (await readAgentWork(sql, input)).agents;
+
+// Home's agent work and the Sessions with a request today it counts, which
+// the Fleet read groups by project. Same statements as readHomeAgents.
+export const readAgentWork = async (
+  sql: SQL,
   { now, timeZone }: { now: number; timeZone: string },
-): Promise<HomeAgents> => {
+): Promise<{ agents: HomeAgents; todaySessions: AgentsSession[] }> => {
   const days = localDays(now, timeZone, USUAL_DAYS + 1);
   const today = days.at(-1);
   const earlier = days.slice(0, -1);
@@ -74,11 +82,14 @@ export const readHomeAgents = async (
     return { pricedCostUsd, requests, start, unpricedRequests };
   });
   return {
-    days: [...bars, { ...totals, start: today?.start ?? now }],
-    latestRequestAt: running.length === 0 ? await readLatestRequestAt(sql, now) : undefined,
-    running,
-    timeZone,
-    today: totals,
-    usualByNow: usualByNow(earlierCosts),
+    agents: {
+      days: [...bars, { ...totals, start: today?.start ?? now }],
+      latestRequestAt: running.length === 0 ? await readLatestRequestAt(sql, now) : undefined,
+      running,
+      timeZone,
+      today: totals,
+      usualByNow: usualByNow(earlierCosts),
+    },
+    todaySessions: todays.sessions,
   };
 };
