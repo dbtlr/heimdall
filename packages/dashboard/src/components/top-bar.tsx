@@ -12,14 +12,14 @@ import { JumpBox } from './jump-box.tsx';
 
 const SECTION_PATHS: Record<
   Section,
-  '/' | '/activity' | '/agents' | '/maintenance' | '/services' | '/systems'
+  '/' | '/activity' | '/agents' | '/jobs' | '/maintenance' | '/services'
 > = {
   activity: '/activity',
   agents: '/agents',
-  home: '/',
+  fleet: '/',
+  jobs: '/jobs',
   maintenance: '/maintenance',
   services: '/services',
-  systems: '/systems',
 };
 
 function SectionLink({
@@ -76,10 +76,11 @@ function BridgeMark() {
   );
 }
 
-// The bar across the top of every page: the name and the fleet verdict, and
-// from `sm` up the sections, with the one the page belongs to marked, and the
-// jump box, which a bare `/` focuses. Below `lg` the sections take a row of
-// their own. Without a fleet summary (its read failed) the verdict is left out.
+// The bar across the top of every page: the name and the fleet verdict, from
+// `sm` up the jump box, which a bare `/` focuses, and from `lg` up the
+// sections, with the one the page belongs to marked. Below `lg` the bottom bar
+// carries navigation instead. Without a fleet summary (its read failed) the
+// verdict is left out.
 // `loadJumpIndex` reads the jump box's names.
 export function TopBar({
   fleet,
@@ -92,20 +93,12 @@ export function TopBar({
   const active = sectionOf(location.pathname);
   return (
     <header className="bar-ink bar-surface pt-[env(safe-area-inset-top)]">
-      <div
-        className={cn(
-          contentFrame('wide'),
-          'flex min-h-[50px] flex-wrap items-center gap-x-3.5 py-2 lg:flex-nowrap',
-        )}
-      >
+      <div className={cn(contentFrame('wide'), 'flex min-h-[50px] items-center gap-x-3.5 py-2')}>
         <span className="flex items-center gap-[9px] font-serif text-[21px] font-bold tracking-[-0.025em] text-bar-wordmark">
           <BridgeMark />
           Heimdall
         </span>
-        <nav
-          aria-label="Main navigation"
-          className="order-last -mx-2.5 hidden basis-full gap-0.5 overflow-x-auto pt-1 sm:flex lg:order-none lg:mx-0 lg:basis-auto lg:pt-0"
-        >
+        <nav aria-label="Main navigation" className="hidden gap-0.5 lg:flex">
           {SECTIONS.map(({ key, label }) => (
             <SectionLink current={active === key} key={key} label={label} section={key} />
           ))}

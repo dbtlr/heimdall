@@ -119,7 +119,7 @@ The [check](scripts/check-appearance.ts) opens **Services** in a new browser con
 - A choice another tab stores applies without a reload.
 - Without JavaScript, the page shows Dusk.
 - The header and status area stay plum at 390, 768, 1024, and 1440 px in both themes.
-- At 320, 390, and 430 px, the phone tab bar is warm white in Daylight and plum in Dusk. The check compares each surface, the tab ink, weights, and icon strokes, the Services badge and its ring, the focus ring, and the 56 px targets. It also checks that a three-digit badge clears the next icon and that the bar stays at the bottom after scrolling. From 640 px the bar is hidden.
+- At 320, 390, 430, 640, and 768 px, the phone tab bar is warm white in Daylight and plum in Dusk. The check compares each surface, the tab ink, weights, and icon strokes, the Services badge and its ring, the focus ring, and the 56 px targets. It also checks that a three-digit badge clears the next icon and that the bar stays at the bottom after scrolling. From 1024 px the bar is hidden.
 
 Against `bun run dev`, the check also fails on React hydration warnings. Production builds do not log them.
 

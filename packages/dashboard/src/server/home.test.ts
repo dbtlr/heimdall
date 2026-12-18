@@ -114,12 +114,12 @@ describe('readHome', () => {
     const initial = await home(h);
     const [laptop, server] = initial.lanes;
     expect(initial.from).toBe(NOW - DAY);
-    expect(server?.services).toEqual({ total: 3, up: 2 });
+    expect(server?.services).toEqual({ total: 3, unknown: 1, up: 2 });
     expect(server?.cpu.map(({ t }) => t)).toEqual([NOW - 2 * HOUR, NOW - 30 * MINUTE]);
     expect(server?.gaps[0]).toEqual({ from: NOW - DAY, to: NOW - 2 * HOUR });
     expect(laptop).toMatchObject({
       cpu: [],
-      services: { total: 0, up: 0 },
+      services: { total: 0, unknown: 0, up: 0 },
       status: 'never_seen',
     });
 
@@ -131,10 +131,14 @@ describe('readHome', () => {
       .sql`UPDATE systems SET sleeps = false, last_seen_at = ${at(NOW - 3 * HOUR)} WHERE name = 'server-1'`;
     const quiet = await home(h);
     expect(quiet.lanes.find((l) => l.name === 'laptop-1')).toMatchObject({
-      services: { total: 2, up: 2 },
+      services: { total: 2, unknown: 0, up: 2 },
       status: 'asleep',
     });
-    expect(quiet.lanes.find((l) => l.name === 'server-1')?.services).toEqual({ total: 3, up: 0 });
+    expect(quiet.lanes.find((l) => l.name === 'server-1')?.services).toEqual({
+      total: 3,
+      unknown: 3,
+      up: 0,
+    });
   });
 
   test('picks the lead Condition with chart or 7d stops, or names the latest cleared paired Condition when all clear', async () => {

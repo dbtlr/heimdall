@@ -1,6 +1,6 @@
-// What Home and the Systems page read: each System's tile with its last day of
-// CPU and its Services, and, for Home, the evidence behind the item that needs
-// the operator most and the Condition that cleared last. Times are epoch
+// What Home and the Fleet page read: each System's tile with its CPU and its
+// Services, and, for Home, the evidence behind the item that needs the
+// operator most and the Condition that cleared last. Times are epoch
 // milliseconds.
 
 import type { ConditionKind, ConditionLevel } from '@heimdall/schema';
@@ -17,11 +17,11 @@ export const STOPS_WINDOW_MS = 7 * 24 * 60 * 60_000;
 
 // A System's glance with what its tile draws besides: its CPU rollup buckets
 // since `from`, the runs of buckets with no Vitals among them, and how many of
-// its Services are up out of all it has.
+// its Services are up, and how many unknown, out of all it has.
 export type TileGlance = SystemGlance & {
   cpu: CpuBucket[];
   gaps: Gap[];
-  services: { total: number; up: number };
+  services: { total: number; unknown: number; up: number };
 };
 
 // The Systems as tiles, each over the day that ends at `now`.

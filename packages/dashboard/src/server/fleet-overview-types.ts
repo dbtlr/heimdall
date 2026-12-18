@@ -1,6 +1,6 @@
 // The data the fleet pages render: every paired System, the unpaired Systems
-// when asked for, and what needs the operator now, which Home's and the
-// Systems page's tiles read as a glance; and the ranges a System page shows.
+// when asked for, and what needs the operator now, which Home's tiles and the
+// Fleet page's rows read as a glance; and the ranges a System page shows.
 // Times are epoch milliseconds.
 
 import { SYSTEM_RANGES } from '@heimdall/schema';

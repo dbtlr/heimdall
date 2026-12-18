@@ -4,16 +4,19 @@ import { validZone } from '../lib/agents-search.ts';
 import { database } from './database.ts';
 import { readFleetBoard } from './fleet-board.ts';
 import { parseGlanceInput } from './fleet-overview.ts';
+import { field } from './hub-rows.ts';
 
-// What the Fleet page asks for: the unpaired Systems or not, and the viewer's
-// time zone once known, which agent work is counted in.
-const parseFleetInput = (input: unknown) => ({
-  ...parseGlanceInput(input),
-  timeZone:
-    typeof input === 'object' && input !== null && 'timeZone' in input
-      ? validZone(input.timeZone)
-      : undefined,
-});
+// What the Fleet page asks for: the unpaired Systems or not, the viewer's time
+// zone once known, which agent work is counted in, and whether to list every
+// exception or disk outlook rather than the first few.
+const parseFleetInput = (input: unknown) => {
+  const all = field(input, 'all');
+  return {
+    ...parseGlanceInput(input),
+    all: { disks: field(all, 'disks') === true, exceptions: field(all, 'exceptions') === true },
+    timeZone: validZone(field(input, 'timeZone')),
+  };
+};
 
 // The Fleet page's read at the server's clock.
 export const getFleetBoard = createServerFn({ method: 'GET' })

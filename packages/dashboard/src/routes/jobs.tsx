@@ -3,7 +3,6 @@ import type { SearchSchemaInput } from '@tanstack/react-router';
 
 import { MissingJob, SelectedJob } from '../components/job-runs.tsx';
 import { JobsList } from '../components/jobs-list.tsx';
-import { ServicesTabs } from '../components/services-tabs.tsx';
 import { jobsSummary } from '../lib/jobs.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { getJobs } from '../server/jobs-fn.ts';
@@ -30,8 +29,7 @@ function JobsPage() {
   const others = selected === undefined ? jobs : jobs.filter((job) => job !== selected);
   return (
     <main className={`${contentFrame('wide')} pb-8`}>
-      <ServicesTabs />
-      <header className="flex flex-wrap items-end justify-between gap-x-4 py-4">
+      <header className="flex flex-wrap items-end justify-between gap-x-4 pt-5 pb-4 sm:pt-6">
         <div>
           <h1 className="text-2xl font-semibold">Jobs</h1>
           <p className="text-sm text-muted-foreground">{jobsSummary(jobs)}</p>

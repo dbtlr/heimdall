@@ -4,7 +4,7 @@
 
 ## Find where data stopped
 
-On a wide screen, open **Hub status** in the footer. On a phone, open **More** and select **Hub status**.
+From 1024 px, open **Hub status** in the footer. On a narrower screen, open **More** and select **Hub status**.
 
 1. Check **Listening** and the database status first. If the Hub is silent, check the [Service state and log](../reference/services.md) on the Hub’s System.
 2. If one System looks stale, open **Systems and Collectors**. On a phone, expand the tables below the checklist.

@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 
+import { DESKTOP_MEDIA } from '../lib/viewport.ts';
+
 // The phone's sheet over the page holding the inspector, `children`, under
 // `title`. Native modal focus handling also gives it keyboard dismissal.
 export function SampleSheet({
@@ -17,7 +19,7 @@ export function SampleSheet({
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
-    const desktop = globalThis.matchMedia('(min-width: 1024px)');
+    const desktop = globalThis.matchMedia(DESKTOP_MEDIA);
     const sync = () => {
       if (open && !desktop.matches) {
         if (element?.open === false) {

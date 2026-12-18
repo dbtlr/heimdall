@@ -48,9 +48,9 @@ export function ServicesBadge({ corner = false }: { corner?: boolean }) {
   );
 }
 
-// The phone's navigation: a tab bar at the bottom with an icon over each label,
-// Home, Services, Agents, Activity, and More, and the tab the page belongs to
-// in the primary color. In Daylight it is the opaque page surface under a fine
+// The navigation below 1024 px: a tab bar at the bottom with an icon over each
+// label, Home, Services, Agents, Activity, and More, and the tab the page
+// belongs to in the primary color. In Daylight it is the opaque page surface under a fine
 // rule, and the current tab is also bolder with a heavier icon stroke. In Dusk
 // it shares the top bar's plum ink, raised over the page with a shadow and blur.
 export function AppNavigation() {
@@ -60,7 +60,7 @@ export function AppNavigation() {
     <nav
       aria-label="Main navigation"
       data-bottom-bar
-      className="tab-bar-ink fixed inset-x-0 bottom-0 z-40 flex border-t bg-background px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] dark:bg-bar/92 dark:shadow-[var(--bar-shadow)] dark:backdrop-blur-lg"
+      className="tab-bar-ink fixed inset-x-0 bottom-0 z-40 flex border-t bg-background px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] dark:bg-bar/92 dark:shadow-[var(--bar-shadow)] dark:backdrop-blur-lg lg:hidden"
     >
       {PHONE_TABS.map(({ key, label }) => {
         const Icon = TAB_ICONS[key];

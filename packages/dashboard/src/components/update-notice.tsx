@@ -72,7 +72,7 @@ export function UpdatePill({ onReload, state }: { onReload: () => void; state: U
   }
   return (
     <div
-      className="fixed inset-x-0 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-50 flex justify-center px-4 sm:bottom-6"
+      className="fixed inset-x-0 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-50 flex justify-center px-4 lg:bottom-6"
       role="status"
     >
       <div className="flex items-center gap-3 rounded-full border bg-popover py-1.5 pr-1.5 pl-4 text-sm shadow-(--float-shadow)">

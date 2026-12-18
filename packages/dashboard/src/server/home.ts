@@ -67,7 +67,10 @@ export const readTilesAndUpdates = async (
         cpu.map(({ t }) => t),
         { from, now },
       ),
-      services: services.counts.get(lane.name) ?? { total: 0, up: 0 },
+      services: {
+        ...(services.counts.get(lane.name) ?? { total: 0, up: 0 }),
+        unknown: services.coverage.get(lane.name)?.unknown ?? 0,
+      },
     };
   };
   return {
@@ -81,9 +84,6 @@ export const readTilesAndUpdates = async (
     updates: services.updates,
   };
 };
-
-const readTilesSnapshot = async (sql: SQL, input: Input): Promise<SystemTiles> =>
-  (await readTilesAndUpdates(sql, input)).tiles;
 
 // The evidence Home shows for `lead`: its opened Condition for High CPU and
 // High memory, and a down Service's stops over the last week. Undefined for an
@@ -182,6 +182,4 @@ const readHomeSnapshot = async (
 
 // Each read sees one snapshot, so a tile's status agrees with the evidence
 // beside it.
-export const readSystemTiles = inSnapshot(readTilesSnapshot);
-
 export const readHome = inSnapshot(readHomeSnapshot);

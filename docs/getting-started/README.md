@@ -72,6 +72,6 @@ Follow [Pair the Collector](../collectors/pair.md#pair-the-collector). Run both 
 
 ## 5. Find the first reading
 
-In the dashboard, open **Systems** and select your System. On a phone, open **More** first. Look for a recent CPU or memory reading. The Collector samples every 15 seconds.
+Open the dashboard and select your System on **Fleet**, or on **Home** on a phone. Look for a recent CPU or memory reading. The Collector samples every 15 seconds.
 
 If you see no readings, [check the Collector](../troubleshooting/README.md#the-dashboard-has-no-new-readings). Once readings appear, try [investigating a spike](../dashboard/investigate-load.md) or [adding a remote System](../hosting/README.md).

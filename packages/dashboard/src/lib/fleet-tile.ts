@@ -1,10 +1,13 @@
 import type { ConditionLevel } from '@heimdall/schema';
 
 import type { Attention, AttentionKind } from '../server/attention-types.ts';
+import { QUIET_AFTER_MS } from '../server/fleet-overview-types.ts';
 import type { SystemGlance } from '../server/fleet-overview-types.ts';
+import type { TileGlance } from '../server/home-types.ts';
 import type { Disk } from '../server/system-detail-types.ts';
 import { isMaintenanceNote } from './attention.ts';
 import { diskUsage, fullestDisk } from './facts.ts';
+import { rowStatus } from './fleet-board.ts';
 import { isAsleep, levelCounts, worstActionLevel } from './fleet.ts';
 import { formatSpanShort } from './time.ts';
 
@@ -55,17 +58,27 @@ export type SystemTile<L extends SystemGlance = SystemGlance> = {
   level: 'alert' | 'warning' | undefined;
 };
 
-// What a tile says of a System no alert or warning names: "Healthy", "Asleep
-// 20 h" with how long it has been quiet, "No Report yet", or "Unpaired".
-export const tileStatusWords = (tile: SystemTile, now: number): string => {
-  const { lastSeenAt, status } = tile.lane;
-  if (tile.asleep && lastSeenAt !== undefined) {
-    return `Asleep ${formatSpanShort(now - lastSeenAt)}`;
+// A tile's status mark and words, by the rule of the System's Fleet row
+// (rowStatus), with how long a sleeping System has been quiet ("Asleep 20 h")
+// and "Unpaired" for a System that is no longer paired.
+export const tileStatus = (
+  tile: SystemTile<TileGlance>,
+  now: number,
+): ReturnType<typeof rowStatus> => {
+  const { lastSeenAt, latest, services, status } = tile.lane;
+  const shown = rowStatus({
+    asleep: tile.asleep,
+    lastSeenAt,
+    latest: latest && {
+      current: lastSeenAt !== undefined && now - lastSeenAt <= QUIET_AFTER_MS,
+    },
+    open: levelCounts(tile.items),
+    services,
+  });
+  if (shown.mark === 'asleep' && lastSeenAt !== undefined) {
+    return { mark: 'asleep', words: `Asleep ${formatSpanShort(now - lastSeenAt)}` };
   }
-  if (status === 'never_seen') {
-    return 'No Report yet';
-  }
-  return status === 'unpaired' ? 'Unpaired' : 'Healthy';
+  return status === 'unpaired' ? { mark: tile.level ?? 'unknown', words: 'Unpaired' } : shown;
 };
 
 // The tiles in reading order: Systems with alerts, then warnings, awake before

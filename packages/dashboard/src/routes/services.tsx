@@ -3,7 +3,6 @@ import type { SearchSchemaInput } from '@tanstack/react-router';
 
 import { ActiveServiceFilters, ServicesFilters } from '../components/service-filters.tsx';
 import { ServicesTable } from '../components/services-table.tsx';
-import { ServicesTabs } from '../components/services-tabs.tsx';
 import { contentFrame } from '../lib/layout.ts';
 import { filterServices, servicesSearch } from '../lib/services.ts';
 import type { ServiceFilters } from '../lib/services.ts';
@@ -34,8 +33,7 @@ function ServicesPage() {
   return (
     <>
       <main className={`${contentFrame('narrow')} pb-8`}>
-        <ServicesTabs />
-        <header className="flex items-center justify-between gap-3 py-5">
+        <header className="flex items-center justify-between gap-3 py-5 sm:pt-6">
           <div>
             <h1 className="text-2xl font-semibold">Services</h1>
             <p aria-live="polite" className="text-sm text-muted-foreground">

@@ -18,8 +18,8 @@ import { DASHBOARD_VERSION } from '../version.ts';
 
 import appCss from '../styles.css?url';
 
-// The top bar's verdict and the More page's Systems row, read with every page
-// at every width. A failed read leaves them out rather than failing every page.
+// The top bar's verdict, read with every page at every width. A failed read
+// leaves it out rather than failing every page.
 const readFleetSummary = async () => {
   try {
     return fleetSummary(await getFleetGlance({ data: { unpaired: false } }));
@@ -93,7 +93,7 @@ export const Route = createRootRoute({
         <AppearanceScript />
         <HeadContent />
       </head>
-      <body className="pb-[calc(4.5rem+env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] sm:pb-0">
+      <body className="pb-[calc(4.5rem+env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] lg:pb-0">
         {/* Safari samples a real fixed element's opaque background for its status bar.
             Touch and narrow layouts need 6px even when the top safe area is zero. */}
         <div
@@ -120,7 +120,7 @@ function Root() {
         <Outlet />
       </NavigationProgress>
       <footer
-        className={`${contentFrame('wide')} hidden py-6 text-sm text-muted-foreground sm:block`}
+        className={`${contentFrame('wide')} hidden py-6 text-sm text-muted-foreground lg:block`}
       >
         <Link className="hover:text-foreground" to="/hub">
           Heimdall dashboard v{DASHBOARD_VERSION} · Hub{' '}
@@ -135,9 +135,7 @@ function Root() {
           Doctor
         </Link>
       </footer>
-      <div className="sm:hidden">
-        <AppNavigation />
-      </div>
+      <AppNavigation />
     </ServiceAttentionCount>
   );
 }

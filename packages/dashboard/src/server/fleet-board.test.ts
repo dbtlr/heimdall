@@ -3,6 +3,8 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { NOW, push, report, startHub, storeToken, timeline, unpair } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 
+import { rowStatus } from '../lib/fleet-board.ts';
+import { tileOrder, tileStatus } from '../lib/fleet-tile.ts';
 import { homeFigures, homeVerdict } from '../lib/home.ts';
 import { countingSql } from './counting-sql.ts';
 import { readFleetBoard } from './fleet-board.ts';
@@ -288,6 +290,80 @@ describe('readFleetBoard', () => {
     expect(summary.open).toEqual({ alert: 1, note: 1, warning: 10 });
   });
 
+  test('a row colors its CPU by CPU Conditions only, and its disk by the mount a Low disk Condition names', async () => {
+    await using h = await startHub();
+    await hear(h, 'server-1');
+    const [reading] = report('laptop-1', [NOW]).samples;
+    const disks = [
+      { mount: '/', totalBytes: 100 * GIB, usedBytes: 50 * GIB },
+      { mount: '/scratch', totalBytes: 100 * GIB, usedBytes: 70 * GIB },
+    ];
+    const heard = await push(
+      h.hub,
+      { ...report('laptop-1', []), samples: [{ ...reading, disks }] },
+      { token: tokenOf('laptop-1') },
+    );
+    expect(heard.status).toBe(200);
+    await addCondition(h.db.sql, {
+      kind: 'job_failing',
+      raisedAt: -60,
+      subject: 'backup',
+      system: 'server-1',
+    });
+    await addCondition(h.db.sql, {
+      kind: 'high_cpu',
+      level: 'warning',
+      raisedAt: -60,
+      subject: '',
+      system: 'laptop-1',
+    });
+    await addCondition(h.db.sql, {
+      kind: 'low_disk',
+      level: 'alert',
+      raisedAt: -60,
+      subject: '/',
+      system: 'laptop-1',
+    });
+
+    const { systems } = await board(h);
+    const row = (name: string) => systems.find((system) => system.name === name);
+    expect(row('server-1')?.levels).toEqual({});
+    expect(row('server-1')?.open).toEqual({ alert: 1, warning: 0 });
+    expect(row('laptop-1')?.levels).toEqual({ cpu: 'warning', disk: 'alert' });
+    expect(row('laptop-1')?.disk?.mount).toBe('/');
+  });
+
+  test('asked for every exception or disk outlook, the board lifts that cap alone', async () => {
+    await using h = await startHub();
+    await hear(h, 'server-1');
+    await h.db.sql`DELETE FROM disk_rollups`;
+    for (let index = 0; index < 11; index += 1) {
+      // oxlint-disable-next-line no-await-in-loop -- sequential fixture setup.
+      await addCondition(h.db.sql, {
+        kind: 'low_disk',
+        level: 'warning',
+        raisedAt: -index - 60,
+        subject: `/m${String(index)}`,
+        system: 'server-1',
+      });
+      // oxlint-disable-next-line no-await-in-loop -- sequential fixture setup.
+      await h.db.sql`INSERT INTO disk_rollups (system, mount, bucket, total_max, used_max)
+        VALUES ('server-1', ${`/m${String(index)}`}, ${at(NOW)}, ${100 * GIB}, ${10 * GIB})`;
+    }
+    const read = (all: { disks?: boolean; exceptions?: boolean }) =>
+      readFleetBoard(h.db.sql, { all, now: NOW, timeZone: 'Europe/Berlin', unpaired: false });
+
+    const capped = await read({});
+    expect([capped.exceptions.shown.length, capped.exceptions.omitted]).toEqual([8, 3]);
+    expect([capped.disks.outlook.length, capped.disks.omitted]).toEqual([6, 5]);
+    const exceptions = await read({ exceptions: true });
+    expect([exceptions.exceptions.shown.length, exceptions.exceptions.omitted]).toEqual([11, 0]);
+    expect(exceptions.disks.omitted).toBe(5);
+    const disks = await read({ disks: true });
+    expect([disks.disks.outlook.length, disks.disks.omitted]).toEqual([11, 0]);
+    expect(disks.exceptions.omitted).toBe(3);
+  });
+
   test("today's cost by project keeps unpriced requests visible and sums the omitted projects", async () => {
     await using h = await startHub();
     await hear(h, 'server-1');
@@ -387,6 +463,23 @@ describe('readFleetBoard', () => {
     expect(disks.withoutForecast).toBe(1);
   });
 
+  test("a reporting System's outlook counts from now, though its newest rollup bucket began minutes ago", async () => {
+    await using h = await startHub();
+    await hear(h, 'server-1');
+    await h.db.sql`DELETE FROM disk_rollups`;
+    const rows = Array.from({ length: 3 * 24 }, (_, hour) => ({
+      bucket: new Date(NOW - 4 * MINUTE - (3 * 24 - 1 - hour) * HOUR),
+      mount: '/data',
+      system: 'server-1',
+      total_max: 100 * GIB,
+      used_max: Math.round((50 + hour / 24) * GIB),
+    }));
+    await h.db.sql`INSERT INTO disk_rollups ${h.db.sql(rows)}`;
+
+    const [data] = (await board(h)).disks.outlook;
+    expect(data).toMatchObject({ asOf: NOW, fromNewestReading: false, mount: '/data' });
+  });
+
   test('executes a constant number of SQL statements regardless of fleet size', async () => {
     await using h = await startHub();
     const populate = async (system: string) => {
@@ -421,5 +514,48 @@ describe('readFleetBoard', () => {
     expect((await board(h)).systems).toHaveLength(6);
     expect(await statementsFor()).toBe(two);
     expect(two).toBeGreaterThan(0);
+  });
+
+  test("Home's tile and Fleet's row give a quiet System the same status when it stops reporting or a Service has no check", async () => {
+    await using h = await startHub();
+    h.clock.now = NOW;
+    const response = await push(
+      h.hub,
+      {
+        ...report('server-1', [NOW]),
+        checks: { services: [] },
+        records: {
+          records: [
+            {
+              kind: 'service',
+              name: 'web',
+              record: { name: 'web', supervisor: 'systemd', unit: 'web.service' },
+            },
+          ],
+          unreadable: [],
+        },
+      },
+      { token: tokenOf('server-1') },
+    );
+    expect(response.status).toBe(200);
+    const statuses = async () => {
+      const home = await readHome(h.db.sql, { now: NOW, unpaired: false });
+      const tile = tileOrder(home.lanes, home.attention, NOW).find(
+        ({ lane }) => lane.name === 'server-1',
+      );
+      const row = (await board(h)).systems.find(({ name }) => name === 'server-1');
+      return {
+        row: row === undefined ? undefined : rowStatus(row),
+        tile: tile === undefined ? undefined : tileStatus(tile, NOW),
+      };
+    };
+
+    const unchecked = { mark: 'unknown', words: '1 Service unknown' } as const;
+    expect(await statuses()).toEqual({ row: unchecked, tile: unchecked });
+
+    await h.db.sql`UPDATE systems SET sleeps = false, last_seen_at = ${at(NOW - 5 * MINUTE)}
+      WHERE name = 'server-1'`;
+    const quiet = { mark: 'unknown', words: 'Not reporting' } as const;
+    expect(await statuses()).toEqual({ row: quiet, tile: quiet });
   });
 });

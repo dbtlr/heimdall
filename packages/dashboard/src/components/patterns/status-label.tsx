@@ -27,7 +27,7 @@ export function StatusLabel({
   mark,
 }: {
   children: ReactNode;
-  className?: string;
+  className?: string | undefined;
   mark: StatusMark;
 }) {
   return (
