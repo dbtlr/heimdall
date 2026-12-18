@@ -50,8 +50,10 @@ export const itemName = (item: Attention): string => {
 // "Low disk /data on server-1": an item's Condition, subject, and System.
 export const itemTitle = (item: Attention): string => `${itemName(item)} on ${item.system}`;
 
-// The verdict card's edge: the worst open level, healthy, or no System to judge.
-export type VerdictLevel = 'alert' | 'warning' | 'healthy' | 'empty';
+// The verdict card's edge: the worst open level, healthy, unknown while some
+// Service lacks a confirmed up check with nothing open to act on, or no System
+// to judge.
+export type VerdictLevel = 'alert' | 'warning' | 'healthy' | 'unknown' | 'empty';
 
 export type HomeVerdict = { level: VerdictLevel; sentence: string; support: Phrase };
 
@@ -62,11 +64,35 @@ type VerdictInput = Pick<
 
 const count = (n: number, one: string, many: string) => (n === 1 ? one : `${String(n)} ${many}`);
 
+// The paired Systems' Services that are neither up nor down: no confirmed up
+// check, as `countsAsUp` judges them, and no open Service down. That is a fact
+// about coverage, not a Condition, so it raises no level (DESIGN.md).
+export const servicesUnknown = ({
+  attention,
+  lanes,
+}: Pick<FleetGlance<TileGlance>, 'attention' | 'lanes'>): number => {
+  const notUp = lanes.reduce((sum, { services }) => sum + services.total - services.up, 0);
+  const down = attention.filter(
+    (item) => !item.unpaired && item.kind === 'service_down' && item.level !== undefined,
+  ).length;
+  return Math.max(0, notUp - down);
+};
+
+// "1 of 24 Services is unknown": the unknown Services in context.
+const unknownWords = (unknown: number, services: number) =>
+  `${String(unknown)} of ${String(services)} Services ${unknown === 1 ? 'is' : 'are'} unknown`;
+
 // The sentence Home opens with, worst level first: one alert names itself,
 // several are counted; else the Systems with warnings are counted; else the
-// fleet is healthy, whatever notes are open.
+// Services without a confirmed up check are counted; else the fleet is
+// healthy, whatever notes are open.
 const sentenceOf = (
-  { alert, warningSystems }: { alert: number; warningSystems: number },
+  {
+    alert,
+    services,
+    unknown,
+    warningSystems,
+  }: { alert: number; services: number; unknown: number; warningSystems: number },
   lead: Attention | undefined,
 ): string => {
   if (alert === 1 && lead !== undefined) {
@@ -79,6 +105,9 @@ const sentenceOf = (
   }
   if (warningSystems > 0) {
     return `${count(warningSystems, 'One System needs', 'Systems need')} you this week.`;
+  }
+  if (unknown > 0) {
+    return `No alerts or warnings, but ${unknownWords(unknown, services)}.`;
   }
   return 'Everything is healthy.';
 };
@@ -145,8 +174,9 @@ const joined = (parts: readonly (Phrase | string | undefined)[]): Phrase =>
 
 // Home's verdict on the paired Systems: the sentence, the level its card's
 // edge takes, and a supporting line of facts the glance already holds: the
-// worst item and how long it has been open, whether anything is down, Systems
-// asleep, a silence, failing alert delivery (ADR-0020), and notes that can wait.
+// worst item and how long it has been open, whether anything is down, how many
+// Services are unknown when the sentence does not count them, Systems asleep,
+// a silence, failing alert delivery (ADR-0020), and notes that can wait.
 // With no System to judge, it says so, and still states failing delivery.
 export const homeVerdict = (glance: VerdictInput): HomeVerdict => {
   const { attention, lanes, now } = glance;
@@ -165,7 +195,12 @@ export const homeVerdict = (glance: VerdictInput): HomeVerdict => {
   const warningSystems = new Set(
     paired.filter((item) => item.level === 'warning').map(({ system }) => system),
   ).size;
-  const sentence = sentenceOf({ alert: counts.alert, warningSystems }, lead);
+  const serviceTotal = lanes.reduce((sum, lane) => sum + lane.services.total, 0);
+  const unknown = servicesUnknown(glance);
+  const sentence = sentenceOf(
+    { alert: counts.alert, services: serviceTotal, unknown, warningSystems },
+    lead,
+  );
   const named = counts.alert === 1;
   const asleep = lanes.filter((lane) => isAsleep(lane, now));
   const allClear =
@@ -175,7 +210,7 @@ export const homeVerdict = (glance: VerdictInput): HomeVerdict => {
     ) &&
     lanes.every(({ services }) => services.up === services.total);
   return {
-    level: lead?.level ?? 'healthy',
+    level: lead?.level ?? (unknown > 0 ? 'unknown' : 'healthy'),
     sentence,
     support: joined([
       lead === undefined ? undefined : leadWords(lead, named, counts[lead.level] === 1, now),
@@ -184,6 +219,7 @@ export const homeVerdict = (glance: VerdictInput): HomeVerdict => {
         named && lead?.kind === 'service_down',
         allClear,
       ),
+      lead === undefined || unknown === 0 ? undefined : `${unknownWords(unknown, serviceTotal)}.`,
       asleepWords(asleep, lanes.length),
       silenceWords(lanes, now),
       delivery,
@@ -193,12 +229,19 @@ export const homeVerdict = (glance: VerdictInput): HomeVerdict => {
 };
 
 // The figures beside the verdict: the Systems heard from within the quiet
-// limit, and the Services up, each out of all the paired Systems have.
-export const homeFigures = (lanes: readonly TileGlance[], now: number) => ({
-  awake: lanes.filter(
-    ({ lastSeenAt }) => lastSeenAt !== undefined && now - lastSeenAt <= QUIET_AFTER_MS,
-  ).length,
-  services: lanes.reduce((sum, { services }) => sum + services.total, 0),
-  servicesUp: lanes.reduce((sum, { services }) => sum + services.up, 0),
-  systems: lanes.length,
-});
+// limit, and the Services up and unknown, each out of all the paired Systems
+// have.
+export const homeFigures = (
+  glance: Pick<FleetGlance<TileGlance>, 'attention' | 'lanes' | 'now'>,
+) => {
+  const { lanes, now } = glance;
+  return {
+    awake: lanes.filter(
+      ({ lastSeenAt }) => lastSeenAt !== undefined && now - lastSeenAt <= QUIET_AFTER_MS,
+    ).length,
+    services: lanes.reduce((sum, { services }) => sum + services.total, 0),
+    servicesUnknown: servicesUnknown(glance),
+    servicesUp: lanes.reduce((sum, { services }) => sum + services.up, 0),
+    systems: lanes.length,
+  };
+};
