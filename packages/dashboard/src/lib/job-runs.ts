@@ -1,7 +1,8 @@
 // What View runs says about one selected job: where it stands, its actual
-// runs newest first, and when it is next due. A failure that a later run
-// answered stays among the runs, marked as historical, so a retry never hides
-// it, and a retry never moves the next deadline, which follows the schedule.
+// runs newest first, and when it is next due. Every failure other than the
+// open one, the latest run of a failing job, stays among the runs marked as
+// historical, so a retry never hides it, and a retry never moves the next
+// deadline, which follows the schedule.
 
 import type { JobsRow } from '../server/jobs-types.ts';
 import type { JobRun } from '../server/system-detail-types.ts';
@@ -25,8 +26,9 @@ export const RUNS_SHOWN = 3;
 // or it has never run, so its state is unknown.
 export type JobOutcome = 'failed' | 'not-run' | 'overdue' | 'passed' | 'recovered';
 
-// One actual run. `historical` marks a failure that is not the open one: a
-// later run came after it, or the job is no longer failing.
+// One actual run. `historical` marks any failure other than the open one, the
+// latest run of a failing job: an earlier run, or any run once the job is no
+// longer failing.
 export type RunLine = {
   duration: string;
   exitStatus: number;
@@ -36,7 +38,7 @@ export type RunLine = {
 };
 
 export type SelectedJobView = {
-  // The next scheduled time, or for an overdue job the deadline it missed.
+  // The next scheduled time, or while Job overdue is open the deadline it missed.
   due: { label: 'Deadline' | 'Next due'; phrase: Phrase };
   // The runs under the newest RUNS_SHOWN, newest first.
   earlier: RunLine[];
@@ -121,7 +123,7 @@ export const selectedJobView = (
   const cells = job.strip?.length ?? 0;
   return {
     due: {
-      label: job.state === 'overdue' && job.wasDueAt !== undefined ? 'Deadline' : 'Next due',
+      label: job.wasDueAt === undefined ? 'Next due' : 'Deadline',
       phrase: dueWords(job, now),
     },
     earlier: lines?.slice(RUNS_SHOWN) ?? [],

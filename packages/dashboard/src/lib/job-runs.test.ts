@@ -114,6 +114,20 @@ describe('selectedJobView', () => {
     expect(text(view.due.phrase)).toBe('was due 12:30 · grace 1 h');
   });
 
+  // A failed run whose grace then passes holds Job failing and Job overdue
+  // open together; the job reads Failed, and its missed deadline still shows.
+  test('a failing job that is also overdue names the deadline it missed', () => {
+    const failed = run(AT_1330, 1, 12);
+    const view = selectedJobView(
+      row({ latestRun: failed, state: 'failing', wasDueAt: AT_1330 }),
+      [failed, ...earlier],
+      NOW + 60 * MINUTE,
+    );
+    expect(view.outcome).toBe('failed');
+    expect(view.due.label).toBe('Deadline');
+    expect(text(view.due.phrase)).toBe('was due 13:30 · grace 1 h');
+  });
+
   test('a job overdue before its first run says no run is recorded', () => {
     const view = selectedJobView(
       row({ state: 'overdue', wasDueAt: AT_1330 - 60 * MINUTE }),

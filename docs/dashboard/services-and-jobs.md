@@ -21,8 +21,8 @@ See [Service status and availability](../reference/dashboard.md#service-status-a
 2. Locate the job by name and System. Check the System’s schedule and time zone.
 3. Compare **Latest run** with **Next due**. On a phone, these labels read **Latest** and **Next**. A backup that succeeded yesterday can be overdue today.
 4. Read the run history from left to right. The newest entry is on the right.
-5. Select the job name to view its runs. The job opens at the top of **Jobs**, and the other jobs stay below it. Home’s **Jobs** card, the System’s **Records** tab, and a Job failing or Job overdue Condition open the same view through **View runs**.
-6. Read the runs from the newest. Select **Show earlier runs** to see the rest of the last 14. A striped **Failed** mark is an earlier failure that a later run or a recovery answered. The job’s status reads **Recovered** when its latest run passed right after a failed one.
+5. Select the job name to view its runs. The job opens at the top of **Jobs**, and the other jobs stay below it. A job on Home’s **Jobs** card opens the same view. So does **View runs** on the System’s **Records** tab or on a Job failing or Job overdue Condition.
+6. Read the runs from the newest. Select **Show N earlier runs**, where N is the count of hidden runs, to see the rest of the last 14. A solid square beside **Failed** marks the open failure: the latest run of a failing job. A striped mark beside **Failed** marks any other failure. The job’s status reads **Recovered** when its latest run passed right after a failed one.
 7. Select **System records** to compare the recorded schedule with the scheduler on that System. Select **Show all jobs** to return to the complete list.
 
 | What you see | What to check next |

@@ -22,8 +22,8 @@ const OUTCOME: Record<JobOutcome, { mark: StatusMark; word: string }> = {
 const LINK =
   'inline-flex min-h-11 items-center text-[13px] font-medium text-primary hover:underline';
 
-// A run's outcome: the open failure as the alert mark, a failure a later run
-// or the job's recovery answered as a striped mark, and a pass in plain words.
+// A run's outcome: the open failure, the latest run of a failing job, as the
+// alert mark; any other failure as a striped mark; and a pass in plain words.
 function Outcome({ line, open }: { line: RunLine; open: boolean }) {
   if (!line.failed) {
     return <span>Passed</span>;

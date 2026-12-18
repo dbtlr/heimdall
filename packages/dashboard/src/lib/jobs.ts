@@ -140,7 +140,7 @@ export const jobsSummary = (jobs: readonly Pick<HomeJob, 'state' | 'system'>[]):
 };
 
 type Latest = Pick<JobsRow, 'latestRun'>;
-type Due = Pick<JobsRow, 'graceMinutes' | 'nextDue' | 'state' | 'wasDueAt'>;
+type Due = Pick<JobsRow, 'graceMinutes' | 'nextDue' | 'wasDueAt'>;
 
 // When the latest run started, which reads against the schedule, how long it
 // took, and its exit status: "03:00 · 4 min · exit 1", the day too when it is
@@ -153,10 +153,10 @@ export const latestRunWords = ({ latestRun }: Latest, now: number): Phrase | und
         ` · ${formatSpan(latestRun.finished - latestRun.started)} · exit ${String(latestRun.exitStatus)}`,
       ];
 
-// When the job is next due; for an overdue job when it was due and how long
-// the Hub waits for a run.
+// When the job is next due; while Job overdue is open, when it was due and
+// how long the Hub waits for a run, even if Job failing ranks the job failing.
 export const dueWords = (job: Due, now: number): Phrase => {
-  if (job.state === 'overdue' && job.wasDueAt !== undefined) {
+  if (job.wasDueAt !== undefined) {
     return [
       'was due ',
       whenAt(job.wasDueAt, now),
