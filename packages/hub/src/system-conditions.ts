@@ -254,7 +254,7 @@ export const judgeSystemConditions = (
 };
 
 // Raises and clears one System's stale System and low disk Conditions under
-// the System's row lock, so they order with its Reports (ADR-0005), at the
+// the System's row lock, so they order with its Reports, at the
 // time `clock` reads once the lock is held. A System that is not paired, such
 // as one unpaired since it was listed, has its Conditions cleared instead.
 // Exported for tests of that path.

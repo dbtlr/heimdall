@@ -10,7 +10,7 @@ export const MIGRATIONS: readonly Migration[] = [
     // Each System the Hub has heard from, and the time it last did (glossary: Last
     // seen). Migration 10 also lets a paired System it never heard from have a row.
     // Samples keep their Vitals in columns and their disks as JSON, keyed by
-    // System and time so a resent sample is skipped (ADR-0004).
+    // System and time so a resent sample is skipped.
     sql: `
       CREATE TABLE systems (
         name text PRIMARY KEY,
@@ -40,7 +40,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     // A System may be seen before any Report from it is stored, through a
-    // rejected one, so its Collector build can be unknown (ADR-0005). Each
+    // rejected one, so its Collector build can be unknown. Each
     // Condition is raised once and cleared once. A System holds at most one open
     // Condition of each kind and subject, so M4 can hold one per Service or
     // job; a Condition about the System itself has an empty subject.
@@ -70,7 +70,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     // Vitals roll up into 5-minute buckets, aligned to UTC, as samples arrive,
-    // so raw samples can be pruned (ADR-0008). A bucket keeps the count, min,
+    // so raw samples can be pruned. A bucket keeps the count, min,
     // sum, and max of each rolled-up Vital; average is sum over count. Byte
     // sums are numeric: a bucket may hold a sample per millisecond, which
     // could overflow bigint. The smallest uptime marks a reboot in the bucket.
@@ -139,7 +139,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     // Each paired System's token, and the Pairing codes issued and not yet
-    // redeemed, kept only as SHA-256 hashes (ADR-0009). A System may pair
+    // redeemed, kept only as SHA-256 hashes. A System may pair
     // before the Hub hears from it, so neither table refers to `systems`, and
     // unpairing leaves the System's history. A System has at most one token and
     // at most one pending code: issuing deletes its earlier code.
@@ -159,7 +159,7 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 4,
   },
   {
-    // Transcripts as their Collectors uploaded them (ADR-0013). A generation
+    // Transcripts as their Collectors uploaded them. A generation
     // is one continuous run of a file's content; `held` counts the bytes of
     // the file it holds and `stored_bytes` the gzipped bytes of its chunks.
     // Each chunk is stored gzipped, as uploaded, at the file offset it starts
@@ -206,13 +206,13 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 5,
   },
   {
-    // Generation ids are random from here on (ADR-0013): a sequence goes
+    // Generation ids are random from here on: a sequence goes
     // back with a restored backup and would reissue ids Collectors still hold.
     sql: 'ALTER TABLE transcript_generations ALTER COLUMN id DROP IDENTITY',
     version: 6,
   },
   {
-    // Each System's mirror of the records its Collector holds (ADR-0011).
+    // Each System's mirror of the records its Collector holds.
     // `record_sets` holds the latest set a Report carried: when it was sent
     // and received, the rows the Collector could not read, and, for a set too
     // large to send, its size with no records. `mirrored_records` holds the
@@ -364,7 +364,7 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 13,
   },
   {
-    // The Harness root processes each System's Collector saw (ADR-0014): one
+    // The Harness root processes each System's Collector saw: one
     // row per process, identified by Harness, pid, and start, since a pid is
     // reused. A running process has no `ended_at`. One whose end the Collector
     // did not see has `end_missed` and ends at the last time it was seen. The
@@ -375,7 +375,7 @@ export const MIGRATIONS: readonly Migration[] = [
     //
     // Each reading of a process's tree, cumulative CPU time and resident memory
     // at a time, is a sample on the Vitals time axis, and rolls up into a
-    // 5-minute bucket as it arrives, as Vitals do (ADR-0008): CPU used in a
+    // 5-minute bucket as it arrives, as Vitals do: CPU used in a
     // bucket is its max less its min, or less the bucket before's max. Samples
     // and rollups are pruned as Vitals are.
     sql: `
@@ -421,7 +421,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     // Session insight: a projection of the transcript archive, rebuilt from it
-    // whenever a Harness's parser version changes (ADR-0014).
+    // whenever a Harness's parser version changes.
     //
     // `transcript_source_harnesses` remembers which Harness each System's
     // source runs, from the latest Report sent that names it, so a source
@@ -713,8 +713,8 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 15,
   },
   {
-    // List-price cost and context fill, computed when read and never stored
-    // (ADR-0014). `model_prices` holds the Hub's price table, loaded by
+    // Request prices and context fill are computed at read time.
+    // `model_prices` holds the Hub's price table, loaded by
     // `serve` from the bundled prices and the configured ones (prices.ts,
     // price-table.ts): one row per model, start day, prompt tier, and source,
     // in dollars per million tokens. A model that reprices the whole request
@@ -916,11 +916,8 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 18,
   },
   {
-    // Links each stretch of a Session to the Harness process that ran it,
-    // computed in views and never stored, so a link lives exactly as long as
-    // its Session and its process and changes with nothing to rebuild
-    // (ADR-0014). The spec's "Linking Harness processes to Sessions" states the
-    // rule; this is how the views compute it.
+    // These views match a Session stretch to a Harness process only when
+    // the observed evidence identifies one candidate.
     //
     // Every time compared is the observed System's own clock: transcript lines,
     // a process's start, end, and readings, and Vitals samples. The Hub's clock
@@ -1288,8 +1285,8 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     // Session stretches and totals are stored, so a page reads them by index
-    // instead of linking every request and pricing it again on each read
-    // (ADR-0016). The computed_ views keep the rules, unchanged. Every change
+    // instead of linking every request and pricing it again on each read.
+    // The computed_ views keep the rules, unchanged. Every change
     // to what they read marks the Sessions it can alter stale, in the
     // transaction that makes it: by key when the change names its Session, and
     // otherwise as a range of Sessions that pick_stale_session expands in
@@ -1922,7 +1919,7 @@ export const MIGRATIONS: readonly Migration[] = [
     // per package. In each group of open per-package occurrences the earliest
     // stays open under the source's subject at the group's worst level, and
     // the others close. A closing time is never earlier than an occurrence's
-    // last transition (ADR-0017). Cleared occurrences keep their subjects.
+    // last transition. Cleared occurrences keep their subjects.
     sql: `
       CREATE TEMP TABLE merged_updates ON COMMIT DROP AS
       WITH open AS (
@@ -2037,7 +2034,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     // Each Session's totals split by model are stored too, so the Agents view
     // reads a model's cost for a whole period by index instead of pricing every
-    // request again (ADR-0016). computed_session_model_totals holds the rules:
+    // request again. computed_session_model_totals holds the rules:
     // the same per-request sums as computed_session_totals, grouped by Session
     // and model, for the Sessions insight.sessions lists. They depend on exactly
     // what the totals do, so the triggers that mark a Session's totals stale
@@ -2190,7 +2187,7 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 33,
   },
   {
-    // The Hub's deliveries (ADR-0020): one row per Condition identity's time at
+    // The Hub's deliveries: one row per Condition identity's time at
     // alert, from the push until it closes with its recovered message, or
     // without one when its System is unpaired. `alert_since` is when the
     // identity reached alert, and `pushed_at` when the push went out. An open
@@ -2211,7 +2208,7 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 34,
   },
   {
-    // The Hub's delivery status (ADR-0020), one row that holds when the current
+    // The Hub's delivery status, one row that holds when the current
     // run of failed sends began: the first failure since the last successful
     // send. `failing_since` is null while sends succeed, and the dashboard
     // shows delivery failing once a run is old enough. The key is always true,
@@ -2226,7 +2223,7 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 35,
   },
   {
-    // Silences (ADR-0020): a time-boxed hold on delivery for one System, set
+    // Silences: a time-boxed hold on delivery for one System, set
     // and cleared by the Hub's command line. A System is silenced while `until`
     // is in the future; a silence that has passed holds nothing and is replaced
     // by the next one. Unpairing a System ends its silence. A silence never
@@ -2267,7 +2264,7 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 38,
   },
   {
-    // The Collector's whole view of each Service stop (ADR-0021), ordered by
+    // The Collector's whole view of each Service stop, ordered by
     // Report sent time. The primary key also serves the per-System evaluator.
     sql: `
       CREATE TABLE service_stops (
@@ -2289,7 +2286,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     // Each change of a Service's derived installed version and upstream, from
-    // when the Hub first saw it (ADR-0022). Null means unknown; the latest row
+    // when the Hub first saw it. Null means unknown; the latest row
     // is the current value.
     sql: `
       CREATE TABLE service_versions (
@@ -2304,8 +2301,8 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 40,
   },
   {
-    // What the Hub's latest check of each GitHub, npm, or OCI upstream found
-    // (ADR-0022). `releases` maps each channel's label, '' for unlabelled, to
+    // What the Hub's latest check of each GitHub, npm, or OCI upstream found.
+    // `releases` maps each channel's label, '' for unlabelled, to
     // the newest release the latest successful check listed; null until one
     // succeeds. A failed check keeps it and records `failure`; a success
     // clears that. `upstream_releases` keeps when each of those newest
@@ -2368,7 +2365,7 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 43,
   },
   {
-    // Every run of a job the Collector sent, as the job recorded it (ADR-0023).
+    // Every run of a job the Collector sent, as the job recorded it.
     // The primary key leads with System and job, so a job's latest runs are one
     // index range, and a run sent again lands on its row. The index on the start
     // finds runs old enough to prune without reading the rest.
@@ -2416,7 +2413,7 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 47,
   },
   {
-    // Prices fetched from a public price list (ADR-0024) live beside the
+    // Prices fetched from a public price list live beside the
     // bundled and configured ones, in a table only a fetch writes, so `serve`
     // replacing `model_prices` whole never touches them. A fetch adds dated
     // rows and never changes an earlier day's, so the key has no source.
@@ -2515,7 +2512,7 @@ export const MIGRATIONS: readonly Migration[] = [
     // takes the sequence's next number before it waits on the network, and the
     // table keeps the number of the latest fetch whose list was applied. A
     // fetch with a lower number that applies later is skipped instead of
-    // replacing a newer list (ADR-0024). One row, once a fetch has applied. A
+    // replacing a newer list. One row, once a fetch has applied. A
     // write marks no totals stale: it changes no price.
     sql: `
       CREATE SEQUENCE fetched_price_fetches;
@@ -2528,7 +2525,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     // A conversation's role, review seat, and launching Session, parsed from
-    // its opening messages, and where its role came from (ADR-0025). The
+    // its opening messages, and where its role came from. The
     // opening's time, whether its first response arrived, and its generation
     // order the openings of a conversation's generations, so the earliest
     // wins. Both parsers' versions move with this, so the rebuild fills them.
@@ -2595,7 +2592,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     // Resolves each launching Session id to the Session it names, and reads
     // the tree of Sessions under one root and its total from the stored
-    // totals (ADR-0025). Computed on read: a parent that arrives later, or a
+    // totals. Computed on read: a parent that arrives later, or a
     // delete, changes them with no trigger. The id matches a held Session on
     // any Harness, System, or source, or a Codex subagent's thread, which
     // belongs to its held Session. Anything but exactly one other Session
@@ -2752,7 +2749,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     // Read the effective role through the conversation views and refresh the
-    // split in the same transaction as the other stored totals (ADR-0025).
+    // split in the same transaction as the other stored totals.
     // The views compute the role when read; each subagent row stores the
     // conversation that spawned it, so the walk reads its parents with the
     // rows. Every Session that has stored totals gets its split here, one
@@ -3190,7 +3187,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     // Chart bars and daily costs often slice a Session at their edges.
     // Store short intervals with its totals so those reads can reuse prices
-    // for requests in complete intervals (ADR-0016). The refresh replaces them
+    // for requests in complete intervals. The refresh replaces them
     // with the other stored totals, in the same transaction. A clipped interval
     // or a stale Session still reads current request prices. Five minutes
     // divides every real time-zone offset, so a local hour's or day's edge is
@@ -3467,7 +3464,7 @@ export const MIGRATIONS: readonly Migration[] = [
     // changing marks its Session stale, so the bursts follow it at the next
     // refresh. Requests that share a time share a burst. And its tool
     // calls counted by tool, with the first and last call of each. Both are
-    // stored with the Session's totals and replaced with them (ADR-0016), so
+    // stored with the Session's totals and replaced with them, so
     // a read of a period, such as a project's active time, its subagents
     // with a request in it, or its tools, reads a few rows per Session
     // instead of every request and tool call. A tool call arrives in the
@@ -3692,7 +3689,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     // The class of every conversation a Session has requests or a subagent
-    // row for, defined once (ADR-0025): the main conversation, which every
+    // row for, defined once: the main conversation, which every
     // Session has a row for, even one with no requests, takes the
     // Session's class, a subagent the Hub holds its own, and an agent id the
     // Hub holds no subagent for takes the main conversation's effective role,
@@ -3702,7 +3699,7 @@ export const MIGRATIONS: readonly Migration[] = [
     // key index, so it costs in proportion to the Session.
     sql: `
       -- The class of a conversation read as a subagent's, by its effective
-      -- role: review for a review, else delegated (ADR-0025). Both the
+      -- role: review for a review, else delegated. Both the
       -- subagent view and the conversation view below read it, so the rule for
       -- a subagent is written once. A Session's own class, in insight.sessions
       -- (migration 52), still states the same branch for a tagged Session.
@@ -3843,7 +3840,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     // Each stored five-minute interval of a model also holds its split by
     // the class and seat of the conversation that made its requests, as
-    // insight.conversation_roles defines it (ADR-0025), so a read of a
+    // insight.conversation_roles defines it, so a read of a
     // Session's split by role over part of it, such as the Agents page's
     // split for a Session crossing the period's start, reuses stored prices as
     // the model totals over a window do. The split is a list on the model's
@@ -4052,14 +4049,14 @@ export const MIGRATIONS: readonly Migration[] = [
     // four-part key, which the planner estimates at a row or so. A Session's
     // first refresh assigns its key, and refreshes and re-derivation keep it:
     // they replace the stored rows, never the key. A purge deletes it, and so
-    // does a transcript delete that leaves the Session no generation
-    // (ADR-0013); its stored rows go with it. The totals row also holds what a
+    // does a transcript delete that leaves the Session no generation;
+    // its stored rows go with it. The totals row also holds what a
     // period's read needs once per Session: how many subagents have bursts of
     // their own, the first and last of those bursts, and the first and last
     // tool call. A period holding all of a Session's subagent bursts counts
     // each of those subagents, and one holding all of its tool calls has no
     // tool crossing its edge, so only a Session at an edge has its rows read
-    // again (ADR-0016).
+    // again.
     sql: `
       SET LOCAL statement_timeout = '10min';
 
@@ -4277,7 +4274,7 @@ export const MIGRATIONS: readonly Migration[] = [
             = (key_harness, key_system, key_source, key_session_id);
         IF key IS NULL THEN
           -- A Session with nothing to store, such as one a transcript delete
-          -- left no generation, gets no key (ADR-0013).
+          -- left no generation, gets no key.
           IF NOT EXISTS (
             SELECT 1 FROM computed_session_totals c
             WHERE (c.harness, c.system, c.source, c.session_id)
@@ -4618,7 +4615,7 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: `
       -- The role class and seat of the named conversations of one Session
       -- (NULL is the main conversation), matching insight.conversation_roles
-      -- (ADR-0025) without scanning projected_requests. Walks up
+      -- without scanning projected_requests. Walks up
       -- projected_subagents with UNION so every ancestor is visited once and
       -- cycles terminate, then propagates roles down over only those ancestors.
       CREATE FUNCTION session_conversation_roles(

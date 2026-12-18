@@ -118,7 +118,7 @@ export const judgeServiceDown = (
 };
 
 // Raises and clears one System's Service down under the System's row lock, so
-// it orders with its Reports (ADR-0005), at the time `clock` reads once the
+// it orders with its Reports, at the time `clock` reads once the
 // lock is held, with the Service's name as subject. The Condition is left as
 // it is while the System has no checks or records stored.
 const evaluateSystem = (sql: SQL, system: string, clock: () => number) =>

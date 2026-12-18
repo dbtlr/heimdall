@@ -37,7 +37,7 @@ export type RunOutcome =
   | 'no job';
 
 // The runs the Hub has not taken, oldest first and at most one Report's worth,
-// and how to settle them once a Report carrying them is delivered (ADR-0023).
+// and how to settle them once a Report carrying them is delivered.
 // `skipped` lists the held runs the section cannot carry, which are no longer
 // held, so the caller can say so.
 export type HeldRuns = {
@@ -54,7 +54,7 @@ export type Unreadable = {
 };
 
 // What a provisioner recorded on this System: the records by kind and name,
-// and each job's runs by job and start time, oldest first (ADR-0011).
+// and each job's runs by job and start time, oldest first.
 export type RecordStore = {
   close: () => void;
   // Removes a record, and a job's runs with it. False when nothing was recorded.
@@ -76,7 +76,7 @@ export type RecordStore = {
   read: () => { records: StoredRecord[]; runs: StoredRun[]; unreadable: Unreadable };
   // The records alone, read as `read` reads them, without parsing any run.
   readRecords: () => { records: StoredRecord[]; unreadable: Unreadable['records'] };
-  // The runs the Hub has not taken (ADR-0023), found through an index over the
+  // The runs the Hub has not taken, found through an index over the
   // held runs alone. Runs the job runs section cannot carry are left out and
   // no longer held until they are recorded again.
   heldRuns: () => HeldRuns;
@@ -152,7 +152,7 @@ const storeOver = (db: Database, now: () => number): RecordStore => {
   // `revision` counts the changes to a run, pairing included, and `settled` is
   // the revision the Hub last took, so a run is held while `revision > settled`,
   // and one recorded again, or held again by pairing, after a Report read it is
-  // sent again (ADR-0023). Runs kept
+  // sent again. Runs kept
   // before these columns existed have revision 1 and settled 0, so they are held.
   addColumn(db, 'runs', 'revision', 'INTEGER NOT NULL DEFAULT 1');
   addColumn(db, 'runs', 'settled', 'INTEGER NOT NULL DEFAULT 0');

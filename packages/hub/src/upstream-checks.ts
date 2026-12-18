@@ -6,7 +6,7 @@ import { checkedUpstream } from './upstream-releases.ts';
 import type { CheckAnswer } from './upstream-releases.ts';
 
 // How long the Hub waits after checking an upstream before it checks it again,
-// whether the check succeeded or failed (ADR-0022: at most every few hours).
+// whether the check succeeded or failed.
 export const UPSTREAM_CHECK_INTERVAL_MS = 6 * 3_600_000;
 // The longest a rate limit's reset time defers a check, so a reset given
 // decades out cannot stop an upstream being checked.

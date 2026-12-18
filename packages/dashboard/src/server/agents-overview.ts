@@ -386,8 +386,8 @@ const readAgentsSnapshot = async (tx: SQL, input: AgentsInput): Promise<AgentsOv
   };
 };
 
-// Stored totals can lag request pricing until the Hub refreshes them
-// (ADR-0016). Every range reads on one connection: at production scale
+// Stored totals can lag request pricing until the Hub refreshes them.
+// Every range reads on one connection: at production scale
 // (10,000 Sessions, 10M requests, linked processes, and a 2.24M-request
 // crossing Session) the 30-day read takes about 0.7–0.8 s, as a Session wholly
 // inside a chart bar reuses the model totals its row already read, and a

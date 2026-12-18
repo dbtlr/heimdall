@@ -5,8 +5,7 @@ import type { Fetch } from './outbound-http.ts';
 import { fetchPriceList } from './price-list.ts';
 import type { ListedEntry, ListedModel, SkippedModel } from './price-list.ts';
 
-// What a fetch adds to `fetched_model_prices` (ADR-0024, docs/spec.md "What a
-// fetch adds"): dated entries, tier by tier, never changing or deleting an
+// What a fetch adds to `fetched_model_prices`: dated entries, tier by tier, never changing or deleting an
 // entry from an earlier day. A model the table has never priced gets the
 // list's entries from 2020-01-01, so its earlier requests are priced. For a
 // model it prices, each tier is compared with the entry in force today at

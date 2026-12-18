@@ -22,7 +22,7 @@ type DerivedVersion = ServiceVersion & { censusLapsed: boolean };
 type Census = { observation: UpdateManager; withdrawn: boolean };
 
 // Reads Config.Image without inventing a latest tag or treating a registry's
-// port or a digest's colon as a tag (ADR-0022).
+// port or a digest's colon as a tag.
 export const parseDockerImage = (image: string): ServiceVersion => {
   // A full or short image ID names no repository.
   if (image.startsWith('sha256:') || /^[\da-f]{12,64}$/iu.test(image)) {
@@ -80,7 +80,7 @@ const packageVersion = (upstream: string | null, censuses: readonly Census[], no
 };
 
 // Applications are from this Service's System; a named but missing one never
-// falls back to the image's upstream (ADR-0022).
+// falls back to the image's upstream.
 export const deriveServiceVersion = ({
   applications,
   censuses = [],

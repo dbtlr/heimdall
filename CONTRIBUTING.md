@@ -57,7 +57,7 @@ A compiled binary can change real user Services. Use the isolated tests for inst
 
 ## Prepare a change
 
-- Check the [glossary](docs/glossary.md), [specification](docs/spec.md), and [decisions](docs/decisions/README.md) for the behavior you change.
+- Check the [principles](docs/principles.md), [architecture boundaries](docs/architecture.md) and [glossary](docs/glossary.md). Agree on changes to those rules before implementation and update them alongside the behavior they govern.
 - For dashboard work, read the [design contract](packages/dashboard/DESIGN.md).
 - Update the relevant [user guide](docs/README.md) and [reference](docs/reference/README.md). Follow the [writing and visual guide](docs/writing.md), including its examples and review prompts.
 - If the change ships to users, add a [changelog fragment](.changes/README.md). See [Releasing](docs/releasing.md) for the release process.

@@ -75,6 +75,6 @@ To stop automatic price downloads, set `source = "off"` in the existing `[prices
 heimdall-hub service restart
 ```
 
-With downloads disabled, **Price table** shows **Fetching off**. The Hub keeps previously fetched prices. Use an override to correct one.
+With downloads disabled, **Price table** shows **Fetching off**. The Hub keeps previously fetched prices. Use an override to correct one. Include the price history in database backups. A fresh download cannot reconstruct past changes.
 
-[Price file and selection rules](../spec.md#cost) · [Hub configuration](../reference/configuration.md) · [Sessions and transcripts](README.md)
+[Price file format](../../packages/hub/src/price-table.ts) · [Hub configuration](../reference/configuration.md) · [Sessions and transcripts](README.md)

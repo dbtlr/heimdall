@@ -42,6 +42,6 @@ flowchart TD
 
 The Collector scans about once a minute. The Hub normally parses new uploads within another 15 seconds. The first upload of a large history can take longer. A parser rebuild or a backlog can also delay results.
 
-If Vitals are current but a Session is missing, [check capture and parsing](capture.md#check-the-upload-backlog). For the matching rules, see [how the Hub links processes to Sessions](../spec.md#linking-harness-processes-to-sessions).
+If Vitals are current but a Session is missing, [check capture and parsing](capture.md#check-the-upload-backlog). For the matching rules, see [how the Hub links processes to Sessions](../insight-reader.md#find-sessions-during-a-cpu-spike).
 
 [Dashboard guide](../dashboard/README.md) · [User guide](../README.md)

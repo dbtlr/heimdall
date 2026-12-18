@@ -78,7 +78,7 @@ export const isLink = (link: string): link is Link =>
 
 const lastFolderOf = (path: string | null) => path?.split('/').findLast((part) => part !== '');
 
-// A project's name (ADR-0019): the last folder of the repository a working
+// A project's name: the last folder of the repository a working
 // directory belongs to, else of the working directory itself, as when there is
 // no repository or it is `/`, which has no folder name.
 export const projectOf = (repository: string | null, cwd: string | null) =>
@@ -180,8 +180,8 @@ export const toMark = (row: ConditionRow, transitions: ConditionTransition[]): C
 
 // The stretches of `systems` that overlap `from` to `to`, each with its
 // Session's place and cost, by System and start. Stretches name their System
-// and a range of `started_at`, which keeps the view cheap (docs/spec.md, the
-// insight views); a stretch that started over a day before `from` is left out.
+// and a range of `started_at`, which keeps the view cheap.
+// A stretch that started over a day before `from` is left out.
 // A Session's totals price every request it made, and its repository is a
 // lookup of its process, so each Session is looked up once, however many
 // stretches it has; OFFSET 0 keeps that a lookup per Session, since PostgreSQL

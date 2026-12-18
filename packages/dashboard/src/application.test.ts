@@ -132,7 +132,7 @@ test.each([
 );
 
 // A key dashboard.toml does not declare stops the binary, so a misspelling
-// cannot leave a setting on its default unnoticed (ADR-0007).
+// cannot leave a setting on its default unnoticed.
 test('serve stops with code 2 and names a key dashboard.toml does not declare', async () => {
   await withHome(async (home) => {
     await mkdir(join(home, '.config', 'heimdall'), { recursive: true });

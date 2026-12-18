@@ -2,7 +2,7 @@ import { timeline } from '@heimdall/hub/testing';
 import type { SubagentFixture } from '@heimdall/hub/testing';
 import type { SQL } from 'bun';
 
-// Seeds a month of agent work whose cost splits by role (ADR-0025), for the
+// Seeds a month of agent work whose cost splits by role, for the
 // Agents page's Cost by role card: each day an orchestrator Session started by
 // hand, whose review panel runs as subagents, and the Sessions T3 delegated
 // for it, most tagged with their role and launcher, some that took their role

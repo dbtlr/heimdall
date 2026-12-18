@@ -154,7 +154,7 @@ export type SystemDetail = {
   // per bucket instead.
   sessions: SessionRow[];
   // When the Hub's silence on this System's alerts ends, epoch ms; undefined
-  // when none holds. It changes no status, count, or Condition (ADR-0020).
+  // when none holds. It changes no status, count, or Condition.
   silencedUntil: number | undefined;
   sleeps: boolean;
   status: LaneStatus;

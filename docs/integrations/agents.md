@@ -183,6 +183,6 @@ Check `totals.unpricedRequests` first. If it is positive, `costUsd` is null. For
 
 If no Sessions match, check the exact project name and period. Allow time for the Hub to [refresh Session totals](../reference/dashboard-sessions.md#refresh-lag). To narrow the result to one System, add `"system": "server-1"`. Retained Sessions still count after unpairing. Open the Session in the dashboard to investigate its requests. The tool returns no transcript content.
 
-See the [tool inputs and limits](../reference/http.md#mcp-server) and the [MCP server](../spec.md#mcp-server) contract for every field and the ordering.
+See [tool inputs and limits](../reference/http.md#mcp-server). Each tool links to the schema for its answer.
 
 [Integrations](README.md) · [User guide](../README.md)

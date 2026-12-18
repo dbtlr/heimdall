@@ -319,7 +319,7 @@ export const codexParser: HarnessParser = {
     }
     const requests = new Map<string, Request>();
     const calls = new Map<string, ToolCall>();
-    // A Session's opening (ADR-0025). A subagent's brief is encrypted, so a
+    // A Session's opening. A subagent's brief is encrypted, so a
     // subagent's is never read.
     const opening = openingReader(state.opening);
     for (const line of linesOf(content, offset, complete)) {

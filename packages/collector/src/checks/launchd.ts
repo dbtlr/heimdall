@@ -36,7 +36,7 @@ const lastExit = (
   return { exitStatus: null, result: null };
 };
 
-// What launchd holds about a label that the stop log compares (ADR-0021): its
+// What launchd holds about a label that the stop log compares: its
 // runs, the pid of its process, and how its last run ended. A label neither
 // domain has loaded has no process and no runs.
 const NOT_LOADED_FACTS: CountedStopFacts = {

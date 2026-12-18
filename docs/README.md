@@ -30,6 +30,6 @@
 
 ## Look up a detail
 
-[Command and configuration reference](reference/README.md) · [Glossary](glossary.md) · [Protocol and behavior specification](spec.md)
+[Command and configuration reference](reference/README.md) · [Glossary](glossary.md)
 
-For contributors, see [development and testing](../CONTRIBUTING.md), [writing documentation](writing.md), [decisions](decisions/README.md), [milestones](roadmap.md), and [releasing](releasing.md).
+For contributors, see [development and testing](../CONTRIBUTING.md), [writing documentation](writing.md), [principles](principles.md), [architecture](architecture.md), [milestones](roadmap.md), and [releasing](releasing.md).

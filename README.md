@@ -43,4 +43,4 @@ Already have a Hub? [Pair another System](docs/collectors/pair.md) and check its
 
 ## Development
 
-[Build and test Heimdall](CONTRIBUTING.md) · [Read the specification](docs/spec.md) · [Explore design decisions](docs/decisions/README.md) · [Release notes](CHANGELOG.md)
+[Build and test Heimdall](CONTRIBUTING.md) · [Principles](docs/principles.md) · [Architecture](docs/architecture.md) · [Release notes](CHANGELOG.md)

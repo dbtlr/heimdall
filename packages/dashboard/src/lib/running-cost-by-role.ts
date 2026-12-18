@@ -1,4 +1,4 @@
-// The Session page's running cost split by effective role (ADR-0025): the main
+// The Session page's running cost split by effective role: the main
 // conversation, then its subagents by review seat, then delegated subagents.
 
 import type {

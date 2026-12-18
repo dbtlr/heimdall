@@ -105,7 +105,7 @@ const holdRunsAgain = async (stateDir: string) => {
 
 // `heimdall-collector pair <code>`: redeems a Pairing code with the Hub and
 // keeps the System name and token it answers, with the Hub's origin, in
-// `identity.json` (ADR-0009).
+// `identity.json`.
 // Only a valid answer writes; every failure leaves an existing identity as it
 // was. Neither the code nor the token is ever printed.
 export const pairAction: ActionHandler<typeof pair> = async ({
@@ -141,7 +141,7 @@ export const pairAction: ActionHandler<typeof pair> = async ({
   );
   await out.print(clean(`Paired as ${system}.`));
   // A Hub the Collector pairs with, new or the same, gets every job run the
-  // Collector still keeps (ADR-0023). A store that will not open costs that
+  // Collector still keeps. A store that will not open costs that
   // backfill, not the pairing.
   await holdRunsAgain(stateDir).catch((error: unknown) =>
     out.print(

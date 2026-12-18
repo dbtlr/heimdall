@@ -25,11 +25,11 @@ Recorded application webapp.
 
 This confirms that the Collector saved the record locally. The Collector can accept records before [pairing](../collectors/pair.md). The dashboard shows the new record after the Hub accepts a Report that includes it.
 
-The Application record reports the version you supplied. To check for newer releases, include the upstream in `source`, such as `github:owner/repo`, and link a Service to the Application. See [installed versions and upstreams](../spec.md#what-heimdall-checks-and-reports) for channel and package rules.
+The Application record reports the version you supplied. To check for newer releases, include the upstream in `source`, such as `github:owner/repo`, and link a Service to the Application. See [installed versions and upstreams](../reference/records.md#service-targets-and-versions) for channel and package rules.
 
 ## Monitor the Service
 
-Choose the supervisor that actually starts the Service. Use `systemd-user` for a user unit and `systemd` for a system unit. For launchd, Docker, or a Service with no supervisor, see the [record fields](../spec.md#fields).
+Choose the supervisor that actually starts the Service. Use `systemd-user` for a user unit and `systemd` for a system unit. For launchd, Docker, or a Service with no supervisor, see the [Service targets](../reference/records.md#service-targets-and-versions).
 
 1. Record the Service under the Collector’s account. If the Service has no HTTP health check, omit `health`.
 
@@ -56,7 +56,7 @@ Choose the supervisor that actually starts the Service. Use `systemd-user` for a
 
 The `application` field connects the Service to the version you recorded. The Collector checks the supervisor and health URL independently, about once per minute. A running process can fail its health check.
 
-Use an HTTP URL with a port and a literal loopback address, either `127.0.0.1` or `[::1]`. The Collector rejects `localhost`. A Service with `supervisor` set to `none` and no health URL appears as unchecked. See [Service down](../spec.md#service-down) for when a failed check raises a Condition.
+Use an HTTP URL with a port and a literal loopback address, either `127.0.0.1` or `[::1]`. The Collector rejects `localhost`. A Service with `supervisor` set to `none` and no health URL appears as unchecked. See [Service down](../reference/conditions.md#services) for when a failed check raises a Condition.
 
 ## Check files for Drift
 
@@ -78,7 +78,7 @@ The example shows the JSON input for `heimdall-collector record files`. Replace 
 
 Pipe the JSON object to the Collector as you did for the Application. Look for `Recorded files webapp-config.`
 
-A changed or missing file raises [Drift](../spec.md#drift). An unreadable file has an unknown state. Check the Collector account’s file access before assuming the file matches.
+A changed or missing file raises [Drift](../reference/conditions.md#files). An unreadable file has an unknown state. Check the Collector account’s file access before assuming the file matches.
 
 ## Remove obsolete records
 
@@ -98,7 +98,7 @@ If the record is already absent, the command succeeds and prints `No service web
 
 ## If a record is missing
 
-- If the Collector refuses the input, check the error message. Each command accepts one JSON object of up to 1 MiB. Check the [allowed fields](../spec.md#fields). The Collector rejects unknown fields and leaves the old record in place.
+- If the Collector refuses the input, check the error message. Each command accepts one JSON object of up to 1 MiB. Check the [allowed fields](../reference/records.md#fields). The Collector rejects unknown fields and leaves the old record in place.
 - If the command succeeds but the dashboard shows an old version, check the account and `stateDir`. The command and the running Collector must use the same state directory.
 - If the account and directory match, [check when the Hub received the records](records.md#check-for-missing-records).
 

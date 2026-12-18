@@ -21,6 +21,13 @@ If an agent delegates work, include a session tag in the opening message it send
 
 If you do not know the launcher’s ID, omit `parent`. An ID must stand alone without a System name or Harness prefix. An unresolved ID can resolve later when the Hub receives the launcher’s transcript.
 
+## Tag syntax
+
+Give each key once on a single line. Separate `key=value` pairs with spaces or tabs. Keys are case-sensitive. The parser skips malformed lines and ignores unknown keys.
+
+- `role` is required. Both `role` and optional `seat` start with a lowercase ASCII letter. Use up to 63 lowercase letters, digits and hyphens in total.
+- `parent` is optional. Use a Harness ID of at most 255 characters. Start with an ASCII letter or digit. The remaining characters can also include `_`, `.`, `:` and `-`.
+
 ## Label other work
 
 Use a lowercase role such as `implementation` or `research`. Only `review` uses a seat. For example, an implementation subagent can start with this line.
@@ -49,6 +56,6 @@ Separately launched review         $2
 
 The launcher’s **Tree total** is $6. Adding the subagent’s $1 again would count it twice. If the review has no matching launcher, its $2 still counts in the period’s review cost but stays outside this tree.
 
-See the [session tag syntax](../spec.md#session-tags), [cost groups](../spec.md#cost-by-role-and-review-seat), and [price rules](prices.md).
+See [cost groups](../reference/dashboard-sessions.md#session-detail) and [price rules](prices.md).
 
 [Sessions and transcripts](README.md)

@@ -95,7 +95,7 @@ const pairedIdentity = async ({
 // connection of its own, and its check that `identity`, the one the daemon
 // started with, is still the one stored in `stateDir`. `pair` may store another
 // identity while the daemon runs; the job runs it then holds are for the Hub of
-// that identity, not this one (ADR-0023).
+// that identity, not this one.
 export const reporterStore = ({
   hub,
   identity,
@@ -140,7 +140,7 @@ export const reportIdentity = ({
 // `heimdall-collector run`: samples this System and pushes Reports to the Hub,
 // as the System `pair` stored, until launchd, systemd, or a terminal stops it.
 // Beside the samples it uploads the transcripts of the sources collector.toml
-// lists, and drains what a removed source left spooled (ADR-0013).
+// lists, and drains what a removed source left spooled.
 // Its runtime lines, fatal ones included, start with their time. It rotates its
 // supervised log before writing its first line, then about once a day.
 export const runAction: ActionHandler<typeof run> = async ({
@@ -197,7 +197,7 @@ export const runAction: ActionHandler<typeof run> = async ({
       warn: (m: string) => log.warn(clean(m)),
     };
     // The Service stops the checks log and the reporter sends until the Hub
-    // takes them, apart from the records (ADR-0021). A log that will not open
+    // takes them, apart from the records. A log that will not open
     // costs the stops until the Collector restarts, never the daemon.
     const stops = await openStopLog({ stateDir }).catch(async (error: unknown) => {
       await runtime.warn(
@@ -254,7 +254,7 @@ export const runAction: ActionHandler<typeof run> = async ({
     });
     // Harness root processes are read from the process table once per Vitals
     // interval: names, parents, start, CPU, memory, and working directories,
-    // never arguments or environment (ADR-0002).
+    // never arguments or environment.
     const probe = hostProbe(platform);
     const processNames = await openProcessNames({ stateDir });
     const processTracking = createProcessSampling({

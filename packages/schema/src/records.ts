@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { bytes, text } from './values.ts';
 
-// What a provisioner tells a Collector it installed (ADR-0011). A provisioner
+// What a provisioner tells a Collector it installed. A provisioner
 // pipes one record to `heimdall-collector record <kind>`; the Collector checks
 // it against these schemas and refuses a field they do not name, so the
 // provisioner sees the refusal. The Hub reads the same records from Reports
@@ -101,7 +101,7 @@ const absolutePath = z
 // Builds the schema for each kind with `object` making every object in it:
 // strict where a provisioner records, so a field it misspells is refused, and
 // stripping where the Hub reads a Report, so a field only a newer Collector
-// knows is dropped rather than losing the record (ADR-0004). Strict and
+// knows is dropped rather than losing the record. Strict and
 // stripping objects differ only at run time, so one type covers both.
 const recordSchemas = (
   object: <Shape extends z.core.$ZodShape>(shape: Shape) => z.ZodObject<Shape, z.core.$strict>,

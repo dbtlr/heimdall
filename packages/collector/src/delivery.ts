@@ -15,7 +15,7 @@ import type {
 import { describeError } from './errors.ts';
 import type { SampleQueue } from './queue.ts';
 
-// How the Hub answered one Report (ADR-0004). Only a rejected Report is dropped;
+// How the Hub answered one Report. Only a rejected Report is dropped;
 // a failed one stays queued for the next attempt.
 export type Delivery =
   | { kind: 'delivered' }
@@ -107,7 +107,7 @@ export type FlushResult =
 // Sends the queued backlog oldest first, in Reports of at most `batchSize`
 // samples and `maxReportBytes` bytes, until the queue is empty or a delivery
 // fails. Every Report carries the transcripts section as it stands when the
-// Report is sent (ADR-0013), and
+// Report is sent, and
 // the System's time zone when it has one. The pending records, runs, and checks
 // sections are asked for once per flush and ride on the first Report that stays within
 // the Hub's cap. A Report that would exceed it goes without them, and they stay

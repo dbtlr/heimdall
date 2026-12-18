@@ -2,10 +2,9 @@ import { z } from 'zod';
 
 import { ConditionLevelSchema } from './conditions.ts';
 
-// The input and answer of the dashboard's `fleet_health` MCP tool (ADR-0027).
-// The spec's MCP server section is the contract. Each object is strict, so an
-// input key the tool does not declare is refused, and an answer field the
-// contract does not name fails to parse.
+// The input and answer of the dashboard's `fleet_health` MCP tool.
+// Strict objects reject undeclared input keys and catch unexpected fields
+// in the answer.
 
 // The most an answer lists; `omitted` counts what each cap dropped.
 export const FLEET_HEALTH_MAX_SYSTEMS = 100;

@@ -11,7 +11,7 @@ import type { Disk } from './system-detail-types.ts';
 
 // The System page's ranges. Up to 7 d its charts draw the Hub's 5-minute
 // rollups as they are; the long ranges re-bin them into wider buckets, since
-// the raw samples behind the inspector are kept only 14 days (ADR-0008).
+// the raw samples behind the inspector are kept only 14 days.
 export const RANGES = SYSTEM_RANGES;
 export type Range = (typeof RANGES)[number];
 
@@ -49,7 +49,7 @@ export const RANGE_BUCKET_MS: Record<Range, number> = {
 };
 
 // How long the Hub keeps raw Vitals samples, with the processes and memory
-// holders they carry, and raw Harness process readings (ADR-0008).
+// holders they carry, and raw Harness process readings.
 export const RAW_KEPT_MS = 14 * DAY_MS;
 
 // A System not heard from for longer than this is quiet: asleep, if it sleeps,
@@ -97,7 +97,7 @@ export type SystemGlance = {
     | undefined;
   name: string;
   // When the Hub's silence on this System's alerts ends, epoch ms; undefined
-  // when none holds. It changes no status, count, or Condition (ADR-0020).
+  // when none holds. It changes no status, count, or Condition.
   silencedUntil: number | undefined;
   sleeps: boolean;
   status: LaneStatus;
@@ -109,7 +109,7 @@ export type FleetGlance<L extends SystemGlance = SystemGlance> = {
   attention: Attention[];
   // When the Hub's current run of failed alert deliveries began, undefined
   // while delivery works or is off. A status of the Hub, not a Condition: it
-  // joins no count or list (ADR-0020).
+  // joins no count or list.
   deliveryFailingSince: number | undefined;
   lanes: L[];
   now: number;

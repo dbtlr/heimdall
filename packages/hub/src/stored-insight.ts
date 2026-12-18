@@ -20,7 +20,7 @@ type SessionKey = { harness: string; session_id: string; source: string; system:
 // other and a run overshoots its budget by at most one timeout; a failed
 // Session is tried again behind the rest, and left after 3 tries until it is
 // marked again. The insight views read what this stored, so they show a
-// change once it has run (ADR-0016). Returns how many Sessions it refreshed,
+// change once it has run. Returns how many Sessions it refreshed,
 // and throws after the run, naming them, when any failed.
 export const refreshSessionInsight = async (
   sql: SQL,

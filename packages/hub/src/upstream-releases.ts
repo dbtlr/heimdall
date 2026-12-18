@@ -29,7 +29,7 @@ const NPM = /^npm:((?:@[\w~-][\w.~-]*\/)?[\w~-][\w.~-]*)$/u;
 const OCI =
   /^oci:([\da-z](?:[\da-z-]*[\da-z])?(?:\.[\da-z](?:[\da-z-]*[\da-z])?)*(?::\d{1,5})?)\/([\da-z]+(?:(?:[._]|__|-+)[\da-z]+)*(?:\/[\da-z]+(?:(?:[._]|__|-+)[\da-z]+)*)*)$/u;
 
-// Whether the Hub asks this upstream for its releases (ADR-0022). APT and
+// Whether the Hub asks this upstream for its releases. APT and
 // Homebrew upstreams come from the Collector's package observations instead.
 export const checkedUpstream = (upstream: string) => /^(?:github|npm|oci):/u.test(upstream);
 
@@ -318,7 +318,7 @@ const releasesOf = (upstream: string, request: Requester) => {
 };
 
 // Asks a `github:`, `npm:`, or `oci:` upstream for every release it lists,
-// over HTTPS and without credentials (ADR-0022). Never throws: a failure is
+// over HTTPS and without credentials. Never throws: a failure is
 // an answer, so the caller keeps the last one it had.
 export const listReleases = async (upstream: string, request: Requester): Promise<CheckAnswer> => {
   try {

@@ -91,7 +91,7 @@ export const statusOf = async (source: Source): Promise<SourceStatus> => {
   }
 };
 
-// Reads sources' session trees into the spool (ADR-0013): each file's new
+// Reads sources' session trees into the spool: each file's new
 // content, as chunks ending on line boundaries, spooled before the file's
 // read offset moves past it. A file whose bytes already read change under
 // the Collector starts over in a new generation, so no generation joins two

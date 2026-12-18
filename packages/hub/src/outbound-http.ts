@@ -1,5 +1,5 @@
-// The Hub's own requests to other servers: the upstream checks (ADR-0022) and
-// the price fetch (ADR-0024). Both follow redirects by hand, so each can
+// The Hub's own requests to other servers: the upstream checks and
+// the price fetch. Both follow redirects by hand, so each can
 // refuse an address before it is contacted, and both cap how much of an
 // answer they read.
 

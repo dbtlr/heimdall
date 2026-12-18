@@ -4,7 +4,7 @@ import type { SQL } from 'bun';
 
 const TOKEN_BYTES = 32;
 
-// A secret's SHA-256 digest: what the Hub keeps of each token and Pairing code (ADR-0009).
+// A secret's SHA-256 digest: what the Hub keeps of each token and Pairing code.
 export const digest = (secret: string) => createHash('sha256').update(secret).digest();
 
 // A new ingest token: 32 random bytes, base64url without padding.

@@ -4,7 +4,7 @@ import { database } from '../server/database.ts';
 import { onlyGet } from '../server/only-get.ts';
 import { statisticsDailyAnswer } from '../server/statistics.ts';
 
-// The scale statistics' stored daily readings, a page at a time (ADR-0026).
+// The scale statistics' stored daily readings, a page at a time.
 export const Route = createFileRoute('/api/v1/statistics_/daily')({
   server: {
     handlers: {

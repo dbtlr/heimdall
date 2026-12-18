@@ -11,7 +11,7 @@ import { createUploader } from './uploader.ts';
 export type { DrainResult } from './uploader.ts';
 
 // Captures the transcripts of `sources` into `spool` and drains the spool to
-// `hub` (ADR-0013). `scan` reads what each source's files gained since the
+// `hub`. `scan` reads what each source's files gained since the
 // last scan; `drain` uploads what the spool holds, including what sources no
 // longer configured left behind. `section` is the Report's transcripts
 // section. Both stop early once `signal` aborts.

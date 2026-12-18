@@ -62,7 +62,7 @@ function Column({ column, seats }: { column: ClassColumn; seats: readonly SeatRo
 }
 
 /**
- * A period's list-price cost by role (ADR-0025): one strip of main, each
+ * A period's list-price cost by role: one strip of main, each
  * review seat, then delegated, and a column for each class with the review
  * seats listed in the strip's order. Given `missedTags`, it closes with how
  * many Sessions with a role missed their session tag. The columns stack on a

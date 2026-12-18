@@ -1,6 +1,6 @@
 # Heimdall dashboard
 
-The dashboard reads the Hub’s PostgreSQL database through TanStack Start server functions. It uses Bun’s SQL client and never writes to the database. [ADR-0015](../../docs/decisions/0015-dashboard-is-its-own-app-reading-the-hubs-database.md) explains this boundary.
+The dashboard reads the Hub’s PostgreSQL database through TanStack Start server functions. It uses Bun’s SQL client and never writes to the database. See [architecture boundaries](../../docs/architecture.md).
 
 - To use the dashboard, start with the [dashboard guide](../../docs/dashboard/README.md).
 - To run a release, follow the [hosting guide](../../docs/hosting/README.md).
@@ -161,7 +161,7 @@ See [page refresh and build updates](../../docs/reference/dashboard.md#page-refr
 | [src/routes/](src/routes/) | Pages and API routes. Commit the generated [route tree](src/routeTree.gen.ts) without editing it by hand. |
 | [src/server/](src/server/) | Server functions and queries. Pass a SQL client to each query for testing with the Hub harness. |
 | [src/components/](src/components/), [src/lib/](src/lib/) | React components and shared helpers. [Chart scales](src/lib/chart-scale.ts) supply values for [plot labels and limits](src/components/plot-scale.tsx). |
-| [src/components/ui/](src/components/ui/) | Card and the Recharts adapter. Follow [ADR-0028](../../docs/decisions/0028-dashboard-interactions-use-ui-sdk.md) for interactive primitives. |
+| [src/components/ui/](src/components/ui/) | Card and the Recharts adapter. Follow [the design contract](DESIGN.md#choose-the-interaction) for interactive primitives. |
 | [src/styles.css](src/styles.css) | Inter, Tailwind, and Slate tokens |
 | [public/](public/) | Icons and the standalone [manifest](public/manifest.webmanifest) |
 

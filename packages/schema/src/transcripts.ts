@@ -2,8 +2,8 @@ import { z } from 'zod';
 
 import { bytes, epochMs } from './values.ts';
 
-// How a Collector uploads transcripts to the Hub, separately from Reports
-// (ADR-0013). A Collector opens a generation for each continuous run of a
+// How a Collector uploads transcripts to the Hub, separately from Reports.
+// A Collector opens a generation for each continuous run of a
 // file's content, then sends it as gzipped chunks, each at the offset the Hub
 // holds:
 //
@@ -84,7 +84,7 @@ export const ChunkAcceptedSchema = z.object({ held: bytes });
 // One source a Collector's configuration lists, and whether it is capturing:
 // `capturing`, `absent`, or `unreadable`. The Harness and the status are any
 // short word, so a newer Collector's Harness or status does not reject a
-// Report (ADR-0004).
+// Report.
 const TranscriptSourceSchema = z.object({
   harness: z.string().min(1).max(64),
   name: z.string().regex(SOURCE_NAME),

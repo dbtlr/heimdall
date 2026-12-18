@@ -326,7 +326,7 @@ function NothingOpen({
 // Home's attention card: the worst open item, then the newest, with its
 // evidence, tinted for its level; every other alert and warning after it in a
 // line each; or, with none open, the Condition that cleared last. The notes on
-// paired Systems follow as the last lines. They never tint the card (ADR-0017),
+// paired Systems follow as the last lines. They never tint the card,
 // and maintenance notes and Service restarted notes wait elsewhere. From
 // 1024 px a card with nothing open is one line, wrapping when it does not fit:
 // eyebrow, title, sentence, and the Activity link at the far right, with any

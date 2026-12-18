@@ -69,7 +69,7 @@ type Options = {
 };
 
 // Parses what the archive holds and the Hub's parser version has not read yet,
-// then switches each Harness whose rebuild has caught up (ADR-0014). Each
+// then switches each Harness whose rebuild has caught up. Each
 // generation's batch commits with its progress, so a run that stops, or a Hub
 // that restarts, loses nothing and resumes from the progress. A parser whose
 // version is not current writes beside the current one, which the `insight`
@@ -869,7 +869,7 @@ const storeFacts = async (
 };
 
 // Writes what a batch read of its conversation's opening: its role, seat, and
-// launching Session (ADR-0025). Of a conversation's generations, the earliest
+// launching Session. Of a conversation's generations, the earliest
 // opening wins, then one whose first response arrived, then the lower
 // generation; a later batch of the generation that holds the row replaces it,
 // since it read further into the same opening.
@@ -1121,8 +1121,8 @@ const PROJECTED_TABLES = [
   'parse_progress',
 ] as const;
 
-// Removes what the projection derived from generations deleted on purpose
-// (ADR-0013, ADR-0014), so the projection is what the surviving archive
+// Removes what the projection derived from generations deleted on purpose,
+// so the projection is what the surviving archive
 // yields:
 //
 // - Every Session the deleted generations touched loses its facts, under

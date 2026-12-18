@@ -41,7 +41,7 @@ export const seeSystem = async (sql: SQL, { at, system }: { at: number; system: 
 // Records a Report received at `receivedAt` (epoch milliseconds), the Hub's
 // clock when the request arrived: the System is seen at that time, its clock
 // offset is the Report's sent time less that time, and each sample is stored
-// unless the Hub already holds one for the same System and time (ADR-0004).
+// unless the Hub already holds one for the same System and time.
 // `onWarn` is told of each part of the Report dropped while the rest is stored,
 // only once the Report commits, so a Report that fails and is sent again warns
 // once.
@@ -98,7 +98,7 @@ export const storeReport = async (
     `;
     // The samples travel as one JSON parameter, so a Report of any size is one
     // statement. The samples the insert stored, and only those, roll up into
-    // their 5-minute buckets, so a resent sample never counts twice (ADR-0008).
+    // their 5-minute buckets, so a resent sample never counts twice.
     const stored: { t: Date }[] = await tx`
       WITH stored AS (
         INSERT INTO vitals_samples (
@@ -252,7 +252,7 @@ export const storeReport = async (
     ) {
       await storeServiceVersions(tx, { receivedAt, system: report.system });
     }
-    // A stored Report ends a run of rejections (ADR-0005).
+    // A stored Report ends a run of rejections.
     await clear(tx, { kind: REPORTS_REJECTED, now: seenAt, subject: '', system: report.system });
     return { skipped: report.samples.length - stored.length, stored: stored.length };
   });
@@ -263,7 +263,7 @@ export const storeReport = async (
 };
 
 // Replaces the System's set of transcript sources and its spool with a
-// Report's, unless the Hub holds a set from a Report sent later (ADR-0013). A
+// Report's, unless the Hub holds a set from a Report sent later. A
 // held set that claims a time after `receivedAt` comes from a bad clock, and
 // gives way, so it cannot outlast every correct set.
 const storeTranscriptSources = async (
@@ -288,7 +288,7 @@ const storeTranscriptSources = async (
        OR transcript_sources.sent_at > ${receivedAt}
   `;
   // Which Harness each source runs outlasts the set, so the projection can
-  // parse a removed source's transcripts (ADR-0014). The latest Report sent
+  // parse a removed source's transcripts. The latest Report sent
   // names it, under the same rule as the set.
   await sql`
     INSERT INTO transcript_source_harnesses (system, source, harness, sent_at)
@@ -325,7 +325,7 @@ const storeHarnessInstalls = async (
 };
 
 // Replaces the System's mirror of its records with a Report's set, unless the
-// Hub holds a set from a Report sent later (ADR-0011). A held set that claims
+// Hub holds a set from a Report sent later. A held set that claims
 // a time after `receivedAt` comes from a bad clock, and gives way. A set over
 // budget leaves no records, so none that may have changed is served. The set's
 // row is locked until the transaction ends, so concurrent Reports apply in order.
@@ -526,7 +526,7 @@ const shown = (text: string) => shortened(text, MAX_SHOWN);
 // Each run is the whole run, so a run sent again replaces its row, `output`
 // included, under the same sent-time guard as Service stops. Times convert from
 // epoch milliseconds as for stops, since PostgreSQL does not read year 0000 as
-// text. The Hub takes the entries one at a time (ADR-0004): a run it drops
+// text. The Hub takes the entries one at a time: a run it drops
 // never touches the row it would have replaced, and the warning for it is
 // returned, for the caller to log once the Report commits.
 const storeJobRuns = async (
@@ -593,7 +593,7 @@ const REPORTS_REJECTED: ConditionKind = 'reports_rejected';
 
 // Records a Report from `system`, identified by its token, that the Hub
 // rejected at `receivedAt`: the System is seen, and its Reports-rejected
-// Condition is raised, or takes this reason if already open (ADR-0005). The
+// Condition is raised, or takes this reason if already open. The
 // System's row lock orders rejections and stores, so the last to arrive wins.
 export const recordRejection = (
   sql: SQL,

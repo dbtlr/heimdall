@@ -24,7 +24,7 @@ const section = z.strictObject({
 });
 
 // Where the Hub delivers alerts: the ntfy server, its topic, an optional
-// access token, and the dashboard's address for links (ADR-0020).
+// access token, and the dashboard's address for links.
 export type DeliveryChannel = z.infer<typeof section>;
 
 // What one setting should hold, given what is wrong with it; config-issue.ts

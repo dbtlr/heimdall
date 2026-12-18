@@ -1,4 +1,4 @@
-// Labels and colors for ADR-0025's cost split by role, shared by the Session,
+// Labels and colors for the cost split by role, shared by the Session,
 // Agents, and project pages so a class reads the same everywhere it appears.
 // A seat's shade is its cost rank within each list, so one seat can take a
 // different shade in another list.

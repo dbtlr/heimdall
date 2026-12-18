@@ -11,7 +11,11 @@ Give the reader one useful result per page. Use the practical instruction rules 
 | Understand why something happened | An explanation with a concrete example | [Offline delivery](collectors/offline.md) |
 | Look up an exact value or rule | A reference with stable headings | [Configuration](reference/configuration.md) |
 
-Keep the root README focused on what Heimdall does and where to start. Package READMEs guide developers. Link the [user guide](README.md) to tasks and the [reference](reference/README.md) to exact settings. Keep the protocol in the [specification](spec.md) and the reasons for decisions in [ADRs](decisions/README.md).
+Keep the root README focused on what Heimdall does and where to start. Package READMEs guide developers. Link the [user guide](README.md) to tasks and the [reference](reference/README.md) to exact settings. Link to the schema that enforces a payload and explain how to use it. Keep each rule in one place.
+
+## Decide what belongs in shared guidance
+
+Add a [principle](principles.md) only when it resolves a recurring choice. Add an [architecture boundary](architecture.md) when a future change could break an important guarantee without failing a check. State what the rule protects. Update a changed rule in place and keep historical reasoning with the work. The [glossary](glossary.md) defines terms.
 
 ## Write a procedure
 
@@ -93,7 +97,7 @@ Use short labels and give each arrow a clear direction. Keep JSON and commands o
 
 ### Rewrite a dense section
 
-> Read the glossary, relevant decisions, and implementation. Write one task using the pairing guide as a model. Keep warnings where the reader makes a choice. Name the machine and account before each command. Move exceptions and protocol details to reference. Check the old links after the move.
+> Read the glossary, relevant guidance and implementation. Write one task using the pairing guide as a model. Keep warnings where the reader makes a choice. Name the machine and account before each command. Move exceptions and protocol details to reference. Check the old links after the move.
 
 ### Review the result
 

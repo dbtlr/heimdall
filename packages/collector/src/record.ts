@@ -202,7 +202,7 @@ const recordRun = new Command('run', {
   });
 
 // `heimdall-collector record <kind>`: keeps what a provisioner installed in the
-// Collector's own state (ADR-0011).
+// Collector's own state.
 const [firstKind, ...otherKinds] = RECORD_KINDS;
 
 const recordKind = (kind: RecordKind) => kindCommand(kind).action(recordAction(kind));

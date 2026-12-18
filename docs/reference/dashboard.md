@@ -37,7 +37,7 @@ The jump box loads the name index on first focus. When you focus it again, it re
 
 ## Home and System tiles
 
-The Hub sets each [Condition level](../spec.md#condition-levels-and-history). The worst open level on a paired System determines the fleet verdict. Notes alone leave the verdict clear. With no alert or warning open, the verdict calls the fleet healthy only when every Service on a paired System counts as up. Otherwise it gives the unknown count, such as "1 of 1 Services is unknown", and the card's edge is muted instead of green. Unknown is coverage, not a Condition, so it raises no level. The header waits for a Report before showing a verdict. A failed read can leave it blank.
+The Hub sets each [Condition level](conditions.md). The worst open level on a paired System determines the fleet verdict. Notes alone leave the verdict clear. With no alert or warning open, the verdict calls the fleet healthy only when every Service on a paired System counts as up. Otherwise it gives the unknown count, such as "1 of 1 Services is unknown", and the card's edge is muted instead of green. Unknown is coverage, not a Condition, so it raises no level. The header waits for a Report before showing a verdict. A failed read can leave it blank.
 
 **Needs attention** leads with the most urgent open Condition. Within a level, the newest comes first. Up to five additional entries appear before the expansion link. When no alert or warning is open, the card can still show notes and the last recovery.
 
@@ -88,7 +88,7 @@ The strip shows local calendar days. Phones show only the last 30 days of the st
 
 The `stop` parameter selects a stop and its surrounding Vitals. Without a matching selection, the page uses the newest stop. Stop times use the System clock. Version changes and upstream checks use the Hub clock. The first observed installed version establishes a baseline. After the provisioner forgets a Service, a saved link can still open its retained stops and Service down history.
 
-See [Service stops](../spec.md#service-stops) for what the Collector can observe.
+See [Service stops](conditions.md#services) for what the Collector can observe.
 
 ## Job history
 
@@ -96,7 +96,7 @@ The list orders failing jobs before overdue jobs. The history strip contains up 
 
 `/jobs?system=<system>&job=<job>` selects one job on one System, which **View runs** opens. Job names can repeat across Systems, so the address names both. The selected job shows its actual runs, newest first: at most 14, each with its start, outcome, duration, and exit status. A scheduled time with no run appears only in the strip, never as a run. **Next due** follows the schedule, so a retry does not move it. While Job overdue is open, the job shows its **Deadline** instead. **Latest run** for an overdue job that is not failing shows its last success or **No run recorded**. For a job that is both failing and overdue, it shows the failed latest run. When the System's Collector sends no run history, the page lists no runs and says so. When the System is not paired or records no job of that name, the page says so and links to the same name on other Systems. Bare `/jobs` lists every job with nothing selected, as does an address that does not name both a valid System and a job.
 
-The strip can show a missed time without an open Job overdue Condition. The Hub evaluates overdue work using awake time. The strip compares scheduled times with reported runs. [Job Conditions](../spec.md#job-conditions) define the difference between failing and overdue.
+The strip can show a missed time without an open Job overdue Condition. The Hub evaluates overdue work using awake time. The strip compares scheduled times with reported runs. [Job Conditions](conditions.md#jobs) define the difference between failing and overdue.
 
 ## Maintenance evidence
 
@@ -117,7 +117,7 @@ At note level, Pending update and Reboot required appear on Maintenance. At warn
 
 **Doctor** defaults to `statistic=max_requests` and `range=30d`. Other range values are `7d` and `1y`. Capacity levels do not change System health or send alerts.
 
-See [Hub runtime status](../spec.md#hub-runtime-status) for timing rules and [Doctor](../dashboard/check-the-hub.md#check-capacity-in-doctor) for interpreting the history.
+See [Hub runtime status](../dashboard/check-the-hub.md#find-where-data-stopped) for timing rules and [Doctor](../dashboard/check-the-hub.md#check-capacity-in-doctor) for interpreting the history.
 
 ## Appearance
 

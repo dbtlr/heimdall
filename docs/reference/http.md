@@ -25,7 +25,7 @@ A code has eight Crockford base32 characters. The Hub accepts either case and an
 | 400 | `{"error":"invalid or expired code"}` for an unknown, malformed, expired, or spent code. |
 | 429 | `Retry-After` gives the wait in seconds. After 10 failed attempts in a rolling minute, the Hub pauses redemption across all Systems. Successes do not count. |
 
-The Hub keeps SHA-256 hashes of codes and tokens. The Collector creates a missing state directory with mode `0700` and stores the name, token, and Hub origin in `identity.json` with mode `0600`. A refused code, a pause, or an unreachable Hub leaves the file unchanged. The Collector warns if other users can access the file, write to the directory, or own the file. It refuses to run without a valid identity for the configured origin. See [ADR-0009](../decisions/0009-collectors-pair-with-the-hub.md).
+The Hub keeps SHA-256 hashes of codes and tokens. The Collector creates a missing state directory with mode `0700` and stores the name, token, and Hub origin in `identity.json` with mode `0600`. A refused code, a pause, or an unreachable Hub leaves the file unchanged. The Collector warns if other users can access the file, write to the directory, or own the file. It refuses to run without a valid identity for the configured origin.
 
 ## Reports
 
@@ -43,7 +43,23 @@ Only a 422 can make the Collector discard rejected samples. If optional pending 
 
 A 422 or a System name mismatch with a known token counts as contact from the token’s System. The Hub raises **Reports rejected** until it stores a Report from that System. See [Last seen](../glossary.md) and the [offline queue](../collectors/offline.md).
 
-Transcript uploads use [generation and chunk endpoints](../spec.md#upload-protocol) separately.
+Transcript uploads use [generation and chunk endpoints](#transcript-uploads) separately.
+
+## Transcript uploads
+
+Use the System’s bearer token. [Transcript capture](../sessions/capture.md) sends content separately from Reports. See the [request and response schemas](../../packages/schema/src/transcripts.ts).
+
+1. Open a generation with `POST /api/v1/transcripts/generations`. Send JSON with `source` and a `path` relative to the source directory. The Hub returns 201 with `generation` and `held`, the number of uncompressed bytes stored.
+2. Send gzip data to `POST /api/v1/transcripts/generations/<id>/chunks`. Set `Heimdall-Offset` to the uncompressed byte offset. Each chunk can contain up to 1 MiB before compression and 2 MiB on the wire.
+
+| Response | What to do |
+| --- | --- |
+| 200 | Continue at the byte count in `held`. A duplicate chunk adds no bytes. |
+| 409 | Resume at `held` if the queued bytes continue there. Otherwise start a new generation. |
+| 404 for a chunk | The generation is unknown. Start a new generation from the beginning of the file. |
+| 410 | Stop sending the deleted generation. If an open returns 410, stop sending that path. |
+| 401 or 403 | Keep queued content and check the Collector’s identity. |
+| 413 or 422 | Keep queued content and check the payload, path and size limits. |
 
 ## Dashboard reads
 
@@ -52,11 +68,31 @@ The dashboard has no login. The read routes accept GET and HEAD. Other methods r
 | GET path | Result |
 | --- | --- |
 | `/api/version` | Dashboard version |
-| `/api/v1/records` | [Records, checks, and runs](../spec.md#reading-the-records-back) |
-| `/api/v1/service-stops` | [Service stops and filters](../spec.md#reading-the-records-back) |
-| `/api/v1/statistics` | [Latest scale readings](../spec.md#statistics-api) |
+| `/api/v1/records` | [Records, checks, and runs](records.md#read-records-back) |
+| `/api/v1/service-stops` | [Service stops and filters](#service-stops) |
+| `/api/v1/statistics` | [Latest scale readings](#statistics-api) |
 | `/api/v1/statistics/daily` | Daily scale history |
 | `/api/v1/statistics/passes` | Refresh passes |
+
+See the [records response schema](../../packages/schema/src/records-section.ts). A failed database read returns 503.
+
+### Service stops
+
+Filter by exact `system` and `service` names. Use `since` to include stops starting at or after an ISO 8601 time with an offset or `Z`. Use `unpaired=include` for unpaired Systems. A repeated or empty name or time filter returns 400.
+
+The [response](../../packages/schema/src/service-stops-section.ts) groups stops by System and Service, newest first within each Service. The Hub keeps completed stops for 90 days and ongoing stops until they end.
+
+### Statistics API
+
+Use [Doctor](../dashboard/check-the-hub.md#check-capacity-in-doctor) to interpret measurements. The [response schemas](../../packages/schema/src/statistics-read.ts) distinguish these GET routes from the smaller MCP pages.
+
+| Path under `/api/v1/statistics` | Filters and pagination |
+| --- | --- |
+| Base path | Each statistic’s latest reading. Compare its `day` with `expectedThrough` to identify missed checks. |
+| `/daily` | Optional `statistic`, `from` and `to`. Both UTC dates (`YYYY-MM-DD`) are inclusive. Up to 500 readings, oldest day first. |
+| `/passes` | Required `from` inclusive and `to` exclusive. Give ISO 8601 timestamps with offsets or `Z`, at most 14 days apart. Up to 1,000 passes in execution order. |
+
+For either paged route, repeat the filters and set `after` to the previous response’s `next` until it is null. Invalid filters or cursors return 400. An absent day is a gap in observations.
 
 ## MCP server
 
@@ -74,10 +110,10 @@ The server keeps no session. Each read-only tool returns the same JSON as `struc
 
 | Tool | Inputs | Maximum per answer |
 | --- | --- | --- |
-| [`fleet_health`](../spec.md#fleet-health) | Optional `system` or `unpaired` (default `false`) | 100 Systems, 200 Conditions, 200 evidence gaps |
-| [`system_vitals`](../spec.md#system-vitals) | Required `system`, optional `range` (default `12h`) and `until` (default `now`) | 181 points, 90 gaps, 64 mounts in the latest sample |
-| [`system_services`](../spec.md#system-services) | Required `system`, optional `service` and `range` (default `24h`) | 200 Services and the 200 newest matching stops |
-| [`system_jobs`](../spec.md#system-jobs) | Required `system`, optional `job` | 200 jobs, each with its latest 14 runs and missed times from the last 14 cells on **Jobs** |
+| [`fleet_health`](../../packages/schema/src/fleet-health-read.ts) | Optional `system` or `unpaired` (default `false`) | 100 Systems, 200 Conditions, 200 evidence gaps |
+| [`system_vitals`](../../packages/schema/src/system-read.ts) | Required `system`, optional `range` (default `12h`) and `until` (default `now`) | 181 points, 90 gaps, 64 mounts in the latest sample |
+| [`system_services`](../../packages/schema/src/system-read.ts) | Required `system`, optional `service` and `range` (default `24h`) | 200 Services and the 200 newest matching stops |
+| [`system_jobs`](../../packages/schema/src/system-read.ts) | Required `system`, optional `job` | 200 jobs, each with its latest 14 runs and missed times from the last 14 cells on **Jobs** |
 
 Names match exactly. A named System can be unpaired. `range` accepts `6h`, `12h`, `24h`, `7d`, `30d`, or `1y`. Give `until` as an ISO 8601 date and time with `Z` or an offset. A future end becomes `now`. A Vitals window that starts more than a year ago is refused.
 
@@ -89,17 +125,17 @@ These four tools have no paging. `omitted` counts entries the caps dropped. Narr
 
 | Tool | Inputs | Maximum per answer |
 | --- | --- | --- |
-| [`hub_statistics`](../spec.md#latest-statistics) | None | All 13 statistics, with `latest` null for a missing reading |
-| [`hub_statistics_daily`](../spec.md#daily-statistics) | Optional `statistic`, inclusive UTC dates `from` and `to` (`YYYY-MM-DD`), and `after` | 100 daily readings and 100 gaps |
-| [`hub_refresh_passes`](../spec.md#refresh-passes) | Required `from` (inclusive) and `to` (exclusive) as ISO 8601 times with `Z` or an offset. Optional `after` | 200 passes in a window of at most 14 days |
+| [`hub_statistics`](../../packages/schema/src/statistics-read.ts) | None | All 13 statistics, with `latest` null for a missing reading |
+| [`hub_statistics_daily`](../../packages/schema/src/statistics-read.ts) | Optional `statistic`, inclusive UTC dates `from` and `to` (`YYYY-MM-DD`), and `after` | 100 daily readings and 100 gaps |
+| [`hub_refresh_passes`](../../packages/schema/src/statistics-read.ts) | Required `from` (inclusive) and `to` (exclusive) as ISO 8601 times with `Z` or an offset. Optional `after` | 200 passes in a window of at most 14 days |
 
-Use the [statistics API](../spec.md#statistics-api) names and cursors. Repeat the same query with `after` set to `next` until `next` is null. Each page reads a fresh snapshot. `omitted.readings` and `omitted.passes` count entries after this page.
+Use the [statistics API](#statistics-api) names and cursors. Repeat the same query with `after` set to `next` until `next` is null. Each page reads a fresh snapshot. `omitted.readings` and `omitted.passes` count entries after this page.
 
 Gaps and pass summaries cover the whole selection. The Hub retains daily readings for 365 days and passes for 14 days. Gaps start no earlier than the first retained reading of any statistic and end by `expectedThrough`. If `omitted.gaps` is positive, narrow the dates or select one statistic. An empty pass window outside retention gives no evidence of an idle Hub.
 
 ### Session costs
 
-All [`session_costs`](../spec.md#session-costs) inputs are optional.
+All [`session_costs`](../../packages/schema/src/session-costs-read.ts) inputs are optional.
 
 | Input | Values | Default |
 | --- | --- | --- |

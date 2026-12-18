@@ -20,14 +20,14 @@ export const MAX_CWD_BYTES = 4096;
 // One Harness root process, as the Collector saw it on its latest tick: a
 // Harness process whose parent is not a process of the same Harness. The
 // Harness is any short word, so a newer Collector's Harness does not reject a
-// Report (ADR-0004). Only the executable's identity, the working directory, and
+// Report. Only the executable's identity, the working directory, and
 // totals travel; the schema drops any other field, so command-line arguments
-// and environment variables cannot ride along (ADR-0002).
+// and environment variables cannot ride along.
 //
 // `startedAt` and `pid` identify the process, since a pid is reused. `cwd` is
 // null when the Collector could not read it. `repository` is the absolute path
-// of the repository that working directory belongs to (ADR-0019), and null
-// when it belongs to none; an older Collector omits it (ADR-0004). `cpuMicros`
+// of the repository that working directory belongs to, and null
+// when it belongs to none; an older Collector omits it. `cpuMicros`
 // is the CPU time the process and its descendants have used, and `rssBytes` their resident memory
 // at `lastSeenAt`; `peakRssBytes` is the highest `rssBytes` the Collector saw.
 // A process still running has no `endedAt`. One that ended has the time of the

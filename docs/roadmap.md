@@ -4,7 +4,7 @@ description: Original release scope, milestones, and remaining boundaries for He
 
 # Roadmap
 
-This page records the scope of the original milestones. For current behavior, use the [user guide](README.md), [specification](spec.md), and [architecture decisions](decisions/README.md). For the changes in a particular release, see the [changelog](../CHANGELOG.md).
+This page records the scope of the original milestones. For current behavior, use the [user guide](README.md), [reference](reference/README.md) and [architecture boundaries](architecture.md). For the changes in a particular release, see the [changelog](../CHANGELOG.md).
 
 ## Shape of v1
 
@@ -20,7 +20,7 @@ The dashboard remains a reader. It cannot change a System’s records. General-p
 
 ## M1: Walking skeleton
 
-The first end-to-end path sent Vitals from a macOS Collector to a remote Hub. The versioned [Report schema](decisions/0004-report-grows-additively-samples-keyed-by-system-and-time.md) allows retries without duplicating samples. A rejected Report can still establish contact.
+The first end-to-end path sent Vitals from a macOS Collector to a remote Hub. The versioned [Report schema](../packages/schema/src/report.ts) allows retries without duplicating samples. A rejected Report can still establish contact.
 
 ## M2: Fleet rollout
 
@@ -40,7 +40,7 @@ Each System opts into [transcript capture](sessions/capture.md) by source. The H
 
 ## M6: Dashboard
 
-A [separate dashboard application](decisions/0015-dashboard-is-its-own-app-reading-the-hubs-database.md) replaced the Hub’s original overview page. The first version put System readings, Conditions, and agent work on the same time axis.
+A [separate dashboard application](../packages/dashboard/README.md) replaced the Hub’s original overview page. The first version put System readings, Conditions, and agent work on the same time axis.
 
 ## M7: System health
 
@@ -52,7 +52,7 @@ The Hub [sends alerts through ntfy](hub/alerts.md). A silence pauses delivery on
 
 ## M9: Short Service stops
 
-The Collector reads supervisor evidence to find [Service stops](spec.md#service-stops) between checks. A restart leaves a note for 24 hours. The Hub retains stop history for 90 days.
+The Collector reads supervisor evidence to find [Service stops](reference/conditions.md#services) between checks. A restart leaves a note for 24 hours. The Hub retains stop history for 90 days.
 
 ## M10: Services
 
@@ -64,10 +64,10 @@ Home combines System health and agent work. Activity replaces Timeline and Compa
 
 ## M12: Hub administration and MCP
 
-The milestone lets an operator run a standalone Hub from the dashboard after local setup, and gives agents bounded reads of the fleet. The dashboard serves a [read-only MCP server](integrations/agents.md). From the same read as Home, `fleet_health` tells an agent which Systems need attention, at what level, and how fresh the evidence is. The agent can then investigate one System with `system_vitals`, `system_services`, and `system_jobs` ([ADR-0027](decisions/0027-the-dashboard-serves-read-only-mcp-over-stateless-http.md)).
+Running a standalone Hub from the dashboard after local setup is a goal of this milestone. The current dashboard gives agents bounded reads of the fleet. The dashboard serves a [read-only MCP server](integrations/agents.md). From the same read as Home, `fleet_health` tells an agent which Systems need attention, at what level, and how fresh the evidence is. The agent can then investigate one System with `system_vitals`, `system_services`, and `system_jobs`.
 
 ## Later
 
 A watcher outside the Hub’s System and longer-term availability history for Systems and Services remain separate from the original dashboard work.
 
-The dashboard and its APIs rely on a network only the operator can reach. Broader access requires authentication and a policy for secrets in transcripts. Full-text search across transcript content depends on that work. See [Trust](spec.md#trust).
+The dashboard and its APIs rely on a network only the operator can reach. Broader access requires authentication and a policy for secrets in transcripts. Full-text search across transcript content depends on that work. See [Trust](architecture.md#what-stays-private).

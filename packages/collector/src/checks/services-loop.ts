@@ -87,7 +87,7 @@ const stopKeyOf = (record: ServiceRecord) =>
 // A check's `since` is when this Collector's clock first saw it in its current
 // state, kept while the Collector runs. A supervisor check that reads the
 // supervisor's stop facts also hands them to the stop log, with the boot they
-// came from, and a tick that cannot read the boot hands it none (ADR-0021).
+// came from, and a tick that cannot read the boot hands it none.
 // It holds a connection to the store of its own, opened on the first tick and
 // again on each tick until it opens, so a database that cannot be opened costs
 // the checks, never the daemon. `latest`

@@ -54,7 +54,7 @@ The CPU and memory charts use five-minute rollups. A single sample can differ fr
 
 The memory list comes from the most recent sample that includes the list, at most two minutes before the selection and from the same boot. If no such sample exists, the section is absent. Shared memory pages can appear in several processes, so adding the rows overstates memory use.
 
-The System’s Session chart distinguishes a clear process match, several possible matches, and no match. A dashed edge indicates ambiguity. An unfilled outline indicates no match. See [how the Hub links processes to Sessions](../spec.md#linking-harness-processes-to-sessions).
+The System’s Session chart distinguishes a clear process match, several possible matches, and no match. A dashed edge indicates ambiguity. An unfilled outline indicates no match. See [how the Hub links processes to Sessions](../insight-reader.md#find-sessions-during-a-cpu-spike).
 
 ### Long ranges
 
@@ -81,4 +81,4 @@ The disk forecast fits a straight line to the seven days before the newest readi
 | At least a year to the next threshold | In over a year |
 | A full mount that is still growing | Full now |
 
-[Dashboard reference](dashboard.md) · [Condition rules](../spec.md#system-conditions)
+[Dashboard reference](dashboard.md) · [Condition rules](conditions.md#system-contact)

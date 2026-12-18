@@ -115,7 +115,7 @@ export type SessionView = SessionKey & {
   launch: SessionLaunch;
   // The cores of each process a stretch is linked to, in the same buckets.
   processes: ProcessSeries[];
-  // The repository's name, else the working directory's (ADR-0019).
+  // The repository's name, else the working directory's.
   project: string | undefined;
   // Oldest first.
   requests: SessionRequest[];
@@ -126,7 +126,7 @@ export type SessionView = SessionKey & {
   totals: SessionTotals;
 };
 
-// Where a conversation's role came from (ADR-0025): a session tag, T3 Code's
+// Where a conversation's role came from: a session tag, T3 Code's
 // sub-agent preamble, or neither.
 export type RoleSource = 'preamble' | 'tag';
 

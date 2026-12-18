@@ -47,8 +47,8 @@ The Hub tracks a file’s continuous content as a **generation**. A replacement 
 4. Check the filters and counts. If you intend to delete the matching generations permanently, repeat the command without `--dry-run`. The Hub evaluates the filters again when the command runs.
 5. Check the count in the `Deleted` message.
 
-Deleting transcripts leaves the original Harness files, existing backups, and [aggregate Hub scale history](../spec.md#hub-scale-history) intact. To stop future collection from other paths, [remove the source](capture.md#stop-reading-a-source).
+Deleting transcripts leaves the original Harness files, existing backups, and [aggregate Hub scale history](../dashboard/check-the-hub.md#check-capacity-in-doctor) intact. To stop future collection from other paths, [remove the source](capture.md#stop-reading-a-source).
 
-[Retiring a System](../hosting/maintenance.md#retire-a-system) follows different rules. By default, a [System purge](../spec.md#purging-a-retired-system) preserves its transcripts. A purge with `--transcripts` removes the path history too.
+[Retiring a System](../hosting/maintenance.md#retire-a-system) follows different rules. By default, a [System purge](../hosting/maintenance.md#delete-a-retired-systems-history) preserves its transcripts. A purge with `--transcripts` removes the path history too.
 
-[Sessions and transcripts](README.md) · [Transcript command details](../spec.md#upload-protocol)
+[Sessions and transcripts](README.md) · [Read raw lines by locator](../insight-reader.md#from-a-locator-to-the-raw-lines)

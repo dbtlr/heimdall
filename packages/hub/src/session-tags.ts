@@ -2,7 +2,7 @@ import { isRecord, isShaped, isStorableTime, MAX_ID_LENGTH } from './session-ins
 
 // Reads a started conversation's role, review seat, and launching Session
 // from its opening messages: a session tag, or T3 Code's sub-agent preamble
-// when it has none (ADR-0025; docs/spec.md, Session tags). Pure, and shared by
+// when it has none. Pure, and shared by
 // every Harness's parser, which decides what its opening messages are. Only
 // shaped names and an id leave here, never a message's text.
 

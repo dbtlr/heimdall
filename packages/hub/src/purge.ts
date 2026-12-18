@@ -58,7 +58,7 @@ const HISTORY = [
   'DELETE FROM systems WHERE name = $1',
 ] as const;
 
-// A System's transcripts and every row derived from them (ADR-0014). The
+// A System's transcripts and every row derived from them. The
 // stale marks come last, since deleting what they mark adds more. Subagents go
 // before tool calls, so deleting a spawning call updates no subagent about to go.
 const TRANSCRIPTS = [
@@ -194,8 +194,8 @@ const SERVICE_HISTORY = [
 
 // Deletes the stops, installed versions, and Service Conditions held for
 // `service` on `system`, with their transitions and deliveries, under the
-// System's row lock, so it orders with Reports and Service evaluations
-// (ADR-0005). It refuses while the Hub mirrors a record of the Service; an
+// System's row lock, so it orders with Reports and Service evaluations.
+// It refuses while the Hub mirrors a record of the Service; an
 // unreadable service record does not hold it back, since the operator names a
 // Service they know is gone. An open Service down goes too, and its delivery
 // with it, so no recovered message follows. It waits out a delivery pass in

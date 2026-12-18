@@ -25,7 +25,7 @@ import type {
 import { messageTexts, openingReader, progressOf } from './session-tags.ts';
 import type { OpeningProgress } from './session-tags.ts';
 
-// Reads Claude Code transcripts into Session insight (ADR-0014). Pure: it sees
+// Reads Claude Code transcripts into Session insight. Pure: it sees
 // bytes and paths, never the database. The facts it relies on:
 //
 // - A main conversation is `projects/<project>/<session>.jsonl`, named by its
@@ -49,7 +49,7 @@ import type { OpeningProgress } from './session-tags.ts';
 // held to the same shape: a file whose path names any of them otherwise is
 // misnamed, yields nothing, and is counted.
 
-// Bumping it rebuilds every Claude Code row from the archive (ADR-0014).
+// Bumping it rebuilds every Claude Code row from the archive.
 export const CLAUDE_CODE_PARSER_VERSION = 2;
 
 export type ClaudeCodeFile =
@@ -211,7 +211,7 @@ const commandId = (uuid: string, index: number) => {
 const textsOf = (line: Record<string, unknown>): string[] =>
   messageTexts(isRecord(line.message) ? line.message.content : undefined, 'text');
 
-// Feeds one line to the conversation's opening (ADR-0025): a response from
+// Feeds one line to the conversation's opening: a response from
 // the model ends it, a `<synthetic>` one does not, and a timed user line is
 // one of its messages. Answers whether the line counts unreadable for a
 // misshapen tag. No other kind of line is read for it.

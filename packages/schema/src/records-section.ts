@@ -11,7 +11,7 @@ import { bytes } from './values.ts';
 export const MAX_RECORDS_SECTION_BYTES = 8 * 1024 * 1024;
 
 // A kind is any short word, so a kind only a newer Collector knows does not
-// reject a Report (ADR-0004).
+// reject a Report.
 const kindWord = z.string().min(1).max(64);
 
 // A record the Collector could not read from its own state, by kind and name.
@@ -23,7 +23,7 @@ const SentRecordSchema = RecordRefSchema.extend({ record: z.record(z.string(), z
 // A Report's records section: the whole set of records the Collector holds,
 // with each record as the provisioner recorded it, and the rows it could not
 // read. A Collector sends it when its set changes, when it starts, and hourly;
-// the Hub replaces the System's mirror with it (ADR-0011). A set over budget is
+// the Hub replaces the System's mirror with it. A set over budget is
 // sent as its size alone.
 export const RecordsSectionSchema = z.union([
   z.object({

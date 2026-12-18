@@ -4,8 +4,8 @@ import { DELIVERY_LOCK } from './delivery.ts';
 
 export type Silence = { system: string; until: Date };
 
-// Silences `system` until `now` plus `forMs`, replacing any silence it held
-// (ADR-0020). Answers when the silence ends, or undefined when the System is
+// Silences `system` until `now` plus `forMs`, replacing any silence it held.
+// Answers when the silence ends, or undefined when the System is
 // not paired, which stores nothing. It waits out a delivery pass in progress,
 // which read the silences before sending, so once this answers no pass can
 // send for the System.

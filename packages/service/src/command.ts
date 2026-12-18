@@ -129,7 +129,7 @@ const io = ({ host, out, style }: Context) => {
 };
 
 // `heimdall-<binary> service …`: install, remove, drive, and report this
-// binary's own Service (ADR-0007). `environment` replaces what the commands
+// binary's own Service. `environment` replaces what the commands
 // reach outside the process, for tests.
 export const serviceCommand = (
   spec: ServiceSpec,

@@ -38,7 +38,7 @@ export const currentServiceStatus = (checks: readonly { state: string }[], down:
 // it is up only when its checks all pass and are current, or, while its System
 // sleeps, when the checks it last held all pass: that up is last known. The
 // caller passes no held checks when they were already old at Last seen. Anything else is unknown. A Service restarted note never changes the
-// status (ADR-0021).
+// status.
 export const serviceStatus = ({
   asleep,
   current,
@@ -60,7 +60,7 @@ export const serviceStatus = ({
 
 // Whether a Service counts as up in its System's figures, by `serviceStatus`.
 // A Service restarted note leaves it up, as notes never make a System look
-// unhealthy (ADR-0017). A System asleep is judged by the checks it last held,
+// unhealthy. A System asleep is judged by the checks it last held,
 // as its tile keeps the Vitals it last sent.
 export const countsAsUp = (evidence: Parameters<typeof serviceStatus>[0]): boolean =>
   serviceStatus(evidence).status === 'up';

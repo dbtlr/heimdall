@@ -49,7 +49,7 @@ const MAX_PAIR_BYTES = 1024;
 
 // Failed redemptions the Hub allows in any rolling minute, across every
 // client. With codes valid for 10 minutes, at most 100 guesses fit in a
-// code's life, against 2^40 codes (ADR-0009).
+// code's life, against 2^40 codes.
 const PAIR_FAILURES_PER_MINUTE = 10;
 
 // The one answer every failed redemption gets, whatever failed.
@@ -115,9 +115,9 @@ const parseJson = (body: string): { kind: 'json'; value: unknown } | { kind: 'in
 
 // `POST /api/v1/reports`: 401 without a token, 403 for a token the Hub does not
 // know or a Report from another System than the token's, 422 for an invalid
-// Report (ADR-0004). A Report the token attributes to a System counts as seeing
-// that System even when rejected, and raises its Reports-rejected Condition
-// (ADR-0005). The Hub's clock is read once on arrival, before the body, so a
+// Report. A Report the token attributes to a System counts as seeing
+// that System even when rejected, and raises its Reports-rejected Condition.
+// The Hub's clock is read once on arrival, before the body, so a
 // large Report's upload time never reads as the System's clock skew.
 const ingest = async (request: Request, { now, onError, onWarn, sql }: HubDependencies) => {
   const arrival = now();
@@ -132,7 +132,7 @@ const ingest = async (request: Request, { now, onError, onWarn, sql }: HubDepend
   const reject = async (status: 403 | 422, reason: string) => {
     const shown = shortened(reason, MAX_REASON_LENGTH);
     // The answer tells the Collector whether to drop the Report, so it stands
-    // even when the database cannot record the rejection (ADR-0004).
+    // even when the database cannot record the rejection.
     await recordRejection(sql, { reason: shown, receivedAt: arrival, system }).catch(onError);
     return answer(status, shown);
   };
@@ -158,7 +158,7 @@ const ingest = async (request: Request, { now, onError, onWarn, sql }: HubDepend
 };
 
 // The System a transcript upload's token names, or the answer to a request
-// whose token names none. An upload never raises a Condition (ADR-0013).
+// whose token names none. An upload never raises a Condition.
 const uploader = async (request: Request, sql: SQL) => {
   const auth = await authenticate(request, sql);
   if (auth.kind === 'missing') {
@@ -178,7 +178,7 @@ const DELETED = 'This transcript was deleted on purpose; do not upload it again.
 
 // `POST /api/v1/transcripts/generations`: opens a generation of a file for
 // the token's System and answers its identifier, or 410 when the file's path
-// was deleted on purpose (ADR-0013).
+// was deleted on purpose.
 const open = async (request: Request, { now, sql }: HubDependencies) => {
   const system = await uploader(request, sql);
   if (typeof system !== 'string') {
@@ -203,7 +203,7 @@ const open = async (request: Request, { now, sql }: HubDependencies) => {
 const NO_SUCH_GENERATION = 'This System opened no such generation.';
 
 // A generation's chunk endpoint; the identifier is a positive integer, and
-// one past the safe integers names no generation (ADR-0013).
+// one past the safe integers names no generation.
 const CHUNK_PATH = /^\/api\/v1\/transcripts\/generations\/(?<generation>[1-9]\d{0,15})\/chunks$/u;
 
 // A chunk's offset as its header carries it: a safe, non-negative integer.
@@ -230,7 +230,7 @@ const unpackedLength = async (content: Buffer) => {
 
 // `POST /api/v1/transcripts/generations/<id>/chunks`: stores a gzipped chunk at
 // the offset the Hub holds for the generation and answers the new total, or,
-// at any other offset, 409 with what it holds (ADR-0013).
+// at any other offset, 409 with what it holds.
 const append = async (request: Request, { now, sql }: HubDependencies, generation: number) => {
   const system = await uploader(request, sql);
   if (typeof system !== 'string') {
@@ -287,7 +287,7 @@ const codeIn = (body: string | undefined) => {
 };
 
 // `POST /api/v1/pair`: redeems a Pairing code for its System's name and a new
-// token (ADR-0009). Every failure, from a malformed body to a spent code,
+// token. Every failure, from a malformed body to a spent code,
 // answers the same 400, and only a success stops counting against the
 // failure cap. A full cap answers 429 without reading the code.
 const pair = async (request: Request, { now, sql }: HubDependencies, slot: CapSlot) => {
@@ -350,7 +350,7 @@ const route = async (
 
 // The Hub's HTTP surface, independent of the server that runs it. A request it
 // cannot answer, such as one during a database outage, is a 503, which leaves
-// the Collector's Report queued for retry (ADR-0004). One Hub holds one failure
+// the Collector's Report queued for retry. One Hub holds one failure
 // cap for Pairing, so a process runs one Hub.
 export const createHub = (deps: HubDependencies) => {
   const pairFailures = failureCap({

@@ -60,7 +60,7 @@ const PROJECT_INTERVAL_MS = 15_000;
 const UPSTREAM_PASS_INTERVAL_MS = 300_000;
 // How often serve checks whether the price list is due a fetch. It fetches when
 // the process has had no successful fetch in the last day, so a failed fetch
-// is tried again this much later (ADR-0024).
+// is tried again this much later.
 const PRICES_INTERVAL_MS = 3_600_000;
 
 // Each timer pass's interval and budget, which the Hub status row records so
@@ -71,7 +71,7 @@ const PRICES_INTERVAL_MS = 3_600_000;
 // lock, the clock, the two reads, and the write. The other passes have no
 // time cap of their own, so their budget is one statement's timeout; the
 // dashboard never calls a pass that is still running overdue, and waits two
-// intervals after a run finishes (docs/spec.md).
+// intervals after a run finishes.
 export const PASS_SCHEDULES = {
   conditions: { budgetMs: STATEMENT_TIMEOUT_MS, intervalMs: CONDITIONS_INTERVAL_MS },
   delivery: { budgetMs: STATEMENT_TIMEOUT_MS, intervalMs: DELIVERY_INTERVAL_MS },

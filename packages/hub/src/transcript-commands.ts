@@ -22,7 +22,7 @@ export const count = (n: number, noun: string) =>
   `${n.toLocaleString('en-US')} ${noun}${n === 1 ? '' : 's'}`;
 
 // `heimdall-hub transcripts delete`: deletes whole generations matching every
-// filter given, or with --dry-run says what it would delete (ADR-0013). At
+// filter given, or with --dry-run says what it would delete. At
 // least one filter is required, so no typo deletes the whole archive.
 export const deleteTranscriptsAction: ActionHandler<typeof deleteTranscripts> = async ({
   options,

@@ -31,8 +31,8 @@ import {
 } from './scale.ts';
 import { readSnapshot, settleAll } from './snapshot.ts';
 
-// The statistics API (ADR-0026): what Doctor reads, for agents, as
-// aggregates only. The spec's Statistics API section is the contract.
+// The statistics API: what Doctor reads, for agents, as
+// aggregates only.
 
 export const DAILY_PAGE = 500;
 export const PASSES_PAGE = 1000;

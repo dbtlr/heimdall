@@ -318,7 +318,7 @@ describe('deleting transcripts', () => {
     expect(await generations(h.db.sql)).toEqual([codex]);
   });
 
-  // A file still growing is never cut (ADR-0013).
+  // A file still growing is never cut.
   test('before a date removes only generations last uploaded before it', async () => {
     await using h = await startHub();
     const old = await upload(h, NOW - 2 * 86_400_000);

@@ -6,7 +6,7 @@ description: "Design contract for the Heimdall dashboard: what leads on each scr
 
 **Show what the fleet is doing on an ordinary day.** An operator should be able to point to a System, see what is running there, tell how recent the evidence is, and recognize what needs action. When something fails, give it priority and a direct path to the evidence. When nothing needs action, give that space back to the work.
 
-Apply these rules to mocks, implementation, and review. They describe the target for new and changed UI, not a claim that every [shipping screen](README.md) already follows them. Use the [glossary](../../docs/glossary.md) for names and the [spec](../../docs/spec.md) for what the Hub knows. Following a link should add detail without changing the answer.
+Apply these rules to mocks, implementation, and review. They describe the target for new and changed UI, not a claim that every [shipping screen](README.md) already follows them. Use the [glossary](../../docs/glossary.md) for names and the [reference](../../docs/reference/README.md) for how to interpret the Hub’s readings. Following a link should add detail without changing the answer.
 
 ## What leads on each screen
 
@@ -31,11 +31,11 @@ On a phone, keep the short Home briefing, bottom navigation, and safe areas. Ope
 
 ## Keep urgency, evidence, and history separate
 
-**Read the Hub's level.** Alert means act now, warning means act this week, and note means information. A System's health follows its worst open level. Notes alone leave it healthy, however many there are. Old evidence never lowers an open level. Show active silences and failed delivery. A silence holds delivery only. Delivery trouble belongs to the Hub, not to a System. See [ADR-0017](../../docs/decisions/0017-the-hub-sets-condition-levels.md) and [ADR-0020](../../docs/decisions/0020-the-hub-delivers-alerts-through-ntfy.md).
+**Read the Hub's level.** Alert means act now, warning means act this week, and note means information. A System's health follows its worst open level. Notes alone leave it healthy, however many there are. Old evidence never lowers an open level. Show active silences and failed delivery. A silence holds delivery only. Delivery trouble belongs to the Hub, not to a System.
 
 **Report coverage separately.** Last seen means the Hub heard from a System, not that a check passed. Distinguish no Systems paired, no Report yet, expected sleep, stale readings, and a failed read. Show when retained readings were observed. Never substitute zero for missing data or infer “all healthy” from the absence of warnings and alerts.
 
-**Keep restarts out of attention.** An open Service down Condition wins. Otherwise, show “Up” only with fresh passing checks and “Unknown” without sufficient evidence. Label checks held during sleep as last known. Keep the restart note and filter in Services and stops in Activity. Even repeated restarts add no badge or sort priority. Don't guess whether a stop was intentional. See [ADR-0021](../../docs/decisions/0021-the-collector-logs-service-stops-and-the-hub-raises-a-note.md) and [ADR-0022](../../docs/decisions/0022-services-show-their-version-and-the-hub-checks-upstreams.md).
+**Keep restarts out of attention.** An open Service down Condition wins. Otherwise, show “Up” only with fresh passing checks and “Unknown” without sufficient evidence. Label checks held during sleep as last known. Keep the restart note and filter in Services and stops in Activity. Even repeated restarts add no badge or sort priority. Don't guess whether a stop was intentional.
 
 **Name what you count.** An attention badge counts what needs action in that section. The Services badge counts down Services, not stops or Conditions. Hide a zero attention badge. Keep zero results visible in filters. Don't interchange counts of Conditions, affected Systems, and affected Services.
 
@@ -59,7 +59,7 @@ Keep header ink independent of page ink. Give surfaces, borders, focus, links, s
 
 ## Choose the interaction
 
-Follow [ADR-0028](../../docs/decisions/0028-dashboard-interactions-use-ui-sdk.md). Extend the existing component for the action first.
+Extend the existing component for the action first. Prefer a native element when it supplies the required behavior. Use UI SDK for complex interactions.
 
 | Operator action | Start here | Who owns the behavior |
 | --- | --- | --- |

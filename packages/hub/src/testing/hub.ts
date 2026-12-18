@@ -111,7 +111,7 @@ export const push = (
 const bearer = (token: string | undefined): Record<string, string> =>
   token === undefined ? {} : { authorization: `Bearer ${token}` };
 
-// Opens a transcript generation the way the Collector does (ADR-0013).
+// Opens a transcript generation the way the Collector does.
 export const openGeneration = (
   hub: ReturnType<typeof createHub>,
   body: unknown,

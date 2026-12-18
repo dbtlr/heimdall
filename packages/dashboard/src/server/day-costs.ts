@@ -15,8 +15,8 @@ type DayRow = {
 };
 
 // Each of `days`' cost at list prices, and what it had spent by its cutoff,
-// in one statement however many Sessions there are. As on the Agents page
-// (ADR-0016), a Session within one day takes its stored total, and one
+// in one statement however many Sessions there are. As on the Agents page,
+// a Session within one day takes its stored total, and one
 // crossing a midnight reads the day's window, which a midnight bounds on an
 // interval's edge. What it had spent by the cutoff is that cost when its
 // requests that day end by then, none when they start after it, and else

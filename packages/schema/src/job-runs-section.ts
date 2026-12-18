@@ -12,7 +12,7 @@ export const MAX_JOB_RUNS_PER_REPORT = 1000;
 
 // One run of a job as the job recorded it with `heimdall-collector record run`,
 // with the job it belongs to. The job and `started` key the run. A field only a
-// newer Collector knows is dropped rather than rejecting the Report (ADR-0004).
+// newer Collector knows is dropped rather than rejecting the Report.
 // A run recorded again with the same start is sent again whole, and the Hub
 // replaces what it holds for it.
 const SentJobRunSchema = REPORTED_RUN_SCHEMA.safeExtend({
@@ -20,7 +20,7 @@ const SentJobRunSchema = REPORTED_RUN_SCHEMA.safeExtend({
 });
 
 // A Report's job runs section: the runs the Collector holds that the Hub has
-// not yet taken (ADR-0023). A Collector sends the oldest first, but the Hub
+// not yet taken. A Collector sends the oldest first, but the Hub
 // requires no order. A Collector sends it while it holds any, and settles each
 // run once a Report carrying it is delivered. It feeds the Hub's run history;
 // job Conditions are still judged from the latest runs in the runs section.
@@ -41,7 +41,7 @@ export type SentJobRun = z.infer<typeof SentJobRunSchema>;
 
 // A Report's job runs section as the Hub reads it: only its structure is
 // checked, so a run it cannot take costs that run and never the Report. The Hub
-// checks each entry with `takeJobRuns` (ADR-0004).
+// checks each entry with `takeJobRuns`.
 export const ReportedJobRunsSectionSchema = z.object({
   runs: z.array(z.unknown()).max(MAX_JOB_RUNS_PER_REPORT),
 });

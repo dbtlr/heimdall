@@ -4,7 +4,7 @@ import { SERVICE_CHECK_KINDS, SERVICE_CHECK_STATES } from './checks-section.ts';
 import { FleetHealthReadSchema, FleetHealthSystemSchema } from './fleet-health-read.ts';
 import { ServiceStopsReadSchema } from './service-stops-section.ts';
 
-// One System's MCP answers (ADR-0027) carry the same status as fleet_health.
+// One System's MCP answers carry the same status as fleet_health.
 const TIME = FleetHealthReadSchema.shape.now;
 const COUNT = z.int().nonnegative();
 const SYSTEM = z.string().min(1).max(253).describe('One System by its exact name, paired or not.');

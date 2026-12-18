@@ -6,7 +6,7 @@ import { isMissing } from './files.ts';
 const DAY_MS = 86_400_000;
 
 // A log rotates when its first timestamped line is this old, or it is this
-// large, whichever comes first (ADR-0007).
+// large, whichever comes first.
 export const LOG_MAX_AGE_MS = 90 * DAY_MS;
 export const LOG_MAX_BYTES = 10_000_000;
 

@@ -19,7 +19,7 @@ import { storableJson } from './storable.ts';
 //   comes from a Collector too old to send one.
 // - Each process's reading, CPU time and memory at `lastSeenAt`, is stored as a
 //   sample and rolls up into its 5-minute bucket, once however often it is
-//   resent (ADR-0008).
+//   resent.
 // - A row the Hub holds as running that the section does not list ended while
 //   the Collector was not looking: it is closed at the last time the Collector
 //   saw it and marked `end_missed`.
@@ -146,7 +146,7 @@ export type StoredHarnessProcess = {
   peakRssBytes: number;
   pid: number;
   // The repository the working directory belongs to, when the Collector
-  // resolved one (ADR-0019).
+  // resolved one.
   repository: string | null;
   startedAt: number;
 };
