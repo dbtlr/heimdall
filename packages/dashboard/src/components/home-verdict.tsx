@@ -6,18 +6,20 @@ import { cn } from '../lib/utils.ts';
 import type { PeriodTotals } from '../server/agents-overview-types.ts';
 import { PhraseText } from './date-time.tsx';
 
-// The card's left edge: the worst open level's color, the healthy green, or
-// the plain border while there is no System to judge.
+// The card's left edge: the worst open level's color, the healthy green, the
+// muted ink of unknown evidence while some Service lacks a confirmed up check,
+// or the plain border while there is no System to judge.
 const EDGE: Record<VerdictLevel, string> = {
   alert: 'border-l-status-critical',
   empty: 'border-l-border',
   healthy: 'border-l-status-good',
+  unknown: 'border-l-muted-foreground',
   warning: 'border-l-status-serious',
 };
 
 // One figure: its value, over its whole when it has one, with what it counts
 // under them.
-function Figure({ children, label, of }: { children: ReactNode; label: string; of?: number }) {
+function Figure({ children, label, of }: { children: ReactNode; label: ReactNode; of?: number }) {
   return (
     <div className="flex flex-col-reverse">
       <dt className="text-[13px] text-muted-foreground">{label}</dt>
@@ -33,15 +35,22 @@ function Figure({ children, label, of }: { children: ReactNode; label: string; o
 
 // Home's first card: the verdict sentence, the facts behind it, and the
 // figures beside them, two by two on a phone: the fleet's Systems awake and
-// Services up, and, once agent work is read, the Sessions running and today's
-// cost in whole dollars, marked "at least" when a request has no list price.
+// Services up, with how many are unknown beside them, and, once agent work is
+// read, the Sessions running and today's cost in whole dollars, marked "at
+// least" when a request has no list price.
 export function HomeVerdictCard({
   agents,
   figures,
   verdict,
 }: {
   agents?: { running: number; today: PeriodTotals } | undefined;
-  figures: { awake: number; services: number; servicesUp: number; systems: number };
+  figures: {
+    awake: number;
+    services: number;
+    servicesUnknown: number;
+    servicesUp: number;
+    systems: number;
+  };
   verdict: HomeVerdict;
 }) {
   return (
@@ -72,7 +81,19 @@ export function HomeVerdictCard({
               <Figure label="Systems awake" of={figures.systems}>
                 {figures.awake}
               </Figure>
-              <Figure label="Services up" of={figures.services}>
+              <Figure
+                label={
+                  figures.servicesUnknown === 0 ? (
+                    'Services up'
+                  ) : (
+                    <>
+                      Services up ·{' '}
+                      <span className="whitespace-nowrap">{figures.servicesUnknown} unknown</span>
+                    </>
+                  )
+                }
+                of={figures.services}
+              >
                 {figures.servicesUp}
               </Figure>
             </>

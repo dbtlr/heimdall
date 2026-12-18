@@ -67,7 +67,7 @@ function Home() {
           agents={
             agents === undefined ? undefined : { running: running.length, today: agents.today }
           }
-          figures={homeFigures(home.lanes, now)}
+          figures={homeFigures(home)}
           verdict={homeVerdict(home)}
         />
         <div className="lg:order-1">

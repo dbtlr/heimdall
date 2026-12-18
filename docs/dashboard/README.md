@@ -17,7 +17,7 @@ Start on **Home** to see which Systems need attention and what work is running. 
 ## Read the fleet verdict
 
 1. On **Home**, check whether the Hub has heard from the paired Systems. A System with **No Report yet** has no readings to assess.
-2. Look under **Needs attention**. An alert calls for action now. A warning calls for action this week. Notes alone leave the System healthy.
+2. Look under **Needs attention**. An alert calls for action now. A warning calls for action this week. Notes alone leave the System healthy. Home calls the fleet healthy only when every Service counts as up, using a sleeping System's last known checks. When any Service is neither up nor down, Home says how many are unknown.
 3. Open the highest priority Condition. Read the evidence, the time of the last observation, and the suggested next step.
 4. After you take action on the System, check for a new reading. Open **Activity** to confirm when the Hub cleared the Condition.
 

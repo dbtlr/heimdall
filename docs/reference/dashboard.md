@@ -37,7 +37,7 @@ The jump box loads the name index on first focus. When you focus it again, it re
 
 ## Home and System tiles
 
-The Hub sets each [Condition level](../spec.md#condition-levels-and-history). The worst open level on a paired System determines the fleet verdict. Notes alone leave the verdict clear. The header waits for a Report before showing a verdict. A failed read can leave it blank.
+The Hub sets each [Condition level](../spec.md#condition-levels-and-history). The worst open level on a paired System determines the fleet verdict. Notes alone leave the verdict clear. With no alert or warning open, the verdict calls the fleet healthy only when every Service on a paired System counts as up. Otherwise it gives the unknown count, such as "1 of 1 Services is unknown", and the card's edge is muted instead of green. Unknown is coverage, not a Condition, so it raises no level. The header waits for a Report before showing a verdict. A failed read can leave it blank.
 
 **Needs attention** leads with the most urgent open Condition. Within a level, the newest comes first. Up to five additional entries appear before the expansion link. When no alert or warning is open, the card can still show notes and the last recovery.
 
@@ -68,7 +68,7 @@ Each row shows a status word and a mark, and **View checks** names where the row
 | Up | The Hub heard from the System within two minutes. Its checks arrived no more than two hours before Last seen. At least one check exists, and all checks pass. |
 | Unknown | The available evidence cannot establish any of the states above. |
 
-The **Services** badge counts each down or restarted Service once per System. Home’s **Services up** figure can include a restarted Service with passing checks. For a sleeping System, that figure uses the last known checks. An open Service down Condition always excludes the Service.
+The **Services** badge counts each down or restarted Service once per System. Home’s **Services up** figure can include a restarted Service with passing checks. For a sleeping System, that figure uses the last known checks. An open Service down Condition always excludes the Service. Beside the figure, Home counts the Services that are neither up nor down as unknown.
 
 The **Updates** filter overlaps the status filters. An available update leaves the status unchanged. The list puts down and restarted Services first, then remaining Services with updates, then up and unknown Services. The URL keeps the `status` and `system` selections.
 
