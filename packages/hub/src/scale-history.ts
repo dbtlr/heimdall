@@ -30,17 +30,12 @@ const missingMarker = (error: unknown) =>
 
 // A failed reservation leaves no sequence gap and the ordinal resets on
 // restart. Keep one marker until PostgreSQL has reserved an ID we can skip.
-const reserveObservation = async (sql: SQL, marker: string, warn: (message: string) => void) => {
-  // Another Hub can lose a pass while nextval is in flight. An earlier ID
-  // would put that gap on the wrong side of midnight.
-  const pending = await stat(marker).catch((error: unknown) => {
-    if (!missingMarker(error)) {
-      warn(`Could not check refresh gap marker: ${describeError(error)}`);
-    }
-  });
-  // Keep the finish timestamp next to the reservation. A slow marker check
-  // must not reverse two Hubs' finishes in ID order.
-  const finished = new Date();
+const observationId = async (
+  sql: SQL,
+  marker: string,
+  pending: boolean,
+  warn: (message: string) => void,
+) => {
   let id: string;
   try {
     id = await reserveId(sql);
@@ -54,7 +49,7 @@ const reserveObservation = async (sql: SQL, marker: string, warn: (message: stri
     throw error;
   }
   if (!pending) {
-    return { finished, id };
+    return id;
   }
   try {
     await unlink(marker);
@@ -62,10 +57,10 @@ const reserveObservation = async (sql: SQL, marker: string, warn: (message: stri
     if (!missingMarker(error)) {
       warn(`Could not clear refresh gap marker: ${describeError(error)}`);
     }
-    return { finished, id };
+    return id;
   }
   // Even if the next reservation fails, the unused ID already proves loss.
-  return { finished, id: await reserveId(sql) };
+  return reserveId(sql);
 };
 
 // Each serve process owns one recorder. Its ordinal catches gaps within a
@@ -75,6 +70,13 @@ export const refreshWithHistory = (sql: SQL, warn: (message: string) => void, ho
   const run = crypto.randomUUID();
   let ordinal = 0;
   return async () => {
+    // Check before the work so a slow lookup cannot change its finish day
+    // or delay its ID reservation. Leave a new loss to a later pass.
+    const pending = await stat(marker).catch((error: unknown) => {
+      if (!missingMarker(error)) {
+        warn(`Could not check refresh gap marker: ${describeError(error)}`);
+      }
+    });
     const start = performance.now();
     let outcome: Outcome = 'success';
     try {
@@ -84,11 +86,12 @@ export const refreshWithHistory = (sql: SQL, warn: (message: string) => void, ho
       throw error;
     } finally {
       const elapsed = performance.now() - start;
+      const finished = new Date();
       ordinal += 1;
       try {
         // Reserve the sequence number before reading the queue. Even a failed
         // read followed by a restart must leave a detectable hole.
-        const { finished, id } = await reserveObservation(sql, marker, warn);
+        const id = await observationId(sql, marker, pending !== undefined, warn);
         await sql`
           INSERT INTO scale_passes (id, hub_run, ordinal, finished_at, elapsed_ms, budget_ms,
                                    outcome, eligible, set_aside, pending_ranges)
