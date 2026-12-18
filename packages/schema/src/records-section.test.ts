@@ -40,7 +40,7 @@ describe('a Report', () => {
     });
   });
 
-  // Collectors send their set only when it changes (ADR-0011), and older ones never.
+  // A Report can omit records between updates or come from an older Collector.
   test('parses without a record set', () => {
     expect(ReportSchema.parse(report()).records).toBeUndefined();
   });
@@ -71,7 +71,7 @@ describe('the records a Hub mirrors', () => {
     });
   });
 
-  // ADR-0004: a field a newer Collector knows is dropped, and the record kept.
+  // Keep the record when a newer Collector adds a field.
   test('drop fields this Hub does not know, at any depth', () => {
     const fromNewerCollector = {
       ...BACKUP,

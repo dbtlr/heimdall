@@ -15,7 +15,7 @@ export type HubPass =
 
 // How serve runs a pass: `every` starts the next run `intervalMs` after the
 // previous one finished, and `budgetMs` is the longest one run is meant to
-// take. The dashboard judges a pass overdue from both (docs/spec.md). A pass
+// take. The dashboard judges a pass overdue from both. A pass
 // its configuration turns `off` never runs.
 export type PassSchedule = { intervalMs: number; budgetMs: number; off?: true };
 

@@ -14,7 +14,7 @@ On a wide screen, open **Hub status** in the footer. On a phone, open **More** a
 
 A successful dashboard health check only confirms that the dashboard can reach the database. The dashboard can still show stored history when the Hub stops.
 
-If the Collector has a backlog, [check transcript capture](../sessions/capture.md). For status timing, see [how the Hub reports its work](../spec.md#hub-runtime-status).
+If the Collector has a backlog, [check transcript capture](../sessions/capture.md). A running pass is taking too long when it exceeds twice its scheduled interval plus its work budget. For example, a refresh can take up to 70 seconds before this warning appears. A new attempt leaves the previous failure visible until a pass succeeds.
 
 ## Check capacity in Doctor
 
@@ -33,8 +33,8 @@ If the chart has a gap, look for a missing check in the daily readings. A missin
 | **Unevaluated** | The Hub has no recorded limits for the measurement. |
 | **Not applicable** | For example, there is no oldest wait when no Sessions are set aside. |
 
-Archive and queue charts use the UTC check date. Refresh passes use the UTC day they summarize. The [statistics API](../spec.md#statistics-api) dates each point by the day it summarizes. Check the evaluation time when comparing dates after downtime.
+Archive and queue charts use the UTC check date. Refresh passes use the UTC day they summarize. The [statistics API](../reference/http.md#statistics-api) dates each point by the day it summarizes. Check the evaluation time when comparing dates after downtime.
 
-See [Hub scale history](../spec.md#hub-scale-history) for retention, thresholds, and the rules for incomplete observations.
+The Hub keeps individual refresh passes for 14 days and daily readings for 365 days. Only maximum requests per Session has limits. Warning starts at 10,000 requests and alert at 30,000. A lower bound can raise the level. Only complete evidence can lower it. These levels do not change System health or trigger pushes.
 
 [Dashboard guide](README.md)

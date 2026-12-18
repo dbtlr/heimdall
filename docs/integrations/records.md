@@ -66,7 +66,7 @@ The System entry’s `receivedAt` shows when the Hub received the **record set**
 
 The `checks` and `runs` sections have their own timestamps. For each job, `runs.jobs` shows the latest run and latest success. If `runs.unreadable` names the job, those results can be from an earlier Report.
 
-See [Reading the records back](../spec.md#reading-the-records-back) for field definitions, limits, and status codes.
+See [record response fields](../reference/records.md#read-records-back) and the [dashboard endpoints](../reference/http.md#dashboard-reads).
 
 ## Find Service stops
 
@@ -76,7 +76,7 @@ To investigate a restart, filter the stops by System and Service.
 curl -fsS 'http://127.0.0.1:3000/api/v1/service-stops?system=laptop-1&service=webapp'
 ```
 
-For this Service, `stops` lists the newest stop first. Compare `stoppedAt` with `startedAt`. If `startedAt` is null, check `ongoing` and the latest supervisor state before assuming the Service is still down. A failed HTTP health check alone does not count as a [Service stop](../spec.md#service-stops).
+For this Service, `stops` lists the newest stop first. Compare `stoppedAt` with `startedAt`. If `startedAt` is null, check `ongoing` and the latest supervisor state before assuming the Service is still down. A failed HTTP health check alone does not count as a [Service stop](../reference/conditions.md#services).
 
 ## Check Hub capacity
 
@@ -88,6 +88,6 @@ curl -fsS http://127.0.0.1:3000/api/v1/statistics
 
 Find `max_requests` in `statistics`. Its `latest.value` measures the largest request count for one Session. Check `latest.quality` before interpreting the number. A null `latest` means the Hub has no reading yet.
 
-To chart changes, use `/api/v1/statistics/daily`. To investigate individual refresh passes, use `/api/v1/statistics/passes` with a time range of up to 14 days. See the [Statistics API](../spec.md#statistics-api) for date filters and pagination.
+To chart changes, use `/api/v1/statistics/daily`. To investigate individual refresh passes, use `/api/v1/statistics/passes` with a time range of up to 14 days. See the [Statistics API](../reference/http.md#statistics-api) for date filters and pagination.
 
 [Integrations](README.md) · [User guide](../README.md)

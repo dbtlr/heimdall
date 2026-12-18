@@ -17,7 +17,7 @@ type Outcome =
 
 const DONE: Outcome = { kind: 'done' };
 
-// Uploads the spool to the Hub (docs/spec.md, "Upload protocol"), oldest
+// Uploads the spool to the Hub, oldest
 // generation first, as chunks joined into requests within the limits, and
 // removes what the Hub acknowledges. A generation the Hub can no longer
 // continue without a gap is dropped and its file starts over in a new one.

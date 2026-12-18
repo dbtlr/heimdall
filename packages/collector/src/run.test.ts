@@ -7,7 +7,7 @@ import { tempStateDir } from './testing/fixtures.ts';
 
 // The reporter sends the held job runs only while the identity the daemon
 // started with is still stored: a wrong check would send them to the wrong Hub
-// after `pair`, or never send them at all (ADR-0023).
+// after `pair`, or never send them at all.
 test("the daemon's reporter is told it is paired until pair stores another identity", async () => {
   await using dir = await tempStateDir();
   await givenIdentity(dir.path, { hub: 'http://h.example' });

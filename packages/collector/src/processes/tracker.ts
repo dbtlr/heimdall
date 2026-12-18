@@ -68,7 +68,7 @@ const sameProcess = (held: Tracked, entry: ProcessEntry) =>
 // directory changes, not on every tick. A process in the previous tick's table
 // and not in this one ended at this tick's time, which is when the Collector
 // noticed, not when the process exited. A process the Collector was not running
-// to see end is the Hub's to close (see the spec).
+// to see end is the Hub's to close.
 //
 // A pid read again is the same process when the kernel's start is the same
 // (`kernelStart`), which no wall-clock step moves; a pid whose kernel start

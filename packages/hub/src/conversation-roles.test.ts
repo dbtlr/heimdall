@@ -7,7 +7,7 @@ beforeAll(startTestServer, 60_000);
 
 const { addSession } = timeline(Date.parse('2026-10-01T12:00:00Z'));
 
-// The one definition of a conversation's class (ADR-0025): the readers of the
+// The one definition of a conversation's class: the readers of the
 // split read it, so a reader that re-derived the rule would drift from it.
 test('insight.conversation_roles classes the main, a held, and an unheld conversation', async () => {
   await using db = await migratedDatabase();

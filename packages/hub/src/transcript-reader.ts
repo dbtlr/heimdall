@@ -35,7 +35,7 @@ type Row = { content: Uint8Array; length: string; offset_bytes: string };
 const CHUNKS_PER_FETCH = 2;
 
 // Reads a generation's content from byte `from` up to `held`, joining its
-// chunks in offset order and unpacking each (ADR-0013). It answers at most
+// chunks in offset order and unpacking each. It answers at most
 // `limitBytes`, reading only the chunks that hold them, fetching them
 // `CHUNKS_PER_FETCH` at a time and unpacking one at a time into the answer,
 // so it holds no more than the answer, two packed chunks, and one unpacked.

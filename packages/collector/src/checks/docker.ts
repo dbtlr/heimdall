@@ -147,8 +147,8 @@ const lastRun = (
   return { exitStatus: code, result: code === 0 ? 'success' : 'exit-code' };
 };
 
-// What the Engine holds about a container that the stop log compares
-// (ADR-0021), or undefined when a time is missing or in a form the Collector
+// What the Engine holds about a container that the stop log compares,
+// or undefined when a time is missing or in a form the Collector
 // cannot read, so a check infers nothing from it. A container that never
 // stopped takes its creation as when it last stopped, since the Engine forgets
 // the container it replaced, so a recreated container is a stop from its

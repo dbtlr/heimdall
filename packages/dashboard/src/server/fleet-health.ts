@@ -18,8 +18,8 @@ import type { Attention } from './attention-types.ts';
 import type { FleetGlance, SystemGlance } from './fleet-overview-types.ts';
 import { readFleetGlance } from './fleet-overview.ts';
 
-// The answer of the `fleet_health` MCP tool (ADR-0027), built from the glance
-// Home reads. The spec's MCP server section is the contract.
+// The answer of the `fleet_health` MCP tool, built from the glance
+// Home reads.
 
 type ConditionItem = Extract<Attention, { conditionId: string }>;
 type GapItem = Exclude<Attention, ConditionItem>;

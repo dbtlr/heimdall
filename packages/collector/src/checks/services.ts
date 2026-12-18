@@ -90,7 +90,7 @@ const unitTime = (value: string): number | null | undefined => {
 
 const MAX_RESULT_LENGTH = 64;
 
-// What systemd holds about a unit that the stop log compares (ADR-0021), or
+// What systemd holds about a unit that the stop log compares, or
 // undefined when its answer lacks a time or holds one the Collector cannot
 // read, so a check infers nothing from it. A systemd that predates NRestarts
 // counts no restarts.
@@ -158,7 +158,7 @@ const unreachable = (stderr: string, exitCode: number): ServiceOutcome => {
 };
 
 // What the Collector asks systemd about a unit: its state, and the facts the
-// stop log compares (ADR-0021).
+// stop log compares.
 const SYSTEMD_PROPERTIES = [
   'ActiveState',
   'SubState',

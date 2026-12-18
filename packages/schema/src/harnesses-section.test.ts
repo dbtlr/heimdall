@@ -28,7 +28,7 @@ describe('a Report', () => {
 });
 
 describe('the harnesses section', () => {
-  test('takes a Harness and a location kind this Hub does not know (ADR-0004)', () => {
+  test('takes a Harness and a location kind this Hub does not know', () => {
     const newer = { harness: 'gemini-cli', location: 'nix', version: '0.63.0' };
 
     expect(HarnessesSectionSchema.parse({ installs: [newer] }).installs).toEqual([newer]);

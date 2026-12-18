@@ -12,7 +12,7 @@ import { count } from './transcript-commands.ts';
 
 // `heimdall-hub prices update`: loads the bundled and configured prices, as
 // `serve` does when it starts, then fetches the price list and adds the
-// entries it calls for (ADR-0024). It prints a line for each model it adds
+// entries it calls for. It prints a line for each model it adds
 // entries for, or that prices are up to date, then how many models it
 // skipped. A fetch that started before one already applied, such as an
 // overlapping `serve` pass's, applies nothing, and prices are up to date. A

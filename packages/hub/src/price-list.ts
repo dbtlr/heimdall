@@ -6,8 +6,7 @@ import type { PriceEntry } from './prices.ts';
 import { rounded } from './prices.ts';
 import { HUB_VERSION } from './version.ts';
 
-// Reading LiteLLM's public price list (ADR-0024, docs/spec.md "Fetched
-// prices"): a JSON object keyed by model, each entry priced per token. The
+// Reading LiteLLM's public price list: a JSON object keyed by model, each entry priced per token. The
 // Hub reads the Anthropic and OpenAI models in chat and responses modes at
 // standard prices, and ignores batch, flex, and priority prices and cache-write
 // TTLs no Harness reports.

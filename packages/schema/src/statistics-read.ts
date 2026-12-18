@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { FleetHealthReadSchema } from './fleet-health-read.ts';
 
-// The answers of the dashboard's statistics API (ADR-0026): aggregates of the
+// The answers of the dashboard's statistics API: aggregates of the
 // Hub's scale history only, so each object is strict and a field that could
 // carry a System or Session identifier fails to parse.
 

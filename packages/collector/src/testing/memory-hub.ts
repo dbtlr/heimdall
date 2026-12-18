@@ -8,8 +8,7 @@ type Generation = { content: Buffer; deleted: boolean; path: string; source: str
 const gunzip = promisify(gunzipCallback);
 const key = (source: string, path: string) => `${source}/${path}`;
 
-// A Hub that keeps transcripts in memory and answers as docs/spec.md's upload
-// protocol says, so capture tests can read back what it holds. `down` makes
+// An in-memory Hub lets capture tests read back the uploaded bytes. `down` makes
 // every request fail, as an unreachable Hub does.
 export const memoryHub = () => {
   const generations = new Map<number, Generation>();

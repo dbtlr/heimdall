@@ -24,10 +24,10 @@ type SplitRow = {
 
 // The period's cost by role class and seat, in one statement however many
 // Sessions there are. As for the Session totals, a Session wholly inside the
-// period takes its stored split (ADR-0016); one crossing the period's edge
+// period takes its stored split; one crossing the period's edge
 // takes its split over the period, which reuses the stored intervals inside
 // it and puts each other request in its conversation's class, as the Hub
-// defines it in insight.conversation_roles (ADR-0025), so this read holds no
+// defines it in insight.conversation_roles, so this read holds no
 // copy of that rule.
 const readSplitRows = (sql: SQL, { from, project, to }: RoleSplitScope): Promise<SplitRow[]> => sql`
   WITH spans AS MATERIALIZED (${sessionSpans(sql, { from, project, to })})

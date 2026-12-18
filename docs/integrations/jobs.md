@@ -65,7 +65,7 @@ Recorded run of nightly-backup started 2026-10-01T03:30:00Z.
 
 The message confirms that the Collector stored the result. Only an exit status of `0` means the backup succeeded. If the Collector says `No job nightly-backup is recorded.`, check that the account and state directory match the schedule record.
 
-To include the backup file’s name and size, add [the optional output field](../spec.md#fields) to the JSON. A second result with the same job name and start time replaces the first.
+To include the backup file’s name and size, add [the optional output field](../reference/records.md#jobs-and-runs) to the JSON. A second result with the same job name and start time replaces the first.
 
 ## Check the result
 
@@ -76,9 +76,9 @@ In the dashboard, open **Services** and select [**Jobs**](../dashboard/services-
 | Job failing | The latest run exited with a nonzero status. Inspect that run’s error output in the job’s own log. |
 | Job overdue | No successful run started at or after a scheduled time, and the System accumulated its grace period of awake time. Check the schedule, time zone, and Collector activity. |
 
-Both Conditions can apply at once. Time asleep does not count against the grace period. The Hub estimates awake time from Vitals, so gaps in Reports can delay the decision. See [job Conditions](../spec.md#job-conditions).
+Both Conditions can apply at once. Time asleep does not count against the grace period. The Hub estimates awake time from Vitals, so gaps in Reports can delay the decision. See [job Conditions](../reference/conditions.md#jobs).
 
-The [records API](records.md) shows the latest run and the latest successful run. The [run history](../spec.md#job-run-history) also keeps intermediate runs, including runs the Collector sent after an outage.
+The [records API](records.md) shows the latest run and the latest successful run. The [run history](../reference/conditions.md#jobs) also keeps intermediate runs, including runs the Collector sent after an outage.
 
 ## Change or remove the schedule
 

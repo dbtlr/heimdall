@@ -33,7 +33,7 @@ const T3 = '2026-10-06T12:00:03.000Z';
 
 describe('requests', () => {
   // Claude Code writes one line per content block, each repeating the
-  // response's usage, so summing lines overcounts (ADR-0014).
+  // response's usage, so summing lines overcounts.
   test('counts a streamed or interrupted response once from its last line, and never lets a partial replace a final line', () => {
     const streamed = parse(
       jsonl([

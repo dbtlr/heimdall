@@ -14,7 +14,7 @@ import { bytes, epochMs } from './values.ts';
 
 // The Report wire schema version this build speaks. The Hub rejects versions it
 // does not know. Bump it only for a rename, a removal, or a change of meaning;
-// new optional fields keep the version (ADR-0004).
+// new optional fields keep the version.
 export const REPORT_SCHEMA_VERSION = 1;
 
 // Fleet's System name: a DNS label, matching Fleet's own validation.
@@ -44,11 +44,11 @@ export const MAX_REPORT_BYTES = 12 * 1024 * 1024;
 
 // An IANA time zone name such as `America/New_York`, `UTC`, or `Etc/GMT+5`.
 // Its shape is checked, not whether the zone exists, so a zone only a newer
-// time zone database knows does not reject a Report (ADR-0004).
+// time zone database knows does not reject a Report.
 export const TIME_ZONE = /^[A-Za-z][A-Za-z0-9_+/-]{0,63}$/u;
 
 // Checks catch Collector bugs, not operating-system quirks: used may exceed
-// total and percentages may exceed 100, so neither is bounded (ADR-0004).
+// total and percentages may exceed 100, so neither is bounded.
 const amount = z.number().nonnegative();
 
 const DiskSchema = z.object({ mount: z.string().min(1), totalBytes: bytes, usedBytes: bytes });
@@ -63,7 +63,7 @@ const MAX_CPU_CORES = 65_536;
 export const VitalsSampleSchema = z.object({
   collector: z.object({ cpuPercent: amount, rssBytes: bytes }),
   // cpu.cores is the optional positive integer count of logical CPUs the OS
-  // reports. Missing or invalid counts preserve the Report (ADR-0004). The Hub
+  // reports. Missing or invalid counts preserve the Report. The Hub
   // keeps the newest sample's known count in systems.cpu_cores; omission keeps it.
   cpu: z.object({
     busyPercent: amount,
@@ -91,9 +91,9 @@ const isStrictlyIncreasing = (samples: { t: number }[]) =>
   samples.every((sample, i) => i === 0 || sample.t > (samples[i - 1]?.t ?? -1));
 
 // One Report a Collector pushes to the Hub's ingest endpoint. Samples are keyed
-// by System and `t`, so the Hub skips any it already holds. The Hub answers an
-// invalid Report with 422, the one answer on which the Collector drops it
-// (ADR-0004).
+// by System and `t`, so the Hub skips any it already holds. On a 422, the
+// Collector retries once without pending sections if the Report carried them.
+// A 422 on a Report without those sections discards the batch's samples.
 export const ReportSchema = z.object({
   // Only when what the Collector observed against its records changed, it
   // started, or an hour passed; the Hub keeps the System's latest checks until
@@ -115,11 +115,11 @@ export const ReportSchema = z.object({
   // another arrives.
   harnesses: HarnessesSectionSchema.optional(),
   // While the Collector holds job runs the Hub has not taken; each run rides
-  // Reports until one carrying it is delivered (ADR-0023). The Hub checks each run
-  // itself, so a bad run costs only that run (ADR-0004).
+  // Reports until one carrying it is delivered. The Hub checks each run
+  // itself, so a bad run costs only that run.
   jobRuns: ReportedJobRunsSectionSchema.optional(),
   // Only when the Collector's record set changed, it started, or an hour
-  // passed; the Hub keeps the System's mirror until another arrives (ADR-0011).
+  // passed; the Hub keeps the System's mirror until another arrives.
   records: RecordsSectionSchema.optional(),
   // Only when the latest runs of the Collector's jobs changed, it started, or
   // an hour passed; the Hub keeps the System's latest runs until another arrives.
@@ -132,13 +132,13 @@ export const ReportSchema = z.object({
   schemaVersion: z.literal(REPORT_SCHEMA_VERSION),
   sentAt: epochMs,
   // While the Collector holds Service stops the Hub has not taken; each stop
-  // rides Reports until one carrying it is delivered (ADR-0021).
+  // rides Reports until one carrying it is delivered.
   serviceStops: ServiceStopsSectionSchema.optional(),
   // Whether the System sleeps, as its collector.toml says. In every Report;
   // optional for Collectors that predate it, for which the Hub keeps what it
   // holds, and a System that never sent it counts as always on. A value that
   // is not a boolean is dropped like an absent one, so it never costs a Report
-  // its Vitals (ADR-0004).
+  // its Vitals.
   // oxlint-disable-next-line promise/prefer-await-to-then -- zod's catch, not a promise's.
   sleeps: z.boolean().optional().catch(undefined),
   // The Hub rejects a Report whose System differs from its ingest token's.
@@ -146,10 +146,10 @@ export const ReportSchema = z.object({
   // The System's time zone, in which its jobs' schedules are read. In every
   // Report; optional for Collectors that predate it. One this Hub cannot read is
   // dropped, so a Collector's looser idea of a zone never costs a Report its
-  // Vitals (ADR-0004).
+  // Vitals.
   // oxlint-disable-next-line promise/prefer-await-to-then -- zod's catch, not a promise's.
   timeZone: z.string().regex(TIME_ZONE).optional().catch(undefined),
-  // In every Report; optional for Collectors that predate it (ADR-0013).
+  // In every Report; optional for Collectors that predate it.
   transcripts: TranscriptsSectionSchema.optional(),
   updates: UpdatesSectionSchema.optional(),
 });

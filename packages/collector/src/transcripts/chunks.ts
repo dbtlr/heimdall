@@ -2,7 +2,7 @@ const NEWLINE = '\n'.charCodeAt(0);
 
 // Cuts the start of `content` into chunks of at most `limit` bytes, each ending
 // on a line boundary unless one line is longer than `limit`, which is split
-// there (ADR-0013). A partial last line is left for a later read unless the
+// there. A partial last line is left for a later read unless the
 // file is `final`, unchanged since the previous scan, so a file that ends
 // without a newline, or is not JSONL at all, still uploads whole. `consumed`
 // counts the bytes the chunks hold, from the start of `content`.

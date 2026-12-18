@@ -6,7 +6,7 @@ import type { SQL } from 'bun';
 // awake time is neither raised nor cleared.
 const AWAKE_HORIZON_MS = 90 * 24 * 60 * 60_000;
 
-// The most samples a Vitals rollup bucket (ADR-0008) counts as awake time:
+// The most samples a Vitals rollup bucket counts as awake time:
 // its 5 minutes.
 const SAMPLES_PER_BUCKET = (5 * 60_000) / SAMPLE_INTERVAL_MS;
 

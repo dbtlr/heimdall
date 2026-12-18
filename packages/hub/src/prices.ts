@@ -4,7 +4,7 @@
 // request. They are the starting table for a new Hub and cover the models the
 // fetched price list does not carry: within a prompt tier, a configured entry
 // (price-table.ts) wins over a fetched one (fetched-prices.ts), and a fetched
-// one over a bundled one, whatever their dates (ADR-0024).
+// one over a bundled one, whatever their dates.
 //
 // Prices are US dollars per million tokens. `validFrom` is a UTC day. The
 // dates below are lower bounds: each is on or before the model's first

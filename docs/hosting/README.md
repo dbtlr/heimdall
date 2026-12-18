@@ -2,7 +2,7 @@
 
 Run the Hub and dashboard under the same account on one System. Give each monitored System its own Collector. The database can run on the Hub’s System or on a separate database machine.
 
-**The dashboard and its read APIs have no login.** Limit access to a private network that only you can reach. Keep the Hub private too. If you enable transcript capture, the database and backups can contain prompts, responses, and tool output. See the [trust model](../spec.md#trust).
+**The dashboard and its read APIs have no login.** Limit access to a private network that only you can reach. Keep the Hub private too. If you enable transcript capture, the database and backups can contain prompts, responses, and tool output. See the [trust model](../architecture.md#what-stays-private).
 
 ## Prepare PostgreSQL
 

@@ -9,7 +9,7 @@ import { createHub } from './hub.ts';
 import { listSystems, NOW, push, report, silentServer, startHub } from './testing/hub.ts';
 
 // A missing token answers 401; an unknown token answers 403 so the Collector
-// keeps its Reports until the token is fixed (ADR-0004).
+// keeps its Reports until the token is fixed.
 test('auth rejects missing token with 401, unknown token with 403, and accepts case-insensitive bearer', async () => {
   await using h = await startHub();
 

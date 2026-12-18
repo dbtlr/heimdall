@@ -7,7 +7,7 @@ import type { SentServiceStop } from '@heimdall/schema';
 
 // How long a logged stop the Hub has not taken is kept after it last changed,
 // and how many are kept
-// per Service, so a Hub out of reach for days costs a bounded log (ADR-0021).
+// per Service, so a Hub out of reach for days costs a bounded log.
 export const STOP_LOG_DAYS = 7;
 export const MAX_STOPS_PER_SERVICE = 1000;
 
@@ -33,7 +33,7 @@ export type TimedStopFacts = {
 // What launchd holds about one Service at one check: whether it is running,
 // the pid of its process, how many times it started the Service since loading
 // it, and how its last run ended, which launchd keeps after the next start. It
-// holds no times, so the log times a stop by its own checks (ADR-0021).
+// holds no times, so the log times a stop by its own checks.
 export type CountedStopFacts = {
   exitStatus: number | null;
   pid: number | null;
@@ -49,7 +49,7 @@ export type StopFacts = CountedStopFacts | TimedStopFacts;
 export type PendingStops = { settle: () => void; stops: SentServiceStop[] };
 
 // The Service stops the Collector logged, and the baseline it compares each
-// check with, per Service and per boot (ADR-0021). A Service is named by `key`,
+// check with, per Service and per boot. A Service is named by `key`,
 // which changes when it is recorded under another supervisor or target, and by
 // `service`, its record's name, which the stops carry.
 export type StopLog = {
@@ -87,7 +87,7 @@ type BaselineRow = {
 type StopRow = SentServiceStop & { id: number; ongoing: number; revision: number };
 
 // Opens the log in `stateDir`, apart from the records, since a stop is what
-// the Collector observed and not what a provisioner recorded (ADR-0011). `now`
+// the Collector observed and not what a provisioner recorded. `now`
 // is the clock for pruning, in epoch milliseconds, and `maxStopsPerService` how
 // many ended stops it keeps for each Service.
 export const openStopLog = async ({
@@ -306,7 +306,7 @@ const logOver = (db: Database, now: () => number, maxStopsPerService: number): S
   };
 };
 
-// launchd's facts as the times the log compares (ADR-0021). A run ended since
+// launchd's facts as the times the log compares. A run ended since
 // the last check when the Service no longer runs, when another known pid runs
 // it, as after launchd loaded it again, or when launchd started it more often
 // than one start that brought it back from a stop. A run that ended is timed

@@ -11,7 +11,7 @@ import { parseJson } from './json.ts';
 export type Pairing = { system: string; token: string };
 
 // The System this Collector reports as, the token the Hub issued it when it
-// paired (ADR-0009), and that Hub's origin, which binds the token to it.
+// paired, and that Hub's origin, which binds the token to it.
 export type SystemIdentity = Pairing & { hub: string };
 
 const TOKEN = /^[A-Za-z0-9_-]+$/u;

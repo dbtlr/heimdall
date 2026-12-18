@@ -99,4 +99,4 @@ The spool has no size limit. The Collector warns when its oldest pending content
 
 If you enable the source again, the Collector can read history that accumulated while capture was off.
 
-[Sessions and transcripts](README.md) · [Upload protocol](../spec.md#upload-protocol)
+[Sessions and transcripts](README.md) · [Upload protocol](../reference/http.md#transcript-uploads)

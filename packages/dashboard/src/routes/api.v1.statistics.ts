@@ -4,7 +4,7 @@ import { database } from '../server/database.ts';
 import { onlyGet } from '../server/only-get.ts';
 import { statisticsAnswer } from '../server/statistics.ts';
 
-// Each scale statistic's latest reading, for agents (ADR-0026).
+// Each scale statistic's latest reading, for agents.
 export const Route = createFileRoute('/api/v1/statistics')({
   server: {
     handlers: {

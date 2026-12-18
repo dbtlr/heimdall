@@ -48,4 +48,4 @@ Run `heimdall-hub silence` to see the end time. To resume early, run `heimdall-h
 
 Silences survive a Hub restart. The dashboard still shows Conditions and health. An alert still active when the silence ends can send on the next pass.
 
-[Delivery rules and failures](../spec.md#alert-delivery) · [Troubleshooting](../troubleshooting/README.md) · [User guide](../README.md)
+[Troubleshoot a missing alert](../troubleshooting/README.md#an-alert-did-not-arrive) · [User guide](../README.md)

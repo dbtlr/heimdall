@@ -64,7 +64,7 @@ The views use the owner’s rights. The Hub grants no access to the underlying t
 
 The Hub repeats the grant at startup. Default privileges cover views that a migration drops and recreates.
 
-Each view must keep `WITH (security_barrier = true)` when a migration replaces it. Any function that runs with the reader’s rights must work without reading underlying tables. See [the trust model](spec.md#trust).
+Each view must keep `WITH (security_barrier = true)` when a migration replaces it. Any function that runs with the reader’s rights must work without reading underlying tables. See [the trust model](architecture.md#what-stays-private).
 
 | If the log shows… | What happens next |
 | --- | --- |
@@ -88,7 +88,7 @@ The grant limits access to Heimdall data. PostgreSQL also assigns rights indepen
 
 ## What the views hold
 
-Use [the view and column reference](spec.md#the-insight-views) for the complete schema. The following views answer common questions.
+In `psql`, run `\dv insight.*` to list the views in your installed version. Use `\d+ insight.requests` to inspect a view’s columns and types, or `\df insight.*` for function arguments and results.
 
 | Question | Views or functions in `insight` |
 | --- | --- |
@@ -101,7 +101,7 @@ Use [the view and column reference](spec.md#the-insight-views) for the complete 
 
 The Hub refreshes stored totals, spans, bursts, and stretches in batches. Tree totals also use stored values. A new Session can appear before its totals do. Allow time for the next refresh, especially during a backlog.
 
-The views expose facts and locators. They omit prompts, responses, reasoning, tool inputs, and tool outputs. [Session tags](spec.md#session-tags) can supply a role, review seat, and launching Session ID. Working directories, repositories, branch names, and transcript paths can contain personal information.
+The views expose facts and locators. They omit prompts, responses, reasoning, tool inputs, and tool outputs. [Session tags](sessions/roles.md#tag-syntax) can supply a role, review seat, and launching Session ID. Working directories, repositories, branch names, and transcript paths can contain personal information.
 
 ## Example queries
 
@@ -148,7 +148,7 @@ ORDER BY calls DESC;
 
 ### Find Sessions during a CPU spike
 
-Use a sample’s exact timestamp for this query. For a day or more, query `insight.session_stretches` by `started_at`. A [process link](spec.md#linking-harness-processes-to-sessions) shows which process ran a Session when the match is unambiguous.
+Use a sample’s exact timestamp for this query. For a day or more, query `insight.session_stretches` by `started_at`. A process link identifies the only observed Harness process that could have run that stretch of the Session. A short process can escape sampling. Overlap alone cannot establish what caused the spike.
 
 ```sql
 SELECT pid, harness, source, session_id, stretch_started_at, stretch_ended_at
@@ -191,6 +191,6 @@ heimdall-hub transcripts show --system laptop-1 --source claude-code \
 	--generation 42 --offset 1234
 ```
 
-To read the main conversation, use `--session <id>` instead of `--request`. To select a subagent, add `--agent <id>`. See the [transcript command reference](spec.md#upload-protocol) for all options.
+To read the main conversation, use `--session <id>` instead of `--request`. To select a subagent, add `--agent <id>`. Run `heimdall-hub transcripts show --help` to list the options.
 
 [Session guide](sessions/README.md) · [Integrations](integrations/README.md) · [User guide](README.md)

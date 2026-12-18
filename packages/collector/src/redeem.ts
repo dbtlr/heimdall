@@ -4,7 +4,7 @@ import { asPairing } from './identity.ts';
 import type { Pairing } from './identity.ts';
 import { parseJson } from './json.ts';
 
-// How the Hub answered a Pairing code (ADR-0009). Only `paired` carries a
+// How the Hub answered a Pairing code. Only `paired` carries a
 // token; every other answer leaves the Collector's identity as it was.
 export type Redemption =
   | { kind: 'paired'; pairing: Pairing }

@@ -236,7 +236,7 @@ export const readServiceGlance = async (
 };
 
 // The Services attention badge: paired Services with an open Service down.
-// Service restarted notes need no action, so never count (ADR-0021).
+// Service restarted notes need no action, so never count.
 export const readServiceAttentionCount = async (sql: SQL): Promise<number> => {
   const [row]: { count: number }[] = await sql`
     SELECT count(*)::integer AS count

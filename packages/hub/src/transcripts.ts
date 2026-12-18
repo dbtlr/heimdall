@@ -11,15 +11,15 @@ export type Opened = { generation: number; kind: 'opened' } | { kind: 'deleted' 
 // reads. Ids are random rather than sequential so a database restored from a
 // backup never reissues an id it issued since: a Collector still holding one
 // is told the generation is unknown and opens another, where a reissued id
-// would splice two files (ADR-0013).
+// would splice two files.
 export const randomGenerationId = (): number => {
   const [high = 0, low = 0] = crypto.getRandomValues(new Uint32Array(2));
   return (((high >>> 11) * 2 ** 32 + low) % (2 ** 53 - 1)) + 1;
 };
 
 // Opens a new generation of a file for `system`, which is seen at `now`,
-// unless every generation already at its path was deleted on purpose
-// (ADR-0013). A path with no generation, or with one surviving, opens.
+// unless every generation already at its path was deleted on purpose.
+// A path with no generation, or with one surviving, opens.
 // `newId` draws the generation's id, again while the one drawn is taken.
 export const openGeneration = (
   sql: SQL,
@@ -80,8 +80,8 @@ export type Appended =
   | { kind: 'unknown' };
 
 // Stores a chunk at the offset the Hub holds for its generation and answers
-// the new total, in one transaction, so what the Hub acknowledges it holds
-// (ADR-0013). A chunk the Hub holds already changes nothing; one at any other
+// the new total, in one transaction, so what the Hub acknowledges it holds.
+// A chunk the Hub holds already changes nothing; one at any other
 // offset is answered with what the Hub holds. A generation `system` did not
 // open is unknown, and one deleted on purpose refuses chunks. The System is
 // seen at `now` whatever the answer.
@@ -160,7 +160,7 @@ const isDeadlock = (error: unknown): boolean =>
 // Deletes whole generations on purpose, as of `now`, and answers how many it
 // removed and their gzipped size; a dry run only answers. A deleted
 // generation keeps its row, without its content, so its path stays refused
-// once no generation there survives (ADR-0013), and the Session insight derived
+// once no generation there survives, and the Session insight derived
 // from it go in the same transaction. Refuses to run without a
 // filter, so nothing deletes every transcript by omission.
 // The projection's cleanup of stale parser versions can deadlock with a
@@ -231,7 +231,7 @@ const deleteOnce = (
     }
     // A batch the projection is storing commits first, and none starts until
     // this delete commits, so nothing derived from a deleted generation is
-    // stored behind its back (ADR-0014).
+    // stored behind its back.
     await holdProjection(tx);
     await holdSpawningLinks(tx);
     await refreshStatistics(tx, ['transcript_generations', 'transcript_chunks']);
@@ -271,7 +271,7 @@ const deleteOnce = (
       marked.push(...pass);
     }
     await forgetDeletedGenerations(tx);
-    // Nothing derived outlives its transcript (ADR-0013, ADR-0014). A Session
+    // Nothing derived outlives its transcript. A Session
     // left with no generation loses its key, and its stored rows with it.
     // Runs after the relinking above, so it reads where each generation's
     // progress rows ended up.

@@ -4,7 +4,7 @@ import { database } from '../server/database.ts';
 import { onlyGet } from '../server/only-get.ts';
 import { statisticsPassesAnswer } from '../server/statistics.ts';
 
-// The refresh passes the Hub keeps, in a bounded range (ADR-0026).
+// The refresh passes the Hub keeps, in a bounded range.
 export const Route = createFileRoute('/api/v1/statistics_/passes')({
   server: {
     handlers: {

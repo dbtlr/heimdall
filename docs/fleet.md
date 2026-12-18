@@ -14,7 +14,7 @@ This example follows Fleet’s `docs/specs/units.md`. The file paths under `apps
 | `heimdall-dashboard` | `heimdall-dashboard` | `server-1` |
 | `heimdall-collector` | `heimdall-collector` | `server-1`, `laptop-1` |
 
-Fleet selects the release, renders configuration, and sets up private network access. Each binary manages its own user Service ([ADR-0007](decisions/0007-binaries-own-their-service-config-file-holds-settings.md)).
+Fleet selects the release, renders configuration, and sets up private network access. Each binary manages its own user Service.
 
 ## Applications
 
@@ -102,7 +102,7 @@ host = "127.0.0.1"
 port = 3000
 ```
 
-The dashboard reads the database URL from the Hub’s `hub.toml` under the same account on `server-1` ([ADR-0015](decisions/0015-dashboard-is-its-own-app-reading-the-hubs-database.md)). Keep the dashboard’s ingress private. Anyone who can reach it can read its pages and API.
+The dashboard reads the database URL from the Hub’s `hub.toml` under the same account on `server-1`. Keep the dashboard’s ingress private. Anyone who can reach it can read its pages and API.
 
 ### Collector
 
@@ -286,7 +286,7 @@ After an update, repeat the command to restart the Collector with the new binary
 
 [Pair each System with the Hub](collectors/pair.md) under its `package_user`. Use the name from Fleet, including when you monitor the Hub’s own System. An unpaired Collector refuses to start and reports `not paired` in its status.
 
-The Collector stores `identity.json` in its own state directory. Leave the file out of Fleet’s templates and records. Fleet needs no per-System token in 1Password ([ADR-0009](decisions/0009-collectors-pair-with-the-hub.md)).
+The Collector stores `identity.json` in its own state directory. Leave the file out of Fleet’s templates and records. Fleet needs no per-System token in 1Password.
 
 ## Operations Fleet must run
 
@@ -307,9 +307,9 @@ The identifiers below trace the original integration requests in Fleet’s `docs
 | --- | --- |
 | A3 | Pairing removed the need to render per-System tokens. The Hub’s local and tailnet ports can stay literal values. |
 | A4 | Provide a package user on each System and manage launchd agents on macOS. |
-| M4 | [ADR-0011](decisions/0011-collectors-hold-what-provisioners-record.md) replaced the published Inventory and per-System record files with Collector commands. [Record installations](integrations/provision.md), remove obsolete records, and [report each backup run](integrations/jobs.md). Compare Fleet’s declarations with the dashboard’s records in `fleet doctor`. |
+| M4 | Use Collector commands for provisioning. [Record installations](integrations/provision.md), remove obsolete records, and [report each backup run](integrations/jobs.md). Compare Fleet’s declarations with the dashboard’s records in `fleet doctor`. |
 | A11 | Declare the dashboard Application, config template, and native Service with private ingress. |
-| A12 | A12 revised A7 when [ADR-0015](decisions/0015-dashboard-is-its-own-app-reading-the-hubs-database.md) moved `GET /api/v1/records` from the Hub to the dashboard. Direct `fleet doctor` to the dashboard’s private address. For versions that still expect the Hub, pass the dashboard address to `--hub`. |
+| A12 | A12 revised A7 when Heimdall moved `GET /api/v1/records` from the Hub to the dashboard. Direct `fleet doctor` to the dashboard’s private address. For versions that still expect the Hub, pass the dashboard address to `--hub`. |
 | A13 | Route the private web name to the dashboard. The Hub answers 404 at `/`. Keep the Hub’s ingress for Collectors. |
 
 If Fleet automates Pairing, it must issue the code on the Hub’s System and redeem it on the monitored System. An operator can use the same [Pairing procedure](collectors/pair.md) manually.

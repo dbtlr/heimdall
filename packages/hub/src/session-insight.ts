@@ -3,7 +3,7 @@ import { storable } from './storable.ts';
 
 // The Session insight every Harness's parser derives from transcripts, the
 // shape of a parser, and the bounds every parser holds a line to, so the
-// projection stores each Harness's facts the same way (ADR-0014).
+// projection stores each Harness's facts the same way.
 
 // The conversation a file belongs to: a Session's main conversation, with no
 // agent, or one of its subagents.
@@ -92,7 +92,7 @@ export type Batch = {
   transcript: boolean;
   unreadableLines: number;
   // The conversation's opening as this batch leaves it, when the batch read or
-  // closed it: its role, seat, and launching Session (ADR-0025). Absent or
+  // closed it: its role, seat, and launching Session. Absent or
   // null when the batch read none of it. Only a batch of the owner's own
   // transcript carries one.
   opening?: Opening | null;
@@ -113,8 +113,7 @@ export type FileKind = 'facts' | 'misnamed' | 'other';
 // parsed as JSON, belongs to, using its file path when needed. It returns
 // null for a line of none. A request can span several lines, as Claude Code
 // writes one per content block, and `heimdall-hub transcripts show --request`
-// prints every line it names. Bumping `version` rebuilds the Harness's rows
-// (ADR-0014).
+// prints every line it names. Bumping `version` rebuilds the Harness's rows.
 export type HarnessParser = {
   harness: string;
   holds: (path: string) => FileKind;

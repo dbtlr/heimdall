@@ -46,7 +46,7 @@ const stopOf = (row: StopRow): SystemServicesRead['stops'][number] => ({
   stoppedAt: row.stopped_at.toISOString(),
 });
 
-// Stops are observations, read apart from provisioner records (ADR-0011).
+// Stops are observations, read apart from provisioner records.
 export const readServiceStops = async (
   sql: SQL,
   {

@@ -48,7 +48,7 @@ The tables below use the defaults in `hub.toml`. Each field is optional. A table
 | `[conditions.disk]` | Percent used | 70 | 80 | 90 | 5 percentage points |
 | `[conditions.clock]` | Seconds of skew | 30 | 120 | 300 | 5 seconds |
 
-The recovery margin must be positive and smaller than the note level and each gap between adjacent levels. Disk limits cannot exceed 100. See [disk](../spec.md#system-conditions) and [clock](../spec.md#clock-skew) for the exact boundaries.
+The recovery margin must be positive and smaller than the note level and each gap between adjacent levels. Disk limits cannot exceed 100. See [disk and clock](conditions.md#disk-and-clock) for the exact boundaries.
 
 | Field | `[conditions.cpu]` | `[conditions.memory]` | `[conditions.process]` |
 | --- | --- | --- | --- |
@@ -61,9 +61,9 @@ The recovery margin must be positive and smaller than the note level and each ga
 
 A dash means the key does not apply. A duration must fit its window. Durations and windows range from 0.25 through 18,720 minutes. The note duration must be shorter than the warning duration. Its window cannot exceed the warning window.
 
-The Hub’s `[conditions.updates]` table sets `securityWarningDays` (default 3) and `rebootWarningDays` (default 7). Both accept positive values up to 3,650 days. These [age thresholds](../spec.md#identity-age-and-clearing) are separate from the Collector’s check interval.
+The Hub’s `[conditions.updates]` table sets `securityWarningDays` (default 3) and `rebootWarningDays` (default 7). Both accept positive values up to 3,650 days. These [age thresholds](conditions.md#updates) are separate from the Collector’s check interval.
 
-See [worked examples](../hub/README.md), [load evaluation](../spec.md#sustained-and-recurring-load), and [process coverage](../spec.md#hot-processes).
+See [worked examples](../hub/README.md) and [how the Hub evaluates load and processes](conditions.md#load-and-processes).
 
 ## Dashboard
 
@@ -88,6 +88,8 @@ See [worked examples](../hub/README.md), [load evaluation](../spec.md#sustained-
 
 On Linux, the default base for state is `~/.local/state` when `XDG_STATE_HOME` is empty or unset. The Collector’s identity, queue, and spool follow the state directory. The [Service logs](services.md#logs) have a separate location.
 
-The `[updates]` table controls [package checks](../spec.md#update-conditions). Each `[[sessions.sources]]` table opts into [transcript capture](../sessions/capture.md) for one source. Without a source, the Collector captures no new content. It still [uploads any backlog](../sessions/capture.md#stop-reading-a-source) from removed sources.
+The `[updates]` table controls [package checks](../collectors/README.md#change-the-package-check-interval). The default `intervalHours` is 6. The allowed range is one second (1/3600 hour) through 596 hours. Use absolute paths for `apt`, `aptListsDir`, `dpkgQuery`, `osRelease`, `rebootMarker` and `homebrewCacheDir`. The `homebrewPrefixes` array accepts up to 14 distinct absolute paths. A missing installation at a configured prefix appears as unavailable coverage.
+
+Each `[[sessions.sources]]` table opts into [transcript capture](../sessions/capture.md) for one source. Without a source, the Collector captures no new content. It still [uploads any backlog](../sessions/capture.md#stop-reading-a-source) from removed sources.
 
 [Reference](README.md) · [User guide](../README.md)

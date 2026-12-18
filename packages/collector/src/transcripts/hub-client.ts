@@ -11,7 +11,7 @@ import { parseJson } from '../json.ts';
 
 const SEND_TIMEOUT_MS = 30_000;
 
-// How the Hub answered an open (docs/spec.md, "Upload protocol"). `failed`
+// How the Hub answered an open. `failed`
 // says nothing about the request, as when the Hub is unreachable or refuses
 // the token; `refused` is a request the Hub will never take as sent.
 export type OpenAnswer =

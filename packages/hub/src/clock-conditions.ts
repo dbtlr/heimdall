@@ -174,7 +174,7 @@ const applyVerdict = async (
 };
 
 // Raises, re-levels, or clears one System's clock skew Conditions under the
-// System's row lock, so they order with the System's Reports (ADR-0005).
+// System's row lock, so they order with the System's Reports.
 const evaluateSystem = (
   sql: SQL,
   system: string,

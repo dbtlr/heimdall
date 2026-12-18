@@ -38,7 +38,7 @@ A laptop can be offline all weekend. An unexpected ten-minute gap on a server ca
 
 The Hub learns the setting from a Report. Until the first Report supplies the setting, the Hub assumes the System stays on. The setting changes the alert threshold. Sampling still pauses while the System sleeps.
 
-After a Hub outage, the Hub gives Collectors time to reconnect before raising new stale System alerts. See the [timing rules](../spec.md#system-conditions).
+After a Hub outage, the Hub gives Collectors time to reconnect before raising new stale System alerts. See the [timing rules](../reference/conditions.md#system-contact).
 
 ## Change the package check interval
 
@@ -57,7 +57,7 @@ Restart the Collector. In **Maintenance**, find the System and check for a warni
 - **Homebrew** requires the Collector account to own the installation and have the cached package information.
 - **macOS Software Update** shows unavailable coverage. The Collector cannot determine pending updates from the local cache.
 
-The Collector never refreshes package indexes, installs updates, or reboots the System. If the results look stale, check the tool that maintains the local metadata. See [package sources and update settings](../spec.md#update-conditions) for custom paths.
+The Collector never refreshes package indexes, installs updates, or reboots the System. If the results look stale, check the tool that maintains the local metadata. See [package sources and update settings](../reference/configuration.md#collector) for custom paths.
 
 ## Monitor a Docker Service
 
@@ -80,7 +80,7 @@ The Collector never refreshes package indexes, installs updates, or reboots the 
 
 The Collector queries the engine directly. Changing Docker’s CLI context has no effect. An inaccessible socket or an unsupported transport such as `tcp://` gives an unknown result. An engine that reports no such container gives a stopped result. Check the socket before you replace a container.
 
-For an application-level check, record a loopback health URL. The Collector ignores the container’s own `HEALTHCHECK`. See [Service checks](../spec.md#service-down).
+For an application-level check, record a loopback health URL. The Collector ignores the container’s own `HEALTHCHECK`. See [Service checks](../reference/conditions.md#services).
 
 ## Next steps
 

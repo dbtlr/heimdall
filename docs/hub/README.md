@@ -36,11 +36,11 @@ The gap between adjacent levels must exceed `hysteresis`. Changing only the warn
 
 | Symptom | What the Hub measures | Default behavior |
 | --- | --- | --- |
-| [Clock skew](../spec.md#clock-skew) | Time difference in either direction | Note at 30 seconds, warning at 120, alert at 300. Recovery margin is 5 seconds. |
-| [High CPU](../spec.md#sustained-and-recurring-load) | CPU across all cores, above 90% | Note after 30 busy minutes in an hour. Warning after 120 in four hours. |
-| [High memory](../spec.md#sustained-and-recurring-load) | Above 90% on Linux. Warning or critical memory pressure on macOS. | Warning after 30 busy minutes in an hour. |
-| [Hot process](../spec.md#hot-processes) | One process above half a core, excluding descendants | Same time windows as CPU. A confirmed exit clears the Condition. |
-| [Stale System](../spec.md#system-conditions) | Time since the Hub heard from a System | Over 10 minutes, or over 7 days if [the Collector reports sleep](../collectors/README.md). |
+| [Clock skew](../reference/conditions.md#disk-and-clock) | Time difference in either direction | Note at 30 seconds, warning at 120, alert at 300. Recovery margin is 5 seconds. |
+| [High CPU](../reference/conditions.md#load-and-processes) | CPU across all cores, above 90% | Note after 30 busy minutes in an hour. Warning after 120 in four hours. |
+| [High memory](../reference/conditions.md#load-and-processes) | Above 90% on Linux. Warning or critical memory pressure on macOS. | Warning after 30 busy minutes in an hour. |
+| [Hot process](../reference/conditions.md#load-and-processes) | One process above half a core, excluding descendants | Same time windows as CPU. A confirmed exit clears the Condition. |
+| [Stale System](../reference/conditions.md#system-contact) | Time since the Hub heard from a System | Over 10 minutes, or over 7 days if [the Collector reports sleep](../collectors/README.md). |
 
 For example, three 10-minute CPU spikes in the last hour can raise a note. A quiet reading now does not remove those spikes from the window. Missing samples cannot prove recovery.
 

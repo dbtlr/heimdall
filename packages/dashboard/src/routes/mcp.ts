@@ -12,7 +12,7 @@ const handler = mcpHandler({
   },
 });
 
-// The dashboard's MCP server (ADR-0027): Streamable HTTP, stateless, so POST
+// The dashboard's MCP server: Streamable HTTP, stateless, so POST
 // carries every message and the handler answers GET and DELETE with 405.
 export const Route = createFileRoute('/mcp')({
   server: {

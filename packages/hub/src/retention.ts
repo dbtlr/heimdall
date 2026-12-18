@@ -2,7 +2,7 @@ import type { SQL } from 'bun';
 
 const DAY_MS = 86_400_000;
 
-// How long the Hub keeps each kind of Vitals row (ADR-0008): raw samples for
+// How long the Hub keeps each kind of Vitals row: raw samples for
 // 14 days, and the 5-minute rollups they feed for a year.
 export const RAW_RETENTION_MS = 14 * DAY_MS;
 export const ROLLUP_RETENTION_MS = 365 * DAY_MS;
@@ -40,7 +40,7 @@ export const pruneVitals = (sql: SQL, now: number): Promise<Pruned> =>
   });
 
 // Retention follows stopped_at, not when an ended view arrives. An ongoing
-// stop stays however old it is, so a later Report can settle it (ADR-0021).
+// stop stays however old it is, so a later Report can settle it.
 export const pruneServiceStops = async (sql: SQL, now: number): Promise<number> => {
   const cutoff = new Date(now - 90 * DAY_MS);
   const deleted = await sql`DELETE FROM service_stops WHERE NOT ongoing AND stopped_at < ${cutoff}`;
@@ -48,11 +48,11 @@ export const pruneServiceStops = async (sql: SQL, now: number): Promise<number> 
 };
 
 // How long the Hub keeps a job run, counted from its `started`, unless the run
-// is among its job's latest runs (ADR-0023).
+// is among its job's latest runs.
 export const JOB_RUN_RETENTION_DAYS = 90;
 
 // How many of each job's latest runs the Hub keeps however old they are, so a
-// job that runs weekly or less often still shows its recent runs (ADR-0023).
+// job that runs weekly or less often still shows its recent runs.
 export const JOB_RUNS_KEPT_PER_JOB = 14;
 
 // Deletes the job runs past their retention at `now` (epoch milliseconds). A

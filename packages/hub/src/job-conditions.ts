@@ -49,7 +49,7 @@ const wallClock = (ms: number, timeZone: string) =>
     .toString({ smallestUnit: 'minute' })
     .replace('T', ' ');
 
-// Job overdue (ADR-0011): one of the job's scheduled times, no earlier than
+// Job overdue: one of the job's scheduled times, no earlier than
 // when the Hub first mirrored it, passed and was followed by its grace period
 // of awake time with no successful run started since.
 const overdueVerdict = ({
@@ -197,7 +197,7 @@ export const judgeJobConditions = (facts: JobConditionFacts, now: number) => {
 };
 
 // Raises and clears one System's job Conditions under the System's row lock,
-// so they order with its Reports (ADR-0005), at the time `clock` reads once
+// so they order with its Reports, at the time `clock` reads once
 // the lock is held. Nothing is judged while the System or its record set is
 // missing.
 const evaluateSystem = (sql: SQL, system: string, clock: () => number) =>

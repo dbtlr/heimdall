@@ -120,7 +120,7 @@ const spanWords = (ms: number): string => {
 
 // The Collector's `spool` line: the transcript content the Hub has not
 // acknowledged, its size and its oldest content's age, with a warning once
-// that content is more than a day old (ADR-0013). `now` is epoch milliseconds.
+// that content is more than a day old. `now` is epoch milliseconds.
 export const spoolWords = (
   spool:
     | { problem: string }

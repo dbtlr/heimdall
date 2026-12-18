@@ -1,4 +1,4 @@
-// The Session page's launch tree (ADR-0025): the outline of the Sessions a
+// The Session page's launch tree: the outline of the Sessions a
 // Session launched, and what its tree total says in each of its three states.
 
 import type {

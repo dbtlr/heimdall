@@ -4,7 +4,7 @@ description: Terms for Heimdall Systems, provisioner records, health, and agent 
 
 # Glossary
 
-Use these terms in the [user guide](README.md) and [specification](spec.md). Each entry also lists words that can cause confusion in this context.
+Use these terms in the [user guide](README.md) and [reference](reference/README.md). Each entry also lists words that can cause confusion in this context.
 
 ## Language
 

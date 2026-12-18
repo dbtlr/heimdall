@@ -103,7 +103,7 @@ const parseStat = (text: string) => {
 // A reader of the process table through /proc, reading only each process's
 // `stat` and, for a process whose command name could be a Harness's, where its
 // `exe` and `cwd` links point. It never opens the files that hold a process's
-// command line or environment (ADR-0002).
+// command line or environment.
 //
 // CPU time is user plus system for the process and for the children it has
 // waited for, so the time of a descendant that has exited still counts toward

@@ -4,7 +4,7 @@ description: "The dashboard's shared controls: which pattern answers each operat
 
 # Dashboard pattern catalog
 
-Use this catalog before you add a control. Find the operator's action, then extend the pattern that answers it. The [design contract](../../../DESIGN.md) sets the look and the signals. [ADR-0028](../../../../../docs/decisions/0028-dashboard-interactions-use-ui-sdk.md) explains why UI SDK supplies the behavior.
+Use this catalog before you add a control. Find the operator's action, then extend the pattern that answers it. The [design contract](../../../DESIGN.md) sets the look and the signals. The [dashboard agent guide](../../../AGENTS.md) covers UI SDK behavior and upgrades.
 
 ## Find the pattern for an action
 

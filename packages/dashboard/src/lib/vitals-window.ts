@@ -19,7 +19,7 @@ const ROLLUP_MS = 5 * MINUTE_MS;
 // The Vitals shown before and after the moment they surround.
 export const AROUND_MS = 30 * MINUTE_MS;
 
-// The Hub keeps raw samples this long (ADR-0008); older Vitals are 5-minute rollups.
+// The Hub keeps raw samples this long; older Vitals are 5-minute rollups.
 export const RAW_RETENTION_MS = 14 * DAY_MS;
 
 // The most averaged points a window draws, however long it is, so its read

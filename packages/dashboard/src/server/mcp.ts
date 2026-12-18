@@ -33,9 +33,8 @@ import { readSessionCosts } from './session-costs.ts';
 import { readHubRefreshPasses, readHubStatistics, readHubStatisticsDaily } from './statistics.ts';
 import { readSystemJobs, readSystemServices, readSystemVitals } from './system-read.ts';
 
-// The dashboard's MCP server (ADR-0027): read-only tools over stateless
-// Streamable HTTP, each answering from the read a page uses. The spec's MCP
-// server section is the contract.
+// The dashboard's MCP server: read-only tools over stateless
+// Streamable HTTP, each answering from the read a page uses.
 
 const FLEET_HEALTH_DESCRIPTION = [
   'Which Systems of the fleet need attention, and when the Hub last heard from each.',

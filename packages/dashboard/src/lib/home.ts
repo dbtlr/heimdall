@@ -1,7 +1,6 @@
 // What Home says before any detail: the verdict sentence and the facts behind
 // it, the item that needs the operator most, and the fleet's figures. Health is
-// the worst open level, and notes never make the fleet look unhealthy
-// (ADR-0017).
+// the worst open level, and notes never make the fleet look unhealthy.
 
 import type { Attention } from '../server/attention-types.ts';
 import type { FleetGlance } from '../server/fleet-overview-types.ts';
@@ -176,7 +175,7 @@ const joined = (parts: readonly (Phrase | string | undefined)[]): Phrase =>
 // edge takes, and a supporting line of facts the glance already holds: the
 // worst item and how long it has been open, whether anything is down, how many
 // Services are unknown when the sentence does not count them, Systems asleep,
-// a silence, failing alert delivery (ADR-0020), and notes that can wait.
+// a silence, failing alert delivery, and notes that can wait.
 // With no System to judge, it says so, and still states failing delivery.
 export const homeVerdict = (glance: VerdictInput): HomeVerdict => {
   const { attention, lanes, now } = glance;

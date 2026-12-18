@@ -115,7 +115,7 @@ const repositoryAbove = async (dir: string): Promise<string | null> => {
 // when it belongs to none or the pointer files cannot be read. This walks up to
 // the first `.git` entry and follows its pointers, reading only regular files
 // and only their first MAX_POINTER_BYTES; it never runs git and reads nothing
-// of a repository's content (ADR-0019).
+// of a repository's content.
 export const repositoryOf = async (cwd: string | null): Promise<string | null> => {
   if (cwd === null || !isAbsolute(cwd)) {
     return null;

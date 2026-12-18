@@ -49,7 +49,7 @@ const CensusSchema = z.discriminatedUnion('kind', [CompleteCensusSchema, Partial
 // means not reported, never no processes. It needs no CPU baseline and makes no
 // census claim, so it is valid with a partial census or a zero interval. More
 // than five entries, a repeated PID, or an invalid entry is a Collector bug and
-// rejects the observation, as a malformed `top` does (ADR-0004).
+// rejects the observation, as a malformed `top` does.
 export const ProcessObservationSchema = z
   .object({
     bootId: ProcessIdentitySchema.shape.bootId,

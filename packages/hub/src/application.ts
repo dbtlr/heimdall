@@ -49,7 +49,7 @@ const priceOverrides = {
 } as const;
 
 // Where `serve` and `prices update` fetch list prices from, as `priceOverrides`
-// is found; `off` stops the fetch (ADR-0024).
+// is found; `off` stops the fetch.
 const priceSource = {
   default: LITELLM_PRICE_LIST,
   description: 'URL of the public price list to fetch list prices from, or off.',

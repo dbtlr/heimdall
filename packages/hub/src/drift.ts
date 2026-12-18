@@ -174,7 +174,7 @@ export const judgeDrift = (facts: DriftFacts): Map<string, Exclude<Verdict, 'unk
 };
 
 // Raises and clears one System's Drift under the System's row lock, so it
-// orders with its Reports (ADR-0005), at the time `clock` reads once the lock
+// orders with its Reports, at the time `clock` reads once the lock
 // is held. Nothing is judged while the System has no checks or records stored,
 // or the Hub cannot read the stored checks, since then nothing says what the
 // files are now.

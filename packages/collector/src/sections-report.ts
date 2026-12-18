@@ -28,7 +28,7 @@ import type { RecordStore } from './records.ts';
 import type { UpdatesSource } from './updates/source.ts';
 
 // How long a delivered section may stand before it is sent again, so a Hub
-// restored from backup gets the System's records, runs, and checks back (ADR-0011).
+// restored from backup gets the System's records, runs, and checks back.
 export const SECTIONS_REFRESH_MS = 60 * 60_000;
 
 const MAX_KIND_LENGTH = 64;
@@ -207,7 +207,7 @@ const createSectionState = <Section, Input>({
 };
 
 // Decides when the Service stops ride a Report: whenever the log holds stops
-// the Hub has not taken (ADR-0021). A delivered Report settles the stops it
+// the Hub has not taken. A delivered Report settles the stops it
 // carried, so the log drops those that ended and sends again those that change
 // later. A failed delivery keeps them, and so does the Hub's refusal (422),
 // which holds every stop back until `refreshMs` has passed, so a log the Hub
@@ -268,7 +268,7 @@ const createStopsState = ({
 };
 
 // Decides when the job runs ride a Report: whenever the store holds runs the
-// Hub has not taken (ADR-0023). It asks the store only when another process
+// Hub has not taken. It asks the store only when another process
 // committed a write (a run recorded, pruned, or forgotten, or pairing) or
 // while the last look found held runs, so an idle Collector costs no query. A
 // delivered Report settles the runs it carried, and reading the held runs
@@ -398,9 +398,9 @@ const NO_HARNESS_PROCESSES: HarnessProcessesSource = {
   settled: () => undefined,
 };
 
-// Decides which Report carries the Collector's record set (ADR-0011), its
-// jobs' latest runs, the job runs it holds for the Hub (ADR-0023), its checks, the Harness installs it found, the Harness
-// processes it sees, and the Service stops it logged (ADR-0021). The stops are
+// Decides which Report carries the Collector's record set, its
+// jobs' latest runs, the job runs it holds for the Hub, its checks, the Harness installs it found, the Harness
+// processes it sees, and the Service stops it logged. The stops are
 // due while the log holds any the Hub has not taken. Every other section is due
 // at start, when its content may have changed and its digest differs from the
 // last one settled, and once `refreshMs` after the last one the Hub answered. The store's content

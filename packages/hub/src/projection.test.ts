@@ -188,7 +188,7 @@ const SESSION_FILES = [
 ];
 
 // Tells the Hub which Harness each of the laptop's sources runs, as every
-// Report does (ADR-0013).
+// Report does.
 const nameSources = async (
   h: Hub,
   sources = [{ harness: 'claude-code', name: 'claude-code' }],
@@ -548,7 +548,7 @@ describe('parsing as transcripts grow', () => {
     ]);
   });
 
-  // The Collector splits a line longer than its chunk limit (ADR-0013).
+  // The Collector splits a line longer than its chunk limit.
   test('a line split across chunks, and longer than the budget, is read whole', async () => {
     await using h = await startHub();
     await nameSources(h);
@@ -596,7 +596,7 @@ describe('parsing as transcripts grow', () => {
     expect(parsed).toBeGreaterThan(budgetBytes - Buffer.byteLength(linesOf(SESSION, 1)));
   });
 
-  // ADR-0013 can store a file twice, as after a Collector's state is wiped.
+  // A Collector that loses its state can upload the same file twice.
   test('a request two generations both hold counts once', async () => {
     await using h = await startHub();
     await nameSources(h);
@@ -886,7 +886,7 @@ describe('deleting transcripts', () => {
     expect([calls, subagents]).toEqual([[], []]);
   });
 
-  // The projection is always what the surviving archive yields (ADR-0014).
+  // The projection is always what the surviving archive yields.
   test('re-derives a Session from the generation that still holds it', async () => {
     await using h = await startHub();
     await nameSources(h);
@@ -1375,7 +1375,7 @@ const codexLines = (records: Record<string, unknown>[]) =>
   `${records.map((r) => JSON.stringify(r)).join('\n')}\n`;
 
 // A conversation's role, seat, and launching Session are parsed facts on its
-// Session or subagent row, from its opening messages (ADR-0025).
+// Session or subagent row, from its opening messages.
 describe('session tags', () => {
   const PARENT = '0b1c2d3e-0000-4000-8000-0000000000aa';
 

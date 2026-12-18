@@ -60,7 +60,7 @@ const rowKey = (row: Key) => JSON.stringify([row.system, row.harness, row.source
 // running), cut at the period's end, so overlapping Sessions count once and a
 // period never holds more active time than its length. The lanes draw the
 // same windows, one Session's at a time. Both read the Sessions' bursts the Hub
-// stores at each refresh (ADR-0016), so like the totals they can lag new
+// stores at each refresh, so like the totals they can lag new
 // requests until the next refresh, and so does the subagent count, read from
 // the count stored with the totals or, at the period's edge, the bursts. The
 // tools read the counts stored with the bursts, or a Session's calls in the
@@ -68,7 +68,7 @@ const rowKey = (row: Key) => JSON.stringify([row.system, row.harness, row.source
 //
 // The cost by role reads the period the cost figure reads, ending at `now`,
 // and picks the project's Sessions as the figure's totals do, so its classes
-// sum to the figure (ADR-0025).
+// sum to the figure.
 export const readProjectView = (
   sql: SQL,
   input: {
@@ -162,7 +162,7 @@ type Picked = {
 // it, or, crossing the whole period, holds a request in it, which only a
 // period shorter than the bursts' 5-minute gap can miss. A Session whose
 // first and last request lie inside the period has such a burst, as its
-// bursts hold the requests its bounds do (ADR-0016), so only a Session
+// bursts hold the requests its bounds do, so only a Session
 // crossing an edge has its bursts read. That holds only for a Session with a
 // stored totals row, which is stored with its bursts: a Session with stretches
 // but no totals has no bursts, so the shortcut would pick a Session that the

@@ -2,7 +2,7 @@
 
 The dashboard estimates what requests would cost at published model prices. The amount depends on the time window and the requests the view includes.
 
-[Trace a list-price estimate](../dashboard/session-costs.md) · [Model prices](../sessions/prices.md) · [Cost rules](../spec.md#cost)
+[Trace a list-price estimate](../dashboard/session-costs.md) · [Model prices](../sessions/prices.md) · [Cost rules](../sessions/prices.md#if-an-override-has-no-effect)
 
 ## Time windows
 
@@ -39,7 +39,7 @@ The Agents URL stores the range and time zone, the breakdown in `by`, the select
 
 ## Project activity
 
-Heimdall groups work by the repository folder name. Worktrees of one repository share a project. Two repositories with the same folder name also share a page. Outside a repository, Heimdall uses the working directory’s last folder. [ADR-0019](../decisions/0019-a-sessions-project-is-the-git-repository-of-its-working-directory.md) describes the match.
+Heimdall groups work by the repository folder name. Worktrees of one repository share a project. Two repositories with the same folder name also share a page. Outside a repository, Heimdall uses the working directory’s last folder. The Hub uses the latest repository the Collector identified for that working directory on the System. Without a match it falls back to the folder name.
 
 Active time covers the five minutes after each request, limited to the selected period. Overlap counts once. For example, requests at 10:00 and 10:03 cover eight minutes together, from 10:00 through 10:08.
 

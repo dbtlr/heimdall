@@ -61,7 +61,7 @@ describe('the harnessProcesses section', () => {
     expect(parsed.processes.map((p) => p.repository)).toEqual(['/work/project', null, undefined]);
   });
 
-  test('takes a Harness this Hub does not know (ADR-0004)', () => {
+  test('takes a Harness this Hub does not know', () => {
     expect(
       HarnessProcessesSectionSchema.safeParse({
         processes: [{ ...running, harness: 'gemini-cli' }],

@@ -106,7 +106,7 @@ const toRecord = (row: FileRow): FileRecord => ({
 const SUMMARY_SQL =
   'SELECT coalesce(sum(length(body)), 0) AS bytes, min(spooled_at) AS oldestAt FROM chunks';
 
-// The transcript spool in the state directory (ADR-0013): content read from
+// The transcript spool in the state directory: content read from
 // each source's files that the Hub has not acknowledged, and what the
 // Collector knows of each file. Content is spooled in the same transaction
 // that moves the file's read offset past it, so nothing counts as read before

@@ -1,5 +1,5 @@
 // Seeds Sessions whose session tags give them a role, a review seat, and a
-// launching Session (ADR-0025), so the Session page's launch-tree card and
+// launching Session, so the Session page's launch-tree card and
 // its cost split by role have something to show. Called from seed.ts.
 
 import { refreshSessionInsight, timeline } from '@heimdall/hub/testing';

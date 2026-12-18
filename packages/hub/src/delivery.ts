@@ -45,7 +45,7 @@ const IDENTITY_TRANSITIONS = `
   FROM condition_transitions t JOIN conditions c ON c.id = t.condition
 `;
 
-// A System a silence holds at `now` is left out of both queries (ADR-0020).
+// A System a silence holds at `now` is left out of both queries.
 // Nothing else changes when the silence ends: reconciliation sends what is
 // true then.
 const duePushes = (sql: SQL, now: number): Promise<DuePush[]> => sql`
@@ -264,7 +264,7 @@ const sendAndRecord = async (
   }
 };
 
-// One delivery pass (ADR-0020): compares the Conditions stored now with the
+// One delivery pass: compares the Conditions stored now with the
 // deliveries recorded, sends what has come due, and records it once sent. A
 // send that fails records nothing, so the next pass sends what is true then:
 // an identity that left alert in between is never pushed, and one still at

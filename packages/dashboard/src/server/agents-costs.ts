@@ -41,7 +41,7 @@ const windowsOf = (buckets: CostChart['buckets'], from: Date) =>
 
 // What requests in the period cost in each of `buckets`, per Harness, System,
 // model, and working directory, in one statement however many Sessions there
-// are. As for the Session and model totals (ADR-0016), a Session whose whole
+// are. As for the Session and model totals, a Session whose whole
 // span starts and ends inside one bucket takes its stored model totals. A
 // Session that starts before the period or crosses a bucket's edge uses the
 // window's model totals, which can reuse the stored intervals inside it. The

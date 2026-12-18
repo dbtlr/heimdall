@@ -8,8 +8,8 @@ import { epochMs } from './values.ts';
 // next Reports.
 export const MAX_SERVICE_STOPS_PER_REPORT = 1000;
 
-// One Service stop, as the Collector logs it from the supervisor's own facts
-// (ADR-0021). `stoppedAt` is when the supervisor shows the Service left its
+// One Service stop, as the Collector logs it from the supervisor's own facts.
+// `stoppedAt` is when the supervisor shows the Service left its
 // running state, and keys the stop with the Service. `startedAt` is when it ran
 // again, null while `ongoing` says it has not, and null too when the Collector
 // lost sight of the end, as across a reboot. `restarts` is how many automatic
@@ -17,7 +17,7 @@ export const MAX_SERVICE_STOPS_PER_REPORT = 1000;
 // are the supervisor's word for how the run ended and the main process's exit
 // status, null when the Collector never saw the Service stopped, since systemd
 // forgets both when the Service starts again. The result is any short word, so
-// one only a newer supervisor knows does not reject a Report (ADR-0004). A stop
+// one only a newer supervisor knows does not reject a Report. A stop
 // still under way is sent again once it ends, with the same `stoppedAt`.
 const SentServiceStopSchema = z.object({
   exitStatus: z.int32().nullable(),
@@ -58,7 +58,7 @@ const ServiceStopReadSchema = ServiceStopsSectionSchema.shape.stops.element.exte
   system: z.string(),
 });
 
-// The answer of `GET /api/v1/service-stops`, apart from the records read (ADR-0011).
+// The answer of `GET /api/v1/service-stops`, apart from the records read.
 export const ServiceStopsReadSchema = z.object({
   stops: z.array(ServiceStopReadSchema),
 });

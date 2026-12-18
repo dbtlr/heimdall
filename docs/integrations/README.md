@@ -30,4 +30,4 @@ Keep the dashboard and its API on a private network that only you can access. Ne
 | Query Sessions, requests, and Vitals with SQL | [Query the insight views](../insight-reader.md) |
 | Receive a push when a Condition reaches alert | [Configure ntfy](../hub/alerts.md) |
 
-See the [user guide](../README.md) for setup and the [specification](../spec.md) for the contracts.
+See the [user guide](../README.md) for setup and the [reference](../reference/README.md) for field names, limits and response formats.

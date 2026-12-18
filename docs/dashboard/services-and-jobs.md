@@ -36,7 +36,7 @@ See [Service status and availability](../reference/dashboard.md#service-status-a
 
 A successful exit tells you what the job reported. For a backup, also verify that you can restore the output.
 
-See [job Conditions](../spec.md#job-conditions) for grace periods and [job run history](../spec.md#job-run-history) for retention.
+See [job schedules](../reference/records.md#jobs-and-runs) for grace periods and [job Conditions and history](../reference/conditions.md#jobs) for retention.
 
 ## Plan maintenance
 

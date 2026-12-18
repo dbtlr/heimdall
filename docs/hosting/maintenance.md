@@ -43,6 +43,17 @@ On the Hub’s System, choose one command.
 | Keep transcripts and their Session insight | `heimdall-hub purge system laptop-1` |
 | Delete transcripts and their Session insight too | `heimdall-hub purge system laptop-1 --transcripts` |
 
-The Hub refuses to purge a paired System or one with a pending Pairing code. After a purge the System leaves the unpaired view. Aggregate [Hub scale history](../spec.md#hub-scale-history) remains.
+The Hub refuses to purge a paired System or one with a pending Pairing code. After a purge the System leaves the unpaired view. Aggregate [Hub scale history](../dashboard/check-the-hub.md#check-capacity-in-doctor) remains.
 
-[Full purge behavior](../spec.md#purging-a-retired-system) · [Manage individual transcripts](../sessions/archive.md) · [User guide](../README.md)
+If you reuse the System name, retained Sessions belong to that name again. With `--transcripts`, the Hub also forgets deleted paths. A Collector can upload those files again.
+
+## Remove a forgotten Service’s history
+
+**A purge permanently deletes the Service’s stop history and installed version history.** It also deletes the Service down and Service restarted Conditions, including their transitions and deliveries. No recovery message follows. Back up the database first.
+
+1. On the monitored System, run `heimdall-collector forget service webapp` with the actual Service name.
+2. Wait for the next Service check and Report. Verify that the Service is gone from the [records API](../integrations/records.md). A stop still in transit can bring its history back.
+3. On the Hub’s System, run `heimdall-hub purge service laptop-1 webapp` with the correct System and Service names. The command refuses a Service the Hub still has a readable record for.
+4. Check that **Activity** no longer lists those stops.
+
+[Manage individual transcripts](../sessions/archive.md) · [User guide](../README.md)

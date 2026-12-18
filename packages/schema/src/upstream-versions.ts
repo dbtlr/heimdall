@@ -1,7 +1,7 @@
 import type { UpdateManager } from './updates-section.ts';
 import { freshUpdateTime, UPDATE_METADATA_MAX_AGE_MS } from './updates-section.ts';
 
-// A version read loosely (ADR-0022): its numeric core, its channel, and the
+// A version read loosely: its numeric core, its channel, and the
 // numbers inside the part after its first `-`. The channel is that part with
 // each run of digits standing for any number, so `alpine3.20` and
 // `alpine3.21` share the channel `alpine#.#` while `alpine3.20-perl` has its

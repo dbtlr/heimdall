@@ -34,8 +34,8 @@ const MAX_PATH_LENGTH = 4096;
 export const MAX_CHECK_DETAIL_LENGTH = 200;
 
 // A file that does not match, as the Collector sends it. The state is any short
-// word, so a state only a newer Collector knows does not reject a Report
-// (ADR-0004). `since` is when the Collector's clock first saw the file in this
+// word, so a state only a newer Collector knows does not reject a Report.
+// `since` is when the Collector's clock first saw the file in this
 // state.
 const SentFileCheckSchema = z.object({
   path: z.string().min(1).max(MAX_PATH_LENGTH),
@@ -48,8 +48,8 @@ const SentFileCheckSchema = z.object({
 export const ServiceImageSchema = text(512);
 
 // One check of a Service, as the Collector sends it. The kind and state are any
-// short word, so one only a newer Collector knows does not reject a Report
-// (ADR-0004). `detail` says in a few words what the check found, such as
+// short word, so one only a newer Collector knows does not reject a Report.
+// `detail` says in a few words what the check found, such as
 // `ActiveState=failed`. `since` is when the Collector's clock first saw the
 // check in this state.
 const SentServiceCheckSchema = z.object({
@@ -64,7 +64,7 @@ const SentServiceCheckSchema = z.object({
 // A files record the Collector hashed, with the digest of the record it read.
 // The Hub trusts the Collector's verdict on a record's files only when its
 // digest equals that of the record the Hub mirrors, since the two can differ
-// while a change travels (ADR-0011).
+// while a change travels.
 const SentFileRecordSchema = z.object({
   digest: z.string().regex(/^[0-9a-f]{64}$/u),
   record: z.string().regex(RECORD_NAME),

@@ -11,8 +11,8 @@ import { parseJson } from './json.ts';
 export const QUEUE_CAPACITY = 5760;
 
 // Samples waiting for the Hub, kept on disk so a restart during a Hub outage
-// loses nothing. Keyed and read in order of `t`, like the Hub's own store
-// (ADR-0004), but trimmed in order of arrival, so a clock that steps back still
+// loses nothing. Keyed and read in order of `t`, like the Hub's own store,
+// but trimmed in order of arrival, so a clock that steps back still
 // queues new samples.
 export type SampleQueue = {
   append: (sample: VitalsSample) => void;

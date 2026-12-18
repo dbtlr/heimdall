@@ -6,7 +6,7 @@ import { lockTimeoutOption } from './migration-wait.ts';
 import { issueCode, showCode, unpair as unpairSystem } from './pairing.ts';
 
 // `heimdall-hub pair <system>`: issues a Pairing code for the System, replacing
-// any code it held, and says how to redeem it (ADR-0009).
+// any code it held, and says how to redeem it.
 export const pairAction: ActionHandler<typeof pair> = async ({
   args,
   host,

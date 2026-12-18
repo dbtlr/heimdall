@@ -10,7 +10,7 @@ const MINUTE = 60_000;
 
 // `heimdall-hub silence [system]`: with a System and `--for`, holds delivery
 // for it until then; with `--clear`, ends its silence; with no System, lists
-// the silences holding delivery (ADR-0020). A silence never hides a Condition.
+// the silences holding delivery. A silence never hides a Condition.
 export const silenceAction: ActionHandler<typeof silence> = async ({
   args,
   options,
