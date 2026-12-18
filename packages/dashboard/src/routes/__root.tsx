@@ -28,7 +28,7 @@ const readFleetSummary = async () => {
   }
 };
 
-// The count of Services down or restarted beside Services. A failed read
+// The count of Services down beside Services. A failed read
 // shows none rather than failing every page: a failed root read would replace
 // the whole layout, its navigation and refresh included, with an error.
 const readServiceAttentionCount = async () => {

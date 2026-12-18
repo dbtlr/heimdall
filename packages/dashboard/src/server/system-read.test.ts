@@ -181,7 +181,7 @@ test('a restart leaves a passing Service up and a Service down takes precedence 
   expect(found.services.map(({ service, version }) => [service, version])).toEqual(
     page.map(({ name, version }) => [name, version]),
   );
-  expect(page.map(({ status }) => status)).toEqual(['down', 'restarted', 'unknown']);
+  expect(page.map(({ status }) => status)).toEqual(['down', 'up', 'unknown']);
   expect(found.services[0]).toMatchObject({
     down: { id: down, raisedAt: iso(-60), reason: 'Stopped.' },
     restarted: { raisedAt: iso(-100) },

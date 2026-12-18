@@ -47,7 +47,7 @@ test('the header draws the bridge, star, and serif wordmark on the plum bar', as
     /class="[^"]*font-serif[^"]*text-bar-wordmark[^"]*"[^>]*>[\s\S]*Heimdall/u,
   );
   // The badge and jump box sit inside the header's ink.
-  expect(header).toContain('2 Services down or restarted');
+  expect(header).toContain('>2 Services down</span>');
   expect(header).toContain('role="combobox"');
 });
 
@@ -56,9 +56,10 @@ const tabBar = (html: string) => /<nav[^>]*data-bottom-bar[\s\S]*?<\/nav>/u.exec
 test('the phone bar announces the Services count and hides the badge at zero', async () => {
   const populated = tabBar(await render(123));
   expect(populated).toContain('>123</span>');
-  expect(populated).toContain('123 Services down or restarted');
+  expect(populated).toContain('>123 Services down</span>');
+  expect(tabBar(await render(1))).toContain('>1 Service down</span>');
   const empty = tabBar(await render(0));
   expect(empty).toContain('>Services</span>');
   expect(empty).not.toContain('>0</span>');
-  expect(empty).not.toContain('Services down or restarted');
+  expect(empty).not.toContain('Services down');
 });

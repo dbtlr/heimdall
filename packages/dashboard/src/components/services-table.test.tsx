@@ -19,8 +19,10 @@ const HOUR = 3_600_000;
 const row = (name: string, status: ServiceSummary['status'], more: Partial<ServiceSummary> = {}) =>
   ({
     downSince: undefined,
+    lastKnownAt: undefined,
     latestStopAt: undefined,
     name,
+    restarted: false,
     status,
     system: 'server-1',
     update: undefined,
@@ -28,13 +30,14 @@ const row = (name: string, status: ServiceSummary['status'], more: Partial<Servi
     ...more,
   }) satisfies ServiceSummary;
 
-// A failed check, a recovered restart, a Service without enough evidence, and
-// a healthy one.
+// A failed check, a recovered restart, a Service without enough evidence, a
+// healthy one, and one whose System sleeps on passing checks.
 const FIXTURE = [
   row('api', 'down', { downSince: NOW - 3 * HOUR }),
-  row('worker', 'restarted', { latestStopAt: NOW - HOUR / 3 }),
+  row('worker', 'up', { latestStopAt: NOW - HOUR / 3, restarted: true }),
   row('cache', 'unknown', { system: 'laptop-1', version: null }),
   row('web', 'up'),
+  row('sync', 'up', { lastKnownAt: NOW - 9 * HOUR, system: 'laptop-1' }),
 ];
 
 const render = async () => {
@@ -68,7 +71,7 @@ const text = (html: string) => html.replaceAll(/<[^>]+>/gu, '');
 test('each Service row says its status in words beside the shared mark', async () => {
   const rows = await render();
   expect(text(rows.api ?? '')).toContain('Down 3 h');
-  expect(text(rows.worker ?? '')).toContain('Restarted');
+  expect(text(rows.worker ?? '')).toContain('Up');
   expect(text(rows.cache ?? '')).toContain('Unknown');
   expect(text(rows.web ?? '')).toContain('Up');
   // Square for down, diamond for a restart note, hollow ring for unknown,
@@ -81,10 +84,19 @@ test('each Service row says its status in words beside the shared mark', async (
   expect(rows.web).toMatch(/class="[^"]*fill-status-good[^"]*"[^>]*><circle/u);
 });
 
-test('a recovered restart is a note, never inferred as up', async () => {
+test('a recovered restart reads up on current checks, with the restart noted beside it', async () => {
   const { worker = '' } = await render();
+  expect(worker).toContain('>Up</span>');
+  expect(worker).toMatch(/class="[^"]*fill-status-good[^"]*"[^>]*><circle/u);
+  expect(text(worker)).toContain('Restarted');
   expect(worker).toContain('fill-status-warning');
-  expect(text(worker)).not.toMatch(/\bUp\b/u);
+});
+
+test('checks held while a System sleeps read as last known, without the fresh up dot', async () => {
+  const { sync = '' } = await render();
+  expect(text(sync)).toContain('Last known up');
+  expect(sync).not.toContain('fill-status-good');
+  expect(sync).toMatch(/class="[^"]*fill-none[^"]*stroke-muted-foreground[^"]*"[^>]*><circle/u);
 });
 
 test('a down Service names its status in the alert text color', async () => {

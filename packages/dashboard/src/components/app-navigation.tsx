@@ -18,7 +18,7 @@ const TAB_PATHS: Record<PhoneTab, '/' | '/agents' | '/more' | '/services' | '/ac
   services: '/services',
 };
 
-// The count of Services down or restarted, hidden at zero; screen readers get
+// The count of Services down, hidden at zero; restarts never add to it; screen readers get
 // it in words. It sits beside the Services label in the top bar. With `corner`
 // it sits on the corner of the phone bar's Services icon, placed from the
 // tab's center, so the count adds no width to its tab and the five tabs stay
@@ -41,7 +41,9 @@ export function ServicesBadge({ corner = false }: { corner?: boolean }) {
       >
         {count}
       </span>
-      <span className="sr-only">{count} Services down or restarted</span>
+      <span className="sr-only">
+        {`${String(count)} ${count === 1 ? 'Service' : 'Services'} down`}
+      </span>
     </>
   );
 }
