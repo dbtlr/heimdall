@@ -1,12 +1,12 @@
 # Dashboard history and charts
 
-The dashboard shows recent changes on Home, fleet history on Activity, and detailed measurements on each System. The [slow build guide](../dashboard/investigate-load.md) follows a single sample across these views.
+The dashboard shows recent changes on Home below 1024 px, fleet history on Activity, and detailed measurements on each System. The [slow build guide](../dashboard/investigate-load.md) follows a single sample across these views.
 
 ## Change lists
 
 | View | Period | Grouping |
 | --- | --- | --- |
-| Home, **What changed** | Last 24 hours | Up to five groups across paired Systems. Related changes within ten minutes can share a row. |
+| Home, **What changed**, below 1024 px | Last 24 hours | Up to five groups across paired Systems. Related changes within ten minutes can share a row. |
 | Activity | 24 hours, 7 days by default, or 30 days | Changes on the same System within two minutes of the group’s first change share a row. |
 | System, **Activity** | Last 7 days | The same grouping for one System. **Longer ranges and filters** opens Activity with that System selected. |
 

@@ -32,6 +32,9 @@ const lane = (
     name,
     services: {
       total: services.length,
+      unknown: services.filter(
+        ({ current, down = false, held }) => !down && !countsAsUp({ asleep, current, down, held }),
+      ).length,
       up: services.filter(({ current, down = false, held }) =>
         countsAsUp({ asleep, current, down, held }),
       ).length,

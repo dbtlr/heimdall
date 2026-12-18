@@ -16,9 +16,9 @@ const PATH = '/services';
 const PAGE = { dark: 'rgb(10, 15, 24)', light: 'rgb(251, 250, 247)' } as const;
 const BAR = 'rgb(35, 29, 54)';
 type Scheme = keyof typeof PAGE;
-// Phone widths show the tab bar; from 640 px the top bar holds the sections.
-const PHONE_WIDTHS = [320, 390, 430];
-const WIDE_WIDTHS = [640, 768, 1024, 1440];
+// Below 1024 px the tab bar shows; from 1024 px the top bar holds the sections.
+const PHONE_WIDTHS = [320, 390, 430, 640, 768];
+const WIDE_WIDTHS = [1024, 1440];
 // The tab bar as rendered: Daylight's opaque page surface under a fine rule,
 // with the current tab in link ink, bolder and with a heavier stroke, and
 // Dusk's translucent plum, shadow, blur and plum ink, as Dusk drew it before.
@@ -365,7 +365,7 @@ const cases: Record<string, () => Promise<void>> = {
     await expectFirstFrame(await visit(context), 'dark', 'default');
     assert.deepEqual(errors, []);
   },
-  'the header stays plum and only the phone bar follows the theme below 640 px': async () => {
+  'the header stays plum and only the phone bar follows the theme below 1024 px': async () => {
     const results = await Promise.allSettled(
       [...PHONE_WIDTHS, ...WIDE_WIDTHS].flatMap((width) =>
         (['dark', 'light'] as const).map(async (scheme) => {

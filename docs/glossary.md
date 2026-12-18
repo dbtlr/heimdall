@@ -12,7 +12,7 @@ Use these terms in the [user guide](README.md) and [reference](reference/README.
 
 ### Fleet and communication
 
-**fleet**: The set of Systems one person monitors. Capitalized, Fleet names one [provisioner](fleet.md).
+**fleet**: The set of Systems one person monitors. **Fleet**, the dashboard page, is the overview of that fleet from 1024 px, whichever provisioner records its Systems. Elsewhere, capitalized, Fleet names one [provisioner](fleet.md).
 
 _Avoid_: cluster, estate, inventory
 

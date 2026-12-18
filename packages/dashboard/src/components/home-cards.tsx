@@ -17,14 +17,16 @@ const ROW = 'border-t first:border-t-0';
 const ROW_LINE = 'flex min-w-0 items-baseline justify-between gap-3';
 
 // One of Home's cards: an eyebrow heading, an optional link at its right, and
-// its body.
+// its body. A Fleet frame takes a `section` heading, the page's 16 px heading.
 export function HomeCard({
   children,
+  heading = 'eyebrow',
   id,
   link,
   title,
 }: {
   children: ReactNode;
+  heading?: 'eyebrow' | 'section';
   id: string;
   link?: ReactNode;
   title: string;
@@ -32,7 +34,14 @@ export function HomeCard({
   return (
     <section aria-labelledby={id} className="min-w-0 card-surface rounded-xl border px-4 py-3.5">
       <div className="mb-2 flex items-baseline justify-between gap-3">
-        <h2 className="text-[13px] font-semibold text-muted-foreground" id={id}>
+        <h2
+          className={
+            heading === 'section'
+              ? 'text-base font-semibold'
+              : 'text-[13px] font-semibold text-muted-foreground'
+          }
+          id={id}
+        >
           {title}
         </h2>
         {link}

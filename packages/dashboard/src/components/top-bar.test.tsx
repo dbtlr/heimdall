@@ -63,3 +63,56 @@ test('the phone bar announces the Services count and hides the badge at zero', a
   expect(empty).not.toContain('>0</span>');
   expect(empty).not.toContain('Services down');
 });
+
+const navAt = async (path: string) => {
+  const root = createRootRoute({
+    component: () => (
+      <ServiceAttentionCount value={0}>
+        <TopBar
+          fleet={undefined}
+          loadJumpIndex={() =>
+            Promise.resolve({ projects: [], services: [], sessions: [], systems: [] })
+          }
+        />
+        <AppNavigation />
+      </ServiceAttentionCount>
+    ),
+  });
+  const router = createRouter({
+    history: createMemoryHistory({ initialEntries: [path] }),
+    routeTree: root,
+  });
+  await router.load();
+  const html = renderToStaticMarkup(<RouterProvider router={router} />);
+  const desktop = /<nav[^>]*aria-label="Main navigation"[^>]*>[\s\S]*?<\/nav>/u.exec(html)?.[0];
+  return { desktop: desktop ?? '', phone: tabBar(html) };
+};
+
+const links = (nav: string) =>
+  [...nav.matchAll(/<a[^>]*href="([^"]*)"[^>]*>([^<]*)/gu)].map(([, href, label]) => [href, label]);
+
+test('from 1024 px the top bar leads to Fleet and its sections; below it the bottom bar takes over', async () => {
+  const { desktop, phone } = await navAt('/jobs');
+  expect(desktop).toMatch(/^<nav[^>]*class="[^"]*\bhidden\b[^"]*\blg:flex\b/u);
+  expect(links(desktop)).toEqual([
+    ['/', 'Fleet'],
+    ['/services', 'Services'],
+    ['/jobs', 'Jobs'],
+    ['/agents', 'Agents'],
+    ['/maintenance', 'Maintenance'],
+    ['/activity', 'Activity'],
+  ]);
+  expect(desktop).toMatch(
+    /aria-current="page"[^>]*href="\/jobs"|href="\/jobs"[^>]*aria-current="page"/u,
+  );
+  expect(phone).toMatch(/^<nav[^>]*class="[^"]*\blg:hidden\b/u);
+  expect(phone).toMatch(
+    /aria-current="page"[^>]*href="\/more"|href="\/more"[^>]*aria-current="page"/u,
+  );
+});
+
+test('a System page marks Fleet on desktop and Home on a phone', async () => {
+  const { desktop, phone } = await navAt('/systems/server-1');
+  expect(desktop).toMatch(/aria-current="page"[^>]*href="\/"|href="\/"[^>]*aria-current="page"/u);
+  expect(phone).toMatch(/aria-current="page"[^>]*href="\/"|href="\/"[^>]*aria-current="page"/u);
+});

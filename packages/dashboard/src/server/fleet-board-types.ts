@@ -4,7 +4,10 @@
 // are the phone Home's, taken from the same glance at the same clock. Every
 // list is bounded and says how many it left out. Times are epoch milliseconds.
 
+import type { ConditionLevel } from '@heimdall/schema';
+
 import type { DiskForecast } from '../lib/disk-forecast.ts';
+import type { TileResource } from '../lib/fleet-tile.ts';
 import type { Actionable } from '../lib/home.ts';
 import type { PeriodTotals } from './agents-overview-types.ts';
 import type { Gap, CpuBucket, LaneStatus } from './fleet-overview-types.ts';
@@ -36,7 +39,8 @@ export type ServiceFigures = {
 // A System's recorded jobs by state, as Home's Jobs card states them.
 export type JobFigures = Record<JobState, number> & { total: number };
 
-// The fullest mount of a System with a known size, as of its newest reading.
+// The mount a System's Disk meter reads, as of its newest reading: the one its
+// worst open Low disk Condition names, else the fullest with a known size.
 export type FullestDisk = {
   mount: string;
   totalBytes: number;
@@ -57,6 +61,9 @@ export type FleetSystemRow = {
   gaps: Gap[];
   jobs: JobFigures;
   lastSeenAt: number | undefined;
+  // The worst open level on each resource the row draws, from that resource's
+  // own Conditions, so a failing job leaves the CPU trace neutral.
+  levels: Partial<Record<TileResource, ConditionLevel>>;
   latest:
     | { cpuBusyPercent: number; current: boolean; memoryUsedPercent: number | undefined; t: number }
     | undefined;
@@ -119,6 +126,9 @@ export type DiskOutlook = {
   // Whether the reading is older than the quiet limit, so dates count from it.
   fromNewestReading: boolean;
   forecast: DiskForecast;
+  // The level of the Low disk Condition open on this mount, so the outlook
+  // colors it as the System's row does.
+  level: ConditionLevel | undefined;
   mount: string;
   spanMs: number;
   system: string;

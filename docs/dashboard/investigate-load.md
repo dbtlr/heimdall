@@ -20,7 +20,7 @@ A pin is useful even when the Hub raised no Condition. A short spike can fit ent
 3. Check the sample time against the build log. The nearest available reading may precede the time you pinned.
 4. If memory use rose, look for a process that held a large share of memory. Compare it with an earlier sample.
 
-If the link is missing, the Hub may have no nearby reading. Open **Systems** and choose the System. Inspect the gap on its chart. A gap gives no evidence of idle CPU.
+If the link is missing, the Hub may have no nearby reading. Choose the System on **Fleet**, or on **Home** on a phone. Inspect the gap on its chart. A gap gives no evidence of idle CPU.
 
 ## Compare agent work
 

@@ -9,6 +9,7 @@ The dashboard estimates what requests would cost at published model prices. The 
 | View | What the amount covers |
 | --- | --- |
 | Home, **Agents** total | Requests since midnight in the viewer’s time zone |
+| Fleet, **Agent work** total and project rows | Requests since midnight in the viewer’s time zone, including completed Sessions |
 | Home, running Session row | The entire Session |
 | Agents | Requests in the selected period, including subagents and retained work from unpaired Systems |
 | Project | The project’s requests in the selected period |

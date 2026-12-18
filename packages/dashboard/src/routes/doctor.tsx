@@ -94,7 +94,7 @@ function Doctor() {
   return (
     <main className={`${contentFrame('wide')} pb-8`}>
       {overview ? (
-        <Link className="mt-1 flex min-h-11 items-center text-sm text-link sm:hidden" to="/more">
+        <Link className="mt-1 flex min-h-11 items-center text-sm text-link lg:hidden" to="/more">
           ‹ More
         </Link>
       ) : (

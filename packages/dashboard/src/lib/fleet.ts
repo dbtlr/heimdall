@@ -67,16 +67,14 @@ export const deliveryFailingShown = ({
     : undefined;
 
 // What the bars say of the fleet on every page: the open count at each level,
-// the worst level that asks for action, how many Systems are paired, and
-// whether the verdict shows, which waits, as on Home, for a paired System to
-// report.
+// how many Systems are paired, and whether the verdict shows, which waits, as
+// on Home, for a paired System to report.
 export const fleetSummary = (glance: Pick<FleetGlance, 'attention' | 'lanes'>) => {
   const { counts } = fleetAttention(glance.attention);
   return {
     counts,
     systems: glance.lanes.length,
     verdictShown: emptyFleetText(glance.lanes) === undefined,
-    worst: worstActionLevel(counts),
   };
 };
 

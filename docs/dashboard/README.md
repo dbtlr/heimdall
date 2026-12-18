@@ -1,6 +1,6 @@
 # Use the dashboard
 
-Start on **Home** to see which Systems need attention and what work is running. If this is your first visit, [connect a Collector](../getting-started/README.md) before you look for readings.
+Start on the landing page to see which Systems need attention and what work is running. From 1024 px it is **Fleet**, with a row per System. On a narrower screen it is **Home**, a short briefing with the bottom tabs. If this is your first visit, [connect a Collector](../getting-started/README.md) before you look for readings.
 
 ## Choose a task
 
@@ -16,20 +16,20 @@ Start on **Home** to see which Systems need attention and what work is running. 
 
 ## Read the fleet verdict
 
-1. On **Home**, check whether the Hub has heard from the paired Systems. A System with **No Report yet** has no readings to assess.
-2. Look under **Needs attention**. An alert calls for action now. A warning calls for action this week. Notes alone leave the System healthy. Home calls the fleet healthy only when every Service counts as up, using a sleeping System's last known checks. When any Service is neither up nor down, Home says how many are unknown.
-3. Open the highest priority Condition. Read the evidence, the time of the last observation, and the suggested next step.
+1. On **Fleet** or **Home**, check whether the Hub has heard from the paired Systems. A System with **No Report yet** has no readings to assess.
+2. On **Fleet**, read the alerts and warnings under the counts. On **Home**, look under **Needs attention**. An alert calls for action now. A warning calls for action this week. Notes alone leave the System healthy. Home calls the fleet healthy only when every Service counts as up, using a sleeping System's last known checks. When any Service is neither up nor down, Home says how many are unknown.
+3. Open the highest priority Condition. On **Fleet**, its line leads to the evidence: **View runs**, **View checks**, or **View Condition**. Read the evidence, the time of the last observation, and the suggested next step.
 4. After you take action on the System, check for a new reading. Open **Activity** to confirm when the Hub cleared the Condition.
 
 A silence pauses alert delivery for a System. Its Conditions stay visible. If messages stop arriving, check **Hub status** for delivery errors.
 
 ## Find a System or Session
 
-On a desktop, press `/` outside an input field to focus the search box. On a phone, open **More** and use **Jump to**.
+From 640 px, press `/` outside an input field to focus the search box. On a phone, open **More** and use **Jump to**.
 
 Type a System, Service, or project name, or the start of a Session ID. The arrow keys move between matches. Enter opens a match. Escape clears the search.
 
-If the search omits older work, open the System’s history. To find a retired System, show unpaired Systems below the paired list on **Home** or **Systems**.
+If the search omits older work, open the System’s history. To find a retired System, show unpaired Systems below the paired list on **Fleet** or **Home**.
 
 See the [dashboard reference](../reference/dashboard.md) for page addresses, counts, refresh intervals, and saved views.
 

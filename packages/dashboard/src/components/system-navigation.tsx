@@ -68,9 +68,9 @@ export function SystemNavigationHeader({
         <div className="flex min-h-14 items-center gap-3">
           <Link
             className="flex min-h-11 shrink-0 items-center text-base text-muted-foreground lg:hidden"
-            to="/systems"
+            to="/"
           >
-            ‹ Systems
+            ‹ Home
           </Link>
           <h1 className="min-w-0 flex-1 text-2xl font-semibold wrap-anywhere">{current}</h1>
           {selected !== undefined && (

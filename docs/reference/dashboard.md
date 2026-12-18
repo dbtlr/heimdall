@@ -10,8 +10,9 @@ Paths start at the dashboard’s private address. The default is `http://127.0.0
 
 | Page | Path | Scope |
 | --- | --- | --- |
-| Home | `/` | Fleet verdict, attention, agent work, changes, maintenance, and jobs |
-| Systems | `/systems` | System tiles without Home’s running Session count |
+| Fleet | `/` from 1024 px | Counts in context, alerts and warnings, a row per paired System, agent work, latest runs, and disk outlook |
+| Home | `/` below 1024 px | Fleet verdict, attention, agent work, System tiles, maintenance, changes, and jobs |
+| Systems | `/systems` | Redirects to `/`, keeping `unpaired` |
 | System | `/systems/<name>` | Vitals, Sessions, records, and changes |
 | Condition | `/systems/<name>/conditions/<id>` | One occurrence, including its level changes and recovery |
 | Services | `/services` | Status and installed versions across paired Systems |
@@ -26,7 +27,7 @@ Paths start at the dashboard’s private address. The default is `http://127.0.0
 | Doctor | `/doctor` | Hub capacity and recorded levels |
 | More | `/more` | Additional destinations, search, and versions on a phone |
 
-On a phone, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. On wider screens, the footer links to **Hub status** and **Doctor**. **Jobs** is a tab under **Services** and a link under **More**.
+From 1024 px, the top bar contains **Fleet**, **Services**, **Jobs**, **Agents**, **Maintenance**, and **Activity**, and the footer links to **Hub status** and **Doctor**. Below 1024 px, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. **More** lists **Jobs**, **Maintenance**, the jump box, **Hub status**, **Doctor**, and the dashboard version. The jump box also sits in the top bar from 640 px. A System or Condition page belongs to **Fleet** in the top bar and to **Home** in the bottom bar.
 
 The jump box loads the name index on first focus. When you focus it again, it reloads the index only if the cached copy is at least a minute old. It returns up to ten matches. Within each kind, a match at the start of a name comes first.
 
@@ -34,6 +35,30 @@ The jump box loads the name index on first focus. When you focus it again, it re
 - **Services** come from paired Systems.
 - **Projects** require a request in the last 30 days.
 - **Sessions** require transcript activity in the last 30 days. Search uses the start of the Session ID.
+
+## Fleet board
+
+From 1024 px, `/` shows **Fleet**. It uses the same snapshot rules and counts as Home below 1024 px.
+
+The first line gives each count against its whole: Systems reporting, with those asleep, not heard from, and without a Report; Services down, up, unknown, and last known; jobs failing, overdue, passed, and not run yet; and, once the browser’s time zone is known, Sessions running. A running Session had a request in the last five minutes. Failing alert delivery appears below the counts with a link to **Hub status**.
+
+Open alerts, then warnings, follow on a line each. Notes and Service restarted notes never appear there, and a day with none shows no band. Each line names the Condition, subject, and System. A job’s line gives its last success, **No successful run recorded**, or **No run recorded**. Other lines give how long the Condition has been open. The line opens the evidence:
+
+| Condition | Action | Destination |
+| --- | --- | --- |
+| Job failing or Job overdue | **View runs** | `/jobs?system=<system>&job=<job>` |
+| Service down | **View checks** | The Service page |
+| Any other | **View Condition** | The Condition page |
+
+The board shows up to 8 lines and counts the rest. **Show all** adds `exceptions=all` to the address. **Systems** has one row per paired System in name order. Each row shows the worst open level in words, Last seen, CPU over six hours with the newest reading, memory, the Disk meter’s mount, Services and jobs by state, and up to three projects with a running Session. Only a CPU Condition colors the CPU trace, and only a memory or Low disk Condition colors its meter. A failing job marks the row’s status and **Jobs**, not the trace. A reading older than two minutes is muted and dated. A System asleep or never heard from says so across the three Vitals columns. **Healthy** needs a current Report and every Service known.
+
+Three frames follow:
+
+| Frame | Shows | Limit |
+| --- | --- | --- |
+| **Agent work** | Today’s list-price cost since local midnight, what is usually spent by now, and the costliest projects. A partly priced amount reads **At least**, and an unpriced one reads **No list price**. | 6 projects, then the rest summed. **All agent work** opens Agents. |
+| **Latest runs** | Each recorded job’s latest outcome, failing first, each opening **View runs**. | 8 jobs, then a count and **Show all jobs**. |
+| **Disk outlook** | Each mount’s use and an estimate of when it reaches the Hub’s next Low disk limit, fitted to up to seven days. | 6 mounts, then a count. **Show all** adds `disks=all`. |
 
 ## Home and System tiles
 
@@ -51,9 +76,11 @@ The Hub sets each [Condition level](conditions.md). The worst open level on a pa
 | Break in the CPU line | The Hub has no Vitals for that interval. |
 | Disk meter | The mount with the worst Low disk Condition, otherwise the fullest mount. |
 
+A tile states a System's status by the same rule as its Fleet row. It names the worst open alert or warning first. Otherwise it says **No Report yet**, **Asleep** with how long the System has been quiet, **Not reporting** when the Hub has not heard from it within two minutes or holds no Vitals from it, or the count of unknown Services, such as **1 Service unknown**. **Healthy** needs a current Report and every Service known. A tile for a System that is no longer paired says **Unpaired**.
+
 Home shows the newest five groups of changes from the past 24 hours. It also shows up to six jobs before the expansion link. The [history reference](dashboard-history.md) explains why Activity can show more changes.
 
-Home and Systems hide unpaired Systems by default. Adding `?unpaired` shows their retained history separately. Their Conditions do not affect the fleet verdict. Archived agent work can still contribute to the [Agents totals](dashboard-sessions.md).
+Fleet and Home hide unpaired Systems by default. Adding `?unpaired` shows their retained history separately. A `/systems` bookmark opens `/` and keeps `?unpaired`. Their Conditions do not affect the fleet verdict. Archived agent work can still contribute to the [Agents totals](dashboard-sessions.md).
 
 ## Service status and availability
 

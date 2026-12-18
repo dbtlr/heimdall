@@ -49,7 +49,7 @@ For a remote Hub, replace `hub.example` with its private network name. The Hub l
 
 ## Check that the Hub receives samples
 
-1. In the dashboard, open **Systems**. On a phone, open **More** first.
+1. Open the dashboard. **Fleet** lists every paired System, and on a phone **Home** shows a tile for each.
 2. Select **laptop-1**.
 3. Check that the latest CPU and memory readings are newer than the time you started the Collector.
 

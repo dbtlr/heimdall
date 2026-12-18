@@ -4,7 +4,7 @@ import { BellOff, Moon } from 'lucide-react';
 
 import { laneSummary } from '../lib/attention.ts';
 import { LEVEL_STROKE } from '../lib/conditions.ts';
-import { cpuTraceLevel, diskReading, resourceLevels, tileStatusWords } from '../lib/fleet-tile.ts';
+import { cpuTraceLevel, diskReading, resourceLevels, tileStatus } from '../lib/fleet-tile.ts';
 import type { SystemTile } from '../lib/fleet-tile.ts';
 import { runningChip } from '../lib/home-agents.ts';
 import { ownHarnessColor } from '../lib/lane.ts';
@@ -12,7 +12,7 @@ import { sparklineAreaPath, sparklinePath } from '../lib/sparkline.ts';
 import { formatSpanShort, silenceLeft } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import { QUIET_AFTER_MS } from '../server/fleet-overview-types.ts';
-import type { SystemGlance } from '../server/fleet-overview-types.ts';
+import type { CpuBucket, Gap, SystemGlance } from '../server/fleet-overview-types.ts';
 import type { TileGlance } from '../server/home-types.ts';
 import type { SessionKey } from '../server/session-view-types.ts';
 import {
@@ -35,17 +35,24 @@ const FILL_COLOR: Record<ConditionLevel, string> = {
 const METER_LAYOUT =
   'grid grid-cols-[2rem_minmax(0,1fr)_2rem] items-center gap-1.5 text-xs text-muted-foreground tabular-nums';
 
+// A table's meter, its label in the column heading: the bar and a wider percent.
+const BARE_METER_LAYOUT =
+  'grid grid-cols-[minmax(0,1fr)_2.25rem] items-center gap-2 text-sm text-muted-foreground tabular-nums';
+
 // One resource on a tile: its label, a thin bar filled to the percent, and the
 // rounded percent. A level from an open Condition on the resource colors both
 // and is also said in words. An unknown percent reads as a dash with an empty
 // bar and is labelled unknown rather than given a meter role. `mount` names the
-// disk the percent is of.
-function Meter({
+// disk the percent is of. `bare` leaves the label to a column heading, for
+// screen readers only.
+export function Meter({
+  bare = false,
   label,
   level,
   mount,
   percent,
 }: {
+  bare?: boolean;
   label: string;
   level: ConditionLevel | undefined;
   mount?: string | undefined;
@@ -54,7 +61,7 @@ function Meter({
   const rounded = percent === undefined ? undefined : Math.round(percent);
   const parts = (
     <>
-      <span title={mount}>
+      <span className={cn(bare && 'sr-only')} title={mount}>
         {label}
         {mount !== undefined && <span className="sr-only"> {mount}</span>}
       </span>
@@ -76,7 +83,11 @@ function Meter({
   );
   if (rounded === undefined) {
     return (
-      <div aria-label={`${label} unknown`} className={METER_LAYOUT} role="img">
+      <div
+        aria-label={`${label} unknown`}
+        className={bare ? BARE_METER_LAYOUT : METER_LAYOUT}
+        role="img"
+      >
         {parts}
       </div>
     );
@@ -89,7 +100,8 @@ function Meter({
       aria-valuemin={0}
       aria-valuenow={rounded}
       aria-valuetext={level === undefined ? reading : `${reading}, ${level}`}
-      className={METER_LAYOUT}
+      className={bare ? BARE_METER_LAYOUT : METER_LAYOUT}
+      title={bare ? mount : undefined}
       role="meter"
     >
       {parts}
@@ -118,42 +130,53 @@ function TileMeters({ now, tile }: { now: number; tile: SystemTile }) {
 }
 
 const SPARK_WIDTH = 100;
-const SPARK_HEIGHT = 26;
 
-// The System's CPU busy over the last day, one point per 5-minute bucket, its
-// line and fill from the shared plot primitives, a gap in the Vitals breaking
-// the line. Only a CPU Condition colors it, in that Condition's level, which the
-// label also says; a failing job or other System trouble leaves it neutral. No
-// scale at this size: the label says what it is, with the newest reading.
-function TileSparkline({
+// A System's CPU busy since `from`, one point per 5-minute bucket, its line
+// and fill from the shared plot primitives, a gap in the Vitals breaking the
+// line. Only a CPU Condition colors it, in that Condition's `level`, which the
+// label also says; a failing job or other System trouble leaves it neutral.
+// No scale at this size: the label says what it is, with the newest reading.
+export function CpuSparkline({
+  dimmed = false,
   from,
+  gaps,
+  height = 26,
+  hours,
+  latest,
+  level,
   now,
-  tile,
+  points: cpu,
 }: {
+  dimmed?: boolean;
   from: number;
+  gaps: readonly Gap[];
+  height?: number;
+  hours: number;
+  latest: number | undefined;
+  level: ConditionLevel | undefined;
   now: number;
-  tile: SystemTile<TileGlance>;
+  points: readonly CpuBucket[];
 }) {
   const fill = usePlotGradientId();
-  const { cpu, gaps, latest } = tile.lane;
-  const level = cpuTraceLevel(tile);
   const color = level === undefined ? PLOT_COLOR : LEVEL_STROKE[level];
   const points = cpu.map(({ average, t }) => ({ t, value: average }));
-  const box = { ceiling: 100, from, height: SPARK_HEIGHT, to: now, width: SPARK_WIDTH };
-  const reading = `CPU over the last 24 h${latest === undefined ? '' : `, ${String(Math.round(latest.cpuBusyPercent))}% at the newest sample`}`;
+  const box = { ceiling: 100, from, height, to: now, width: SPARK_WIDTH };
+  const reading = `CPU over the last ${String(hours)} h${latest === undefined ? '' : `, ${String(Math.round(latest))}% at the newest sample`}`;
   const label = level === undefined ? reading : `${reading}, ${level}`;
   return (
     <div
       aria-label={label}
-      className={cn('relative my-1 h-[26px] w-full', tile.asleep && 'opacity-60')}
+      className={cn('relative w-full', dimmed && 'opacity-60')}
+      data-cpu-level={level}
       role="img"
+      style={{ height }}
     >
       <PlotGradient color={color} id={fill} />
       <svg
         aria-hidden="true"
         className="block size-full overflow-visible"
         preserveAspectRatio="none"
-        viewBox={`0 0 ${String(SPARK_WIDTH)} ${String(SPARK_HEIGHT)}`}
+        viewBox={`0 0 ${String(SPARK_WIDTH)} ${String(height)}`}
       >
         <path d={sparklineAreaPath(points, gaps, box)} fill={`url(#${fill})`} />
         <path
@@ -170,11 +193,38 @@ function TileSparkline({
   );
 }
 
+// A tile's CPU over the last day, colored by its CPU Condition only.
+function TileSparkline({
+  from,
+  now,
+  tile,
+}: {
+  from: number;
+  now: number;
+  tile: SystemTile<TileGlance>;
+}) {
+  return (
+    <div className="my-1">
+      <CpuSparkline
+        dimmed={tile.asleep}
+        from={from}
+        gaps={tile.lane.gaps}
+        hours={24}
+        latest={tile.lane.latest?.cpuBusyPercent}
+        level={cpuTraceLevel(tile)}
+        now={now}
+        points={tile.lane.cpu}
+      />
+    </div>
+  );
+}
+
 // What the System's state is in words: its worst alert or warning with its
-// subject and the count of the others, else "Healthy", "Asleep 20 h", "No
-// Report yet", or "Unpaired", then the dashed pill for evidence that does not
-// confirm a failure. An unpaired System's tile names none of its items.
-function TileStatus({ now, tile }: { now: number; tile: SystemTile }) {
+// subject and the count of the others, else its tileStatus words ("Healthy",
+// "Not reporting", "1 Service unknown", "Asleep 20 h", "No Report yet" or
+// "Unpaired"), then the dashed pill for evidence that does not confirm a
+// failure. An unpaired System's tile names none of its items.
+function TileStatus({ now, tile }: { now: number; tile: SystemTile<TileGlance> }) {
   const { items, lane } = tile;
   if (namedItem(items, lane.status) !== undefined) {
     return (
@@ -193,42 +243,35 @@ function TileStatus({ now, tile }: { now: number; tile: SystemTile }) {
           unpaired && 'text-xs',
         )}
       >
-        {tileStatusWords(tile, now)}
+        {tileStatus(tile, now).words}
       </span>
       {unconfirmed > 0 && !unpaired && <UnconfirmedPill count={unconfirmed} plus={false} />}
     </p>
   );
 }
 
-// The status slot, labelled so a screen reader tells the states apart: the worst
-// alert or warning, else asleep as a moon, else the healthy circle for an up
-// System and an unknown ring for one never seen or unpaired.
-function StatusSlot({ tile }: { tile: SystemTile }) {
-  const { asleep, lane, level } = tile;
-  if (level === undefined && asleep) {
+// The status slot, labelled so a screen reader tells the states apart: the
+// tileStatus mark, the worst alert or warning, else asleep as a moon, else the
+// healthy circle, else an unknown ring labelled with the status words.
+function StatusSlot({ now, tile }: { now: number; tile: SystemTile<TileGlance> }) {
+  const { mark, words } = tileStatus(tile, now);
+  if (mark === 'asleep') {
     return (
       <span aria-label="Asleep" className="flex-none text-muted-foreground" role="img">
         <Moon aria-hidden="true" className="size-3" />
       </span>
     );
   }
-  if (level !== undefined) {
+  if (mark === 'alert' || mark === 'warning') {
     return (
-      <span aria-label={level === 'alert' ? 'Alert' : 'Warning'} role="img">
-        <ConditionGlyph kind={level} />
-      </span>
-    );
-  }
-  if (lane.status === 'never_seen' || lane.status === 'unpaired') {
-    return (
-      <span aria-label={lane.status === 'unpaired' ? 'Unpaired' : 'Never seen'} role="img">
-        <ConditionGlyph kind="unknown" />
+      <span aria-label={mark === 'alert' ? 'Alert' : 'Warning'} role="img">
+        <ConditionGlyph kind={mark} />
       </span>
     );
   }
   return (
-    <span aria-label="Healthy" role="img">
-      <ConditionGlyph kind="cleared" />
+    <span aria-label={mark === 'up' ? 'Healthy' : words} role="img">
+      <ConditionGlyph kind={mark === 'up' ? 'cleared' : 'unknown'} />
     </span>
   );
 }
@@ -298,7 +341,7 @@ export function FleetTiles({
                 tile.asleep && 'text-muted-foreground',
               )}
             >
-              <StatusSlot tile={tile} />
+              <StatusSlot now={now} tile={tile} />
               <span className="min-w-0 truncate" title={tile.lane.name}>
                 {tile.lane.name}
               </span>

@@ -1,12 +1,16 @@
+import type { ConditionLevel } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
+import { isMaintenanceNote } from '../lib/attention.ts';
 import { diskForecast, isQuietReading } from '../lib/disk-forecast.ts';
 import type { DiskBands } from '../lib/disk-forecast.ts';
+import { diskReading, resourceLevels } from '../lib/fleet-tile.ts';
 import { isAsleep } from '../lib/fleet.ts';
 import { shownRunning } from '../lib/home-agents.ts';
 import { homeFigures, pickAttention, servicesUnknown } from '../lib/home.ts';
 import type { AgentsSession, PeriodTotals } from './agents-overview-types.ts';
 import { periodTotals, readRunningSessions } from './agents-overview.ts';
+import type { Attention } from './attention-types.ts';
 import { readConditionLimitsOf } from './condition-limits.ts';
 import { readDiskTrendsOf } from './disk-trends.ts';
 import type { FittedDiskTrend } from './disk-trends.ts';
@@ -30,14 +34,21 @@ import type {
   ServiceFigures,
 } from './fleet-board-types.ts';
 import { QUIET_AFTER_MS } from './fleet-overview-types.ts';
-import { inSnapshot } from './fleet-overview.ts';
+import { BUCKET_MS, inSnapshot } from './fleet-overview.ts';
 import { readAgentWork } from './home-agents.ts';
 import { readRecordedJobs } from './home-cards.ts';
 import type { RecordedJob, TileGlance } from './home-types.ts';
 import { readTilesAndUpdates } from './home.ts';
 import type { ServiceCoverage } from './services.ts';
 
-export type FleetInput = { now: number; timeZone?: string | undefined; unpaired: boolean };
+// `all` lifts the cap on the exceptions or the disk outlooks, for the page's
+// links to every one it left out.
+export type FleetInput = {
+  all?: { disks?: boolean; exceptions?: boolean };
+  now: number;
+  timeZone?: string | undefined;
+  unpaired: boolean;
+};
 
 const noJobs = (): JobFigures => ({ due: 0, failing: 0, ok: 0, overdue: 0, total: 0 });
 const noTotals = (): PeriodTotals => ({ pricedCostUsd: 0, requests: 0, unpricedRequests: 0 });
@@ -63,16 +74,20 @@ const serviceFigures = (
   up: lane.services.up,
 });
 
-const fullestDisk = (lane: TileGlance): FullestDisk | undefined =>
-  lane.latest?.disks
-    .filter(({ totalBytes }) => totalBytes > 0)
-    .map((disk) => ({
-      mount: disk.mount,
-      totalBytes: disk.totalBytes,
-      usedBytes: disk.usedBytes,
-      usedPercent: (disk.usedBytes / disk.totalBytes) * 100,
-    }))
-    .toSorted((a, b) => b.usedPercent - a.usedPercent || a.mount.localeCompare(b.mount))[0];
+// The mount the row's Disk meter reads, as a tile's meter picks it.
+const meterDisk = (lane: TileGlance, items: readonly Attention[]): FullestDisk | undefined => {
+  const disks = lane.latest?.disks ?? [];
+  const reading = diskReading(disks, items);
+  const disk = disks.find(({ mount }) => mount === reading?.mount);
+  return disk === undefined || disk.totalBytes <= 0
+    ? undefined
+    : {
+        mount: disk.mount,
+        totalBytes: disk.totalBytes,
+        usedBytes: disk.usedBytes,
+        usedPercent: (disk.usedBytes / disk.totalBytes) * 100,
+      };
+};
 
 // Each System's projects with a Session whose latest request is in the window,
 // newest request first.
@@ -125,20 +140,33 @@ const projectCosts = (
   };
 };
 
+// A rollup bucket is dated by its start, so the newest one holding the System's
+// newest sample begins up to a bucket before it; the outlook is then as of that
+// sample, and counts from now while the System reports.
+const asOfReading = (trend: FittedDiskTrend, newestSampleAt: number | undefined) =>
+  newestSampleAt !== undefined && trend.lastAt >= newestSampleAt - BUCKET_MS
+    ? Math.max(trend.lastAt, newestSampleAt)
+    : trend.lastAt;
+
 const outlookOf = (
   system: string,
   trend: FittedDiskTrend,
   bands: DiskBands | undefined,
-  now: number,
+  {
+    level,
+    newestSampleAt,
+    now,
+  }: { level: ConditionLevel | undefined; newestSampleAt: number | undefined; now: number },
 ): DiskOutlook => ({
-  asOf: trend.lastAt,
+  asOf: asOfReading(trend, newestSampleAt),
   forecast: diskForecast({
     bands,
     disk: { mount: trend.mount, totalBytes: trend.totalBytes, usedBytes: trend.latestUsedBytes },
     growth: trend.growth,
     sizeChanged: trend.sizeChanged,
   }),
-  fromNewestReading: isQuietReading(trend.lastAt, now),
+  fromNewestReading: isQuietReading(asOfReading(trend, newestSampleAt), now),
+  level,
   mount: trend.mount,
   spanMs: trend.spanMs,
   system,
@@ -182,7 +210,9 @@ const toJob = ({
 // Services, jobs or Sessions there are, none reading a Session's every request
 // or more than seven days of disk rollups. Call it inside a snapshot.
 const readFleetSnapshot = async (sql: SQL, input: FleetInput): Promise<FleetBoard> => {
-  const { now, timeZone, unpaired } = input;
+  const { all = {}, now, timeZone, unpaired } = input;
+  const exceptionsShown = all.exceptions === true ? Number.POSITIVE_INFINITY : EXCEPTIONS_SHOWN;
+  const disksShown = all.disks === true ? Number.POSITIVE_INFINITY : DISKS_SHOWN;
   const { coverage, tiles } = await readTilesAndUpdates(sql, {
     historyMs: BOARD_HISTORY_MS,
     now,
@@ -204,7 +234,7 @@ const readFleetSnapshot = async (sql: SQL, input: FleetInput): Promise<FleetBoar
   const successOf = new Map(
     jobs.map((job) => [JSON.stringify([job.system, job.name]), job.lastSuccess]),
   );
-  const exceptions = actionable.slice(0, EXCEPTIONS_SHOWN).map((item) => ({
+  const exceptions = actionable.slice(0, exceptionsShown).map((item) => ({
     item,
     lastSuccess:
       item.kind === 'job_failing' || item.kind === 'job_overdue'
@@ -225,12 +255,14 @@ const readFleetSnapshot = async (sql: SQL, input: FleetInput): Promise<FleetBoar
   const systems = lanes.map((lane): FleetSystemRow => {
     const limits = limitsOf(lane.name);
     const newest = lane.latest;
-    const disks = fullestDisk(lane);
+    const items = attention.filter(
+      (item) => item.system === lane.name && !item.unpaired && !isMaintenanceNote(item),
+    );
     return {
       asleep: isAsleep(lane, now),
       cpu: lane.cpu,
       cpuLimitPercent: limits?.cpu.percent,
-      disk: disks,
+      disk: meterDisk(lane, items),
       gaps: lane.gaps,
       jobs: jobsOf(lane.name),
       lastSeenAt: lane.lastSeenAt,
@@ -243,6 +275,7 @@ const readFleetSnapshot = async (sql: SQL, input: FleetInput): Promise<FleetBoar
               memoryUsedPercent: newest.memoryUsedPercent,
               t: newest.t,
             },
+      levels: resourceLevels(items),
       memoryLimitPercent: limits?.memory.percent,
       name: lane.name,
       open: openOf(lane.name),
@@ -258,10 +291,17 @@ const readFleetSnapshot = async (sql: SQL, input: FleetInput): Promise<FleetBoar
   const reporting = figures.awake;
   const asleep = lanes.filter((lane) => isAsleep(lane, now)).length;
   const neverSeen = lanes.filter(({ lastSeenAt }) => lastSeenAt === undefined).length;
-  const outlooks = names
-    .flatMap((system) =>
-      (trends.get(system) ?? []).map((trend) =>
-        outlookOf(system, trend, limitsOf(system)?.disk, now),
+  const outlooks = lanes
+    .flatMap(({ latest, name }) =>
+      (trends.get(name) ?? []).map((trend) =>
+        outlookOf(name, trend, limitsOf(name)?.disk, {
+          level: attention.find(
+            (item) =>
+              item.kind === 'low_disk' && item.system === name && item.subject === trend.mount,
+          )?.level,
+          newestSampleAt: latest?.t,
+          now,
+        }),
       ),
     )
     .toSorted(byOutlook);
@@ -286,8 +326,8 @@ const readFleetSnapshot = async (sql: SQL, input: FleetInput): Promise<FleetBoar
     agents,
     deliveryFailingSince: tiles.deliveryFailingSince,
     disks: {
-      omitted: Math.max(0, outlooks.length - DISKS_SHOWN),
-      outlook: outlooks.slice(0, DISKS_SHOWN),
+      omitted: Math.max(0, outlooks.length - disksShown),
+      outlook: outlooks.slice(0, disksShown),
       withoutForecast: outlooks.filter(({ forecast }) => forecast.kind === 'none').length,
     },
     exceptions: { omitted: actionable.length - exceptions.length, shown: exceptions },
