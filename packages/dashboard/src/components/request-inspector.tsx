@@ -88,7 +88,7 @@ export function RequestInspector({
           </p>
           <p className="text-muted-foreground">
             {request.costUsd === undefined
-              ? 'Unpriced'
+              ? 'No list price'
               : `${formatCost(request.costUsd)} list price`}
             {request.skill === undefined ? '' : `, in the ${request.skill} skill`}.{' '}
             {stopLine(request)}

@@ -4,7 +4,7 @@ import type { SQL } from 'bun';
 import { RUNNING_MS } from '../lib/home-agents.ts';
 import { unionMs } from '../lib/project-activity.ts';
 import type { AgentsRange, AgentsSession } from './agents-overview-types.ts';
-import { agentsPeriod, readPeriodOverview } from './agents-overview.ts';
+import { agentsPeriod, readPeriodOverview, sessionsPeriod } from './agents-overview.ts';
 import { projectNameSql, sessionProjectSql } from './project-sql.ts';
 import { readRoleSplit } from './role-split.ts';
 import { readSnapshot, settleAll } from './snapshot.ts';
@@ -66,8 +66,8 @@ const rowKey = (row: Key) => JSON.stringify([row.system, row.harness, row.source
 // tools read the counts stored with the bursts, or a Session's calls in the
 // period when a tool's calls cross its edge or the Session awaits a refresh.
 //
-// The cost by role reads the period the cost figure reads, ending at `now`,
-// and picks the project's Sessions as the figure's totals do, so its classes
+// The cost by role reads the period the cost figure reads, ending at
+// `periodEnd` as the Agents page's does, and picks the project's Sessions as the figure's totals do, so its classes
 // sum to the figure.
 export const readProjectView = (
   sql: SQL,
@@ -88,15 +88,18 @@ export const readProjectView = (
     // PostgreSQL may switch a prepared statement to after five runs, would
     // plan for ten.
     await tx`SET LOCAL plan_cache_mode = force_custom_plan`;
-    // The period the overview reads for a project, which ends at `now`.
+    // The period the project's activity reads, which ends at `now`. Its costs
+    // read on past `now` by the clock tolerance, as on Agents, so a Session's
+    // amount agrees on every page.
     const { from, to } = agentsPeriod(input);
+    const costs = sessionsPeriod({ from, to }, input.now);
     const place = await readPlace(tx, { from, name, to });
     if (place === undefined) {
       return undefined;
     }
     const [{ overview }, split, activity] = await settleAll([
       readPeriodOverview(tx, { ...input, project: name }),
-      readRoleSplit(tx, { from, project: name, to }),
+      readRoleSplit(tx, { from, project: name, to: costs.to }),
       readActivity(tx, { from, name, picked: place.picked, to }),
     ]);
     const { processes, toolCount, tools, windows } = activity;

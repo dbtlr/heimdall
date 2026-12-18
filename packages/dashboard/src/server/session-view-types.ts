@@ -3,6 +3,7 @@
 // Times are epoch milliseconds. No transcript content.
 
 import type { CostClass } from '../lib/cost-roles.ts';
+import type { AgentsRange, PeriodTotals } from './agents-overview-types.ts';
 import type { CpuBucket, Link } from './fleet-overview-types.ts';
 import type { ProcessSeries } from './system-detail-types.ts';
 
@@ -125,6 +126,13 @@ export type SessionView = SessionKey & {
   toolCalls: SessionToolCall[];
   totals: SessionTotals;
 };
+
+// The part of a Session inside the Agents period a link carried: what its
+// requests from `from` through `to` cost, as the Agents table's row counts them.
+export type SessionPeriod = PeriodTotals & { from: number; range: AgentsRange; to: number };
+
+// The page's read: the Session, and its share of the period it was opened from.
+export type SessionPage = SessionView & { period: SessionPeriod | undefined };
 
 // Where a conversation's role came from: a session tag, T3 Code's
 // sub-agent preamble, or neither.

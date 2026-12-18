@@ -65,6 +65,7 @@ function Agents() {
     ? breakdownRows(overview, by).find((row) => row.key === search.pick)
     : undefined;
   const order = sessionsQueryOf(search);
+  const period = { range: search.range, zone: search.zone };
   const rangeText =
     overview === undefined || overview.range === 'today'
       ? 'today'
@@ -99,6 +100,7 @@ function Agents() {
           <AgentsRunning
             edges={overview.recentEdges}
             now={overview.now}
+            period={period}
             running={overview.running}
             timeZone={overview.timeZone}
           />
@@ -122,6 +124,7 @@ function Agents() {
               }
               dir={order.dir}
               now={overview.now}
+              period={period}
               pick={
                 search.pick === undefined ? undefined : (picked?.name ?? nameOf(by, search.pick))
               }

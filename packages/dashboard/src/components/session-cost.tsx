@@ -6,20 +6,28 @@ import { roleRunningCost, roleSplitNote } from '../lib/running-cost-by-role.ts';
 import { formatTokens, modelColor, modelName } from '../lib/session-format.ts';
 import { MAIN } from '../lib/session-search.ts';
 import type { SessionSearch } from '../lib/session-search.ts';
-import { commandMarks, contextFill, costBy, costByKind, toolCounts } from '../lib/session.ts';
+import {
+  commandMarks,
+  contextFill,
+  costBy,
+  costByKind,
+  requestsCost,
+  toolCounts,
+} from '../lib/session.ts';
 import type { AgentLane, TokenKind } from '../lib/session.ts';
 import { formatCost } from '../lib/time.ts';
-import type { SessionView } from '../server/session-view-types.ts';
-import { PhraseText } from './date-time.tsx';
+import type { SessionRequest, SessionView } from '../server/session-view-types.ts';
+import { DateTime, PhraseText } from './date-time.tsx';
 import { ProcessLinkBar } from './process-link-bar.tsx';
+import { ReviewHatchPattern } from './review-hatch.tsx';
 import { runName, sessionWindow } from './session-timeline.tsx';
 import { SpanLabels } from './span-labels.tsx';
 import { ChartContainer } from './ui/chart.tsx';
 
 const NO_MARGIN = { bottom: 0, left: 0, right: 0, top: 0 };
 
-// An unknown review seat is hatched. SVG cannot fill with the CSS gradient
-// that draws it elsewhere, so the chart draws the same stripes as a pattern.
+// An unknown review seat is hatched: the chart fills it with the pattern that
+// draws the stylesheet's hatch in SVG.
 const UNKNOWN_SEAT = 'var(--review-unknown)';
 const UNKNOWN_SEAT_PATTERN = 'session-cost-seat-unknown';
 const areaFill = (color: string) =>
@@ -86,7 +94,17 @@ function PaidFor({ view }: { view: SessionView }) {
 // by effective role, flagged where a subagent started from the main
 // conversation and at slash commands; then the main conversation's context
 // fill, and the process link.
-function RunningCost({ lanes, view }: { lanes: readonly AgentLane[]; view: SessionView }) {
+function RunningCost({
+  go,
+  lanes,
+  selected,
+  view,
+}: {
+  go: (next: Partial<SessionSearch>) => void;
+  lanes: readonly AgentLane[];
+  selected: SessionRequest | undefined;
+  view: SessionView;
+}) {
   const window = sessionWindow(view);
   const { points, series } = roleRunningCost(view.requests, view.launch, view.conversations);
   const context = contextFill(view.requests);
@@ -124,16 +142,7 @@ function RunningCost({ lanes, view }: { lanes: readonly AgentLane[]; view: Sessi
       >
         <ComposedChart data={points} margin={{ ...NO_MARGIN, top: 28 }}>
           <defs>
-            <pattern
-              height={5}
-              id={UNKNOWN_SEAT_PATTERN}
-              patternTransform="rotate(45)"
-              patternUnits="userSpaceOnUse"
-              width={5}
-            >
-              <rect fill="var(--review-hatch-gap)" height={5} width={5} />
-              <rect fill="var(--review-hatch-stripe)" height={5} width={2} />
-            </pattern>
+            <ReviewHatchPattern id={UNKNOWN_SEAT_PATTERN} />
           </defs>
           <XAxis allowDataOverflow dataKey="t" domain={domain} hide type="number" />
           <YAxis
@@ -162,6 +171,9 @@ function RunningCost({ lanes, view }: { lanes: readonly AgentLane[]; view: Sessi
               x={flag.at}
             />
           ))}
+          {selected !== undefined && (
+            <ReferenceLine stroke="var(--select)" strokeWidth={1.5} x={selected.at} />
+          )}
           {series.map((part) => (
             <Area
               dataKey={part.key}
@@ -177,6 +189,7 @@ function RunningCost({ lanes, view }: { lanes: readonly AgentLane[]; view: Sessi
         </ComposedChart>
       </ChartContainer>
       <SpanLabels window={window} />
+      {selected !== undefined && <SelectedRequest go={go} lanes={lanes} request={selected} />}
       <p className="mt-2 text-[13px] text-muted-foreground">{roleSplitNote(view.launch)}</p>
       <p className="mt-3 mb-1 text-[13.5px] text-muted-foreground">
         Main conversation context
@@ -223,6 +236,48 @@ function RunningCost({ lanes, view }: { lanes: readonly AgentLane[]; view: Sessi
   );
 }
 
+// A 44 px target on a phone, inline with the line from 640 px.
+const SELECTED_ACTION =
+  'inline-flex min-h-11 items-center text-primary underline-offset-2 hover:underline sm:min-h-0';
+
+// The request selected on another tab, marked on the running cost: when it
+// was, whose it was, and what it cost, with the way back to it on each tab.
+function SelectedRequest({
+  go,
+  lanes,
+  request,
+}: {
+  go: (next: Partial<SessionSearch>) => void;
+  lanes: readonly AgentLane[];
+  request: SessionRequest;
+}) {
+  const lane = lanes.find((found) => found.agentId === request.agentId);
+  return (
+    <p className="mt-2 flex flex-wrap items-baseline gap-x-3 text-[13.5px]">
+      <span>
+        <i aria-hidden="true" className="mr-1.5 inline-block h-3 w-0.5 bg-select align-middle" />
+        Selected request <DateTime at={request.at} className="tabular-nums" format="clockSeconds" />
+        , {lane?.label ?? 'Main'}, {modelName(request.model)},{' '}
+        <b className="font-semibold tabular-nums">{requestsCost([request]).text}</b>
+      </span>
+      <button
+        className={SELECTED_ACTION}
+        onClick={() => go({ lane: undefined, tab: 'timeline' })}
+        type="button"
+      >
+        Inspect in Timeline
+      </button>
+      <button
+        className={SELECTED_ACTION}
+        onClick={() => go({ agent: undefined, filter: 'everything', tab: 'trace' })}
+        type="button"
+      >
+        Show in Trace
+      </button>
+    </p>
+  );
+}
+
 // Each agent's requests, tokens, and cost; selecting one opens its requests
 // in the Trace.
 function ByAgent({
@@ -232,7 +287,8 @@ function ByAgent({
   go: (next: Partial<SessionSearch>) => void;
   lanes: readonly AgentLane[];
 }) {
-  const costliest = Math.max(0.000_001, ...lanes.map((lane) => lane.costUsd ?? 0));
+  const costs = new Map(lanes.map((lane) => [lane, requestsCost(lane.requests)]));
+  const costliest = Math.max(0.000_001, ...[...costs.values()].map((cost) => cost.pricedCostUsd));
   return (
     <Card className="lg:mb-0">
       <CardTitle>
@@ -256,12 +312,7 @@ function ByAgent({
             const run = lane.workflowRun;
             const startsRun = run !== undefined && lanes[index - 1]?.workflowRun !== run;
             const open = () =>
-              go({
-                agent: lane.agentId ?? MAIN,
-                filter: 'everything',
-                request: undefined,
-                tab: 'trace',
-              });
+              go({ agent: lane.agentId ?? MAIN, filter: 'everything', tab: 'trace' });
             return [
               startsRun && (
                 <tr className="border-b" key={`run-${run}`}>
@@ -297,14 +348,14 @@ function ByAgent({
                 <td className="hidden py-2 tabular-nums sm:table-cell">
                   {formatTokens(lane.tokens)}
                 </td>
-                <td className="py-2 tabular-nums">{formatCost(lane.costUsd)}</td>
+                <td className="py-2 tabular-nums">{costs.get(lane)?.text}</td>
                 <td className="py-2 pt-3">
                   <div className="h-1.5 rounded-[2px] bg-accent">
                     <div
                       className="h-full rounded-[2px]"
                       style={{
                         background: modelColor(lane.model ?? ''),
-                        width: `${String(((lane.costUsd ?? 0) / costliest) * 100)}%`,
+                        width: `${String(((costs.get(lane)?.pricedCostUsd ?? 0) / costliest) * 100)}%`,
                       }}
                     />
                   </div>
@@ -362,23 +413,34 @@ const share = (part: number, whole: number) =>
 export function SessionCost({
   go,
   lanes,
+  search,
   view,
 }: {
   go: (next: Partial<SessionSearch>) => void;
   lanes: readonly AgentLane[];
+  search: SessionSearch;
   view: SessionView;
 }) {
+  const selected = view.requests.find((request) => request.requestId === search.request);
   const priced = view.totals.pricedCostUsd;
   const models = costBy(view.requests, 'model');
   const skills = costBy(view.requests, 'skill');
   const tools = toolCounts(view.toolCalls);
   const calls = tools.reduce((sum, tool) => sum + tool.calls, 0);
   const most = Math.max(1, ...tools.map((tool) => tool.calls));
-  const costliestSkill = Math.max(0.000_001, ...skills.map((skill) => skill.costUsd ?? 0));
+  // Each group's requests in the shared price words.
+  const modelCost = (key: string | undefined) =>
+    requestsCost(view.requests.filter((request) => request.model === key));
+  const skillCost = (key: string | undefined) =>
+    requestsCost(view.requests.filter((request) => request.skill === key));
+  const costliestSkill = Math.max(
+    0.000_001,
+    ...skills.map((skill) => skillCost(skill.key).pricedCostUsd),
+  );
   return (
     <>
       <PaidFor view={view} />
-      <RunningCost lanes={lanes} view={view} />
+      <RunningCost go={go} lanes={lanes} selected={selected} view={view} />
       <div className="grid gap-x-3.5 lg:grid-cols-[1.4fr_1fr]">
         <ByAgent go={go} lanes={lanes} />
         <div>
@@ -387,9 +449,14 @@ export function SessionCost({
               color: modelColor(model.key ?? ''),
               key: model.key ?? '',
               label: modelName(model.key ?? ''),
-              note: `${String(model.requests)} requests${model.costUsd === undefined ? ', unpriced' : share(model.costUsd, priced)}`,
-              value: formatCost(model.costUsd),
-              width: priced === 0 ? 0 : (model.costUsd ?? 0) / priced,
+              // A model with no list price has no known share of the cost.
+              note: `${String(model.requests)} requests${
+                modelCost(model.key).text === 'No list price'
+                  ? ', unpriced'
+                  : share(modelCost(model.key).pricedCostUsd, priced)
+              }`,
+              value: modelCost(model.key).text,
+              width: priced === 0 ? 0 : modelCost(model.key).pricedCostUsd / priced,
             }))}
             title="By model"
           />
@@ -399,8 +466,8 @@ export function SessionCost({
               key: skill.key ?? '',
               label: skill.key ?? 'No skill',
               note: `${String(skill.requests)} requests`,
-              value: formatCost(skill.costUsd),
-              width: (skill.costUsd ?? 0) / costliestSkill,
+              value: skillCost(skill.key).text,
+              width: skillCost(skill.key).pricedCostUsd / costliestSkill,
             }))}
             title="By skill"
           />

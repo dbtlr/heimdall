@@ -5,11 +5,11 @@ import { useState } from 'react';
 import { foldRows, formatPercent, LEGEND_SHOWN } from '../lib/agents-breakdown.ts';
 import type { BreakdownRow } from '../lib/agents-breakdown.ts';
 import { binAmountText } from '../lib/agents-chart.ts';
+import { costWords } from '../lib/fleet-board.ts';
 import { linkableProject } from '../lib/project-activity.ts';
-import { formatCost } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import { AGENTS_BREAKDOWNS } from '../server/agents-overview-types.ts';
-import type { AgentsBreakdown, PeriodTotals } from '../server/agents-overview-types.ts';
+import type { AgentsBreakdown } from '../server/agents-overview-types.ts';
 import { viewLink, ViewLinkLabel, ViewLinks } from './patterns/view-links.tsx';
 
 export const SWITCH_LABELS: Record<AgentsBreakdown, string> = {
@@ -39,15 +39,6 @@ export function AgentsBreakdownSwitch({ current }: { current: AgentsBreakdown })
     </ViewLinks>
   );
 }
-
-// A row's amount: "No list price" when none of its requests had one, and
-// "At least" while some did not.
-export const amountText = (totals: PeriodTotals) => {
-  if (totals.unpricedRequests > 0 && totals.unpricedRequests >= totals.requests) {
-    return 'No list price';
-  }
-  return `${totals.unpricedRequests > 0 ? 'At least ' : ''}${formatCost(totals.pricedCostUsd)}`;
-};
 
 const ROW =
   'flex min-h-11 w-full items-center gap-x-3 border-t border-border/60 px-1 py-1.5 text-left text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
@@ -181,7 +172,7 @@ function BreakdownKey({
             row.pricing === 'none' && 'font-normal text-muted-foreground',
           )}
         >
-          {amountText(row)}
+          {costWords(row)}
         </b>
       </Link>
     </li>
@@ -240,7 +231,7 @@ export function BreakdownList({
                 </span>
                 {omitted !== undefined && (
                   <b className="w-24 shrink-0 text-right font-semibold text-foreground tabular-nums">
-                    {amountText(omitted)}
+                    {costWords(omitted)}
                   </b>
                 )}
               </button>
@@ -253,7 +244,10 @@ export function BreakdownList({
         {by === 'project' && linkableProject(pick) && (
           <Link
             className="flex min-h-11 items-center text-link"
+            from="/agents"
             params={{ name: pick }}
+            // The project page keeps the Agents view, so its way back restores it.
+            search
             to="/projects/$name"
           >
             Open {pick} ›

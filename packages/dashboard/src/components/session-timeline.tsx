@@ -5,9 +5,9 @@ import { harnessColor } from '../lib/lane.ts';
 import { LANE_GRID } from '../lib/layout.ts';
 import { modelColor, modelFamily, modelName } from '../lib/session-format.ts';
 import type { SessionSearch } from '../lib/session-search.ts';
-import { commandMarks } from '../lib/session.ts';
+import { commandMarks, requestsCost } from '../lib/session.ts';
 import type { AgentLane } from '../lib/session.ts';
-import { formatCost, inWindow, xPercent } from '../lib/time.ts';
+import { inWindow, xPercent } from '../lib/time.ts';
 import type { Window } from '../lib/time.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import { cn } from '../lib/utils.ts';
@@ -121,7 +121,9 @@ function LaneRow({
             <span className="text-muted-foreground"> {modelFamily(lane.model)}</span>
           )}
         </p>
-        <p className="flex-none text-muted-foreground tabular-nums">{formatCost(lane.costUsd)}</p>
+        <p className="flex-none text-muted-foreground tabular-nums">
+          {requestsCost(lane.requests).text}
+        </p>
       </div>
       <DetailTrack
         onSelect={(t) => {

@@ -168,7 +168,25 @@ test('Back from a Session restores Compare models, the model pick and the sort, 
   expect(page).toContain('Session costs include all models.');
   // The mixed Session's amount is both its models' requests.
   expect(page).toMatch(
-    /href="\/systems\/server-1\/sessions\/claude-code\/claude-code\/mixed"[\s\S]*?\$2\.00/u,
+    /href="\/systems\/server-1\/sessions\/claude-code\/claude-code\/mixed\?[^"]*"[\s\S]*?\$2\.00/u,
+  );
+});
+
+test('a Session opens on the Agents period, and the project opens on it with the view to return to', async () => {
+  await using h = await start();
+  now = NOW;
+  await timeline(NOW).addSession(h.db.sql, { id: 'one', requests: [-3600], system: 'server-1' });
+  const page = html(
+    await routerAt('/agents?by=project&pick=my-project&range=7d&sort=cost&zone=UTC'),
+  );
+  expect(page).toContain(
+    'href="/systems/server-1/sessions/claude-code/claude-code/one?range=7d&amp;zone=UTC"',
+  );
+  // None of its requests has a list price, and its row says so.
+  expect(/<tbody>[\s\S]*<\/tbody>/u.exec(page)?.[0]).toContain('No list price');
+  const open = /href="(\/projects\/my-project\?[^"]*)"[^>]*>Open my-project/u.exec(page)?.[1];
+  expect(new URLSearchParams(open?.split('?')[1]?.replaceAll('&amp;', '&'))).toEqual(
+    new URLSearchParams('by=project&pick=my-project&range=7d&sort=cost&zone=UTC'),
   );
 });
 

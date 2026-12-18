@@ -2,30 +2,27 @@ import { Link } from '@tanstack/react-router';
 
 import { TABS } from '../lib/session-search.ts';
 import type { Tab } from '../lib/session-search.ts';
-import { cn } from '../lib/utils.ts';
+import { viewLink, ViewLinkLabel, ViewLinks } from './patterns/view-links.tsx';
 
 const TAB_NAMES: Record<Tab, string> = { cost: 'Cost', timeline: 'Timeline', trace: 'Trace' };
 
-// The Session page's tabs; the open one is in the URL, and the selection
-// carries across them.
+// The Session page's views, in the compact choice look the other shareable
+// views use. The open one is in the URL, and the selected request, the
+// period and the Trace's narrowing carry across them.
 export function SessionTabs({ current }: { current: Tab }) {
   return (
-    <nav aria-label="Session views" className="mt-4 mb-3.5 flex border-b">
+    <ViewLinks className="mt-3 mb-2 -ml-0.5 border-b" label="Session views">
       {TABS.map((tab) => (
         <Link
-          aria-current={tab === current ? 'page' : undefined}
-          className={cn(
-            '-mb-px border-b-2 border-transparent px-3.5 py-2 text-[15px] font-medium text-muted-foreground',
-            tab === current && 'border-b-select text-foreground',
-          )}
+          {...viewLink(tab === current)}
           from="/systems/$name/sessions/$harness/$source/$sessionId"
           key={tab}
           search={(previous) => ({ ...previous, tab })}
           to="."
         >
-          {TAB_NAMES[tab]}
+          <ViewLinkLabel>{TAB_NAMES[tab]}</ViewLinkLabel>
         </Link>
       ))}
-    </nav>
+    </ViewLinks>
   );
 }
