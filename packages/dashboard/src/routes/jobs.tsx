@@ -1,6 +1,7 @@
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, Link } from '@tanstack/react-router';
 import type { SearchSchemaInput } from '@tanstack/react-router';
 
+import { MissingJob, SelectedJob } from '../components/job-runs.tsx';
 import { JobsList } from '../components/jobs-list.tsx';
 import { ServicesTabs } from '../components/services-tabs.tsx';
 import { jobsSummary } from '../lib/jobs.ts';
@@ -18,22 +19,51 @@ export const Route = createFileRoute('/jobs')({
 });
 
 // Every job a paired System's provisioner recorded, failing first, then
-// overdue, with its last runs and when it is next due.
+// overdue, with its last runs and when it is next due. With a job selected,
+// as View runs opens it, that job's runs lead and the other jobs follow.
 function JobsPage() {
-  const { jobs, now } = Route.useLoaderData();
+  const { jobs, now, selection } = Route.useLoaderData();
+  const selected =
+    selection?.found === true
+      ? jobs.find(({ name, system }) => system === selection.system && name === selection.job)
+      : undefined;
+  const others = selected === undefined ? jobs : jobs.filter((job) => job !== selected);
   return (
     <main className={`${contentFrame('wide')} pb-8`}>
       <ServicesTabs />
-      <header className="py-4">
-        <h1 className="text-2xl font-semibold">Jobs</h1>
-        <p className="text-sm text-muted-foreground">{jobsSummary(jobs)}</p>
+      <header className="flex flex-wrap items-end justify-between gap-x-4 py-4">
+        <div>
+          <h1 className="text-2xl font-semibold">Jobs</h1>
+          <p className="text-sm text-muted-foreground">{jobsSummary(jobs)}</p>
+        </div>
+        {selection !== undefined && (
+          <Link
+            className="inline-flex min-h-11 items-center text-[13px] font-medium text-primary hover:underline"
+            search={{}}
+            to="/jobs"
+          >
+            Show all jobs
+          </Link>
+        )}
       </header>
+      {selection !== undefined && (
+        <div className="mb-6">
+          {selected !== undefined && selection.found ? (
+            <SelectedJob job={selected} now={now} runs={selection.runs} />
+          ) : (
+            <MissingJob jobs={jobs} selection={selection} />
+          )}
+        </div>
+      )}
+      {selected !== undefined && others.length > 0 && (
+        <h2 className="mb-2 text-base font-semibold">Other jobs</h2>
+      )}
       {jobs.length === 0 ? (
         <p className="py-8 text-center text-muted-foreground">
           No job is recorded on a paired System.
         </p>
       ) : (
-        <JobsList jobs={jobs} now={now} />
+        others.length > 0 && <JobsList jobs={others} legend={selected === undefined} now={now} />
       )}
     </main>
   );

@@ -21,7 +21,9 @@ See [Service status and availability](../reference/dashboard.md#service-status-a
 2. Locate the job by name and System. Check the System’s schedule and time zone.
 3. Compare **Latest run** with **Next due**. On a phone, these labels read **Latest** and **Next**. A backup that succeeded yesterday can be overdue today.
 4. Read the run history from left to right. The newest entry is on the right.
-5. Select the job name to open the System’s **Records** tab. Compare the recorded schedule with the scheduler on that System.
+5. Select the job name to view its runs. The job opens at the top of **Jobs**, and the other jobs stay below it. Home’s **Jobs** card, the System’s **Records** tab, and a Job failing or Job overdue Condition open the same view through **View runs**.
+6. Read the runs from the newest. Select **Show earlier runs** to see the rest of the last 14. A striped **Failed** mark is an earlier failure that a later run or a recovery answered. The job’s status reads **Recovered** when its latest run passed right after a failed one.
+7. Select **System records** to compare the recorded schedule with the scheduler on that System. Select **Show all jobs** to return to the complete list.
 
 | What you see | What to check next |
 | --- | --- |
@@ -29,6 +31,7 @@ See [Service status and availability](../reference/dashboard.md#service-status-a
 | **Overdue** | Check whether the System was awake long enough after the scheduled time. Look for a missing success report. |
 | **no run history** | Check whether the Collector sent run history. The Hub can know the latest result without a full history. |
 | **no runs yet** | Check when the job should first run. |
+| **records no job named** | Check whether the provisioner removed or renamed the job, or whether the System is still paired. Use the links to the same job name on other Systems, if any. |
 | A dashed entry | Check the scheduler and the code that reports each run. A missing record alone cannot show why the run is missing. |
 
 A successful exit tells you what the job reported. For a backup, also verify that you can restore the output.

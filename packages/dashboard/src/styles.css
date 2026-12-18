@@ -283,6 +283,17 @@
   box-shadow: var(--card-shadow);
 }
 
+/* The mark beside a job run that failed but is no longer the open failure:
+   alert stripes over the card, so a historical failure reads apart from the
+   solid alert square of one still open. */
+@utility failed-earlier-mark {
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--status-critical) 0 3px,
+    var(--card) 3px 4px
+  );
+}
+
 /* The plum bar's surface: its gradient over the solid start color. */
 @utility bar-surface {
   background-color: var(--bar);

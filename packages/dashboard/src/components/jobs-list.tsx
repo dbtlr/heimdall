@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
+import { jobRunsLink } from '../lib/job-runs.ts';
 import { dueWords, latestRunWords, scheduleZone } from '../lib/jobs.ts';
 import type { StripCell } from '../lib/jobs.ts';
 import { scheduleWords } from '../lib/recorded.ts';
@@ -25,7 +26,7 @@ const CELL_WORDS: Record<StripCell['kind'], string> = {
 // A job's last runs, oldest first, one cell each: succeeded, failed, or a
 // scheduled time that passed with no run. Without a strip the System's
 // Collector has sent no run history, which is not the same as runs it missed.
-function Strip({ cells }: { cells: readonly StripCell[] | undefined }) {
+export function Strip({ cells }: { cells: readonly StripCell[] | undefined }) {
   if (cells === undefined) {
     return <span className="text-xs text-muted-foreground">no run history</span>;
   }
@@ -79,23 +80,27 @@ function Level({ job }: { job: JobsRow }) {
 
 const jobKey = (job: JobsRow) => `${job.system}/${job.name}`;
 
+// When the job runs, in its System's zone when the viewer's differs, and
+// what schedules it.
+export function JobSchedule({ job }: { job: JobsRow }) {
+  return (
+    <span className="block text-xs text-muted-foreground">
+      {scheduleWords(job.schedule)}
+      <InZone>{(viewerZone) => scheduleZone(job.timeZone, viewerZone)}</InZone>
+      {job.scheduler === '' ? '' : ` · ${job.scheduler}`}
+    </span>
+  );
+}
+
+// The job's name, which opens its runs on this page.
 function JobName({ job, withSystem = false }: { job: JobsRow; withSystem?: boolean }) {
   return (
     <>
-      <Link
-        className="font-medium wrap-anywhere hover:underline"
-        params={{ name: job.system }}
-        search={{ tab: 'records' }}
-        to="/systems/$name"
-      >
+      <Link className="font-medium wrap-anywhere hover:underline" {...jobRunsLink(job)}>
         {job.name}
       </Link>
       {withSystem && <span className="ml-2 text-xs text-muted-foreground">{job.system}</span>}
-      <span className="block text-xs text-muted-foreground">
-        {scheduleWords(job.schedule)}
-        <InZone>{(viewerZone) => scheduleZone(job.timeZone, viewerZone)}</InZone>
-        {job.scheduler === '' ? '' : ` · ${job.scheduler}`}
-      </span>
+      <JobSchedule job={job} />
     </>
   );
 }
@@ -215,7 +220,7 @@ const legendKey = (kind: StripCell['kind'], label: string): ReactNode => (
   </span>
 );
 
-function Legend() {
+export function Legend() {
   return (
     <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
       {legendKey('ok', 'succeeded')}
@@ -228,17 +233,26 @@ function Legend() {
   );
 }
 
-// The Jobs page's list: a table on a wide screen and cards on a phone.
-export function JobsList({ jobs, now }: { jobs: readonly JobsRow[]; now: number }) {
+// The Jobs page's list: a table on a wide screen and cards on a phone, with
+// the strip's legend unless the page already shows it.
+export function JobsList({
+  jobs,
+  legend = true,
+  now,
+}: {
+  jobs: readonly JobsRow[];
+  legend?: boolean;
+  now: number;
+}) {
   return (
-    <>
-      <div className="md:card-surface md:rounded-xl md:border md:px-2 md:py-2">
-        <JobsTable jobs={jobs} now={now} />
-        <JobCards jobs={jobs} now={now} />
+    <div className="md:card-surface md:rounded-xl md:border md:px-2 md:py-2">
+      <JobsTable jobs={jobs} now={now} />
+      <JobCards jobs={jobs} now={now} />
+      {legend && (
         <div className="md:px-3 md:pb-2">
           <Legend />
         </div>
-      </div>
-    </>
+      )}
+    </div>
   );
 }
