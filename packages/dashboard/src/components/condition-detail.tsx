@@ -1,4 +1,7 @@
+import { Link } from '@tanstack/react-router';
+
 import type { ConditionDetailView, HistoryRow } from '../lib/condition-detail.ts';
+import { jobRunsLink } from '../lib/job-runs.ts';
 import { cn } from '../lib/utils.ts';
 import { CommandLiteral } from './command-literal.tsx';
 import { ConditionChart } from './condition-chart.tsx';
@@ -174,6 +177,14 @@ export function ConditionDetailPanel({ now, view }: { now: number; view: Conditi
     <article className="min-w-0 py-4">
       <Heading view={view} />
       <Hero view={view} />
+      {view.jobRuns !== undefined && (
+        <Link
+          className="mt-2 inline-flex min-h-11 items-center text-[13px] font-medium text-primary hover:underline"
+          {...jobRunsLink(view.jobRuns)}
+        >
+          View runs ›
+        </Link>
+      )}
       {view.chart !== undefined && <ChartSection chart={view.chart} />}
       {view.vitals !== undefined && (
         <div className="mt-6 min-w-0">

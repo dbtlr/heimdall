@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
+import { jobRunsLink } from '../lib/job-runs.ts';
 import {
   applicationLine,
   filesLine,
@@ -128,7 +129,13 @@ export function RecordedPanel({
             const { state, text } = jobLine(job, now);
             return (
               <Row key={job.name} name={job.name} state={state}>
-                <PhraseText phrase={text} />
+                <PhraseText phrase={text} />{' '}
+                <Link
+                  className="text-primary hover:underline"
+                  {...jobRunsLink({ name: job.name, system })}
+                >
+                  View runs ›
+                </Link>
               </Row>
             );
           })}

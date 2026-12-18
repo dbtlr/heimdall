@@ -92,6 +92,8 @@ See [Service stops](../spec.md#service-stops) for what the Collector can observe
 
 The list orders failing jobs before overdue jobs. The history strip contains up to 14 entries, oldest first. A run can count for a scheduled time if it starts before the next scheduled time or the end of the grace period, whichever comes later.
 
+`/jobs?system=<system>&job=<job>` selects one job on one System, which **View runs** opens. Job names can repeat across Systems, so the address names both. The selected job shows its actual runs, newest first: at most 14, each with its start, outcome, duration, and exit status. A scheduled time with no run appears only in the strip, never as a run. **Next due** follows the schedule, so a retry does not move it. While Job overdue is open, the job shows its **Deadline** instead. **Latest run** for an overdue job that is not failing shows its last success or **No run recorded**. For a job that is both failing and overdue, it shows the failed latest run. When the System's Collector sends no run history, the page lists no runs and says so. When the System is not paired or records no job of that name, the page says so and links to the same name on other Systems. Bare `/jobs` lists every job with nothing selected, as does an address that does not name both a valid System and a job.
+
 The strip can show a missed time without an open Job overdue Condition. The Hub evaluates overdue work using awake time. The strip compares scheduled times with reported runs. [Job Conditions](../spec.md#job-conditions) define the difference between failing and overdue.
 
 ## Maintenance evidence

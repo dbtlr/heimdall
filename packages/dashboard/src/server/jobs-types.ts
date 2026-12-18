@@ -52,13 +52,18 @@ export type Jobs = { jobs: JobsRow[]; now: number; selection?: JobsSelection };
 const isJobName = (name: unknown): name is string =>
   typeof name === 'string' && name.length <= 256 && /^\P{Cc}+$/u.test(name) && name.isWellFormed();
 
+// The router parses search values as JSON, so a hand-typed `?job=2024` arrives
+// as a number. A whole number reads back as the name it was typed as; other
+// numbers, such as 1.5 from `1.50`, cannot, and select nothing.
+const asName = (value: unknown): unknown =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : value;
+
 // The Jobs page's address: a selection when both keys name one, and the whole
 // list, with nothing selected, for anything else.
-export const jobsSearch = ({
-  job,
-  system,
-}: {
-  job?: unknown;
-  system?: unknown;
-}): Partial<JobSelection> =>
-  typeof system === 'string' && SYSTEM_NAME.test(system) && isJobName(job) ? { job, system } : {};
+export const jobsSearch = (search: { job?: unknown; system?: unknown }): Partial<JobSelection> => {
+  const job = asName(search.job);
+  const system = asName(search.system);
+  return typeof system === 'string' && SYSTEM_NAME.test(system) && isJobName(job)
+    ? { job, system }
+    : {};
+};

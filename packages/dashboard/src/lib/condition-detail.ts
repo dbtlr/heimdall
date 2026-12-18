@@ -82,6 +82,8 @@ export type ConditionDetailView = {
   evidenceNote: Phrase | undefined;
   hero: HeroView;
   history: HistoryRow[];
+  // For Job failing and Job overdue, the job whose runs View runs opens.
+  jobRuns: { name: string; system: string } | undefined;
   level: ConditionLevel;
   // For high memory, the processes holding the most memory at the chart's
   // newest sample; undefined when none are named.
@@ -472,6 +474,10 @@ export const conditionDetailView = (detail: ConditionDetail, now: number): Condi
     evidenceNote: attention === undefined ? undefined : evidenceNote(attention, now),
     hero: leading.hero ?? openHero(detail, now),
     history: detail.transitions.map(historyRow),
+    jobRuns:
+      detail.kind === 'job_failing' || detail.kind === 'job_overdue'
+        ? { name: detail.subject, system: detail.system }
+        : undefined,
     level: detail.level,
     memoryHolders: memoryHoldersView(detail.memoryHolders),
     nextStep:

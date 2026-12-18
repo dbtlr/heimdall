@@ -5,6 +5,7 @@ import { changeGroupId, changeLink, changeWords } from '../lib/home-changes.ts';
 import type { ChangeLink } from '../lib/home-changes.ts';
 import { JOBS_SHOWN, jobWords } from '../lib/home-jobs.ts';
 import type { MaintenanceCard } from '../lib/home-maintenance.ts';
+import { jobRunsLink } from '../lib/job-runs.ts';
 import { whenAt } from '../lib/phrase.ts';
 import { cn } from '../lib/utils.ts';
 import type { ChangeGroup, HomeJob, JobState } from '../server/home-types.ts';
@@ -258,8 +259,8 @@ const JOB_COLOR: Record<JobState, string> = {
 };
 
 // Home's Jobs card: every recorded job, failing first, then overdue, then the
-// most recent run, at most JOBS_SHOWN of them, each linking to its System's
-// Records tab, and the card to the Jobs page.
+// most recent run, at most JOBS_SHOWN of them, each opening its runs on the
+// Jobs page, and the card to the whole list.
 export function JobsCard({ jobs, now }: { jobs: readonly HomeJob[]; now: number }) {
   const shown = jobs.slice(0, JOBS_SHOWN);
   const more = jobs.length - shown.length;
@@ -281,9 +282,7 @@ export function JobsCard({ jobs, now }: { jobs: readonly HomeJob[]; now: number 
             <li className={ROW} key={`${job.system}/${job.name}`}>
               <Link
                 className={cn(ROW_LINE, 'min-h-9 items-center hover:underline')}
-                params={{ name: job.system }}
-                search={{ tab: 'records' }}
-                to="/systems/$name"
+                {...jobRunsLink(job)}
               >
                 <span className="min-w-0 truncate">
                   {job.name} <span className="text-xs text-muted-foreground">{job.system}</span>
