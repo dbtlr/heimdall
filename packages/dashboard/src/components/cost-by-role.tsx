@@ -61,18 +61,40 @@ function Column({ column, seats }: { column: ClassColumn; seats: readonly SeatRo
   );
 }
 
+// The compact layout's key: each class with its swatch, amount and share,
+// in the strip's order, wrapping as a phone needs.
+function ClassKey({ columns }: { columns: readonly ClassColumn[] }) {
+  return (
+    <ul aria-label="Cost by class" className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-sm">
+      {columns.map((column) => (
+        <li className="flex items-center gap-2" key={column.class}>
+          <Swatch className="size-2.5 shrink-0 rounded-[3px]" color={column.color} />
+          {column.label}
+          <b className="font-semibold tabular-nums">{formatCost(column.costUsd)}</b>
+          {column.percent !== undefined && (
+            <span className="text-muted-foreground tabular-nums">{column.percent}%</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * A period's list-price cost by role: one strip of main, each
  * review seat, then delegated, and a column for each class with the review
  * seats listed in the strip's order. Given `missedTags`, it closes with how
  * many Sessions with a role missed their session tag. The columns stack on a
- * phone.
+ * phone. The compact layout trades the columns for one line of the classes,
+ * with the review seats behind a disclosure.
  */
 export function CostByRole({
+  compact = false,
   missedTags,
   periodName,
   split,
 }: {
+  compact?: boolean;
   // The period in running text ("in 30 days", "today") with its counts.
   missedTags?: { rangeText: string; tags: MissedTags } | undefined;
   // The period as the note beside the title names it: "30 days", "Today".
@@ -112,11 +134,25 @@ export function CostByRole({
           ))}
         </div>
       )}
-      <div className="mt-4 grid gap-5 md:grid-cols-3 md:gap-6">
-        {view.columns.map((column) => (
-          <Column column={column} key={column.class} seats={view.seats} />
-        ))}
-      </div>
+      {compact ? (
+        <>
+          <ClassKey columns={view.columns} />
+          {view.seats.length > 0 && (
+            <details className="mt-1 text-sm">
+              <summary className="flex min-h-11 cursor-pointer items-center font-medium text-link">
+                Review by seat
+              </summary>
+              <Seats seats={view.seats} />
+            </details>
+          )}
+        </>
+      ) : (
+        <div className="mt-4 grid gap-5 md:grid-cols-3 md:gap-6">
+          {view.columns.map((column) => (
+            <Column column={column} key={column.class} seats={view.seats} />
+          ))}
+        </div>
+      )}
       {sentence !== undefined && (
         <p className="mt-4 flex items-baseline gap-2.5 border-t border-border/60 pt-3 text-sm">
           {sentence.warn && (

@@ -10,7 +10,7 @@ The dashboard estimates what requests would cost at published model prices. The 
 | --- | --- |
 | Home, **Agents** total | Requests since midnight in the viewer’s time zone |
 | Fleet, **Agent work** total and project rows | Requests since midnight in the viewer’s time zone, including completed Sessions |
-| Home, running Session row | The entire Session |
+| Home running Session row, Agents running strip | The entire Session |
 | Agents | Requests in the selected period, including subagents and retained work from unpaired Systems |
 | Project | The project’s requests in the selected period |
 | Session | The Session and its subagents, across the Session’s lifetime |
@@ -24,19 +24,25 @@ The chart shows local hours for Today and local days for longer periods. The cur
 
 **Running** means a Session had a recent request. The window lasts five minutes. A Session can still count as running just after midnight even if it has no requests today. The Hub and dashboard also allow a small clock difference. A running label alone cannot confirm that a particular process is alive.
 
+The Agents page lists running Sessions in a strip above the cost card, only while one runs. Each shows its lifetime cost and its requests in twelve five-minute bins over the last hour. The bins sit on the clock's five-minute marks, and the last one holds the current time. A request stamped up to five minutes ahead of the dashboard's clock counts in the last bin. Every Session in the strip shares one scale. A bin before the Session's first request has no bar and no floor, because no evidence exists for it. With no Session running, the strip is absent and the page heading reads **None running**.
+
 ## Breakdowns and filters
 
-**Project**, **System**, and **Harness** group Sessions. **Model** groups individual requests. Legend entries show their share of the priced subtotal. An unpriced request can change the ordering once a price is available.
+The **List-price cost** card opens on **Spend over time**: bars per local hour or day, stacked by **Project**, **System**, **Model**, or **Harness**, beside one row per entry. **Compare models** gives each model a row of bars on one common scale, with its request count and amount. The note under the rows states the scale.
+
+**Project**, **System**, and **Harness** group Sessions. **Model** groups individual requests. Rows show their share of the priced subtotal. An unpriced request can change the ordering once a price is available.
 
 - **At least** gives the subtotal that Heimdall could price.
-- **No list price** in a legend row means that none of the row’s requests have prices.
-- The legend shows five entries before it folds the rest. Outside the Harness breakdown, lower-ranked entries share a chart segment.
+- **No list price** in a row means that none of the row’s requests have prices.
+- The list shows five rows, then one row that counts and sums the rest, so the rows add up to the period's total. Outside the Harness breakdown, lower-ranked entries share a chart segment.
 
-Selecting an entry filters the Session list. Selecting it again, changing the breakdown, or changing the period clears the selection. A model filter finds Sessions that used the model. Each row still includes every model that Session used in the selected period.
+Selecting a row filters the Session list only. The headline figures, chart, and Cost by role stay the same. Selecting the row again, removing the filter above the list, changing the breakdown, or changing the period clears the selection. A model filter finds Sessions that used the model. Each row still includes every model that Session used in the selected period. Switching between **Spend over time** and **Compare models** keeps a model selection and clears any other.
 
-The list shows 25 Sessions per page. Running Sessions stay first. A missing project or top model sorts last in either direction. On a phone, the sort choices are **Newest**, **Cost**, and **Duration**. The Session’s start can predate the period. Duration runs from its first request to its latest request in the period.
+**Cost by role** shows main, review, and delegated work in one strip. **Review by seat** expands the review seats.
 
-The Agents URL stores the range and time zone, the breakdown in `by`, the selected entry in `pick`, and the table’s `sort`, `dir`, and `page`. Default settings may be absent.
+The list shows 25 Sessions per page. Running Sessions stay first in every order. The heading counts the matching Sessions and how many of them run. **Latest start** and **Cost** sit beside the heading at every width. From 640 px, each column heading also sorts. **Duration** and **Requests** show from 1024 px. A missing project or top model sorts last in either direction. The Session’s start can predate the period. Duration runs from its first request to its latest request in the period.
+
+The Agents URL stores the range and time zone, the cost view in `view`, the breakdown in `by`, the selected entry in `pick`, and the table’s `sort`, `dir`, and `page`. Default settings may be absent. Back from a Session restores all of them.
 
 ## Project activity
 

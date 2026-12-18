@@ -64,7 +64,7 @@ test('the table is newest first by default, and a sort reorders the whole range 
   expect(second.total).toBe(3);
 });
 
-test('Sessions running now stay above the sorted rows, and total counts every match across pages', async () => {
+test('Sessions running now stay above the sorted rows, and total and running count every match across pages', async () => {
   await using h = await start();
   for (let index = 0; index < 27; index += 1) {
     // oxlint-disable-next-line no-await-in-loop -- seeded in order.
@@ -92,6 +92,25 @@ test('Sessions running now stay above the sorted rows, and total counts every ma
   expect(last.page).toBe(2);
   expect(last.sessions).toHaveLength(3);
   expect(last.sessions.some((session) => session.sessionId === 'running-old-start')).toBe(false);
+  expect(last.running).toBe(1);
+});
+
+test('Compare models narrows the table by model whatever the split, keeping each Session amount over all its models', async () => {
+  await using h = await start();
+  await addSession(h.db.sql, {
+    id: 'mixed',
+    inputTokens: 1_000_000,
+    model: 'test-model',
+    outputTokens: 0,
+    requests: [-7200, { at: -3600, model: 'other-model' }],
+    system: 'server-1',
+  });
+  await addSession(h.db.sql, { id: 'single', model: 'test-model', requests: [-1800] });
+
+  const picked = await table(h, { by: 'project', pick: 'other-model', view: 'models' });
+  expect(ids(picked)).toEqual(['mixed']);
+  expect(picked.sessions[0]?.pricedCostUsd).toBe(2);
+  expect(agentsSearch({ by: 'project', view: 'nonsense' }).view).toBeUndefined();
 });
 
 test('the period reaches the page as sums and one page: counts, the running Sessions, and the breakdown', async () => {

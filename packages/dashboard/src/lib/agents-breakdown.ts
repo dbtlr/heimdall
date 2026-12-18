@@ -137,3 +137,29 @@ export const formatPercent = (percent: number | undefined): string => {
   const rounded = Math.round(percent);
   return rounded === 0 && percent > 0 ? '<1%' : `${String(rounded)}%`;
 };
+
+// The rows past the fold, summed as one group, and how many there are.
+export type OmittedRows = PeriodTotals & { count: number };
+
+// The rows a breakdown list shows: the first LEGEND_SHOWN, and the rest as one
+// omitted group, so the list still adds up to the period's total. Expanded,
+// or with a pick past the fold, it shows every row.
+export const foldRows = (
+  rows: readonly BreakdownRow[],
+  { expanded, pick }: { expanded: boolean; pick: string | undefined },
+): { omitted: OmittedRows | undefined; shown: readonly BreakdownRow[] } => {
+  const pickedPastFold = rows.findIndex((row) => row.key === pick) >= LEGEND_SHOWN;
+  if (expanded || pickedPastFold || rows.length <= LEGEND_SHOWN) {
+    return { omitted: undefined, shown: rows };
+  }
+  const rest = rows.slice(LEGEND_SHOWN);
+  return {
+    omitted: {
+      count: rest.length,
+      pricedCostUsd: rest.reduce((sum, row) => sum + row.pricedCostUsd, 0),
+      requests: rest.reduce((sum, row) => sum + row.requests, 0),
+      unpricedRequests: rest.reduce((sum, row) => sum + row.unpricedRequests, 0),
+    },
+    shown: rows.slice(0, LEGEND_SHOWN),
+  };
+};

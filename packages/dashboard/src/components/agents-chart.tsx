@@ -8,10 +8,10 @@ import type { Domain } from '../lib/chart-scale.ts';
 import { formatClock, formatCost, formatDate } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import type { AgentsBreakdown, PeriodOverview } from '../server/agents-overview-types.ts';
-import { AgentsBreakdownSwitch, AgentsLegend, SWITCH_LABELS } from './agents-breakdown.tsx';
+import { SWITCH_LABELS } from './agents-breakdown.tsx';
 import { ScaledPlot } from './plot-scale.tsx';
 
-const dollars = (value: number): string => `$${String(Number(value.toFixed(2)))}`;
+export const dollars = (value: number): string => `$${String(Number(value.toFixed(2)))}`;
 
 // Roughly how many labels the time axis carries.
 const AXIS_LABELS = 6;
@@ -43,7 +43,7 @@ const firstBarFrom = ({ chart, from }: PeriodOverview): number | undefined => {
 };
 
 // A bar's name for a hover and the chart's text alternative.
-const barName = (overview: PeriodOverview, index: number): string => {
+export const barName = (overview: PeriodOverview, index: number): string => {
   const { buckets, unit } = overview.chart;
   const start = buckets[index]?.start ?? 0;
   if (unit === 'hour') {
@@ -59,7 +59,7 @@ const barName = (overview: PeriodOverview, index: number): string => {
 };
 
 // Which bars count only part of their hour or day, for the chart's heading.
-const partialNote = (overview: PeriodOverview): string => {
+export const partialNote = (overview: PeriodOverview): string => {
   if (overview.chart.unit === 'hour') {
     return 'the current hour is partial';
   }
@@ -109,20 +109,15 @@ function Bar({
   );
 }
 
-// The cost of each local day, or for Today each local hour, split by `by`
-// into the keys of the legend, which sits above it. Today's bar is partial and
-// in the day views carries a dashed mark at what is usually spent by now; the
-// first day bar of the 7- and 30-day periods is partial too, counting from
-// the period's start, and the heading says so.
-export function AgentsChart({
+// The bars of the cost of each local day, or for Today each local hour, split
+// by `by` into the keys of `rows`, over a time axis. Today's bar is partial
+// and in the day views carries a dashed mark at what is usually spent by now.
+// With a pick, the other keys dim.
+export function CostPlot({
   by,
   overview,
   pick,
-  dossier = false,
-  belowPlot,
 }: {
-  belowPlot?: ReactNode;
-  dossier?: boolean;
   by: AgentsBreakdown;
   overview: PeriodOverview;
   pick: string | undefined;
@@ -149,6 +144,69 @@ export function AgentsChart({
     })
     .join('; ');
   return (
+    <div>
+      <ScaledPlot domain={domain} format={dollars} gutter height={190}>
+        <div aria-hidden="true" className="absolute inset-0">
+          {scaleTicks(domain).map(({ y }) => (
+            <div
+              className="absolute inset-x-0 border-t border-border/60"
+              key={y}
+              style={{ top: `${String(y)}%` }}
+            />
+          ))}
+        </div>
+        <div
+          aria-label={`Cost per ${per} by ${SWITCH_LABELS[by]}: ${summary}`}
+          className="absolute inset-0 flex items-stretch gap-[3px]"
+          role="img"
+        >
+          {stacks.map((stack, index) => (
+            <Bar
+              dimmed={dimmed}
+              domain={domain}
+              key={buckets[index]?.start ?? index}
+              stack={stack}
+              title={`${barName(overview, index)}: ${formatCost(stack.total)}`}
+              usual={index === stacks.length - 1 ? usual : undefined}
+            />
+          ))}
+        </div>
+      </ScaledPlot>
+      {/* Each label sits centered under the bar of the hour or day it names;
+          Today's ends at the chart's edge. */}
+      <div aria-hidden="true" className="flex gap-[3px] pt-1 pl-8 text-xs text-muted-foreground">
+        {buckets.map((bucket, index) => (
+          <span className="relative h-4 min-w-0 flex-1" key={bucket.start}>
+            <span
+              className={cn(
+                'absolute whitespace-nowrap tabular-nums',
+                unit === 'day' && index === buckets.length - 1
+                  ? 'right-0'
+                  : 'left-1/2 -translate-x-1/2',
+              )}
+            >
+              {axisLabel(overview, index)}
+            </span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// A project's cost per day or hour by Harness, with its keys listed beside
+// the bars and `belowPlot` under them. The first day bar of the 7- and 30-day
+// periods is partial, counting from the period's start, and the heading says so.
+export function AgentsChart({
+  belowPlot,
+  overview,
+}: {
+  belowPlot?: ReactNode;
+  overview: PeriodOverview;
+}) {
+  const rows = breakdownRows(overview, 'harness');
+  const usual = overview.chart.unit === 'day' ? overview.usualByNow : undefined;
+  return (
     <section
       aria-labelledby="agents-chart-heading"
       className="card-surface flex flex-col rounded-xl border p-4"
@@ -157,84 +215,27 @@ export function AgentsChart({
         className="flex flex-wrap items-baseline gap-x-3 text-base font-semibold"
         id="agents-chart-heading"
       >
-        Cost per {per}, by {SWITCH_LABELS[by]}
+        Cost per {overview.chart.unit === 'hour' ? 'hour' : 'day'}, by {SWITCH_LABELS.harness}
         <span className="text-sm font-normal text-muted-foreground">
           {partialNote(overview)}
           {usual === undefined ? '' : ' · dashed: usual by now'}
         </span>
       </h2>
-      {dossier ? (
-        // A dossier's split is fixed, so its key is a plain list beside the bars.
-        <ul aria-label="Keys of the chart" className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-          {rows.map((row) => (
-            <li className="flex items-center gap-1.5" key={row.key}>
-              <span
-                aria-hidden="true"
-                className="size-2.5 shrink-0 rounded-[3px]"
-                style={{ background: row.color }}
-              />
-              {row.name}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        // On a narrow screen the legend's chips wrap onto several rows, so it
-        // follows the chart there instead of pushing the chart off the screen.
-        <div className="mt-3 flex flex-col gap-3 max-lg:contents lg:flex-row lg:items-start">
-          <div className="shrink-0 max-lg:mt-3">
-            <AgentsBreakdownSwitch current={by} />
-          </div>
-          <div className="min-w-0 max-lg:order-last max-lg:mt-4">
-            <AgentsLegend by={by} key={by} pick={pick} rows={rows} />
-          </div>
-        </div>
-      )}
+      {/* The split is fixed, so its key is a plain list beside the bars. */}
+      <ul aria-label="Keys of the chart" className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+        {rows.map((row) => (
+          <li className="flex items-center gap-1.5" key={row.key}>
+            <span
+              aria-hidden="true"
+              className="size-2.5 shrink-0 rounded-[3px]"
+              style={{ background: row.color }}
+            />
+            {row.name}
+          </li>
+        ))}
+      </ul>
       <div className="mt-4">
-        <ScaledPlot domain={domain} format={dollars} gutter height={190}>
-          <div aria-hidden="true" className="absolute inset-0">
-            {scaleTicks(domain).map(({ y }) => (
-              <div
-                className="absolute inset-x-0 border-t border-border/60"
-                key={y}
-                style={{ top: `${String(y)}%` }}
-              />
-            ))}
-          </div>
-          <div
-            aria-label={`Cost per ${per} by ${SWITCH_LABELS[by]}: ${summary}`}
-            className="absolute inset-0 flex items-stretch gap-[3px]"
-            role="img"
-          >
-            {stacks.map((stack, index) => (
-              <Bar
-                dimmed={dimmed}
-                domain={domain}
-                key={buckets[index]?.start ?? index}
-                stack={stack}
-                title={`${barName(overview, index)}: ${formatCost(stack.total)}`}
-                usual={index === stacks.length - 1 ? usual : undefined}
-              />
-            ))}
-          </div>
-        </ScaledPlot>
-        {/* Each label sits centered under the bar of the hour or day it names;
-            Today's ends at the chart's edge. */}
-        <div aria-hidden="true" className="flex gap-[3px] pt-1 pl-8 text-xs text-muted-foreground">
-          {buckets.map((bucket, index) => (
-            <span className="relative h-4 min-w-0 flex-1" key={bucket.start}>
-              <span
-                className={cn(
-                  'absolute whitespace-nowrap tabular-nums',
-                  unit === 'day' && index === buckets.length - 1
-                    ? 'right-0'
-                    : 'left-1/2 -translate-x-1/2',
-                )}
-              >
-                {axisLabel(overview, index)}
-              </span>
-            </span>
-          ))}
-        </div>
+        <CostPlot by="harness" overview={overview} pick={undefined} />
       </div>
       {belowPlot !== undefined && <div className="mt-3 pl-8">{belowPlot}</div>}
     </section>

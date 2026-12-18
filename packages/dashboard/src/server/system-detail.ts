@@ -15,6 +15,7 @@ import { readAttention } from './attention.ts';
 import { readConditionLimits } from './condition-limits.ts';
 import { readConditionTransitions } from './condition-transitions.ts';
 import { readDiskTrends } from './disk-trends.ts';
+import { edgeArray } from './edge-array.ts';
 import {
   isLongRange,
   isRange,
@@ -251,11 +252,6 @@ const VITALS = `
   min(v.load_1_min) AS load_low, (sum(v.load_1_sum) / sum(v.samples))::float8 AS load,
   max(v.load_1_max) AS load_high
 `;
-
-// `edges` as a PostgreSQL array of times, for width_bucket to find the bucket
-// each rollup falls in by binary search, as no join by range could.
-const edgeArray = (edges: readonly number[]) =>
-  `{${edges.map((t) => new Date(t).toISOString()).join(',')}}`;
 
 // System `name`'s 5-minute Vitals rollups from the one holding `from` up to `to`.
 const readVitalsRollups = (
