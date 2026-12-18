@@ -91,9 +91,9 @@ const isStrictlyIncreasing = (samples: { t: number }[]) =>
   samples.every((sample, i) => i === 0 || sample.t > (samples[i - 1]?.t ?? -1));
 
 // One Report a Collector pushes to the Hub's ingest endpoint. Samples are keyed
-// by System and `t`, so the Hub skips any it already holds. The Hub answers an
-// invalid Report with 422. The Collector retries without pending sections
-// before discarding rejected samples.
+// by System and `t`, so the Hub skips any it already holds. On a 422, the
+// Collector retries once without pending sections if the Report carried them.
+// A 422 on a Report without those sections discards the batch's samples.
 export const ReportSchema = z.object({
   // Only when what the Collector observed against its records changed, it
   // started, or an hour passed; the Hub keeps the System's latest checks until

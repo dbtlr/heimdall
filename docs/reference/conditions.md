@@ -28,6 +28,8 @@ Pending packages share a Condition per package source. A confirmed security upda
 
 A [Service stop](../integrations/records.md#find-service-stops) requires supervisor evidence. A reboot starts a fresh baseline. A failed HTTP request alone records no stop. A recovered restart leaves a note for 24 hours after the latest stop. Repeats alone never increase its urgency.
 
+On macOS, launchd provides no stop or restart timestamps. The Collector uses the previous check time for the stop and the time it next sees the Service running for the restart. Checks normally run a minute apart, so a brief restart can appear to last a full minute.
+
 ## Jobs
 
 A nonzero latest exit status raises **Job failing** at alert. A successful run clears it. **Job overdue** is a warning when no successful run started at or after a scheduled time and the [grace period](records.md#jobs-and-runs) has elapsed in awake time. Both can apply. Gaps in Vitals can delay the judgment.
