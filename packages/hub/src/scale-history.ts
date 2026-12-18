@@ -30,7 +30,7 @@ const missingMarker = (error: unknown) =>
 
 // A failed reservation leaves no sequence gap and the ordinal resets on
 // restart. Keep one marker until PostgreSQL has reserved an ID we can skip.
-const observationId = async (sql: SQL, marker: string, warn: (message: string) => void) => {
+const reserveObservation = async (sql: SQL, marker: string, warn: (message: string) => void) => {
   // Another Hub can lose a pass while nextval is in flight. An earlier ID
   // would put that gap on the wrong side of midnight.
   const pending = await stat(marker).catch((error: unknown) => {
@@ -38,6 +38,9 @@ const observationId = async (sql: SQL, marker: string, warn: (message: string) =
       warn(`Could not check refresh gap marker: ${describeError(error)}`);
     }
   });
+  // Keep the finish timestamp next to the reservation. A slow marker check
+  // must not reverse two Hubs' finishes in ID order.
+  const finished = new Date();
   let id: string;
   try {
     id = await reserveId(sql);
@@ -51,7 +54,7 @@ const observationId = async (sql: SQL, marker: string, warn: (message: string) =
     throw error;
   }
   if (!pending) {
-    return id;
+    return { finished, id };
   }
   try {
     await unlink(marker);
@@ -59,10 +62,10 @@ const observationId = async (sql: SQL, marker: string, warn: (message: string) =
     if (!missingMarker(error)) {
       warn(`Could not clear refresh gap marker: ${describeError(error)}`);
     }
-    return id;
+    return { finished, id };
   }
   // Even if the next reservation fails, the unused ID already proves loss.
-  return reserveId(sql);
+  return { finished, id: await reserveId(sql) };
 };
 
 // Each serve process owns one recorder. Its ordinal catches gaps within a
@@ -81,12 +84,11 @@ export const refreshWithHistory = (sql: SQL, warn: (message: string) => void, ho
       throw error;
     } finally {
       const elapsed = performance.now() - start;
-      const finished = new Date();
       ordinal += 1;
       try {
         // Reserve the sequence number before reading the queue. Even a failed
         // read followed by a restart must leave a detectable hole.
-        const id = await observationId(sql, marker, warn);
+        const { finished, id } = await reserveObservation(sql, marker, warn);
         await sql`
           INSERT INTO scale_passes (id, hub_run, ordinal, finished_at, elapsed_ms, budget_ms,
                                    outcome, eligible, set_aside, pending_ranges)
