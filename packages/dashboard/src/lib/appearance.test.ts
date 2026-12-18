@@ -1,9 +1,11 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 
 import {
   APPEARANCE_KEY,
   appearanceScript,
   applyAppearance,
+  chooseAppearance,
+  readAppearance,
   resolveAppearance,
   watchAppearance,
 } from './appearance.ts';
@@ -42,6 +44,14 @@ const fakeGlobals = (device: Device) => {
         throw new DOMException('The operation is insecure.', 'SecurityError');
       }
       return key === APPEARANCE_KEY ? (device.stored ?? null) : null;
+    },
+    setItem: (key: string, value: string) => {
+      if (device.stored === 'denied') {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+      }
+      if (key === APPEARANCE_KEY) {
+        device.stored = value;
+      }
     },
   };
   const matchMedia = (query: string) => ({
@@ -93,8 +103,9 @@ describe.each([
   ['the early script', viaEarlyScript],
   ['the module after hydration', viaModule],
 ])('%s', (_, resolve) => {
-  test('opens in Dusk with no stored choice, even on a light device', () => {
-    expect(resolve({ prefersLight: true })).toEqual(['dark']);
+  test('follows the device with no stored choice', () => {
+    expect(resolve({ prefersLight: true })).toEqual(['light']);
+    expect(resolve({ prefersLight: false, rendered: 'light' })).toEqual(['dark']);
   });
 
   test('applies an explicit Light or Dark choice whatever the device prefers', () => {
@@ -107,14 +118,15 @@ describe.each([
     expect(resolve({ prefersLight: false, rendered: 'light', stored: 'system' })).toEqual(['dark']);
   });
 
-  test('falls back to Dusk for a value it does not know', () => {
+  test('falls back to System for a value it does not know', () => {
     for (const stored of ['', 'Light', 'auto', '"light"']) {
-      expect(resolve({ prefersLight: true, stored })).toEqual(['dark']);
+      expect(resolve({ prefersLight: true, stored })).toEqual(['light']);
+      expect(resolve({ prefersLight: false, stored })).toEqual(['dark']);
     }
   });
 
-  test('falls back to Dusk when storage is denied', () => {
-    expect(resolve({ prefersLight: true, stored: 'denied' })).toEqual(['dark']);
+  test('falls back to System when storage is denied', () => {
+    expect(resolve({ prefersLight: true, stored: 'denied' })).toEqual(['light']);
   });
 
   test('leaves the root’s other classes alone', () => {
@@ -166,14 +178,13 @@ const hydrated = (device: Device) => {
   };
 };
 
-// Once More offers the choice, the default becomes System (HMD-404).
-test('an unknown or unreadable value takes the default, whatever it is', () => {
+test('an unknown or unreadable value takes the fallback it is given', () => {
   for (const stored of ['sepia', 'denied', undefined]) {
     const globals = fakeGlobals({ prefersLight: true, stored });
     withGlobals(globals, () => {
-      resolveAppearance(APPEARANCE_KEY, 'system');
+      resolveAppearance(APPEARANCE_KEY, 'dark');
     });
-    expect([...globals.classes]).toEqual(['light']);
+    expect([...globals.classes]).toEqual(['dark']);
   }
 });
 
@@ -190,8 +201,14 @@ describe('after hydration', () => {
     expect(page.theme()).toEqual(['dark']);
   });
 
-  test('keeps an explicit choice, and the default, when the device changes', () => {
-    for (const stored of ['light', 'dark', undefined]) {
+  test('follows a device change with no stored choice', () => {
+    const page = hydrated({ prefersLight: false });
+    page.changeDevice(true);
+    expect(page.theme()).toEqual(['light']);
+  });
+
+  test('keeps an explicit choice when the device changes', () => {
+    for (const stored of ['light', 'dark']) {
       const page = hydrated({ prefersLight: stored === 'light', stored });
       const before = page.theme();
       page.changeDevice(stored !== 'light');
@@ -210,5 +227,69 @@ describe('after hydration', () => {
     page.unwatch();
     page.changeDevice(true);
     expect(page.theme()).toEqual(['dark']);
+  });
+});
+
+describe('choosing in More', () => {
+  // A choice that storage refused stays with the module; a kept one clears it.
+  afterEach(() => {
+    withGlobals(fakeGlobals({}), () => chooseAppearance('system'));
+  });
+
+  test('keeps the choice on this device, applies it at once, and the next page opens in it', () => {
+    const device: Device = { prefersLight: false };
+    const globals = fakeGlobals(device);
+    let kept = false;
+    let read = '';
+    withGlobals(globals, () => {
+      kept = chooseAppearance('light');
+      read = readAppearance();
+    });
+    expect(kept).toBe(true);
+    expect(device.stored).toBe('light');
+    expect(read).toBe('light');
+    expect([...globals.classes]).toEqual(['light']);
+    expect(viaEarlyScript(device)).toEqual(['light']);
+  });
+
+  test('System hands the theme back to the device after an override', () => {
+    const globals = fakeGlobals({ prefersLight: true });
+    withGlobals(globals, () => {
+      chooseAppearance('dark');
+    });
+    expect([...globals.classes]).toEqual(['dark']);
+    withGlobals(globals, () => {
+      chooseAppearance('system');
+    });
+    expect([...globals.classes]).toEqual(['light']);
+  });
+
+  test('reads System for a missing, unknown or unreadable value', () => {
+    for (const stored of [undefined, 'sepia', 'denied']) {
+      let read = '';
+      withGlobals(fakeGlobals({ stored }), () => {
+        read = readAppearance();
+      });
+      expect(read).toBe('system');
+    }
+  });
+
+  test('with storage denied, applies the choice to this page only and says it was not kept', () => {
+    const device: Device = { prefersLight: true, stored: 'denied' };
+    const page = hydrated(device);
+    let kept = true;
+    let read = '';
+    withGlobals(fakeGlobals(device), () => {
+      kept = chooseAppearance('dark');
+      read = readAppearance();
+    });
+    expect(kept).toBe(false);
+    expect(read).toBe('dark');
+    // The open page keeps the choice through a device change.
+    page.changeDevice(false);
+    page.changeDevice(true);
+    expect(page.theme()).toEqual(['dark']);
+    // The next page has nothing stored and follows the device.
+    expect(viaEarlyScript(device)).toEqual(['light']);
   });
 });

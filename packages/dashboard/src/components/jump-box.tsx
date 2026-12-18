@@ -187,7 +187,7 @@ export function JumpBox({
   };
 
   return (
-    <div className={cn('relative', wide ? 'w-full' : 'w-56 xl:w-64')}>
+    <div className={cn('relative', wide ? 'w-full' : 'w-56 lg:w-44 xl:w-64')}>
       <input
         aria-activedescendant={expanded && current !== undefined ? optionId(current) : undefined}
         aria-autocomplete="list"

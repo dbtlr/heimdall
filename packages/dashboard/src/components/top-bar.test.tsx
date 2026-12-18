@@ -17,6 +17,7 @@ const render = async (count = 2) => {
       <ServiceAttentionCount value={count}>
         <TopBar
           fleet={undefined}
+          hubVersion={undefined}
           loadJumpIndex={() =>
             Promise.resolve({ projects: [], services: [], sessions: [], systems: [] })
           }
@@ -70,6 +71,7 @@ const navAt = async (path: string) => {
       <ServiceAttentionCount value={0}>
         <TopBar
           fleet={undefined}
+          hubVersion={undefined}
           loadJumpIndex={() =>
             Promise.resolve({ projects: [], services: [], sessions: [], systems: [] })
           }
@@ -115,4 +117,19 @@ test('a System page marks Fleet on desktop and Home on a phone', async () => {
   const { desktop, phone } = await navAt('/systems/server-1');
   expect(desktop).toMatch(/aria-current="page"[^>]*href="\/"|href="\/"[^>]*aria-current="page"/u);
   expect(phone).toMatch(/aria-current="page"[^>]*href="\/"|href="\/"[^>]*aria-current="page"/u);
+});
+
+test('from 1024 px the top bar ends with an icon-only More trigger', async () => {
+  const html = await render();
+  const header = /<header[^>]*>[\s\S]*<\/header>/u.exec(html)?.[0] ?? '';
+  const more = /<button[^>]*aria-label="More"[^>]*>[\s\S]*?<\/button>/u.exec(header)?.[0] ?? '';
+  expect(more).toMatch(/^<button[^>]*class="[^"]*\bhidden\b[^"]*\blg:flex\b/u);
+  expect(more).toContain('aria-haspopup="dialog"');
+  expect(more).toContain('aria-expanded="false"');
+  // Icon only: the name comes from the label, the icon is hidden.
+  expect(more.replaceAll(/<[^>]+>/gu, '')).toBe('');
+  expect(more).toMatch(/<svg[^>]*aria-hidden="true"/u);
+  expect(header.lastIndexOf('aria-label="More"')).toBeGreaterThan(
+    header.indexOf('role="combobox"'),
+  );
 });

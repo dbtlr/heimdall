@@ -2,12 +2,14 @@
 // development gallery at /dev/patterns renders them; production builds leave
 // this module out.
 import { Link } from '@tanstack/react-router';
+import { Ellipsis } from 'lucide-react';
 import { useState } from 'react';
 
 import { ActiveFilters } from './active-filters.tsx';
 import { ExclusiveChoice } from './exclusive-choice.tsx';
 import { FilterDialog } from './filter-dialog.tsx';
 import { StatusLabel } from './status-label.tsx';
+import { TopBarPanel } from './top-bar-panel.tsx';
 import { viewLink, ViewLinkLabel, ViewLinks } from './view-links.tsx';
 
 const SHOW = [
@@ -22,6 +24,28 @@ export function ExclusiveChoiceExample() {
     <div className="space-y-2">
       <ExclusiveChoice label="Show" onChange={setShow} options={SHOW} value={show} />
       <p className="text-sm text-muted-foreground">Showing {show}.</p>
+    </div>
+  );
+}
+
+// The panel in a strip of the top bar's surface, holding a local choice.
+export function TopBarPanelExample() {
+  const [open, setOpen] = useState(false);
+  const [show, setShow] = useState<(typeof SHOW)[number]['value']>('everything');
+  return (
+    <div className="bar-ink bar-surface flex justify-end rounded-lg px-2 py-1">
+      <TopBarPanel
+        current={false}
+        icon={<Ellipsis aria-hidden="true" className="size-[22px]" />}
+        label="Example panel"
+        onOpenChange={setOpen}
+        open={open}
+      >
+        <div className="space-y-2 p-4">
+          <ExclusiveChoice label="Show" onChange={setShow} options={SHOW} value={show} />
+          <p className="text-sm text-muted-foreground">Showing {show}.</p>
+        </div>
+      </TopBarPanel>
     </div>
   );
 }

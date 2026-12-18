@@ -1,6 +1,7 @@
 // Check the shared controls on the production build against the sample fleet,
 // in a real browser: the Services filter dialog, the Session Trace's Show
-// choice, the range, kind and breakdown links, Service rows, More, status
+// choice, the range, kind and breakdown links, Service rows, the desktop
+// More menu and the phone More page, status
 // labels, linked-process labels and the unknown review seat's hatch. Each case
 // opens a cold context and checks server rendering, keyboard use, focus,
 // dismissal, the URL and Back, touch, right to left, wrapping, target sizes
@@ -34,11 +35,16 @@ const open = async ({ path, theme = 'dark', width = 1024, ...options }: Visit) =
       errors.push(message.text());
     }
   });
-  if (theme === 'light') {
-    await context.addInitScript(({ key }) => localStorage.setItem(key, 'light'), {
-      key: APPEARANCE_KEY,
-    });
-  }
+  // Stored for both themes: with nothing stored the page follows the device.
+  await context.addInitScript(
+    ({ key, value }) => {
+      // The blank first document of a page has no storage.
+      if (location.protocol.startsWith('http')) {
+        localStorage.setItem(key, value);
+      }
+    },
+    { key: APPEARANCE_KEY, value: theme },
+  );
   const page = await context.newPage();
   await page.goto(new URL(path, origin).href, { waitUntil: 'networkidle' });
   return { context, errors, page };
@@ -146,6 +152,17 @@ const lowContrast = (page: Page, selector: string, minimum = 4.5) =>
     },
     minimum,
   );
+
+const MORE_PANEL = '[data-slot="popover-content"]';
+const moreOpen = (page: Page) =>
+  page.evaluate((panel) => document.querySelector(`${panel}[data-open]`) !== null, MORE_PANEL);
+const focusIn = (page: Page, selector: string) =>
+  page.evaluate(
+    (within) => document.querySelector(within)?.contains(document.activeElement),
+    selector,
+  );
+const focusOnMore = (page: Page) =>
+  page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'More');
 
 const cases: Record<string, () => Promise<void>> = {
   'Apply writes the URL, Back restores it, and pills remove filters one by one': async () => {
@@ -358,7 +375,11 @@ const cases: Record<string, () => Promise<void>> = {
         targets: '[data-slot="dialog-trigger"]',
         text: 'tbody td span, tbody td p span',
       },
-      { path: '/more', targets: 'main a', text: 'main a span' },
+      {
+        path: '/more',
+        targets: 'main a, main [role="radio"], main button',
+        text: 'main h2, main a span, main [role="radio"] span, main button span',
+      },
     ];
     await Promise.all(
       WIDTHS.flatMap((width) =>
@@ -430,6 +451,71 @@ const cases: Record<string, () => Promise<void>> = {
     );
     assert.deepEqual(problems, []);
   },
+  'the desktop More opens by keyboard, Escape returns focus, and it reads in both themes':
+    async () => {
+      const problems: string[] = [];
+      await Promise.all(
+        [1024, 1440].flatMap((width) =>
+          THEMES.map(async (theme) => {
+            const where = `More ${theme} ${String(width)} px`;
+            const { context, errors, page } = await open({ path: SERVICES, theme, width });
+            try {
+              const trigger = page.getByRole('button', { exact: true, name: 'More' });
+              await trigger.focus();
+              await page.keyboard.press('Enter');
+              await page.waitForSelector(`${MORE_PANEL}[data-open]`);
+              if ((await focusIn(page, MORE_PANEL)) !== true) {
+                problems.push(`${where}: focus did not move into More`);
+              }
+              await page.keyboard.press('Tab');
+              if ((await focusIn(page, MORE_PANEL)) !== true) {
+                problems.push(`${where}: Tab left More`);
+              }
+              for (const problem of await smallTargets(
+                page,
+                `${MORE_PANEL} a, ${MORE_PANEL} [role="radio"], ${MORE_PANEL} button, button[aria-label="More"]`,
+              )) {
+                problems.push(`${where}: small target ${problem}`);
+              }
+              for (const problem of await lowContrast(
+                page,
+                `${MORE_PANEL} h2, ${MORE_PANEL} a span, ${MORE_PANEL} [role="radio"] span, ${MORE_PANEL} button span, ${MORE_PANEL} li span`,
+              )) {
+                problems.push(`${where}: low contrast ${problem}`);
+              }
+              if ((await page.locator(MORE_PANEL).textContent())?.includes('Administration')) {
+                problems.push(`${where}: an Administration entry`);
+              }
+              await page.keyboard.press('Escape');
+              await page.waitForFunction(
+                (panel) => document.querySelector(panel) === null,
+                MORE_PANEL,
+              );
+              if (!(await focusOnMore(page))) {
+                problems.push(`${where}: Escape left focus off the trigger`);
+              }
+              // A press outside closes it too.
+              await trigger.click();
+              await page.waitForSelector(`${MORE_PANEL}[data-open]`);
+              await page.mouse.click(width / 2, 600);
+              await page.waitForFunction(
+                (panel) => document.querySelector(panel) === null,
+                MORE_PANEL,
+              );
+              if (await moreOpen(page)) {
+                problems.push(`${where}: a press outside left More open`);
+              }
+              for (const error of errors) {
+                problems.push(`${where}: ${error}`);
+              }
+            } finally {
+              await context.close();
+            }
+          }),
+        ),
+      );
+      assert.deepEqual(problems, []);
+    },
   'the server renders Filter and the checked Show choice without JavaScript': async () => {
     const services = await open({ javaScriptEnabled: false, path: SERVICES });
     assert.equal(await services.page.locator('[data-slot="dialog-trigger"]').count(), 1);

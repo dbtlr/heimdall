@@ -77,14 +77,9 @@ The [dashboard guide](../../docs/dashboard/README.md) links to tasks and the [pa
 
 ## Check both themes
 
-The dashboard opens in Dusk. Each browser keeps its appearance under the `heimdall:appearance` key in local storage: `system`, `light`, or `dark`. The [resolver](src/lib/appearance.ts) runs from an inline script in `<head>` before the body paints. After hydration it applies changes from other tabs and, under `system` only, device changes. A missing, unknown, or unreadable value opens in Dusk. Until **More** offers the choice, set it in the browser console on the dashboard’s address.
+Choose **System**, **Light**, or **Dark** under **Appearance** in **More**: from 1024 px the button with three dots at the end of the top bar, below it the last tab. Each browser keeps the choice under the `heimdall:appearance` key in local storage: `system`, `light`, or `dark`. The [resolver](src/lib/appearance.ts) runs from an inline script in `<head>` before the body paints. After hydration it applies changes from other tabs and, under `system` only, device changes. A missing, unknown, or unreadable value follows the device. Without JavaScript the server's Dusk stays.
 
-```js
-localStorage.setItem('heimdall:appearance', 'light');
-location.reload();
-```
-
-Use `dark` for Dusk and `system` to follow the device. To return to the default, run `localStorage.removeItem('heimdall:appearance')` and reload. The header keeps its plum colors in both themes. The phone tab bar is plum in Dusk and warm white in Daylight. Use a test origin, such as a different port, so a choice does not reach the dashboard you use every day.
+To return to the default, choose **System**, or run `localStorage.removeItem('heimdall:appearance')` and reload. The header keeps its plum colors in both themes. The phone tab bar is plum in Dusk and warm white in Daylight. Use a test origin, such as a different port, so a choice does not reach the dashboard you use every day.
 
 Use **Services** to check status words and marks together. Tab through the rows and check the focus indicator. On a Session’s **Cost** tab, check the process labels against the solid Harness fills. Use the [contrast thresholds](DESIGN.md#use-slate-consistently) on the rendered backgrounds.
 
@@ -113,9 +108,10 @@ bun packages/dashboard/scripts/check-appearance.ts http://127.0.0.1:3000
 
 The [check](scripts/check-appearance.ts) opens **Services** in a new browser context for each case. It prints one line for each case and fails if any of these is untrue:
 
-- With no stored choice, the dashboard opens in Dusk on a light device. A stored `light`, `dark`, or `system` applies before the body is parsed and stays in effect through hydration. The check also reloads the page to confirm that `light` persists.
+- With no stored choice, the dashboard follows the device, on a light and a dark device and through a device change. A stored `light`, `dark`, or `system` applies before the body is parsed and stays in effect through hydration. The check also reloads the page to confirm that `light` persists.
 - Under `system`, the page follows a device change. Under `light` or `dark`, it does not.
-- An unknown value, or storage that throws, opens in Dusk without a page error.
+- An unknown value, or storage that throws, follows the device without a page error.
+- A choice made in **More** at 1440 px and on the phone's **More** page applies at once, and **Reload** keeps it from the first frame.
 - A choice another tab stores applies without a reload.
 - Without JavaScript, the page shows Dusk.
 - The header and status area stay plum at 390, 768, 1024, and 1440 px in both themes.
@@ -131,7 +127,7 @@ The [pattern catalog](src/components/patterns/README.md) lists the shared contro
 bun packages/dashboard/scripts/check-controls.ts http://127.0.0.1:3000
 ```
 
-The [check](scripts/check-controls.ts) opens **Services** and a Session's **Trace** in new browser contexts. It fails if the server omits **Filter** or the checked **Show** choice, if Escape, **Cancel** or a press outside changes the URL, or if focus does not return to **Filter**. It also checks **Show** in the Services dialog, Back, a touch sheet, right to left, 44 px targets and 4.5:1 text in Dusk and Daylight at 390, 768, 1024 and 1440 px.
+The [check](scripts/check-controls.ts) opens **Services** and a Session's **Trace** in new browser contexts. It fails if the server omits **Filter** or the checked **Show** choice, if Escape, **Cancel** or a press outside changes the URL, or if focus does not return to **Filter**. It also checks **Show** in the Services dialog, Back, a touch sheet, right to left, 44 px targets and 4.5:1 text in Dusk and Daylight at 390, 768, 1024 and 1440 px. At 1024 and 1440 px it opens the top bar's **More** from the keyboard, and fails if focus stays outside the panel, if Escape leaves focus off **More**, if a press outside leaves it open, or if the panel has an **Administration** entry.
 
 To compare what a change costs, run the [route measurement](scripts/measure-routes.ts) before and after it. It prints the scripts, styles and fonts each pilot route loads, and any console warning.
 

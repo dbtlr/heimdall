@@ -4,7 +4,7 @@
 
 ## Find where data stopped
 
-From 1024 px, open **Hub status** in the footer. On a narrower screen, open **More** and select **Hub status**.
+Open **More** and select **Hub status**. From 1024 px, **More** is the button with three dots at the end of the top bar, and the footer also links to **Hub status**. On a narrower screen, **More** is the last tab.
 
 1. Check **Listening** and the database status first. If the Hub is silent, check the [Service state and log](../reference/services.md) on the Hub’s System.
 2. If one System looks stale, open **Systems and Collectors**. On a phone, expand the tables below the checklist.
@@ -18,7 +18,7 @@ If the Collector has a backlog, [check transcript capture](../sessions/capture.m
 
 ## Check capacity in Doctor
 
-1. Open **Doctor** in the footer or under **More**.
+1. Open **Doctor** under **More** or in the footer.
 2. On **Maximum requests per Session**, compare when the current level began with when the Hub last confirmed it. A missed measurement can leave an earlier warning open.
 3. Choose **7 days**, **30 days**, or **1 year**. This changes the history. The summary continues to show the latest check.
 4. To investigate a backlog, compare **Eligible Sessions**, **Sessions set aside**, and **Oldest wait** under **Other measurements**.
