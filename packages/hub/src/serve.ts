@@ -122,6 +122,7 @@ export const serveAction: ActionHandler<typeof serve> = async ({
     await serveUntilStopped({
       clean,
       delivery,
+      home: host.home,
       limits,
       lockTimeout: lockTimeoutOption(host.env),
       log,
@@ -153,6 +154,7 @@ const loadConfiguredPrices = async (
 const serveUntilStopped = async ({
   clean,
   delivery,
+  home,
   limits,
   lockTimeout,
   log,
@@ -161,6 +163,7 @@ const serveUntilStopped = async ({
 }: {
   clean: (message: string) => string;
   delivery: DeliveryChannel | undefined;
+  home: string;
   limits: ConditionLimits;
   lockTimeout: { lockTimeoutMs?: number };
   log: RuntimeLog;
@@ -342,7 +345,7 @@ const serveUntilStopped = async ({
             }
           }),
       });
-      const refresh = refreshWithHistory(sql, warn);
+      const refresh = refreshWithHistory(sql, warn, home);
       stopRefreshing = every({
         intervalMs: PASS_SCHEDULES.refresh.intervalMs,
         onError: (error) => {

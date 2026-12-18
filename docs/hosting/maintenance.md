@@ -10,6 +10,8 @@
 
 Keep the Collector’s state directory through upgrades. It contains the identity, queued samples, records, and any transcript backlog. A normal upgrade keeps the pairing.
 
+Keep the Hub account’s `~/.local/state/heimdall/` directory too. If PostgreSQL was unavailable, the Hub can use a marker there to record a gap. Doctor shows the incomplete coverage after the nightly check. Restart with the same database host, port and name so the Hub can recover that gap. If the Hub logs a marker error, check that the Hub account can read and write this directory.
+
 ## Move the Hub or rotate a token
 
 The Collector binds its identity to the Hub’s URL origin. Changing the scheme, hostname, or port changes the origin. A path change alone keeps the same origin.
