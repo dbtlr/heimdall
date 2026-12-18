@@ -10,6 +10,7 @@ import { useState } from 'react';
 import type { ServiceFilters, ServiceSummary } from '../../lib/services.ts';
 import { ActiveFilters } from '../patterns/active-filters.tsx';
 import { ExclusiveChoice } from '../patterns/exclusive-choice.tsx';
+import { TopBarPanel } from '../patterns/top-bar-panel.tsx';
 import { ActiveServiceFilters, ServicesFilters } from '../service-filters.tsx';
 import { settle, show, useDocument } from './test-dom.ts';
 
@@ -227,5 +228,61 @@ describe('ActiveFilters', () => {
   test('nothing renders without filters', () => {
     const container = show(<ActiveFilters onClear={() => {}} pills={[]} />);
     expect(container.innerHTML).toBe('');
+  });
+});
+
+// A TopBarPanel whose feature owns `open` and closes the panel from a button inside.
+function Panel({ current }: { current: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <TopBarPanel current={current} icon="…" label="Panel" onOpenChange={setOpen} open={open}>
+      <button onClick={() => setOpen(false)} type="button">
+        Done
+      </button>
+      <button type="button">Other</button>
+    </TopBarPanel>
+  );
+}
+
+const panelTrigger = () => document.querySelector<HTMLElement>('button[aria-label="Panel"]')!;
+const content = () => document.querySelector<HTMLElement>('[data-slot="popover-content"]');
+
+describe('TopBarPanel', () => {
+  // Focus returning to the trigger is checked in a real browser by
+  // scripts/check-controls.ts: this DOM leaves focus on the body.
+  test('opens from the keyboard with focus inside, and Escape or the feature closes it', async () => {
+    show(<Panel current={false} />);
+    const user = userEvent.setup({ document });
+    panelTrigger().focus();
+    await user.keyboard('{Enter}');
+    await settle();
+    expect(panelTrigger().getAttribute('aria-expanded')).toBe('true');
+    expect(content()?.contains(document.activeElement)).toBe(true);
+    await user.keyboard('{Escape}');
+    await settle();
+    expect(content()).toBeNull();
+    await user.click(panelTrigger());
+    await settle();
+    await user.click(byText('Done', content()!)!);
+    await settle();
+    expect(content()).toBeNull();
+  });
+
+  test.each([
+    [true, 'page'],
+    [false, null],
+  ] as const)('current %s sets aria-current %s on the trigger', (current, aria) => {
+    show(<Panel current={current} />);
+    expect(panelTrigger().getAttribute('aria-current')).toBe(aria);
+    expect(panelTrigger().hasAttribute('data-current')).toBe(current);
+  });
+
+  test('an agent opens it by name', async () => {
+    show(<Panel current={false} />);
+    expect(visible().map((entry) => entry.label)).toContain('Panel');
+    const result = await agent.act({ steps: [{ action: 'setOpen', args: [true], ref: 'Panel' }] });
+    await settle();
+    expect(result.ok, result.error?.message).toBe(true);
+    expect(content()).not.toBeNull();
   });
 });

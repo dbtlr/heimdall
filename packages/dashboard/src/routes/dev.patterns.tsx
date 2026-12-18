@@ -6,6 +6,7 @@ import type {
   ExclusiveChoiceExample,
   FilterPatternsExample,
   StatusLabelExample,
+  TopBarPanelExample,
   ViewLinksExample,
 } from '../components/patterns/examples.tsx';
 import { contentFrame } from '../lib/layout.ts';
@@ -45,6 +46,7 @@ type Examples = {
   ExclusiveChoiceExample: typeof ExclusiveChoiceExample;
   FilterPatternsExample: typeof FilterPatternsExample;
   StatusLabelExample: typeof StatusLabelExample;
+  TopBarPanelExample: typeof TopBarPanelExample;
   ViewLinksExample: typeof ViewLinksExample;
 };
 
@@ -52,6 +54,7 @@ function Gallery({
   ExclusiveChoiceExample: Choice,
   FilterPatternsExample: Filters,
   StatusLabelExample: Statuses,
+  TopBarPanelExample: Panel,
   ViewLinksExample: Views,
 }: Examples) {
   const { range } = Route.useSearch();
@@ -68,6 +71,9 @@ function Gallery({
       </Section>
       <Section title="Status label">
         <Statuses />
+      </Section>
+      <Section title="Top bar panel">
+        <Panel />
       </Section>
     </>
   );

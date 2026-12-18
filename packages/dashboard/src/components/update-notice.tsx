@@ -61,7 +61,7 @@ const noteChunkReload = (at: number) => {
   }
 };
 
-const UpdateContext = createContext<UpdateState>({ kind: 'unknown' });
+export const UpdateContext = createContext<UpdateState>({ kind: 'unknown' });
 
 // The pill that offers a newer build while the page is in use: above the
 // phone's tab bar, and at the bottom of a wider window. It has no close
@@ -101,7 +101,7 @@ const versionWords = (running: RunningBuild, state: UpdateState): string => {
   return state.kind === 'current' ? `v${running.version} · up to date` : `v${running.version}`;
 };
 
-// The More page's row for the dashboard's own version: whether a newer one is
+// More's row for the dashboard's own version: whether a newer one is
 // ready, and a button to load it. A home-screen app has no reload of its own,
 // so the button stays, as Reload, when the page is up to date.
 export function DashboardVersionRow({
@@ -121,28 +121,29 @@ export function DashboardVersionRow({
         <span className="text-sm text-muted-foreground">{versionWords(running, state)}</span>
       </span>
       <button
-        className={
-          ready
-            ? 'rounded-full bg-primary px-3 py-1 text-sm font-semibold text-primary-foreground'
-            : 'rounded-full border px-3 py-1 text-sm font-semibold text-muted-foreground hover:text-foreground'
-        }
+        className="group flex min-h-11 shrink-0 items-center outline-none"
         onClick={onReload}
         type="button"
       >
-        {ready ? 'Update' : 'Reload'}
+        <span
+          className={
+            ready
+              ? 'rounded-full bg-primary px-3 py-1 text-sm font-semibold text-primary-foreground group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-ring'
+              : 'rounded-full border px-3 py-1 text-sm font-semibold text-muted-foreground group-hover:text-foreground group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-ring'
+          }
+        >
+          {ready ? 'Update' : 'Reload'}
+        </span>
       </button>
     </div>
   );
 }
 
-// The More page's version row, fed by the watcher around the page.
-export function DashboardVersion() {
+// More's version row, fed by the watcher around the page. Reload and Update
+// load the page again, which keeps this device's appearance.
+export function DashboardVersion({ onReload = reloadPage }: { onReload?: () => void }) {
   return (
-    <DashboardVersionRow
-      onReload={reloadPage}
-      running={RUNNING}
-      state={useContext(UpdateContext)}
-    />
+    <DashboardVersionRow onReload={onReload} running={RUNNING} state={useContext(UpdateContext)} />
   );
 }
 

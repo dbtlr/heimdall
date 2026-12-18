@@ -1,7 +1,8 @@
 // Check the production build's theme against the sample fleet, one cold
 // browser context per case: the first frame, hydration, reload, device
-// changes, explicit choices, unusable storage, the plum header and status
-// area at each review width, and the phone tab bar in each theme.
+// changes, explicit choices, unusable storage, a choice made in More on the
+// desktop and the phone, the plum header and status area at each review
+// width, and the phone tab bar in each theme.
 import assert from 'node:assert/strict';
 
 import { chromium } from 'playwright-core';
@@ -16,7 +17,8 @@ const PATH = '/services';
 const PAGE = { dark: 'rgb(10, 15, 24)', light: 'rgb(251, 250, 247)' } as const;
 const BAR = 'rgb(35, 29, 54)';
 type Scheme = keyof typeof PAGE;
-// Below 1024 px the tab bar shows; from 1024 px the top bar holds the sections.
+// Below 1024 px the tab bar carries navigation; from 1024 px the top bar holds
+// the sections and More.
 const PHONE_WIDTHS = [320, 390, 430, 640, 768];
 const WIDE_WIDTHS = [1024, 1440];
 // The tab bar as rendered: Daylight's opaque page surface under a fine rule,
@@ -111,9 +113,9 @@ const open = async ({ device, stored, javaScriptEnabled = true, width = 390 }: V
   return { context, errors };
 };
 
-const visit = async (context: BrowserContext, javaScriptEnabled = true) => {
+const visit = async (context: BrowserContext, javaScriptEnabled = true, path = PATH) => {
   const page = await context.newPage();
-  await page.goto(new URL(PATH, origin).href, { waitUntil: 'load' });
+  await page.goto(new URL(path, origin).href, { waitUntil: 'load' });
   if (javaScriptEnabled) {
     // Let hydration and the watcher settle.
     await page.waitForLoadState('networkidle');
@@ -332,6 +334,43 @@ const cases: Record<string, () => Promise<void>> = {
     await expectTheme(page, 'light', 'system after the device turned light');
     assert.deepEqual(errors, []);
   },
+  'a choice made in the desktop More applies at once and survives Reload': async () => {
+    const { context, errors } = await open({ device: 'dark', width: 1440 });
+    const page = await visit(context);
+    const choose = async (name: string) => {
+      if ((await page.locator('[data-slot="popover-content"]').count()) === 0) {
+        await page.getByRole('button', { exact: true, name: 'More' }).click();
+      }
+      await page.getByRole('radio', { name }).click();
+    };
+    await choose('Light');
+    await expectTheme(page, 'light', 'light chosen in More');
+    await turnDevice(page, 'light');
+    await turnDevice(page, 'dark');
+    await expectTheme(page, 'light', 'light after the device turned');
+    await choose('System');
+    await expectTheme(page, 'dark', 'system on a dark device');
+    await choose('Light');
+    await page.getByRole('button', { name: 'Reload' }).click();
+    await page.waitForLoadState('networkidle');
+    await expectFirstFrame(page, 'light', 'light after Reload');
+    assert.deepEqual(errors, []);
+  },
+  'a choice made in the phone More applies at once and survives Reload': async () => {
+    const { context, errors } = await open({ device: 'light' });
+    const page = await visit(context, true, '/more');
+    await page.getByRole('radio', { name: 'Dark' }).click();
+    await expectTheme(page, 'dark', 'dark chosen on the phone');
+    await page.getByRole('button', { name: 'Reload' }).click();
+    await page.waitForLoadState('networkidle');
+    await expectFirstFrame(page, 'dark', 'dark after Reload');
+    assert.equal(
+      await page.getByRole('radio', { name: 'Dark' }).getAttribute('aria-checked'),
+      'true',
+      'More shows the stored choice after Reload',
+    );
+    assert.deepEqual(errors, []);
+  },
   'a choice stored in another tab applies without reload': async () => {
     const { context, errors } = await open({ device: 'dark' });
     const page = await visit(context);
@@ -350,20 +389,32 @@ const cases: Record<string, () => Promise<void>> = {
     await expectTheme(page, 'light', 'light after the device turned dark');
     assert.deepEqual(errors, []);
   },
-  'an unknown stored value opens in Dusk': async () => {
+  'an unknown stored value follows the device': async () => {
     const { context, errors } = await open({ device: 'light', stored: 'sepia' });
-    await expectFirstFrame(await visit(context), 'dark', 'unknown value');
+    await expectFirstFrame(await visit(context), 'light', 'unknown value');
     assert.deepEqual(errors, []);
   },
-  'denied storage opens in Dusk without errors': async () => {
+  'denied storage follows the device without errors': async () => {
     const { context, errors } = await open({ device: 'light', stored: 'denied' });
-    await expectFirstFrame(await visit(context), 'dark', 'denied storage');
+    await expectFirstFrame(await visit(context), 'light', 'denied storage');
     assert.deepEqual(errors, []);
   },
-  'no stored choice opens in Dusk on a light device': async () => {
-    const { context, errors } = await open({ device: 'light' });
-    await expectFirstFrame(await visit(context), 'dark', 'default');
-    assert.deepEqual(errors, []);
+  'no stored choice follows the device': async () => {
+    await Promise.all(
+      (['light', 'dark'] as const).map(async (device) => {
+        const { context, errors } = await open({ device });
+        try {
+          const page = await visit(context);
+          await expectFirstFrame(page, device, `default on a ${device} device`);
+          const other = device === 'light' ? 'dark' : 'light';
+          await turnDevice(page, other);
+          await expectTheme(page, other, `default after the device turned ${other}`);
+          assert.deepEqual(errors, []);
+        } finally {
+          await context.close();
+        }
+      }),
+    );
   },
   'the header stays plum and only the phone bar follows the theme below 1024 px': async () => {
     const results = await Promise.allSettled(

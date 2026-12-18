@@ -86,8 +86,9 @@ export const Route = createRootRoute({
     return { count, fleet, hubVersion };
   },
   shellComponent: ({ children }: { children: ReactNode }) => (
-    // The server renders Dusk, the default. The appearance script may swap the
-    // class before the body paints, so hydration leaves the class alone.
+    // The server renders Dusk, which a page without JavaScript keeps. The
+    // appearance script resolves this device's choice, System by default, and
+    // may swap the class before the body paints, so hydration leaves it alone.
     <html className="dark" lang="en" suppressHydrationWarning>
       <head>
         <AppearanceScript />
@@ -115,7 +116,7 @@ function Root() {
   return (
     <ServiceAttentionCount value={count}>
       <AutoRefresh />
-      <TopBar fleet={fleet} loadJumpIndex={() => getJumpIndex()} />
+      <TopBar fleet={fleet} hubVersion={hubVersion} loadJumpIndex={() => getJumpIndex()} />
       <NavigationProgress>
         <Outlet />
       </NavigationProgress>

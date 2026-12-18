@@ -31,6 +31,13 @@ Type a System, Service, or project name, or the start of a Session ID. The arrow
 
 If the search omits older work, open the System’s history. To find a retired System, show unpaired Systems below the paired list on **Fleet** or **Home**.
 
-See the [dashboard reference](../reference/dashboard.md) for page addresses, counts, refresh intervals, and saved views.
+## Choose light or dark
+
+1. Open **More**. From 1024 px it is the button with three dots at the end of the top bar. On a narrower screen it is the last tab.
+2. Under **Appearance**, choose **System** to follow the device, or **Light** or **Dark** to keep one theme.
+
+The dashboard keeps the choice in this browser only. Another device or browser starts at **System**.
+
+See the [dashboard reference](../reference/dashboard.md) for page addresses, counts, refresh intervals, appearance, and saved views.
 
 [Heimdall user guide](../README.md)

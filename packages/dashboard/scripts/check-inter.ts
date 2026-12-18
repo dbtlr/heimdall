@@ -62,11 +62,13 @@ async function checkSwap(
     timezoneId: 'UTC',
     viewport: { height: 844, width: 390 },
   });
-  if (theme === 'light') {
-    // An earlier visit stored Light. A JSON response loads no font.
-    await page.goto(new URL('/api/health', origin).href);
-    await page.evaluate((key) => localStorage.setItem(key, 'light'), APPEARANCE_KEY);
-  }
+  // An earlier visit stored the theme; with nothing stored the page follows
+  // the device. A JSON response loads no font.
+  await page.goto(new URL('/api/health', origin).href);
+  await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
+    key: APPEARANCE_KEY,
+    value: theme,
+  });
   const font = Promise.withResolvers<void>();
   const requests: string[] = [];
   await page.route('**/*.woff2', async (route) => {

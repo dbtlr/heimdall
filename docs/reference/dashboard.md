@@ -25,9 +25,9 @@ Paths start at the dashboard’s private address. The default is `http://127.0.0
 | Activity | `/activity` | Changes and agent work on a shared time axis |
 | Hub status | `/hub` | Current operation of the Hub |
 | Doctor | `/doctor` | Hub capacity and recorded levels |
-| More | `/more` | Additional destinations, search, and versions on a phone |
+| More | `/more` | Additional destinations, search, appearance, and versions on a phone |
 
-From 1024 px, the top bar contains **Fleet**, **Services**, **Jobs**, **Agents**, **Maintenance**, and **Activity**, and the footer links to **Hub status** and **Doctor**. Below 1024 px, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. **More** lists **Jobs**, **Maintenance**, the jump box, **Hub status**, **Doctor**, and the dashboard version. The jump box also sits in the top bar from 640 px. A System or Condition page belongs to **Fleet** in the top bar and to **Home** in the bottom bar.
+From 1024 px, the top bar contains **Fleet**, **Services**, **Jobs**, **Agents**, **Maintenance**, and **Activity**, then **More**, a button with three dots at its end. That **More** opens a panel with **Appearance**, the dashboard version, **Hub status**, and **Doctor**. Escape, a press outside, or following a link closes it, and focus returns to the button. The footer also links to **Hub status** and **Doctor**. Below 1024 px, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. The **More** page lists **Jobs**, **Maintenance**, the jump box, **Appearance**, the dashboard version, **Hub status**, and **Doctor**. The jump box also sits in the top bar from 640 px. A System or Condition page belongs to **Fleet** in the top bar and to **Home** in the bottom bar.
 
 The jump box loads the name index on first focus. When you focus it again, it reloads the index only if the cached copy is at least a minute old. It returns up to ten matches. Within each kind, a match at the start of a name comes first.
 
@@ -148,15 +148,15 @@ See [Hub runtime status](../dashboard/check-the-hub.md#find-where-data-stopped) 
 
 ## Appearance
 
-The dashboard opens in Dusk, its dark theme. A browser can store a different appearance for the dashboard’s address on that device. The page applies the stored appearance before its first frame.
+Choose **System**, **Light**, or **Dark** under **Appearance** in **More**. The browser keeps the choice for the dashboard’s address on that device, and the page applies it before its first frame.
 
-| Stored value | Theme |
-| --- | --- |
-| `dark`, none, or an unknown value | Dusk |
-| `light` | Daylight |
-| `system` | Follows the device’s light or dark setting, including changes while the page is open |
+| Choice | Stored value | Theme |
+| --- | --- | --- |
+| **System**, the default | `system`, none, or an unknown value | Follows the device’s light or dark setting, including changes while the page is open |
+| **Light** | `light` | Daylight |
+| **Dark** | `dark` | Dusk |
 
-The value is under the `heimdall:appearance` key in the browser’s local storage. If the browser blocks storage, or JavaScript is off, the page uses Dusk. A change in one tab applies to the other open tabs. The header keeps its plum colors in both themes. The phone tab bar is plum in Dusk. In Daylight it uses the page’s warm white surface, and the current tab is bolder with a heavier icon. No page control sets the appearance yet.
+The value is under the `heimdall:appearance` key in the browser’s local storage. If the browser blocks storage, the page follows the device. A choice made while storage is blocked applies to the open page only, and **More** says so. Without JavaScript the page shows Dusk. A change in one tab applies to the other open tabs. **Reload** and **Update** keep the choice. The header keeps its plum colors in both themes. The phone tab bar is plum in Dusk. In Daylight it uses the page’s warm white surface, and the current tab is bolder with a heavier icon.
 
 ## Page refresh and build updates
 
@@ -164,7 +164,7 @@ The value is under the `heimdall:appearance` key in the browser’s local storag
 | --- | --- |
 | Visible page, every 15 seconds | The dashboard reads the page again unless another load is running. The Session page keeps its current data. |
 | Hidden page becomes visible | The dashboard resumes data refresh and checks the build. A different build triggers a reload. |
-| Visible page, on load and every minute | The browser checks the server’s build. A change offers **New version ready** and **Reload**. On a phone, **More** also offers **Update**. |
+| Visible page, on load and every minute | The browser checks the server’s build. A change offers **New version ready** and **Reload**. **More** also offers **Update** beside the dashboard version. |
 | A script fails to load | A confirmed build change can trigger one reload per minute. If the server is unreachable, the page shows the error. |
 
 Navigation that takes over 150 milliseconds shows a progress line and dims the previous page. Background reads leave the page interactive. The installed web app has no service worker for offline use.

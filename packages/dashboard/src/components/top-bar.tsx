@@ -9,6 +9,7 @@ import type { JumpIndex } from '../server/jump-index-types.ts';
 import { ServicesBadge } from './app-navigation.tsx';
 import { FleetVerdict } from './fleet-verdict.tsx';
 import { JumpBox } from './jump-box.tsx';
+import { DesktopMore } from './more-menu.tsx';
 
 const SECTION_PATHS: Record<
   Section,
@@ -78,15 +79,18 @@ function BridgeMark() {
 
 // The bar across the top of every page: the name and the fleet verdict, from
 // `sm` up the jump box, which a bare `/` focuses, and from `lg` up the
-// sections, with the one the page belongs to marked. Below `lg` the bottom bar
-// carries navigation instead. Without a fleet summary (its read failed) the
-// verdict is left out.
-// `loadJumpIndex` reads the jump box's names.
+// sections, with the one the page belongs to marked, and More at the end.
+// Below `lg` the bottom bar carries navigation and More instead. Without a
+// fleet summary (its read failed) the verdict is left out.
+// `loadJumpIndex` reads the jump box's names; `hubVersion` labels More's Hub
+// status.
 export function TopBar({
   fleet,
+  hubVersion,
   loadJumpIndex,
 }: {
   fleet: FleetSummary | undefined;
+  hubVersion: string | undefined;
   loadJumpIndex: () => Promise<JumpIndex>;
 }) {
   const location = useRouterState({ select: (state) => state.location });
@@ -113,6 +117,7 @@ export function TopBar({
           <div className="hidden sm:block">
             <JumpBox loadIndex={loadJumpIndex} shortcut />
           </div>
+          <DesktopMore hubVersion={hubVersion} />
         </div>
       </div>
     </header>
