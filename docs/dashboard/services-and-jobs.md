@@ -9,9 +9,9 @@ The dashboard shows what each System’s provisioner recorded. If a Service or j
 3. Under **Stops**, select a stop. Compare the result and restart count with the Vitals in **Around the stop**.
 4. In the history, look for a version change or a **Service down** Condition around that time. Open the Condition to see the Hub’s reason and when it cleared.
 
-**Restarted** alone cannot tell you whether the Service recovered or the operator planned the stop. For example, a release can cause a restart while every subsequent check passes.
+**Restarted** beside the status cannot tell you whether the operator planned the stop. For example, a release can cause a restart while every subsequent check passes. The status beside it says whether the Service recovered.
 
-If the status is **Unknown**, open the System. Check when the Collector last sent Vitals and Service checks. An old passing check cannot confirm that a Service is running now.
+If the status is **Unknown**, open the System. Check when the Collector last sent Vitals and Service checks. An old passing check cannot confirm that a Service is running now. **Last known up** means the System is asleep and its last checks passed.
 
 See [Service status and availability](../reference/dashboard.md#service-status-and-availability) for how a restart affects the fleet count and the availability percentage.
 

@@ -32,7 +32,7 @@ const hear = async (h: Hub, system: string, names: string[], checks?: Record<str
   expect(response.status).toBe(200);
 };
 
-test('lists paired recorded Services, with down before restarted and missing checks unknown', async () => {
+test('lists paired recorded Services, down first, a restart beside its status, and missing checks unknown', async () => {
   await using h = await startHub();
   await hear(h, 'server-1', ['web', 'api', 'unchecked', 'mixed', 'unknown'], {
     services: [
@@ -106,18 +106,20 @@ test('lists paired recorded Services, with down before restarted and missing che
            ('server-1', 'api', ${new Date(NOW - 60_000)}, ${new Date(NOW - 50_000)}, false, 1, ${new Date(NOW)}, ${new Date(NOW)})`;
 
   const rows = await readServices(h.db.sql, NOW);
-  expect(rows.map(({ name, status, system }) => [system, name, status])).toEqual([
-    ['server-1', 'web', 'down'],
-    ['server-1', 'api', 'restarted'],
-    ['server-1', 'forgotten', 'restarted'],
-    ['server-1', 'mixed', 'unknown'],
-    ['server-1', 'unchecked', 'unknown'],
-    ['server-1', 'unknown', 'unknown'],
-    ['laptop-1', 'web', 'unknown'],
+  expect(
+    rows.map(({ name, restarted, status, system }) => [system, name, status, restarted]),
+  ).toEqual([
+    ['server-1', 'web', 'down', true],
+    ['server-1', 'api', 'up', true],
+    ['server-1', 'forgotten', 'unknown', true],
+    ['server-1', 'mixed', 'unknown', false],
+    ['server-1', 'unchecked', 'unknown', false],
+    ['server-1', 'unknown', 'unknown', false],
+    ['laptop-1', 'web', 'unknown', false],
   ]);
   expect(rows[0]?.downSince).toBe(NOW - 60_000);
   expect(rows[1]?.latestStopAt).toBe(NOW - 60_000);
-  expect(await readServiceAttentionCount(h.db.sql)).toBe(3);
+  expect(await readServiceAttentionCount(h.db.sql)).toBe(1);
 
   await unpair(h.db.sql, 'server-1');
   expect((await readServices(h.db.sql, NOW)).map(({ system, name }) => [system, name])).toEqual([
@@ -186,9 +188,23 @@ test('quiet or never-heard Systems, or checks old beside Last seen, cannot estab
     (await readServices(h.db.sql, NOW + 120_001)).map(({ name, status }) => [name, status]),
   ).toEqual([
     ['api', 'down'],
-    ['worker', 'restarted'],
     ['web', 'unknown'],
+    ['worker', 'unknown'],
   ]);
+  // Asleep, its held checks make it up as last known, from when they came.
+  await h.db.sql`UPDATE systems SET sleeps = true WHERE name = 'server-1'`;
+  expect(
+    (await readServices(h.db.sql, NOW + 120_001)).map(({ lastKnownAt, name, status }) => [
+      name,
+      status,
+      lastKnownAt,
+    ]),
+  ).toEqual([
+    ['api', 'down', undefined],
+    ['web', 'up', NOW],
+    ['worker', 'up', NOW],
+  ]);
+  await h.db.sql`UPDATE systems SET sleeps = false WHERE name = 'server-1'`;
   // Heard from now, so only the checks' age beside Last seen can make it unknown.
   await h.db.sql`UPDATE systems SET last_seen_at = ${new Date(NOW)} WHERE name = 'server-1'`;
   expect((await readServices(h.db.sql, NOW)).find(({ name }) => name === 'web')?.status).toBe('up');
@@ -199,6 +215,12 @@ test('quiet or never-heard Systems, or checks old beside Last seen, cannot estab
   expect((await readServices(h.db.sql, NOW)).find(({ name }) => name === 'web')?.status).toBe(
     'unknown',
   );
+  // Checks already old at Last seen stay unknown once the System sleeps.
+  await h.db.sql`UPDATE systems SET sleeps = true WHERE name = 'server-1'`;
+  expect(
+    (await readServices(h.db.sql, NOW + 120_001)).find(({ name }) => name === 'web')?.status,
+  ).toBe('unknown');
+  await h.db.sql`UPDATE systems SET sleeps = false WHERE name = 'server-1'`;
   await h.db.sql`UPDATE systems SET last_seen_at = NULL WHERE name = 'server-1'`;
   expect((await readServices(h.db.sql, NOW)).find(({ name }) => name === 'web')?.status).toBe(
     'unknown',
@@ -241,6 +263,31 @@ test('forgotten Services remain for either open Condition and disappear after bo
   await h.db.sql`UPDATE conditions SET cleared_at = ${new Date(NOW)} WHERE kind = 'service_down'`;
   expect(await readServices(h.db.sql, NOW)).toEqual([]);
   expect(await readServiceAttentionCount(h.db.sql)).toBe(0);
+});
+
+test('the attention count counts down Services, never restart notes however many', async () => {
+  await using h = await startHub();
+  await hear(h, 'server-1', ['web', 'api', 'worker']);
+  await Promise.all(
+    ['web', 'api', 'worker'].map((subject) =>
+      addCondition(h.db.sql, {
+        kind: 'service_restarted',
+        level: 'note',
+        raisedAt: -120,
+        subject,
+        system: 'server-1',
+      }),
+    ),
+  );
+  expect(await readServiceAttentionCount(h.db.sql)).toBe(0);
+  await addCondition(h.db.sql, {
+    kind: 'service_down',
+    level: 'alert',
+    raisedAt: -60,
+    subject: 'api',
+    system: 'server-1',
+  });
+  expect(await readServiceAttentionCount(h.db.sql)).toBe(1);
 });
 
 test("reads each Service's latest installed version, and null for one with none", async () => {

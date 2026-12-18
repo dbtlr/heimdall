@@ -2,48 +2,58 @@ import { Link } from '@tanstack/react-router';
 import { useId } from 'react';
 
 import { whenAt } from '../lib/phrase.ts';
-import type { ServiceStatus, ServiceSummary } from '../lib/services.ts';
+import type { ServiceSummary } from '../lib/services.ts';
 import { formatSpanShort } from '../lib/time.ts';
 import { PhraseText } from './date-time.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
 import { InstalledVersion } from './service-version.tsx';
 
-// Each status's shared mark: a Service down is an alert, a restart is a note
-// whatever the Service's checks say now, and unknown is the hollow ring.
-const MARK: Record<ServiceStatus, 'alert' | 'note' | 'unknown' | 'up'> = {
-  down: 'alert',
-  restarted: 'note',
-  unknown: 'unknown',
-  up: 'up',
-};
+// A row's status in words beside its shared mark, with the evidence for it:
+// the alert square and how long a Service has been down, the healthy dot for
+// up on current checks, or the hollow ring of evidence that is not current,
+// for unknown and for up only last known while its System sleeps.
+function StatusWord({ now, row }: { now: number; row: ServiceSummary }) {
+  if (row.status === 'down') {
+    return (
+      <StatusLabel className="font-semibold text-status-critical-text tabular-nums" mark="alert">
+        Down{row.downSince === undefined ? '' : ` ${formatSpanShort(now - row.downSince)}`}
+      </StatusLabel>
+    );
+  }
+  if (row.status === 'unknown') {
+    return (
+      <StatusLabel className="text-muted-foreground" mark="unknown">
+        Unknown
+      </StatusLabel>
+    );
+  }
+  if (row.lastKnownAt !== undefined) {
+    return (
+      <StatusLabel className="text-muted-foreground" mark="unknown">
+        Last known up
+        <PhraseText phrase={[', checked ', whenAt(row.lastKnownAt, now)]} />
+      </StatusLabel>
+    );
+  }
+  return (
+    <StatusLabel className="text-muted-foreground" mark="up">
+      Up
+    </StatusLabel>
+  );
+}
 
-// A row's status in words beside its mark, with the evidence for it: how long
-// a Service has been down, or when it last restarted.
+// A row's status line: its status, then an open restart note as an
+// annotation that never changes the status or the row's place.
 function StatusLine({ id, now, row }: { id: string; now: number; row: ServiceSummary }) {
-  const mark = MARK[row.status];
   return (
     <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-sm" id={id}>
-      {row.status === 'down' && (
-        <StatusLabel className="font-semibold text-status-critical-text tabular-nums" mark={mark}>
-          Down{row.downSince === undefined ? '' : ` ${formatSpanShort(now - row.downSince)}`}
-        </StatusLabel>
-      )}
-      {row.status === 'restarted' && (
-        <StatusLabel className="text-muted-foreground" mark={mark}>
+      <StatusWord now={now} row={row} />
+      {row.restarted && (
+        <StatusLabel className="text-muted-foreground" mark="note">
           Restarted
           {row.latestStopAt !== undefined && (
             <PhraseText phrase={[' ', whenAt(row.latestStopAt, now)]} />
           )}
-        </StatusLabel>
-      )}
-      {row.status === 'unknown' && (
-        <StatusLabel className="text-muted-foreground" mark={mark}>
-          Unknown
-        </StatusLabel>
-      )}
-      {row.status === 'up' && (
-        <StatusLabel className="text-muted-foreground" mark={mark}>
-          Up
         </StatusLabel>
       )}
     </p>

@@ -1,14 +1,20 @@
 import { stringList } from './filter-search.ts';
 
-export const SERVICE_STATUSES = ['down', 'restarted', 'up', 'unknown'] as const;
+export const SERVICE_STATUSES = ['down', 'up', 'unknown'] as const;
 export type ServiceStatus = (typeof SERVICE_STATUSES)[number];
+// A restart is a filter beside the statuses, never a status of its own.
 export const SERVICE_STATUS_FILTERS = ['down', 'restarted', 'updates', 'up', 'unknown'] as const;
 export type ServiceStatusFilter = (typeof SERVICE_STATUS_FILTERS)[number];
 
 export type ServiceSummary = {
   downSince: number | undefined;
+  // When the checks behind a last-known up were received, while its System
+  // sleeps; undefined when the status rests on current evidence.
+  lastKnownAt: number | undefined;
   latestStopAt: number | undefined;
   name: string;
+  // Whether a Service restarted note is open: an annotation, not a status.
+  restarted: boolean;
   status: ServiceStatus;
   system: string;
   // The installed version the Hub derived, null while unknown.
@@ -28,26 +34,12 @@ export const currentServiceStatus = (checks: readonly { state: string }[], down:
   return allUp(checks) ? 'up' : 'unknown';
 };
 
-// Stored Conditions take precedence; checks alone establish up only when all pass.
+// A Service's status from its evidence. An open Service down wins. Otherwise
+// it is up only when its checks all pass and are current, or, while its System
+// sleeps, when the checks it last held all pass: that up is last known. The
+// caller passes no held checks when they were already old at Last seen. Anything else is unknown. A Service restarted note never changes the
+// status (ADR-0021).
 export const serviceStatus = ({
-  checks,
-  downSince,
-  restarted,
-}: {
-  checks: readonly { state: string }[];
-  downSince: number | undefined;
-  restarted: boolean;
-}): ServiceStatus => {
-  const current = currentServiceStatus(checks, downSince !== undefined);
-  return restarted && current !== 'down' ? 'restarted' : current;
-};
-
-// Whether a Service counts as up in its System's figures: never while Service
-// down is open, otherwise when its checks all pass. A Service restarted note
-// leaves it up, as notes never make a System look unhealthy (ADR-0017). A
-// System asleep is judged by the checks it last held, however old, as its
-// tile keeps the Vitals it last sent; any other System by its current checks.
-export const countsAsUp = ({
   asleep,
   current,
   down,
@@ -57,7 +49,21 @@ export const countsAsUp = ({
   current: boolean;
   down: boolean;
   held: readonly { state: string }[];
-}): boolean => !down && (current || asleep) && allUp(held);
+}): { lastKnown: boolean; status: ServiceStatus } => {
+  if (down || current) {
+    return { lastKnown: false, status: currentServiceStatus(held, down) };
+  }
+  return asleep && allUp(held)
+    ? { lastKnown: true, status: 'up' }
+    : { lastKnown: false, status: 'unknown' };
+};
+
+// Whether a Service counts as up in its System's figures, by `serviceStatus`.
+// A Service restarted note leaves it up, as notes never make a System look
+// unhealthy (ADR-0017). A System asleep is judged by the checks it last held,
+// as its tile keeps the Vitals it last sent.
+export const countsAsUp = (evidence: Parameters<typeof serviceStatus>[0]): boolean =>
+  serviceStatus(evidence).status === 'up';
 
 export type ServiceFilters = { status: ServiceStatusFilter[]; system: string[] };
 
@@ -72,24 +78,26 @@ export const servicesSearch = (search: { status?: unknown; system?: unknown }) =
   };
 };
 
+// Down leads, then available updates; a restart adds no priority, however
+// often it happens.
 const sortRank = (row: ServiceSummary) => {
   if (row.status === 'down') {
     return 0;
   }
-  if (row.status === 'restarted') {
+  if (row.update !== undefined) {
     return 1;
   }
-  if (row.update !== undefined) {
-    return 2;
-  }
-  return row.status === 'up' ? 3 : 4;
+  return row.status === 'up' ? 2 : 3;
 };
 
 const matchesStatus = (row: ServiceSummary, statuses: readonly ServiceStatusFilter[]) =>
   statuses.length === 0 ||
-  statuses.some((status) =>
-    status === 'updates' ? row.update !== undefined : row.status === status,
-  );
+  statuses.some((status) => {
+    if (status === 'updates') {
+      return row.update !== undefined;
+    }
+    return status === 'restarted' ? row.restarted : row.status === status;
+  });
 
 export const sortServices = (rows: readonly ServiceSummary[]): ServiceSummary[] =>
   rows.toSorted(
@@ -120,6 +128,9 @@ export const serviceFilterCounts = (rows: readonly ServiceSummary[], filters: Se
   for (const row of rows) {
     if (filters.system.length === 0 || filters.system.includes(row.system)) {
       status[row.status] += 1;
+      if (row.restarted) {
+        status.restarted += 1;
+      }
       if (row.update !== undefined) {
         status.updates += 1;
       }

@@ -64,13 +64,15 @@ Each row shows a status word and a mark, and **View checks** names where the row
 | Status | Evidence |
 | --- | --- |
 | Down | A Service down Condition is open. |
-| Restarted | A Service restarted note is open. |
 | Up | The Hub heard from the System within two minutes. Its checks arrived no more than two hours before Last seen. At least one check exists, and all checks pass. |
+| Last known up | The System is asleep, and the checks it last sent for this Service include at least one, all passing. Those checks arrived no more than two hours before Last seen, however long ago that was. The row says when those checks arrived. |
 | Unknown | The available evidence cannot establish any of the states above. |
 
-The **Services** badge counts each down or restarted Service once per System. Home’s **Services up** figure can include a restarted Service with passing checks. For a sleeping System, that figure uses the last known checks. An open Service down Condition always excludes the Service. Beside the figure, Home counts the Services that are neither up nor down as unknown.
+A Service restarted note never changes the status. While the note is open, the row adds **Restarted** and the latest stop's time beside the status, and the **Restarted** filter finds the Service.
 
-The **Updates** filter overlaps the status filters. An available update leaves the status unchanged. The list puts down and restarted Services first, then remaining Services with updates, then up and unknown Services. The URL keeps the `status` and `system` selections.
+The **Services** badge counts down Services and hides at zero. A restart never adds to it, however often it happens. Home’s **Services up** figure includes up and last known up Services, so it can include a restarted Service with passing checks. An open Service down Condition always excludes the Service. Beside the figure, Home counts the Services that are neither up nor down as unknown.
+
+The **Restarted** and **Updates** filters overlap the status filters. A restart or an available update leaves the status unchanged. The list puts down Services first, then remaining Services with updates, then up and unknown Services. A restart adds no priority. The URL keeps the `status` and `system` selections.
 
 **Filter** opens a dialog with two groups, **Status** and **System**. Each status count includes Services on the selected Systems. Each System count includes Services with any selected status. An empty group imposes no restriction. Counts include zero. **Show** gives the total for the current draft and applies it when pressed.
 

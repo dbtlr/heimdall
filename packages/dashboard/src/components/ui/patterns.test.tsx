@@ -23,11 +23,18 @@ beforeAll(() => {
 });
 const visible = () => agent.snapshot().filter((entry) => !entry.offPage);
 
-const row = (name: string, status: ServiceSummary['status'], system = 'server-1') =>
+const row = (
+  name: string,
+  status: ServiceSummary['status'],
+  system = 'server-1',
+  restarted = false,
+) =>
   ({
     downSince: undefined,
+    lastKnownAt: undefined,
     latestStopAt: undefined,
     name,
+    restarted,
     status,
     system,
     update: undefined,
@@ -36,7 +43,7 @@ const row = (name: string, status: ServiceSummary['status'], system = 'server-1'
 
 const ROWS = [
   row('api', 'down'),
-  row('worker', 'restarted'),
+  row('worker', 'up', 'server-1', true),
   row('cache', 'unknown', 'laptop-1'),
   row('web', 'up', 'a-system-with-a-very-long-name-that-wraps-on-a-phone'),
 ];

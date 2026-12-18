@@ -55,16 +55,22 @@ type ServiceRow = UpstreamCheckRow & {
   history: { at: number; upstream: string | null }[] | null;
 };
 
+// Whether the held checks were not old beside the System's Last seen, the rule
+// that raises checks missing.
+const checksFreshAtLastSeen = (row: Pick<ServiceRow, 'last_seen_at' | 'checks_received_at'>) =>
+  row.last_seen_at !== null &&
+  row.checks_received_at !== null &&
+  row.last_seen_at.getTime() - row.checks_received_at.getTime() <= OLD_EVIDENCE_MS;
+
 // Held checks say a Service is up only while its System is heard from and the
-// checks are not old beside its Last seen, the rule that raises checks missing.
+// checks are not old beside its Last seen.
 export const currentChecks = (
   row: Pick<ServiceRow, 'last_seen_at' | 'checks_received_at'>,
   now: number,
 ): boolean =>
+  checksFreshAtLastSeen(row) &&
   row.last_seen_at !== null &&
-  row.checks_received_at !== null &&
-  now - row.last_seen_at.getTime() <= QUIET_AFTER_MS &&
-  row.last_seen_at.getTime() - row.checks_received_at.getTime() <= OLD_EVIDENCE_MS;
+  now - row.last_seen_at.getTime() <= QUIET_AFTER_MS;
 
 // The open Conditions, newest stop and installed version for each Service
 // in `r`, independent of any window selected for its history.
@@ -137,6 +143,16 @@ const readServiceRows = (
 const heldChecks = (row: ServiceRow) =>
   (row.services ?? []).filter(({ service }) => service === row.name);
 
+// What a row's status rests on: Service down, its checks, whether they are
+// current, and whether its System sleeps. Checks already old at Last seen are
+// no evidence, so sleep cannot turn them into a last known up.
+const evidenceOf = (row: ServiceRow, now: number) => ({
+  asleep: isAsleep({ lastSeenAt: row.last_seen_at?.getTime(), sleeps: row.sleeps === true }, now),
+  current: currentChecks(row, now),
+  down: row.down_since !== null,
+  held: checksFreshAtLastSeen(row) ? heldChecks(row) : [],
+});
+
 // Each Service's status, latest stop, installed version, and available update,
 // read in one statement from one snapshot; one System's when `system` names it.
 export const readServices = async (
@@ -155,15 +171,14 @@ export const readServices = async (
         upstream: row.upstream,
         version: row.version,
       });
+      const { lastKnown, status } = serviceStatus(evidenceOf(row, now));
       return {
         downSince,
+        lastKnownAt: lastKnown ? row.checks_received_at?.getTime() : undefined,
         latestStopAt: row.latest_stop_at?.getTime(),
         name: row.name,
-        status: serviceStatus({
-          checks: currentChecks(row, now) ? heldChecks(row) : [],
-          downSince,
-          restarted: row.restarted,
-        }),
+        restarted: row.restarted,
+        status,
         system: row.system,
         update: update?.kind === 'update' ? update.version : undefined,
         version: row.version,
@@ -177,15 +192,7 @@ export const readServices = async (
 const serviceCountsOf = (rows: readonly ServiceRow[], now: number) => {
   const counts = new Map<string, { total: number; up: number }>();
   for (const row of rows) {
-    const up = countsAsUp({
-      asleep: isAsleep(
-        { lastSeenAt: row.last_seen_at?.getTime(), sleeps: row.sleeps === true },
-        now,
-      ),
-      current: currentChecks(row, now),
-      down: row.down_since !== null,
-      held: heldChecks(row),
-    });
+    const up = countsAsUp(evidenceOf(row, now));
     const held = counts.get(row.system) ?? { total: 0, up: 0 };
     counts.set(row.system, { total: held.total + 1, up: held.up + (up ? 1 : 0) });
   }
@@ -228,16 +235,14 @@ export const readServiceGlance = async (
   return { counts: serviceCountsOf(rows, now), updates: availableUpdatesOf(rows, now) };
 };
 
-// Count Services once even when both Service down and Service restarted are open.
+// The Services attention badge: paired Services with an open Service down.
+// Service restarted notes need no action, so never count (ADR-0021).
 export const readServiceAttentionCount = async (sql: SQL): Promise<number> => {
   const [row]: { count: number }[] = await sql`
     SELECT count(*)::integer AS count
-    FROM (${serviceSubjects(sql)}) r
-    WHERE EXISTS (
-      SELECT 1 FROM conditions c
-      WHERE c.system = r.system AND c.subject = r.name
-        AND c.kind IN ('service_down', 'service_restarted') AND c.cleared_at IS NULL
-    )
+    FROM conditions c
+    JOIN paired_systems p ON p.system = c.system
+    WHERE c.kind = 'service_down' AND c.cleared_at IS NULL
   `;
   return row?.count ?? 0;
 };
