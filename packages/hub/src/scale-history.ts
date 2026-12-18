@@ -28,18 +28,35 @@ const reserveId = async (sql: SQL) => {
 const missingMarker = (error: unknown) =>
   error instanceof Error && 'code' in error && error.code === 'ENOENT';
 
+// A delayed lookup can see a loss that happened after this pass finished.
+// Compare at the same millisecond precision as the stored finish.
+const gapAtFinish = async (marker: string, finished: Date, warn: (message: string) => void) => {
+  try {
+    const { mtimeMs } = await stat(marker);
+    return Math.floor(mtimeMs) <= finished.getTime();
+  } catch (error) {
+    if (!missingMarker(error)) {
+      warn(`Could not check refresh gap marker: ${describeError(error)}`);
+    }
+    return false;
+  }
+};
+
 // A failed reservation leaves no sequence gap and the ordinal resets on
 // restart. Keep one marker until PostgreSQL has reserved an ID we can skip.
 const observationId = async (
   sql: SQL,
   marker: string,
-  pending: boolean,
+  finished: Date,
   warn: (message: string) => void,
 ) => {
+  // Start both operations at the finish so neither delays the other.
+  const pending = gapAtFinish(marker, finished, warn);
   let id: string;
   try {
     id = await reserveId(sql);
   } catch (error) {
+    await pending;
     try {
       await mkdir(dirname(marker), { mode: 0o700, recursive: true });
       await writeFile(marker, '', { flag: 'a', mode: 0o600 });
@@ -48,7 +65,7 @@ const observationId = async (
     }
     throw error;
   }
-  if (!pending) {
+  if (!(await pending)) {
     return id;
   }
   try {
@@ -70,13 +87,6 @@ export const refreshWithHistory = (sql: SQL, warn: (message: string) => void, ho
   const run = crypto.randomUUID();
   let ordinal = 0;
   return async () => {
-    // Check before the work so a slow lookup cannot change its finish day
-    // or delay its ID reservation. Leave a new loss to a later pass.
-    const pending = await stat(marker).catch((error: unknown) => {
-      if (!missingMarker(error)) {
-        warn(`Could not check refresh gap marker: ${describeError(error)}`);
-      }
-    });
     const start = performance.now();
     let outcome: Outcome = 'success';
     try {
@@ -91,7 +101,7 @@ export const refreshWithHistory = (sql: SQL, warn: (message: string) => void, ho
       try {
         // Reserve the sequence number before reading the queue. Even a failed
         // read followed by a restart must leave a detectable hole.
-        const id = await observationId(sql, marker, pending !== undefined, warn);
+        const id = await observationId(sql, marker, finished, warn);
         await sql`
           INSERT INTO scale_passes (id, hub_run, ordinal, finished_at, elapsed_ms, budget_ms,
                                    outcome, eligible, set_aside, pending_ranges)
