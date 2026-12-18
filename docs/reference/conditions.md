@@ -4,7 +4,7 @@ The Hub keeps a Condition open as its level changes. **Activity** records when i
 
 ## System contact
 
-The Hub measures silence from **Last seen**, or from pairing until the first contact. It allows 10 minutes to reconnect after a Hub outage before raising a new **Stale System** alert. See [sleep policy](../collectors/README.md#set-the-sleep-policy) for the normal limits.
+The Hub measures time without contact from **Last seen**, or from pairing until the first contact. It allows 10 minutes to reconnect after a Hub outage before raising a new **Stale System** alert. See [sleep policy](../collectors/README.md#set-the-sleep-policy) for the normal limits.
 
 A rejected Report with a known token still establishes contact. A later accepted Report clears **Reports rejected**. A transcript upload can update **Last seen** without confirming that Vitals arrived.
 
@@ -16,7 +16,7 @@ Clock skew compares the Collector’s Report send time with the Hub’s arrival 
 
 ## Load and processes
 
-The Hub counts busy time in rolling windows. Several bursts can add up to a warning. Missing measurements cannot establish recovery. A hot process is judged on its own CPU use, excluding descendants. A confirmed exit clears its Condition. See [measurement defaults](../hub/README.md#choose-the-right-measurement).
+The Hub counts busy time in rolling windows. Several busy periods can add up to a warning. Missing measurements cannot establish recovery. A hot process is judged on its own CPU use, excluding descendants. A confirmed exit clears its Condition. See [measurement defaults](../hub/README.md#choose-the-right-measurement).
 
 ## Updates
 

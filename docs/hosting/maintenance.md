@@ -49,7 +49,7 @@ If you reuse the System name, retained Sessions belong to that name again. With 
 
 ## Remove a forgotten Service’s history
 
-**This permanently removes the Service’s stops, Service down and Service restarted Conditions, their transitions and deliveries.** No recovery message follows. Back up the database first.
+**A purge permanently deletes the Service’s stop history and installed version history.** It also deletes the Service down and Service restarted Conditions, including their transitions and deliveries. No recovery message follows. Back up the database first.
 
 1. On the monitored System, run `heimdall-collector forget service webapp` with the actual Service name.
 2. Wait for the next Service check and Report. Verify that the Service is gone from the [records API](../integrations/records.md). A stop still in transit can bring its history back.

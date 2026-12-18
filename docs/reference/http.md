@@ -80,7 +80,7 @@ See the [records response schema](../../packages/schema/src/records-section.ts).
 
 Filter by exact `system` and `service` names. Use `since` to include stops starting at or after an ISO 8601 time with an offset or `Z`. Use `unpaired=include` for unpaired Systems. A repeated or empty name or time filter returns 400.
 
-The [response](../../packages/schema/src/service-stops-section.ts) groups stops by System and Service, newest first within each Service. The Hub keeps completed stops for 90 days and ongoing stops until they end.
+The [response](../../packages/schema/src/service-stops-section.ts) contains one flat `stops` array sorted by `system`, then `service`, then `stoppedAt` newest first. The Hub keeps completed stops for 90 days and ongoing stops until they end.
 
 ### Statistics API
 
