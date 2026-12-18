@@ -8,6 +8,7 @@ import { cn } from '../lib/utils.ts';
 import { NO_KEY } from '../server/agents-overview-types.ts';
 import type {
   AgentsBreakdown,
+  AgentsRange,
   AgentsSession,
   SessionSort,
   SessionsPage,
@@ -75,9 +76,20 @@ export const sessionParams = (
 
 export const SESSION_ROUTE = '/systems/$name/sessions/$harness/$source/$sessionId' as const;
 
+// The period a page's Session amounts cover, which its links to a Session
+// carry, so the Session page states its share of it beside its lifetime.
+export type PeriodLink = { range: AgentsRange; zone: string | undefined };
+
+// A link to a Session's page from a list of a period's amounts.
+export const sessionLink = (
+  session: Pick<AgentsSession, 'harness' | 'sessionId' | 'source' | 'system'>,
+  period: PeriodLink,
+) => ({ params: sessionParams(session), search: period, to: SESSION_ROUTE });
+
 // What a row or card needs: its Session, the time the page was read, and the
 // viewer's zone, which the page knows before it shows the table.
 export type RowProps = { now: number; session: AgentsSession; timeZone: string };
+type LinkedRowProps = RowProps & { period: PeriodLink };
 
 function ProjectBranch({ session }: { session: AgentsSession }) {
   return (
@@ -108,7 +120,13 @@ export function RunningTag({ className }: { className?: string }) {
   );
 }
 
+// A Session's amount in a list: "At least" the priced subtotal, with the
+// count left unpriced, while some requests had no list price, and "No list
+// price" when none had one, as every list-price amount reads.
 export function CostText({ session }: { session: AgentsSession }) {
+  if (session.requests > 0 && session.unpricedRequests >= session.requests) {
+    return <span className="font-normal text-muted-foreground">No list price</span>;
+  }
   return (
     <>
       {session.unpricedRequests > 0 && (
@@ -213,14 +231,13 @@ function ModelName({ session }: { session: AgentsSession }) {
   );
 }
 
-function SessionRow({ now, session, timeZone }: RowProps) {
+function SessionRow({ now, period, session, timeZone }: LinkedRowProps) {
   return (
     <tr className="relative border-b border-border/60 hover:bg-card focus-within:bg-card">
       <td className="max-w-72 px-2 py-3 align-top break-words">
         <Link
           className="after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          params={sessionParams(session)}
-          to={SESSION_ROUTE}
+          {...sessionLink(session, period)}
         >
           <ProjectBranch session={session} />
         </Link>
@@ -260,7 +277,7 @@ function SessionRow({ now, session, timeZone }: RowProps) {
   );
 }
 
-function SessionCard({ now, session, timeZone }: RowProps) {
+function SessionCard({ now, period, session, timeZone }: LinkedRowProps) {
   return (
     <li className="relative flex gap-3 border-b border-border/60 py-3 last:border-b-0">
       <span
@@ -274,8 +291,7 @@ function SessionCard({ now, session, timeZone }: RowProps) {
       <div className="min-w-0 flex-1">
         <Link
           className="block break-words after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          params={sessionParams(session)}
-          to={SESSION_ROUTE}
+          {...sessionLink(session, period)}
         >
           <ProjectBranch session={session} />
         </Link>
@@ -413,6 +429,7 @@ export function AgentsSessions({
   costLabel,
   dir,
   now,
+  period,
   pick,
   rangeText,
   sessionCount,
@@ -424,6 +441,7 @@ export function AgentsSessions({
   costLabel: string;
   dir: SortDirection;
   now: number;
+  period: PeriodLink;
   pick?: string | undefined;
   rangeText: string;
   sessionCount: number;
@@ -493,6 +511,7 @@ export function AgentsSessions({
                   <SessionRow
                     key={sessionKey(session)}
                     now={now}
+                    period={period}
                     session={session}
                     timeZone={timeZone}
                   />
@@ -505,6 +524,7 @@ export function AgentsSessions({
               <SessionCard
                 key={sessionKey(session)}
                 now={now}
+                period={period}
                 session={session}
                 timeZone={timeZone}
               />

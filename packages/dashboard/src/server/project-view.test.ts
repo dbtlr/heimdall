@@ -396,9 +396,14 @@ test('roleSplit covers the project Sessions in the period and sums to total cost
     range: '7d',
     timeZone: 'UTC',
   });
+  // The request stamped a minute ahead counts, within the clock tolerance, as
+  // it does on Agents and on the Session's page.
+  expect(
+    view?.overview.table.sessions.find((session) => session.sessionId === 'ahead')?.requests,
+  ).toBe(2);
   expect(view?.roleSplit.classes).toEqual({
     delegated: dollars(1),
-    main: dollars(3),
+    main: dollars(4),
     review: dollars(3),
   });
   expect(
@@ -407,7 +412,7 @@ test('roleSplit covers the project Sessions in the period and sums to total cost
     { seat: 'breaker', ...dollars(2) },
     { seat: 'verifier', ...dollars(1) },
   ]);
-  expect(view?.overview.totals).toEqual(dollars(7));
+  expect(view?.overview.totals).toEqual(dollars(8));
 });
 
 test('handles sub-5-minute periods accurately for Sessions, subagents, and range edges', async () => {

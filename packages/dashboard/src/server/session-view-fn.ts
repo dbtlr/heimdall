@@ -2,16 +2,17 @@ import { notFound } from '@tanstack/react-router';
 import { createServerFn } from '@tanstack/react-start';
 
 import { database } from './database.ts';
-import { parseSessionInput, readSessionView } from './session-view.ts';
+import { parseSessionPageInput, readSessionPage } from './session-period.ts';
 
-// One agent Session with the Vitals of its System over its span. Not found for a
-// Session the Hub does not hold.
+// One agent Session with the Vitals of its System over its span, and its share
+// of the Agents period the page was opened from, when the address names one.
+// Not found for a Session the Hub does not hold.
 export const getSessionView = createServerFn({ method: 'GET' })
-  .validator(parseSessionInput)
+  .validator(parseSessionPageInput)
   .handler(async ({ data }) => {
-    const view = await readSessionView(await database(), data);
-    if (view === undefined) {
+    const page = await readSessionPage(await database(), { ...data, now: Date.now() });
+    if (page === undefined) {
       throw notFound();
     }
-    return view;
+    return page;
   });

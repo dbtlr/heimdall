@@ -13,7 +13,7 @@ The dashboard estimates what requests would cost at published model prices. The 
 | Home running Session row, Agents running strip | The entire Session |
 | Agents | Requests in the selected period, including subagents and retained work from unpaired Systems |
 | Project | The project’s requests in the selected period |
-| Session | The Session and its subagents, across the Session’s lifetime |
+| Session | The Session and its subagents, across the Session’s lifetime. Opened from Agents or a project, the page also shows the Session’s share of that period. |
 | Session tree | That Session and all the separate Sessions it launched, directly or indirectly |
 
 **Today** starts at local midnight. **7 days** covers the last 168 hours. **30 days** covers the last 720 hours. The Agents page defaults to Today. A direct project link defaults to 30 days.
@@ -44,17 +44,25 @@ The list shows 25 Sessions per page. Running Sessions stay first in every order.
 
 The Agents URL stores the range and time zone, the cost view in `view`, the breakdown in `by`, the selected entry in `pick`, and the table’s `sort`, `dir`, and `page`. Default settings may be absent. Back from a Session restores all of them.
 
+A project opened from Agents keeps the whole Agents address. The project page uses its range and time zone, and its **Agents** link returns to the rest. Changing the project’s period clears the selection and the page, as it does on Agents. A Session opened from Agents or a project carries only the period, as `range` and `zone`.
+
 ## Project activity
 
 Heimdall groups work by the repository folder name. Worktrees of one repository share a project. Two repositories with the same folder name also share a page. Outside a repository, Heimdall uses the working directory’s last folder. The Hub uses the latest repository the Collector identified for that working directory on the System. Without a match it falls back to the folder name.
 
 Active time covers the five minutes after each request, limited to the selected period. Overlap counts once. For example, requests at 10:00 and 10:03 cover eight minutes together, from 10:00 through 10:08.
 
+The Sessions list names its amount column for the period, as Agents does. On a phone, each Session shows its last request. The request is dated when it falls on another local day than the Session’s start.
+
 The System lanes show concurrent Sessions separately. Process CPU and peak memory come from the Harness processes whose own working directories name the project. The tools and skills lists show names and counts. The page omits arguments and output.
 
 ## Session detail
 
-**Timeline** shows when the main conversation and subagents worked. **Cost** shows how the estimate accumulated. **Trace** lists requests and tool calls in order. Selection and filters travel in the URL as `tab`, `lane`, `request`, `agent`, and `filter`.
+**Timeline** shows when the main conversation and subagents worked. **Cost** shows how the estimate accumulated. **Trace** lists requests and tool calls in order. Selection and filters travel in the URL as `tab`, `lane`, `request`, `agent`, and `filter`. A reload or a shared link opens the same view.
+
+Select a request mark in **Timeline** or a request row in **Trace** to select that request on all three tabs. **Cost** marks it on the running cost and links to it in **Timeline** and **Trace**. Selecting an agent in **Cost** narrows **Trace** to that agent and keeps the selection.
+
+The totals strip shows the lifetime list-price cost. When the address carries a period, the strip also shows the Session’s share of it. The share counts the requests from the period’s start through the clock tolerance past the page’s read time. The Agents row and the project page count the same requests, so all three agree for a Session that crosses the period’s start or whose Collector clock runs ahead. The title’s **Agents** and project links open on the same period. If a Session crosses midnight, the header dates its end.
 
 The launch card appears when a Session has a role, a launcher, or Sessions it launched. A launcher ID can be missing, refer to multiple Sessions, or point back to the Session itself. When the dashboard cannot resolve the ID, the card explains why.
 

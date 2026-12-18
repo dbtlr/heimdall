@@ -12,6 +12,8 @@ import {
 import type { SQL } from 'bun';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import { useTimeZone } from '../lib/use-time-zone.ts';
+import type { AgentsRange } from '../server/agents-overview-types.ts';
 import { getProjectView } from '../server/project-view-fn.ts';
 import { readProjectPage } from '../server/project-view.ts';
 import type { Route as AppRoot } from './__root.tsx';
@@ -23,22 +25,29 @@ let database: SQL | undefined;
 
 beforeAll(async () => {
   await mock.module('../server/project-view-fn.ts', () => ({
-    getProjectView: ({ data }: { data: { name: string; range: '30d'; timeZone: string } }) => {
+    getProjectView: ({
+      data,
+    }: {
+      data: { name: string; range: AgentsRange; timeZone: string };
+    }) => {
       if (database === undefined) {
         throw new Error('No test Hub');
       }
       return readProjectPage(database, { ...data, now: NOW });
     },
   }));
+  // The browser's zone, which a server render does not know.
+  await mock.module('../lib/use-time-zone.ts', () => ({ useTimeZone: () => 'UTC' }));
 });
 
 afterAll(async () => {
   await mock.module('../server/project-view-fn.ts', () => ({ getProjectView }));
+  await mock.module('../lib/use-time-zone.ts', () => ({ useTimeZone }));
 });
 
 // The page's real route, loader included, under a bare root. The path carries
 // the search the page fills in, since the router redirects a path without it.
-const renderAt = async (path: string) => {
+const renderAt = async (path: string, search = 'by=harness&range=30d') => {
   const { Route } = await import('./projects.$name.tsx');
   // A bare root with the app root's loader type, which the page's route types expect.
   const root = createRootRoute({
@@ -68,7 +77,7 @@ const renderAt = async (path: string) => {
     validateSearch,
   });
   const router = createRouter({
-    history: createMemoryHistory({ initialEntries: [`${path}?by=harness&range=30d`] }),
+    history: createMemoryHistory({ initialEntries: [`${path}?${search}`] }),
     routeTree: root.addChildren([route]),
   });
   await router.load();
@@ -99,4 +108,28 @@ test('a known project opens its page', async () => {
   const html = await renderAt('/projects/notes-app');
   expect(html).toContain('>notes-app</h1>');
   expect(html).not.toContain('no such project');
+});
+
+const query = (html: string, pattern: RegExp) =>
+  new URLSearchParams(pattern.exec(html)?.[1]?.split('?')[1]?.replaceAll('&amp;', '&'));
+
+test('opened from Agents, the page keeps its period and view, links Sessions on the period, and leads back to them', async () => {
+  await using h = await seeded();
+  // From 23:00 yesterday to a minute ago: it crosses Today's start.
+  await timeline(NOW).addSession(h.db.sql, {
+    firstCwd: '/repos/notes-app',
+    id: 'late',
+    requests: [-13 * 3600, -60],
+  });
+  const from = 'by=project&pick=notes-app&range=today&sort=cost&zone=UTC';
+  const html = await renderAt('/projects/notes-app', from);
+  expect(query(html, /href="([^"]*)"[^>]*>‹ Agents/u)).toEqual(new URLSearchParams(from));
+  expect(html).toContain(
+    'href="/systems/laptop-1/sessions/claude-code/claude-code/late?range=today&amp;zone=UTC"',
+  );
+  expect(html).toContain('Cost today');
+  // On a phone, the Session's last request is dated, since it falls on another day than its start.
+  expect(html).toMatch(
+    /Yesterday 23:00<\/time>[^<]*<\/a><p[^>]*>[^<]* · Last request Today 11:59/u,
+  );
 });

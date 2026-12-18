@@ -1,3 +1,4 @@
+import { costWords } from '../lib/fleet-board.ts';
 import { wholeDollars } from '../lib/home-agents.ts';
 import { formatCost } from '../lib/time.ts';
 import type { AgentsOverview, AgentsRange } from '../server/agents-overview-types.ts';
@@ -29,28 +30,32 @@ function Figure({ label, note, value }: { label: string; note: string; value: st
 // Today's, so the two are one figure there. Running Sessions and their
 // lifetime cost have a strip of their own. On a phone the figures sit two
 // across in a card under the title.
-export function AgentsFigures({ overview }: { overview: AgentsOverview }) {
+export function AgentsFigures({
+  overview,
+}: {
+  overview: Pick<AgentsOverview, 'range' | 'today' | 'totals' | 'usualByNow'>;
+}) {
   const { range, today, totals, usualByNow } = overview;
   return (
     <div className="card-surface grid grid-cols-2 gap-x-6 rounded-xl border p-4 sm:flex sm:flex-wrap sm:gap-x-10 sm:rounded-none sm:border-0 sm:bg-transparent sm:bg-none sm:p-0 sm:shadow-none">
       <Figure
         label="Today"
-        note={`${today.unpricedRequests > 0 ? 'At least · ' : ''}${
+        note={
           usualByNow === undefined
             ? 'No usual by now yet'
             : `Usually ${usualText(usualByNow)} by now`
-        }`}
-        value={formatCost(today.pricedCostUsd)}
+        }
+        value={costWords(today)}
       />
       {range !== 'today' && (
         <Figure
           label={`Last ${rangeName(range)}`}
           note={
             totals.unpricedRequests > 0
-              ? `At least · ${String(totals.unpricedRequests)} unpriced`
+              ? `${String(totals.unpricedRequests)} unpriced`
               : 'Including subagents'
           }
-          value={formatCost(totals.pricedCostUsd)}
+          value={costWords(totals)}
         />
       )}
     </div>

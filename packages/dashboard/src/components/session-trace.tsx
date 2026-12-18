@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { harnessName } from '../lib/lane.ts';
@@ -7,9 +7,15 @@ import { clockSecondsAt } from '../lib/phrase.ts';
 import { modelColor, tokenLine } from '../lib/session-format.ts';
 import { MAIN } from '../lib/session-search.ts';
 import type { SessionSearch } from '../lib/session-search.ts';
-import { density, descendantLanes, filterTrace, traceEntries } from '../lib/session.ts';
+import {
+  density,
+  descendantLanes,
+  filterTrace,
+  requestsCost,
+  traceEntries,
+} from '../lib/session.ts';
 import type { AgentLane, TraceEntry, TraceFilter } from '../lib/session.ts';
-import { formatCost, formatSpan } from '../lib/time.ts';
+import { formatSpan } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import type { SessionRequest, SessionToolCall, SessionView } from '../server/session-view-types.ts';
 import { DateTime, PhraseText } from './date-time.tsx';
@@ -60,22 +66,32 @@ function Chips({ calls }: { calls: readonly SessionToolCall[] }) {
 // The id of a request's row, so the selected one can be scrolled to.
 const rowId = (requestId: string) => `request-${requestId}`;
 
-// One request: its time, agent, tokens and tool calls, and cost.
+// One request: its time, agent, tokens and tool calls, and cost. Selecting
+// it selects the request across the Session's tabs.
 function RequestRow({
   agent,
   calls,
+  onSelect,
   request,
   selected,
 }: {
   agent: string;
   calls: readonly SessionToolCall[];
+  onSelect: (request: SessionRequest) => void;
   request: SessionRequest;
   selected: boolean;
 }) {
   return (
-    <div
-      className={cn(ROW, selected && 'bg-select/15 outline outline-select/60')}
+    <button
+      aria-pressed={selected}
+      className={cn(
+        ROW,
+        'w-full text-left hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+        selected && 'bg-select/15 outline outline-select/60',
+      )}
       id={rowId(request.requestId)}
+      onClick={() => onSelect(request)}
+      type="button"
     >
       <span className="text-muted-foreground tabular-nums">
         <DateTime at={request.at} format="clockSeconds" />
@@ -90,9 +106,9 @@ function RequestRow({
         {request.interrupted && <span className="ml-1.5 text-status-serious">interrupted</span>}
       </span>
       <span className="col-start-3 row-start-1 text-right tabular-nums sm:col-start-4">
-        {formatCost(request.costUsd)}
+        {requestsCost([request]).text}
       </span>
-    </div>
+    </button>
   );
 }
 
@@ -161,6 +177,7 @@ function SubagentRow({
   entry,
   go,
   lanes,
+  onSelect,
   open,
   selected,
   toggle,
@@ -169,6 +186,7 @@ function SubagentRow({
   entry: Extract<TraceEntry, { kind: 'subagent' }>;
   go: (next: Partial<SessionSearch>) => void;
   lanes: readonly AgentLane[];
+  onSelect: (request: SessionRequest) => void;
   open: boolean;
   selected: string | undefined;
   toggle: () => void;
@@ -211,14 +229,14 @@ function SubagentRow({
           .{' '}
           <button
             className="text-primary underline-offset-2 hover:underline"
-            onClick={() => go({ lane: lane.agentId, request: undefined, tab: 'timeline' })}
+            onClick={() => go({ lane: lane.agentId, tab: 'timeline' })}
             type="button"
           >
             See its lane
           </button>
         </span>
         <span className="col-start-3 row-start-1 text-right tabular-nums sm:col-start-4">
-          {formatCost(lane.costUsd)}
+          {requestsCost(requests.map(({ request }) => request)).text}
         </span>
       </div>
       {open && (
@@ -228,6 +246,7 @@ function SubagentRow({
               agent={member.label}
               calls={callsOf(request)}
               key={request.requestId}
+              onSelect={onSelect}
               request={request}
               selected={request.requestId === selected}
             />
@@ -299,12 +318,23 @@ export function SessionTrace({
   }, [view]);
   const entries = useMemo(() => traceEntries(view, lanes), [view, lanes]);
   // Scrolls to the selected request when the selection changes, not each time
-  // a fold or filter brings its row back.
+  // a fold or filter brings its row back, nor when its own row was selected.
+  const picked = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (search.request !== undefined) {
-      document.getElementById(rowId(search.request))?.scrollIntoView({ block: 'center' });
+    const { request } = search;
+    if (request === undefined || request === picked.current) {
+      return undefined;
     }
+    // After the frame, so the scroll reset of a tab change cannot undo it.
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(rowId(request))?.scrollIntoView({ block: 'center' });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [search.request]);
+  const select = (request: SessionRequest) => {
+    picked.current = request.requestId;
+    go({ request: request.requestId });
+  };
   const callsOf = (request: SessionRequest) => byRequest.get(request.requestId) ?? [];
   const selectedRequest = view.requests.find((request) => request.requestId === search.request);
   // The top-level subagent that holds the selected request opens with it.
@@ -338,7 +368,9 @@ export function SessionTrace({
       <section className="card-surface rounded-xl border px-2 pt-2 pb-3 sm:px-3">
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 px-2">
           {narrowed === undefined ? (
-            <p className="text-[13px] text-muted-foreground">Trace, oldest first</p>
+            <p className="text-[13px] text-muted-foreground">
+              Trace, oldest first. A request selected here stays selected in Timeline and Cost.
+            </p>
           ) : (
             <p className="text-[13px] text-muted-foreground">
               Requests of <b className="font-semibold text-foreground">{narrowed.label}</b>, oldest
@@ -370,6 +402,7 @@ export function SessionTrace({
                     agent="Main"
                     calls={entry.toolCalls}
                     key={entry.request.requestId}
+                    onSelect={select}
                     request={entry.request}
                     selected={entry.request.requestId === search.request}
                   />
@@ -384,6 +417,7 @@ export function SessionTrace({
                     go={go}
                     key={agentId}
                     lanes={lanes}
+                    onSelect={select}
                     open={opened.has(agentId)}
                     selected={search.request}
                     toggle={() => toggle(agentId)}
@@ -405,6 +439,7 @@ export function SessionTrace({
                 agent={narrowed.agentId === undefined ? 'Main' : narrowed.label}
                 calls={callsOf(request)}
                 key={request.requestId}
+                onSelect={select}
                 request={request}
                 selected={request.requestId === search.request}
               />

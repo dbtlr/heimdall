@@ -8,6 +8,7 @@ import {
   formatCost,
   formatDate,
   formatDated,
+  formatLastRequest,
   formatPast,
   formatSpanShort,
   formatTime,
@@ -129,4 +130,15 @@ test('window geometry computes percent, pinned edges, and clipped spans', () => 
   expect(spanBox({ end: 300, start: -200 }, unitWindow)).toEqual({ left: 0, width: 30 });
   expect(spanBox({ end: 1400, start: 900 }, unitWindow)).toEqual({ left: 90, width: 10 });
   expect(spanBox({ end: -10, start: -50 }, unitWindow).width).toBe(0);
+});
+
+const october = (day: number, hour: number) => Date.UTC(2026, 9, day, hour);
+
+test('formatLastRequest dates a last request only when it falls on another local day than the start', () => {
+  const now = Date.UTC(2026, 9, 7, 12);
+  expect(formatLastRequest(october(3, 10), october(3, 11), now, 'UTC')).toBe('11:00');
+  expect(formatLastRequest(october(6, 23), october(7, 1), now, 'UTC')).toBe('Today 01:00');
+  expect(formatLastRequest(october(5, 23), october(6, 1), now, 'UTC')).toBe('Yesterday 01:00');
+  // The same instants, a day apart in Tokyo but not in UTC.
+  expect(formatLastRequest(october(3, 10), october(3, 16), now, 'Asia/Tokyo')).toBe('4 Oct 01:00');
 });

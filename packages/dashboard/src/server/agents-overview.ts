@@ -373,10 +373,9 @@ const readPeriodDetails = async (
   },
   earlierDays?: ReturnType<typeof readEarlierDays>,
 ) => {
-  // A project's dossier reads the rest of its figures up to `now`, so its table
-  // and chart stay at the period's own end to agree with them.
+  // A project's dossier reads its other figures to the same end, so they agree.
   const period = { ...agentsPeriod({ now, range, timeZone }), project };
-  const listed = project === undefined ? sessionsPeriod(period, now) : period;
+  const listed = sessionsPeriod(period, now);
   const [{ chart, missedTags, models, sessions }, running, earlier] = await settleAll([
     readPeriodCosts(sql, listed, { now, range, timeZone }),
     readRunningSessions(sql, { now, project }),

@@ -7,8 +7,9 @@ Use **Agents** to find which projects, models, and Sessions account for an estim
 1. Open **Agents**. Choose **Today**, **7 days**, or **30 days**.
 2. In **List-price cost**, keep **Spend over time** and select **Project**. Look for a project with a large share of the priced requests.
 3. Select that project's row beside the chart. Check that the Sessions list now shows the project you chose.
-4. Select **Open** under the rows. Use the System lanes to find when work overlapped.
-5. Open a Session to inspect its requests. To return to the filtered list, use the browser’s Back button.
+4. Select **Open** under the rows. The project page keeps the period. Use the System lanes to find when work overlapped.
+5. Open a Session to inspect its requests. The totals show its lifetime cost and, below it, its share of the period, which matches the Session's amount in the Agents list.
+6. To return to the filtered list, go Back to the project page and use its **Agents** link, or press the browser’s Back button twice.
 
 If you see **At least**, the amount includes only the requests Heimdall could price. If a model has **No list price**, [check the price sources](../sessions/prices.md) before comparing its share.
 
@@ -17,7 +18,7 @@ If you see **At least**, the amount includes only the requests Heimdall could pr
 1. On **Agents**, select **Compare models**. Each model's bars share one scale, so you can compare models bar by bar. Switching views clears a project filter.
 2. Select a model's row. Read the amount beside its name.
 3. Open a Session in the filtered list. Select **Cost** to see how the total accumulated.
-4. Open **Trace**. To isolate requests that used tools, select **Requests with tool calls**.
+4. Open **Trace**. To isolate requests that used tools, select **Requests with tool calls**. Select a request row to keep that request selected in **Timeline** and **Cost**.
 
 For example, one Session used two models today and started yesterday. Each view answers a different question.
 
@@ -25,7 +26,8 @@ For example, one Session used two models today and started yesterday. Each view 
 | --- | --- | --- |
 | First model row | Today’s requests to that model | $3 |
 | Filtered Session row | Both models today | $3 + $2 = $5 |
-| Session page | Both models today and yesterday’s requests | $5 + $1 = $6 |
+| Session page, lifetime | Both models today and yesterday’s requests | $5 + $1 = $6 |
+| Session page, **Today** | Both models today | $5 |
 
 ## Check running work
 

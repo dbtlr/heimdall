@@ -8,6 +8,7 @@ import type {
   SessionToolCall,
   SessionView,
 } from '../server/session-view-types.ts';
+import { costWords } from './fleet-board.ts';
 
 // The main conversation, or one subagent, with its requests.
 export type AgentLane = {
@@ -294,6 +295,27 @@ export const commandMarks = (
       name: command.name,
     };
   });
+};
+
+// What a set of requests cost, in the shared words: the amount when every
+// request had a list price, "At least" the priced subtotal while some had
+// none, and "No list price" when none had one. The priced subtotal sizes bars.
+export const requestsCost = (
+  requests: readonly Pick<SessionRequest, 'costUsd'>[],
+): { pricedCostUsd: number; text: string } => {
+  let pricedCostUsd = 0;
+  let unpricedRequests = 0;
+  for (const { costUsd } of requests) {
+    if (costUsd === undefined) {
+      unpricedRequests += 1;
+    } else {
+      pricedCostUsd += costUsd;
+    }
+  }
+  return {
+    pricedCostUsd,
+    text: costWords({ pricedCostUsd, requests: requests.length, unpricedRequests }),
+  };
 };
 
 // Cost and requests by model, or by skill, costliest first; a share with an

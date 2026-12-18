@@ -23,8 +23,10 @@ export const Route = createFileRoute('/projects/$name')({
       <p>The Hub holds no such project.</p>
     </main>
   ),
+  // The Agents view the page was opened from, which its way back restores,
+  // and the period it shares with it: 30 days for a direct link.
   validateSearch: (search: Record<string, unknown> & SearchSchemaInput) =>
-    agentsSearch({ ...search, by: search.by ?? 'harness', range: search.range ?? '30d' }),
+    agentsSearch({ ...search, range: search.range ?? '30d' }),
 });
 
 function ProjectPage() {

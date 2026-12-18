@@ -1,14 +1,15 @@
 import { Link } from '@tanstack/react-router';
 
 import { recentMost, recentWords } from '../lib/agents-running.ts';
+import { costWords } from '../lib/fleet-board.ts';
 import { RUNNING_TITLE } from '../lib/home-agents.ts';
 import { harnessColor, harnessName } from '../lib/lane.ts';
 import { formatClock, formatPast } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import { NO_KEY } from '../server/agents-overview-types.ts';
 import type { RunningSession } from '../server/agents-overview-types.ts';
-import { amountText } from './agents-breakdown.tsx';
-import { SESSION_ROUTE, sessionKey, sessionParams } from './agents-sessions.tsx';
+import { sessionKey, sessionLink } from './agents-sessions.tsx';
+import type { PeriodLink } from './agents-sessions.tsx';
 
 // A Session's twelve bins: a bar per bin as tall as its requests on the scale
 // every strip shares, on a fine floor that marks a counted bin, so a bin with
@@ -61,11 +62,13 @@ function RecentBars({
 export function AgentsRunning({
   edges,
   now,
+  period,
   running,
   timeZone,
 }: {
   edges: readonly number[];
   now: number;
+  period: PeriodLink;
   running: readonly RunningSession[];
   timeZone: string;
 }) {
@@ -104,12 +107,11 @@ export function AgentsRunning({
               <div className="flex items-baseline justify-between gap-3">
                 <Link
                   className="min-w-0 font-semibold wrap-anywhere after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                  params={sessionParams(session)}
-                  to={SESSION_ROUTE}
+                  {...sessionLink(session, period)}
                 >
                   {session.project ?? `${harnessName(session.harness)} Session`}
                 </Link>
-                <span className="shrink-0 tabular-nums">{amountText(session)}</span>
+                <span className="shrink-0 tabular-nums">{costWords(session)}</span>
               </div>
               <RecentBars
                 color={color}

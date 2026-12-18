@@ -141,6 +141,23 @@ export const formatPast = (t: number, now: number, timeZone: string): string => 
   return `${days === 1 ? 'Yesterday' : formatDate(t, timeZone)} ${formatClock(t, timeZone)}`;
 };
 
+// A Session's last request, or its end, beside its start: the clock alone on
+// the start's local day, else dated as `formatPast` dates it, with Today written out, so a
+// Session that crosses midnight never reads as ending before it began.
+export const formatLastRequest = (
+  first: number,
+  last: number,
+  now: number,
+  timeZone: string,
+): string => {
+  if (localDayNumber(last, timeZone) === localDayNumber(first, timeZone)) {
+    return formatClock(last, timeZone);
+  }
+  return localDayNumber(last, timeZone) === localDayNumber(now, timeZone)
+    ? `Today ${formatClock(last, timeZone)}`
+    : formatPast(last, now, timeZone);
+};
+
 // A time near or after `now`: "HH:MM" on the same local day, "Mon 14:02" on
 // another day within a week, else "Tue 20 Oct 14:02".
 export const formatAhead = (t: number, now: number, timeZone: string): string =>

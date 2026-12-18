@@ -18,6 +18,7 @@ import {
   density,
   descendantLanes,
   filterTrace,
+  requestsCost,
   stretchAt,
   toolCounts,
   traceEntries,
@@ -615,4 +616,12 @@ describe('concurrentAt, density, and stretchAt', () => {
     expect(stretchAt([first, second], at(-1))).toBeUndefined();
     expect(stretchAt([], at(0))).toBeUndefined();
   });
+});
+
+test('requestsCost states a set of requests the way every list-price amount reads', () => {
+  const priced = request({ costUsd: 0.25 });
+  const unpriced = request({ costUsd: undefined });
+  expect(requestsCost([priced, priced])).toEqual({ pricedCostUsd: 0.5, text: '$0.50' });
+  expect(requestsCost([priced, unpriced])).toEqual({ pricedCostUsd: 0.25, text: 'At least $0.25' });
+  expect(requestsCost([unpriced])).toEqual({ pricedCostUsd: 0, text: 'No list price' });
 });

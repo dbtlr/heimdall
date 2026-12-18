@@ -2,12 +2,19 @@ import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
 import { breakdownRows } from '../lib/agents-breakdown.ts';
-import type { BreakdownRow } from '../lib/agents-breakdown.ts';
+import { costWords } from '../lib/fleet-board.ts';
 import { isRunning } from '../lib/home-agents.ts';
 import { harnessColor, harnessName } from '../lib/lane.ts';
 import { listNames } from '../lib/phrase.ts';
 import { laneRows } from '../lib/project-activity.ts';
-import { formatClock, formatCost, formatDate, formatPast, formatSpan } from '../lib/time.ts';
+import {
+  formatClock,
+  formatCost,
+  formatDate,
+  formatLastRequest,
+  formatPast,
+  formatSpan,
+} from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import { NO_KEY } from '../server/agents-overview-types.ts';
 import type { AgentsRange } from '../server/agents-overview-types.ts';
@@ -15,14 +22,8 @@ import type { ActivityLane, ProjectView, ToolCount } from '../server/project-vie
 import { AgentsChart } from './agents-chart.tsx';
 import { rangeName } from './agents-headline.tsx';
 import { AgentsRangePicker } from './agents-range-picker.tsx';
-import {
-  CostText,
-  RunningTag,
-  SESSION_ROUTE,
-  sessionKey,
-  sessionParams,
-  Started,
-} from './agents-sessions.tsx';
+import { CostText, RunningTag, sessionKey, sessionLink, Started } from './agents-sessions.tsx';
+import type { PeriodLink } from './agents-sessions.tsx';
 import { CostByRole } from './cost-by-role.tsx';
 import { MoreItems } from './more-items.tsx';
 
@@ -31,6 +32,10 @@ export const LIST_SHOWN = 5;
 
 const RANGE_DAYS: Partial<Record<AgentsRange, number>> = { '30d': 30, '7d': 7 };
 const SHORT_RANGES: Record<AgentsRange, string> = { '30d': '30 d', '7d': '7 d', today: 'today' };
+
+// The Sessions' amount column, named for the period it covers, as on Agents.
+const periodCostLabel = (range: AgentsRange) =>
+  range === 'today' ? 'Cost today' : `Cost · ${rangeName(range)}`;
 
 const gibibytes = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 
@@ -67,13 +72,14 @@ export function ProjectHeader({
     <header className="space-y-1">
       <Link
         className="-ml-1 inline-flex min-h-11 items-center px-1 text-sm text-muted-foreground sm:hidden"
-        search={{ range }}
+        from="/projects/$name"
+        search
         to="/agents"
       >
         ‹ Agents
       </Link>
       <p className="hidden text-sm text-muted-foreground sm:block">
-        <Link className="hover:text-foreground" search={{ range }} to="/agents">
+        <Link className="hover:text-foreground" from="/projects/$name" search to="/agents">
           Agents
         </Link>{' '}
         /
@@ -178,7 +184,7 @@ function ProjectFigures({ view }: { view: ProjectView }) {
         .join(' · '),
       shortLabel: `Cost · ${SHORT_RANGES[overview.range]}`,
       shortNote: unpriced === '' ? 'at list price' : unpriced,
-      value: `${totals.unpricedRequests > 0 ? 'At least ' : ''}${formatCost(totals.pricedCostUsd)}`,
+      value: costWords(totals),
     },
     {
       label: 'Active time',
@@ -268,7 +274,7 @@ function ProjectLanes({ view }: { view: ProjectView }) {
                       )}
                       data-lane-row={index}
                       key={JSON.stringify([lane.harness, lane.source, lane.sessionId, lane.start])}
-                      params={sessionParams(lane)}
+                      {...sessionLink(lane, { range: overview.range, zone: timeZone })}
                       style={{
                         background: harnessColor(lane.harness),
                         left: `${String(position(lane.start))}%`,
@@ -276,7 +282,6 @@ function ProjectLanes({ view }: { view: ProjectView }) {
                         width: `${String(position(lane.end) - position(lane.start))}%`,
                       }}
                       title={laneTitle(lane, now, timeZone)}
-                      to={SESSION_ROUTE}
                     />
                   );
                 }),
@@ -360,11 +365,6 @@ function RankedList({
   );
 }
 
-const costText = (row: BreakdownRow) =>
-  row.pricing === 'none'
-    ? 'No list price'
-    : `${row.pricing === 'at-least' ? 'At least ' : ''}${formatCost(row.pricedCostUsd)}`;
-
 const toolName = (tool: ToolCount) =>
   [tool.mcpServer, tool.name, tool.skill === null ? null : `skill · ${tool.skill}`]
     .filter(Boolean)
@@ -374,7 +374,7 @@ function ProjectLists({ view }: { view: ProjectView }) {
   const models = breakdownRows(view.overview, 'model').map((row) => ({
     key: row.key,
     name: row.name,
-    value: costText(row),
+    value: costWords(row),
     weight: row.pricedCostUsd,
   }));
   const tools = view.tools.map((tool) => ({
@@ -435,11 +435,13 @@ const RIGHT_COLUMNS = new Set<string>(['Subagents', 'Duration', 'Requests', 'Cos
 
 function TailRow({
   now,
+  period,
   session,
   subagents,
   timeZone,
 }: {
   now: number;
+  period: PeriodLink;
   session: TailSession;
   subagents: number;
   timeZone: string;
@@ -449,8 +451,7 @@ function TailRow({
       <td className="px-2 py-2.5 align-top whitespace-nowrap">
         <Link
           className="after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          params={sessionParams(session)}
-          to={SESSION_ROUTE}
+          {...sessionLink(session, period)}
         >
           <Started now={now} session={session} timeZone={timeZone} />
         </Link>
@@ -485,10 +486,12 @@ function TailRow({
 
 function TailCard({
   now,
+  period,
   session,
   timeZone,
 }: {
   now: number;
+  period: PeriodLink;
   session: TailSession;
   timeZone: string;
 }) {
@@ -497,8 +500,7 @@ function TailCard({
       <div className="min-w-0 flex-1">
         <Link
           className="block font-semibold after:absolute after:inset-0"
-          params={sessionParams(session)}
-          to={SESSION_ROUTE}
+          {...sessionLink(session, period)}
         >
           <Started now={now} session={session} timeZone={timeZone} />
           {session.branch !== undefined && (
@@ -507,7 +509,8 @@ function TailCard({
         </Link>
         <p className="mt-0.5 text-sm break-words text-muted-foreground">
           {harnessName(session.harness)} · {session.system} ·{' '}
-          {formatSpan(session.lastRequestAt - session.firstRequestAt)}
+          {formatSpan(session.lastRequestAt - session.firstRequestAt)} · Last request{' '}
+          {formatLastRequest(session.firstRequestAt, session.lastRequestAt, now, timeZone)}
           {isRunning(session.lastRequestAt, now) && (
             <>
               {' · '}
@@ -529,6 +532,7 @@ function ProjectSessions({ view }: { view: ProjectView }) {
   const { overview } = view;
   const { now, timeZone } = overview;
   const count = overview.sessionCount;
+  const period = { range: overview.range, zone: timeZone };
   return (
     <section
       aria-labelledby="project-sessions-heading"
@@ -554,7 +558,7 @@ function ProjectSessions({ view }: { view: ProjectView }) {
                       key={column}
                       scope="col"
                     >
-                      {column}
+                      {column === 'Cost' ? periodCostLabel(overview.range) : column}
                     </th>
                   ))}
                 </tr>
@@ -564,6 +568,7 @@ function ProjectSessions({ view }: { view: ProjectView }) {
                   <TailRow
                     key={sessionKey(session)}
                     now={now}
+                    period={period}
                     session={session}
                     subagents={subagents}
                     timeZone={timeZone}
@@ -574,12 +579,18 @@ function ProjectSessions({ view }: { view: ProjectView }) {
           </div>
           <ul className="sm:hidden">
             {view.tail.map(({ session }) => (
-              <TailCard key={sessionKey(session)} now={now} session={session} timeZone={timeZone} />
+              <TailCard
+                key={sessionKey(session)}
+                now={now}
+                period={period}
+                session={session}
+                timeZone={timeZone}
+              />
             ))}
           </ul>
           <Link
             className="mt-2 inline-flex min-h-11 items-center text-sm text-primary"
-            search={{ by: 'project', pick: view.name, range: overview.range }}
+            search={{ by: 'project', pick: view.name, range: overview.range, zone: timeZone }}
             to="/agents"
           >
             {count > view.tail.length ? `All ${String(count)} Sessions ›` : 'Open in Agents ›'}
