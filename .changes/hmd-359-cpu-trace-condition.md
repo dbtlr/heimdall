@@ -1,0 +1,1 @@
+- **A System tile colors its CPU trace only for a CPU Condition** (HMD-359). On Home and Systems, a failing or overdue job no longer turns the CPU trace red or orange. The trace takes a level's color only for an open High CPU Condition, and its screen-reader label names that level. The tile's mark, status line, and border still show the job.

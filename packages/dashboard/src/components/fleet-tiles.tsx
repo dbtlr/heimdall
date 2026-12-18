@@ -4,7 +4,7 @@ import { BellOff, Moon } from 'lucide-react';
 
 import { laneSummary } from '../lib/attention.ts';
 import { LEVEL_STROKE } from '../lib/conditions.ts';
-import { diskReading, meterLevels, tileStatusWords } from '../lib/fleet-tile.ts';
+import { cpuTraceLevel, diskReading, resourceLevels, tileStatusWords } from '../lib/fleet-tile.ts';
 import type { SystemTile } from '../lib/fleet-tile.ts';
 import { runningChip } from '../lib/home-agents.ts';
 import { ownHarnessColor } from '../lib/lane.ts';
@@ -105,7 +105,7 @@ function TileMeters({ now, tile }: { now: number; tile: SystemTile }) {
   if (latest === undefined) {
     return <p className="text-xs text-muted-foreground">No Vitals yet</p>;
   }
-  const levels = meterLevels(tile.items);
+  const levels = resourceLevels(tile.items);
   const disk = diskReading(latest.disks, tile.items);
   const stale = now - latest.t > QUIET_AFTER_MS;
   return (
@@ -121,9 +121,10 @@ const SPARK_WIDTH = 100;
 const SPARK_HEIGHT = 26;
 
 // The System's CPU busy over the last day, one point per 5-minute bucket, its
-// line and fill from the shared plot primitives in its worst level's color, a
-// gap in the Vitals breaking the line. No scale at this size: the label says
-// what it is, with the newest reading.
+// line and fill from the shared plot primitives, a gap in the Vitals breaking
+// the line. Only a CPU Condition colors it, in that Condition's level, which the
+// label also says; a failing job or other System trouble leaves it neutral. No
+// scale at this size: the label says what it is, with the newest reading.
 function TileSparkline({
   from,
   now,
@@ -135,10 +136,12 @@ function TileSparkline({
 }) {
   const fill = usePlotGradientId();
   const { cpu, gaps, latest } = tile.lane;
-  const color = tile.level === undefined ? PLOT_COLOR : LEVEL_STROKE[tile.level];
+  const level = cpuTraceLevel(tile);
+  const color = level === undefined ? PLOT_COLOR : LEVEL_STROKE[level];
   const points = cpu.map(({ average, t }) => ({ t, value: average }));
   const box = { ceiling: 100, from, height: SPARK_HEIGHT, to: now, width: SPARK_WIDTH };
-  const label = `CPU over the last 24 h${latest === undefined ? '' : `, ${String(Math.round(latest.cpuBusyPercent))}% at the newest sample`}`;
+  const reading = `CPU over the last 24 h${latest === undefined ? '' : `, ${String(Math.round(latest.cpuBusyPercent))}% at the newest sample`}`;
+  const label = level === undefined ? reading : `${reading}, ${level}`;
   return (
     <div
       aria-label={label}

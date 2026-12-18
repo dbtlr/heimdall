@@ -8,11 +8,12 @@ import { diskUsage, fullestDisk } from './facts.ts';
 import { isAsleep, levelCounts, worstActionLevel } from './fleet.ts';
 import { formatSpanShort } from './time.ts';
 
-// The resources a System tile draws a meter for. CPU has no meter: a tile
-// draws it as a sparkline.
-export type Meter = 'disk' | 'memory';
+// The resources a System tile draws: a meter each for memory and disk, and a
+// sparkline for CPU.
+export type TileResource = 'cpu' | 'disk' | 'memory';
 
-const METER_OF: Partial<Record<AttentionKind, Meter>> = {
+const RESOURCE_OF: Partial<Record<AttentionKind, TileResource>> = {
+  high_cpu: 'cpu',
   high_memory: 'memory',
   low_disk: 'disk',
 };
@@ -20,24 +21,30 @@ const METER_OF: Partial<Record<AttentionKind, Meter>> = {
 const WORST_FIRST = ['alert', 'warning', 'note'] satisfies ConditionLevel[];
 
 // The worst open level of the Conditions that hold on each resource, so a
-// meter shows the level of what is wrong with it. A resource with none has no
-// entry; evidence the Hub holds no Condition for has no level and colors nothing.
-export const meterLevels = (
+// meter or trace shows the level of what is wrong with that resource. A
+// resource with none has no entry; evidence the Hub holds no Condition for has
+// no level and colors nothing.
+export const resourceLevels = (
   items: readonly Attention[],
-): Partial<Record<Meter, ConditionLevel>> => {
-  const levels: Partial<Record<Meter, ConditionLevel>> = {};
+): Partial<Record<TileResource, ConditionLevel>> => {
+  const levels: Partial<Record<TileResource, ConditionLevel>> = {};
   for (const item of items) {
-    const meter = METER_OF[item.kind];
-    if (meter === undefined || item.level === undefined) {
+    const resource = RESOURCE_OF[item.kind];
+    if (resource === undefined || item.level === undefined) {
       continue;
     }
-    const held = levels[meter];
+    const held = levels[resource];
     if (held === undefined || WORST_FIRST.indexOf(item.level) < WORST_FIRST.indexOf(held)) {
-      levels[meter] = item.level;
+      levels[resource] = item.level;
     }
   }
   return levels;
 };
+
+// The level a tile's CPU trace takes: its CPU Condition's, never the System's
+// worst, so a failing job leaves the trace neutral.
+export const cpuTraceLevel = (tile: SystemTile): ConditionLevel | undefined =>
+  resourceLevels(tile.items).cpu;
 
 // One System's tile: its lane, its own items less its maintenance notes, its
 // worst level that calls for action, and whether it is asleep.
