@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  deliverAlerts,
   NOW,
   parseConditionLimits,
   push,
@@ -521,6 +522,160 @@ describe('pending_update packages and Vitals window', () => {
       });
       // oxlint-disable-next-line no-await-in-loop -- read each Condition.
       expect((await read(h, { id, name: 'server-1' }))?.vitals).toBeUndefined();
+    }
+  });
+});
+
+describe('delivery context', () => {
+  test('the recovery link after a second Service failure shows the shared push and recovery', async () => {
+    await using h = await startHub();
+    await hear(h, 'server-1');
+    const service = { kind: 'service_down', subject: 'api', system: 'server-1' } as const;
+    const { sql } = h.db;
+    await addCondition(sql, { ...service, clearedAt: -16 * MINUTE, raisedAt: -18 * MINUTE });
+    const pushedAt = at(-17 * MINUTE);
+    await sql`
+      INSERT INTO deliveries (system, kind, subject, alert_since, pushed_at)
+      VALUES ('server-1', 'service_down', 'api', ${new Date(at(-18 * MINUTE))}, ${new Date(pushedAt)})
+    `;
+    // The Service fails again before the Hub can send a recovery for the first failure.
+    const id = await addCondition(sql, {
+      ...service,
+      clearedAt: -11 * MINUTE,
+      raisedAt: -13 * MINUTE,
+    });
+    const links: string[] = [];
+    await deliverAlerts(sql, {
+      dashboard: new URL('https://dashboard.example/'),
+      now: NOW,
+      send: async ({ click }) => {
+        links.push(new URL(click).pathname);
+      },
+    });
+    expect(links).toEqual([`/systems/server-1/conditions/${id}`]);
+    const detail = await read(h, { id, name: service.system });
+    expect(detail?.delivery.alerts).toEqual([{ pushedAt, recoveredAt: NOW }]);
+  });
+
+  test('a cleared Condition keeps the alert pushed for it and its recovery, the System silence in force, and the Hub delivery failure', async () => {
+    await using h = await startHub();
+    await hear(h, 'server-1');
+    const id = await addCondition(h.db.sql, {
+      clearedAt: -HOUR,
+      kind: 'service_down',
+      level: 'alert',
+      raisedAt: -3 * HOUR,
+      subject: 'api',
+      system: 'server-1',
+    });
+    // The push for this occurrence, one for an earlier one, and one for another Service.
+    await h.db.sql`
+      INSERT INTO deliveries (system, kind, subject, alert_since, pushed_at, closed_at, recovered_at)
+      VALUES ('server-1', 'service_down', 'api', ${new Date(at(-3 * HOUR))}, ${new Date(at(-3 * HOUR + MINUTE))},
+              ${new Date(at(-HOUR))}, ${new Date(at(-HOUR))}),
+             ('server-1', 'service_down', 'api', ${new Date(at(-9 * HOUR))}, ${new Date(at(-9 * HOUR))},
+              ${new Date(at(-8 * HOUR))}, ${new Date(at(-8 * HOUR))}),
+             ('server-1', 'service_down', 'web', ${new Date(at(-3 * HOUR))}, ${new Date(at(-3 * HOUR))}, NULL, NULL)
+    `;
+    await h.db.sql`
+      INSERT INTO silences (system, until, created_at)
+      VALUES ('server-1', ${new Date(at(2 * HOUR))}, ${new Date(at(-2 * HOUR))})
+    `;
+    await h.db.sql`UPDATE delivery_status SET failing_since = ${new Date(at(-30 * MINUTE))}`;
+
+    const detail = await read(h, { id, name: 'server-1' });
+
+    expect(detail?.delivery).toEqual({
+      alerts: [{ pushedAt: at(-3 * HOUR + MINUTE), recoveredAt: at(-HOUR) }],
+      failingSince: at(-30 * MINUTE),
+      silencedUntil: at(2 * HOUR),
+    });
+  });
+});
+
+describe('every alert of an occurrence', () => {
+  test('an occurrence that reached alert 21 times lists every push, oldest first, the newest included', async () => {
+    await using h = await startHub();
+    await hear(h, 'server-1');
+    const id = await addCondition(h.db.sql, {
+      kind: 'service_down',
+      level: 'alert',
+      raisedAt: -25 * HOUR,
+      subject: 'api',
+      system: 'server-1',
+    });
+    // Pushed each hour, each recovered 20 minutes later but the newest, still open.
+    await h.db.sql`
+      INSERT INTO deliveries (system, kind, subject, alert_since, pushed_at, closed_at, recovered_at)
+      SELECT 'server-1', 'service_down', 'api', t, t,
+             CASE WHEN i > 1 THEN t + interval '20 minutes' END,
+             CASE WHEN i > 1 THEN t + interval '20 minutes' END
+      FROM (SELECT i, ${new Date(NOW)}::timestamptz - i * interval '1 hour' AS t
+            FROM generate_series(1, 21) i) pushes
+    `;
+
+    const alerts = (await read(h, { id, name: 'server-1' }))?.delivery.alerts ?? [];
+
+    expect(alerts).toHaveLength(21);
+    expect(alerts.at(-1)).toEqual({ pushedAt: NOW - 3_600_000, recoveredAt: undefined });
+    expect(alerts.map(({ pushedAt }) => pushedAt)).toEqual(
+      alerts.map(({ pushedAt }) => pushedAt).toSorted((a, b) => a - b),
+    );
+  });
+});
+
+describe('one snapshot', () => {
+  test('reads the occurrence and its delivery evidence in one snapshot while a push lands', async () => {
+    await using h = await startHub();
+    await hear(h, 'server-1');
+    const id = await addCondition(h.db.sql, {
+      kind: 'service_down',
+      level: 'alert',
+      raisedAt: -2 * HOUR,
+      subject: 'api',
+      system: 'server-1',
+    });
+    const writer = await h.db.sql.reserve();
+    await writer.unsafe('BEGIN');
+    await writer.unsafe('LOCK TABLE deliveries IN ACCESS EXCLUSIVE MODE');
+    let writing = true;
+    const pending = readConditionDetail(h.db.sql, { id, name: 'server-1', now: NOW });
+    try {
+      let blocked = false;
+      const deadline = Date.now() + 3000;
+      while (!blocked && Date.now() < deadline) {
+        // oxlint-disable-next-line no-await-in-loop -- observe the reader reaching the gate.
+        const rows: { blocked: boolean }[] = await h.db.sql`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+              AND query LIKE '%FROM deliveries%'
+          ) AS blocked
+        `;
+        blocked = rows[0]?.blocked === true;
+        if (!blocked) {
+          // oxlint-disable-next-line no-await-in-loop -- bounded wait for another connection.
+          await Bun.sleep(10);
+        }
+      }
+      expect(blocked).toBe(true);
+      await writer`
+        INSERT INTO deliveries (system, kind, subject, alert_since, pushed_at)
+        VALUES ('server-1', 'service_down', 'api', ${new Date(at(-HOUR))}, ${new Date(at(-HOUR))})
+      `;
+      await writer.unsafe('COMMIT');
+      writing = false;
+
+      expect((await pending)?.delivery.alerts).toEqual([]);
+      expect((await read(h, { id, name: 'server-1' }))?.delivery.alerts).toEqual([
+        { pushedAt: at(-HOUR), recoveredAt: undefined },
+      ]);
+    } finally {
+      if (writing) {
+        await writer.unsafe('ROLLBACK');
+      }
+      await writer.release();
+      await pending;
     }
   });
 });

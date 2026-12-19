@@ -23,6 +23,13 @@ import { formatSpan } from './time.ts';
 // falls within this long of the first change of the line.
 export const GROUP_WINDOW_MS = 2 * 60_000;
 
+// How each range names the window that ends now, for the axis's lanes.
+export const ACTIVITY_WINDOW_WORDS: Record<ActivityRange, string> = {
+  '24h': 'the last 24 hours',
+  '30d': 'the last 30 days',
+  '7d': 'the last 7 days',
+};
+
 // The range Activity opens on.
 export const DEFAULT_ACTIVITY_RANGE: ActivityRange = '7d';
 

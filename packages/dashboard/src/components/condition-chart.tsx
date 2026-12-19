@@ -55,7 +55,7 @@ export function ConditionChart({
         role="img"
         style={{ height }}
       >
-        <ComposedChart data={chart.points} margin={NO_MARGIN}>
+        <ComposedChart accessibilityLayer={false} data={chart.points} margin={NO_MARGIN}>
           <XAxis
             allowDataOverflow
             dataKey="t"

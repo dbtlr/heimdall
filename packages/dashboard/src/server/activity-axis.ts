@@ -2,11 +2,12 @@ import type { SQL } from 'bun';
 
 import { joinStretches, stretchGapMs } from '../lib/axis-stretches.ts';
 import { bucketFor } from '../lib/bucket-width.ts';
+import { isAsleep } from '../lib/fleet.ts';
 import { ACTIVITY_RANGE_MS } from './activity-types.ts';
 import type { ActivityPage, ActivityRange, AxisStretch } from './activity-types.ts';
 import { readActivitySnapshot } from './activity.ts';
 import { readConditionLimitsOf } from './condition-limits.ts';
-import { readCpuBuckets, toBucket } from './fleet-overview.ts';
+import { findGaps, readCpuBuckets, toBucket } from './fleet-overview.ts';
 import { readSnapshot } from './snapshot.ts';
 
 // The axis draws about this many CPU buckets across, whatever the range, so
@@ -55,11 +56,20 @@ const readAxisStretches = async (
 
 const byName = (a: string, b: string) => a.localeCompare(b);
 
+type ContactRow = { last_seen_at: Date | null; name: string; sleeps: boolean | null };
+
+// Only a paired System can report again. An unpaired System's last contact
+// marks the end of its history, never the start of a known sleep interval.
+const readContact = (sql: SQL, names: readonly string[]): Promise<ContactRow[]> => sql`
+  SELECT name, last_seen_at, sleeps FROM systems WHERE name IN ${sql(names)}
+`;
+
 // The Activity page: every change in the range that ends at `now`, and a lane
 // on the shared axis for each System the changes, the Sessions, or the Hub's
 // pairings name, paired Systems first, then the unpaired ones, each by name.
 // A lane holds the System's CPU in axis buckets, the CPU limit the Hub judges
-// it by (its own, else the fleet's), and its Session stretches. A System's
+// it by (its own, else the fleet's), the buckets with no Vitals, when it fell
+// asleep if it sleeps and has been quiet since, and its Session stretches. A System's
 // Activity tab reads readActivitySnapshot alone, as it draws no axis.
 export const readActivityPage = (
   sql: SQL,
@@ -81,23 +91,38 @@ export const readActivityPage = (
     const unpaired = [...unpairedOnes].toSorted(byName);
     const names = [...paired.toSorted(byName), ...unpaired];
     const bucketMs = axisBucketMs(now - from);
-    const [rows, limitsOf] = await Promise.all([
+    const [rows, limitsOf, contact] = await Promise.all([
       names.length === 0
         ? Promise.resolve([])
         : readCpuBuckets(tx, { from, names, to: now, widthMs: bucketMs }),
       readConditionLimitsOf(tx, names),
+      paired.length === 0 ? Promise.resolve([]) : readContact(tx, paired),
     ]);
     const bucketsOf = Map.groupBy(rows, (row) => row.system);
+    const contactOf = new Map(contact.map((row) => [row.name, row]));
+    const asleepSince = (system: string): number | undefined => {
+      const row = contactOf.get(system);
+      const lane = { lastSeenAt: row?.last_seen_at?.getTime(), sleeps: row?.sleeps === true };
+      return isAsleep(lane, now) ? lane.lastSeenAt : undefined;
+    };
     return {
       ...activity,
       bucketMs,
-      lanes: names.map((system) => ({
-        buckets: (bucketsOf.get(system) ?? []).map(toBucket),
-        cpuLimit: limitsOf(system)?.cpu.percent,
-        stretches: stretches.get(system) ?? [],
-        system,
-        unpaired: unpairedOnes.has(system),
-      })),
+      lanes: names.map((system) => {
+        const buckets = (bucketsOf.get(system) ?? []).map(toBucket);
+        return {
+          asleepSince: asleepSince(system),
+          buckets,
+          cpuLimit: limitsOf(system)?.cpu.percent,
+          gaps: findGaps(
+            buckets.map(({ t }) => t),
+            { from, now, widthMs: bucketMs },
+          ),
+          stretches: stretches.get(system) ?? [],
+          system,
+          unpaired: unpairedOnes.has(system),
+        };
+      }),
       systems: names.toSorted(byName),
       unpaired,
     };

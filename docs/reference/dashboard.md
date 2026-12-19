@@ -114,7 +114,7 @@ The percentage covers time with evidence since the Hub first saw the Service, up
 
 If a Service resumed at an unknown time, the estimate counts downtime until the next five-minute interval with Vitals. Without further readings, it uses the end of the day or the current time, whichever comes first.
 
-The strip shows local calendar days. Phones show only the last 30 days of the strip. The percentage still covers up to 90 days. Days before the first observation stay blank.
+The percentage and stop counts cover up to 90 days. The strip below them shows local calendar days. Phones label the strip **Daily history · last 30 days**. Wider screens show 90 days. Days before the first observation stay blank.
 
 The `stop` parameter selects a stop and its surrounding Vitals. Without a matching selection, the page uses the newest stop. Stop times use the System clock. Version changes and upstream checks use the Hub clock. The first observed installed version establishes a baseline. After the provisioner forgets a Service, a saved link can still open its retained stops and Service down history.
 

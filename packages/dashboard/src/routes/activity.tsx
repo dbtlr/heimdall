@@ -2,7 +2,12 @@ import { createFileRoute } from '@tanstack/react-router';
 import type { SearchSchemaInput } from '@tanstack/react-router';
 
 import { ActivityAxis } from '../components/activity-axis.tsx';
-import { ActivityRangePicker, KindChips, SystemSelect } from '../components/activity-filters.tsx';
+import {
+  ActiveActivityFilters,
+  ActivityRangePicker,
+  KindChips,
+  SystemSelect,
+} from '../components/activity-filters.tsx';
 import { ActivityList } from '../components/activity-list.tsx';
 import type { Pin } from '../components/activity-list.tsx';
 import { PinnedMomentCard, useMomentRead } from '../components/pinned-moment.tsx';
@@ -29,9 +34,13 @@ export const Route = createFileRoute('/activity')({
 });
 
 function ActivityPage() {
-  const { bucketMs, events, from, lanes, now, range, unpaired } = Route.useLoaderData();
-  const { kind, pin: pinAt, pinOn, system } = Route.useSearch();
+  const { bucketMs, events, from, lanes, now, range, systems, unpaired } = Route.useLoaderData();
+  const view = Route.useSearch();
+  const { kind, pin: pinAt, pinOn, system } = view;
   const navigate = Route.useNavigate();
+  const setFilters = (next: { kind?: typeof kind; system?: string | undefined }) => {
+    void navigate({ resetScroll: false, search: (previous) => ({ ...previous, ...next }) });
+  };
   const filters = { kind, system };
   const shown = filterActivity(events, filters);
   const lines = groupActivity(shown);
@@ -68,16 +77,17 @@ function ActivityPage() {
           counts={counts.system}
           current={system}
           onChange={(next) => {
-            void navigate({
-              resetScroll: false,
-              search: (previous) => ({ ...previous, system: next }),
-            });
+            setFilters({ system: next });
           }}
+          systems={systems}
           unpaired={unpairedSystems}
         />
         <div className="sm:ml-auto">
           <ActivityRangePicker current={range} />
         </div>
+      </div>
+      <div className="mt-3 empty:hidden">
+        <ActiveActivityFilters kind={kind} onChange={setFilters} system={system} />
       </div>
       {shownLanes.length > 0 && (
         <section
@@ -90,6 +100,7 @@ function ActivityPage() {
             lines={lines}
             onPin={setPin}
             pin={pin}
+            range={range}
             window={{ from, to: now }}
           />
         </section>
@@ -119,6 +130,7 @@ function ActivityPage() {
             }}
             pinned={pin}
             unpaired={unpairedSystems}
+            view={view}
           />
         )}
       </section>

@@ -3,7 +3,7 @@
 
 import type { ConditionKind, ConditionLevel } from '@heimdall/schema';
 
-import type { CpuBucket } from './fleet-overview-types.ts';
+import type { CpuBucket, Gap } from './fleet-overview-types.ts';
 
 export const ACTIVITY_RANGES = ['24h', '7d', '30d'] as const;
 export type ActivityRange = (typeof ACTIVITY_RANGES)[number];
@@ -94,10 +94,14 @@ export type Activity = {
 export type AxisStretch = { endedAt: number; harness: string; startedAt: number };
 
 // What the shared axis draws for one System: its CPU busy in the page's
-// `bucketMs` buckets, the CPU limit the Hub judges it by, the stretches of its
-// Sessions that overlap the range, and whether it is no longer paired.
+// `bucketMs` buckets, the runs of those buckets with no Vitals, when the Hub
+// last heard from it if it is asleep now, the CPU limit the Hub judges it by,
+// the stretches of its Sessions that overlap the range, and whether it is no
+// longer paired.
 export type AxisLane = {
+  asleepSince: number | undefined;
   buckets: CpuBucket[];
+  gaps: Gap[];
   cpuLimit: number | undefined;
   stretches: AxisStretch[];
   system: string;

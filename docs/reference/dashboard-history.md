@@ -16,11 +16,13 @@ For example, three Systems may install the same version and restart within ten m
 
 Activity includes level changes, Drift, and alert deliveries. It shows recovery times for delivered alerts. It retains unpaired Systems below the paired lanes. On paired Systems, maintenance notes and Service restarted notes appear in their own sections. Changes into or out of a maintenance note still appear in Activity.
 
-The filters apply before grouping. **All** can therefore have fewer lines than the sum of the individual filters. Changes to Harness installs and individual recorded files have no history here.
+The filters apply before grouping. **All** can therefore have fewer lines than the sum of the individual filters. Each kind and System keeps its count, including zero. Each applied filter has a remove button above the axis, and two add **Clear all**. Changes to Harness installs and individual recorded files have no history here.
+
+Each line has three separate targets. Its time pins that moment on the axis. Its subject opens the Condition or the Service. A stop opens the Service with that stop selected, so the page shows the Vitals around it. The System name opens the System. A cleared Condition keeps the level it reached beside **cleared**.
 
 ## Activity pins
 
-Each System has a lane with CPU, Session activity, and marks for changes. The dashed CPU line uses the limit the Hub stored. A Session bar can combine adjacent stretches of work from the same Harness. Gaps shorter than 1/720 of the selected range merge into one bar.
+Each System has a lane with CPU, Session activity, and marks for changes. The dashed CPU line uses the limit the Hub stored. Faint rules continue the ticks across every lane. Hatching marks an axis bucket with no Report. A paired System that sleeps and has been quiet since the Hub last heard from it is shaded with a moon from that contact to now. Earlier gaps stay hatched, even on a System that sleeps. A System with Sessions and no Vitals shows a hatched lane. A Session bar can combine adjacent stretches of work from the same Harness. Gaps shorter than 1/720 of the selected range merge into one bar.
 
 | Activity range | CPU average per point |
 | --- | --- |
@@ -34,7 +36,9 @@ A drag, arrow key on the lane, change mark, or timestamp in the list can pin a m
 - **Sessions** include work across the fleet. A Session counts while a stretch is in progress and for five minutes after its last request. Duration and list-price cost cover the whole Session. A phone shows the summary.
 - **Vitals** use the newest sample on the selected System at or before the pin, up to 15 minutes earlier. If that sample is missing, the dashboard uses the five-minute rollup that contains the pin, when available.
 
-The Activity URL keeps `range`, `kind`, `system`, `pin`, and `pinOn`. The page ignores a pin outside its range. Fleet’s [**Trends**](dashboard.md#fleet-board) pins a moment the same way over its six hours. Its card links to Activity over 24 hours, pinned at the same moment, for the changes. The old `/timeline` address forwards to Activity with its System filter. The old `/compare` address opens seven days for `range=7d`, otherwise 24 hours.
+The card dates each time against the pin. An alert pushed or recovered on another day, or a sample from the day before, names its day, as in **Alert pushed at Sat 00:01** beside a pin at 23:58.
+
+The Activity URL keeps `range`, `kind`, `system`, `pin`, and `pinOn`. The page ignores a pin outside its range. A Condition or Service page opened from Activity adds `from=activity` and the same values to its own URL. Its **‹ Activity** link returns to that range, filter, and pin, and the System keeps its own link. A refresh or a shared link keeps them. Picking another stop on the Service page keeps them too. Without `from=activity`, the Service page leads back to Services and the Condition page to its System. Unknown values fall back as on Activity. Fleet’s [**Trends**](dashboard.md#fleet-board) pins a moment the same way over its six hours. Its card links to Activity over 24 hours, pinned at the same moment, for the changes. The old `/timeline` address forwards to Activity with its System filter. The old `/compare` address opens seven days for `range=7d`, otherwise 24 hours.
 
 ## System charts and the inspector
 
@@ -76,7 +80,11 @@ The Hub keeps raw Vitals for 14 days. Long ranges use rollups throughout the cha
 
 ## Conditions and disk forecasts
 
-A Condition page describes one occurrence. It keeps the level changes, the reason for each change, and the resulting recovery. An open occurrence includes a suggested action.
+A Condition page describes one occurrence. It keeps the level changes, the reason for each change, and the resulting recovery. A cleared occurrence keeps the level the Hub stored beside **Cleared**. An open occurrence includes a suggested action and the age of its evidence.
+
+**Delivery** lists the alert pushes and recoveries that overlap this occurrence of the Condition, oldest first. If the same Service fails again before the Hub sends a recovery, both occurrences show the shared push and recovery.
+
+The section also shows any active silence on the System. A silence holds delivery only, and the Condition stays visible. If the Hub's sends have failed for at least 10 minutes, the section links to **Hub status**. Without a delivery, a silence, or failed delivery, the section is absent. The page reads the occurrence and this evidence in one snapshot.
 
 Disk history spans seven days. High CPU, High memory, and hot process charts span 24 hours. Dashed lines represent limits stored for that System. A High memory Condition uses recent process evidence while open and evidence at or before recovery after it clears.
 

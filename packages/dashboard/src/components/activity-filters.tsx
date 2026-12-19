@@ -2,6 +2,7 @@ import { Link } from '@tanstack/react-router';
 
 import { ACTIVITY_KINDS, ACTIVITY_RANGES } from '../server/activity-types.ts';
 import type { ActivityKind, ActivityRange } from '../server/activity-types.ts';
+import { ActiveFilters } from './patterns/active-filters.tsx';
 import { viewLink, ViewLinkLabel, ViewLinks } from './patterns/view-links.tsx';
 
 export const KIND_NAMES: Record<ActivityKind, string> = {
@@ -58,22 +59,25 @@ export function KindChips({
   );
 }
 
-// The System filter: every System, with what it would show.
+// Offer every lane, even when it has Vitals or Sessions but no changes.
 export function SystemSelect({
   counts,
   current,
   onChange,
+  systems,
   unpaired,
 }: {
   counts: Record<string, number>;
   current: string | undefined;
   onChange: (system: string | undefined) => void;
+  systems: readonly string[];
   unpaired: ReadonlySet<string>;
 }) {
-  const systems = Object.keys(counts).toSorted((a, b) => a.localeCompare(b));
+  const options =
+    current === undefined || systems.includes(current) ? systems : [...systems, current];
   return (
-    <label className="flex items-center gap-2 text-sm text-muted-foreground">
-      <span className="sr-only">System</span>
+    <label className="flex items-center gap-2">
+      <span className="text-xs text-muted-foreground">System</span>
       <select
         className="min-h-11 max-w-full rounded-md border bg-secondary px-2 text-sm text-foreground"
         onChange={(event) => {
@@ -82,10 +86,11 @@ export function SystemSelect({
         value={current ?? ''}
       >
         <option value="">All Systems</option>
-        {[...new Set([...systems, ...(current === undefined ? [] : [current])])].map((system) => (
+        {options.map((system) => (
           <option key={system} value={system}>
             {system}
-            {unpaired.has(system) ? ' · Unpaired' : ''} ({counts[system] ?? 0})
+            {unpaired.has(system) ? ', unpaired' : ''} (
+            {Object.hasOwn(counts, system) ? counts[system] : 0})
           </option>
         ))}
       </select>
@@ -109,5 +114,41 @@ export function ActivityRangePicker({ current }: { current: ActivityRange }) {
         </Link>
       ))}
     </ViewLinks>
+  );
+}
+
+// The kind and System filters in force, each removable on its own, with Clear
+// all when both are. `onChange` writes the URL.
+export function ActiveActivityFilters({
+  kind,
+  onChange,
+  system,
+}: {
+  kind: ActivityKind | undefined;
+  onChange: (filters: { kind?: ActivityKind | undefined; system?: string | undefined }) => void;
+  system: string | undefined;
+}) {
+  return (
+    <ActiveFilters
+      onClear={() => {
+        onChange({ kind: undefined, system: undefined });
+      }}
+      pills={[
+        ...(kind === undefined
+          ? []
+          : [
+              { key: 'kind', label: KIND_NAMES[kind], remove: () => onChange({ kind: undefined }) },
+            ]),
+        ...(system === undefined
+          ? []
+          : [
+              {
+                key: 'system',
+                label: `System ${system}`,
+                remove: () => onChange({ system: undefined }),
+              },
+            ]),
+      ]}
+    />
   );
 }

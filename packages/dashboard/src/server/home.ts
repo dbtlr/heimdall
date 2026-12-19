@@ -5,7 +5,7 @@ import { groupChanges } from '../lib/home-changes.ts';
 import { pendingPackages } from '../lib/home-maintenance.ts';
 import { pickAttention } from '../lib/home.ts';
 import type { Attention } from './attention-types.ts';
-import { readConditionDetail } from './condition-detail.ts';
+import { readConditionDetailSnapshot } from './condition-detail.ts';
 import type { SystemGlance } from './fleet-overview-types.ts';
 import {
   findGaps,
@@ -98,7 +98,7 @@ const readLeadEvidence = async (
   }
   const { conditionId, system } = lead;
   if (lead.kind === 'high_cpu' || lead.kind === 'high_memory') {
-    const detail = await readConditionDetail(sql, { id: conditionId, name: system, now });
+    const detail = await readConditionDetailSnapshot(sql, { id: conditionId, name: system, now });
     return { conditionId, detail, stops: undefined };
   }
   if (lead.kind === 'service_down') {

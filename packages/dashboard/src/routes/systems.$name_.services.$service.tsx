@@ -1,12 +1,15 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
 
 import { DateTime, PhraseText } from '../components/date-time.tsx';
+import { EvidenceBack } from '../components/evidence-back.tsx';
 import { RECORD_DOT } from '../components/recorded-panel.tsx';
 import { ServiceHistory } from '../components/service-history.tsx';
 import { InstalledLine, UpdateLines } from '../components/service-installed.tsx';
 import { ServicePanel } from '../components/service-panel.tsx';
 import { AvailabilityCard, StopsTable } from '../components/service-stops.tsx';
 import { VitalsWindowCard } from '../components/vitals-window.tsx';
+import { activityReturn, withActivityReturn } from '../lib/activity-return.ts';
+import type { EvidenceSearch } from '../lib/activity-return.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { serviceLine } from '../lib/recorded.ts';
 import { supervisorLine } from '../lib/service-detail.ts';
@@ -22,7 +25,8 @@ export const Route = createFileRoute('/systems/$name_/services/$service')({
     deps: { stop: number | undefined };
     params: { name: string; service: string };
   }) => getServiceDetail({ data: { name: params.name, service: params.service, stop: deps.stop } }),
-  // The selected stop is in the URL, so a link to it opens its Vitals.
+  // The selected stop is in the URL, so a link to it opens its Vitals. The
+  // Activity view the page was opened from rides beside it, for the way back.
   loaderDeps: ({ search }: { search: { stop?: number | undefined } }) => ({ stop: search.stop }),
   notFoundComponent: () => (
     <>
@@ -31,14 +35,18 @@ export const Route = createFileRoute('/systems/$name_/services/$service')({
       </main>
     </>
   ),
-  validateSearch: (search: Record<string, unknown>): { stop?: number } => {
+  validateSearch: (search: Record<string, unknown>): EvidenceSearch & { stop?: number } => {
     const stop = Number(search.stop);
-    return search.stop !== undefined && Number.isSafeInteger(stop) ? { stop } : {};
+    return {
+      ...withActivityReturn(search),
+      ...(search.stop !== undefined && Number.isSafeInteger(stop) ? { stop } : {}),
+    };
   },
 });
 
 function ServicePage() {
   const detail = Route.useLoaderData();
+  const back = activityReturn(Route.useSearch());
   const { installed, now, recorded, selection, service, system, unit } = detail;
   const line = recorded === undefined ? undefined : serviceLine(recorded, now);
   const where = recorded === undefined ? undefined : supervisorLine(recorded.supervisor, unit);
@@ -48,9 +56,11 @@ function ServicePage() {
         className={`${contentFrame('narrow')} pb-8 lg:grid lg:grid-cols-[minmax(0,1fr)_300px] xl:grid-cols-[minmax(0,1fr)_340px] lg:items-start lg:gap-x-7`}
       >
         <div className="min-w-0">
-          <Link className="flex min-h-11 items-center text-base text-primary" to="/services">
-            ‹ Services
-          </Link>
+          <EvidenceBack
+            fallback={{ label: 'Services', to: '/services' }}
+            system={detail.system}
+            view={back}
+          />
           <header className="min-w-0">
             <h1 className="text-2xl leading-tight font-semibold wrap-anywhere">{service}</h1>
             <p className="text-sm text-muted-foreground wrap-anywhere">

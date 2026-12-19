@@ -42,7 +42,7 @@ export function AvailabilityStrip({
   detail,
   timeZone,
 }: {
-  detail: ServiceDetail;
+  detail: Pick<ServiceDetail, 'downs' | 'existedSince' | 'now' | 'reported' | 'stops'>;
   timeZone: string;
 }) {
   const { downs, existedSince, now, reported, stops } = detail;
@@ -56,11 +56,12 @@ export function AvailabilityStrip({
   };
   return (
     <>
-      <div
-        aria-label={`Availability over ${String(WINDOW_DAYS)} days`}
-        className="mt-2 flex h-[26px] gap-px"
-        role="img"
-      >
+      {/* The phone shows fewer days, so each width names its own window. */}
+      <span className="mt-2 block text-xs text-muted-foreground sm:hidden">
+        Daily history · last {PHONE_DAYS} days
+      </span>
+      <span className="sr-only max-sm:hidden">Availability over the last {WINDOW_DAYS} days</span>
+      <div aria-hidden="true" className="mt-2 flex h-[26px] gap-px">
         {days.map((day, index) => (
           <span
             className={cn(
@@ -87,7 +88,14 @@ export function AvailabilityStrip({
 // seen, up to the 90 days, the share of the time it was up and the count of
 // down periods and other stops. The phone shows the last 30 days.
 // The Service restarted note, when open, links to its page.
-export function AvailabilityCard({ detail }: { detail: ServiceDetail }) {
+export function AvailabilityCard({
+  detail,
+}: {
+  detail: Pick<
+    ServiceDetail,
+    'downs' | 'existedSince' | 'note' | 'now' | 'reported' | 'stops' | 'system'
+  >;
+}) {
   const { downs, existedSince, now, note, reported, stops, system } = detail;
   const totals = useMemo(
     () => availabilityTotals({ downs, existedSince, now, reported, stops }),
@@ -97,7 +105,7 @@ export function AvailabilityCard({ detail }: { detail: ServiceDetail }) {
   return (
     <section className="mt-[14px] card-surface rounded-xl border p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">
-        <h2 className="font-semibold">Availability · {WINDOW_DAYS} days</h2>
+        <h2 className="font-semibold">Availability · up to {WINDOW_DAYS} days</h2>
         <p>
           {percent !== undefined && <b className="font-semibold tabular-nums">{percent} </b>}
           <span className="text-muted-foreground">
@@ -114,10 +122,6 @@ export function AvailabilityCard({ detail }: { detail: ServiceDetail }) {
             {STATE_WORDS[state]}
           </span>
         ))}
-      </p>
-      <p className="mt-1 text-xs text-muted-foreground sm:hidden">
-        Shows the last {PHONE_DAYS} days; the percentage covers the time since the Service was first
-        seen, up to {WINDOW_DAYS} days.
       </p>
       {note !== undefined && (
         <p className="mt-2 text-sm">
@@ -139,7 +143,11 @@ const CHIP = 'rounded-full border px-2 text-sm font-semibold whitespace-nowrap t
 // The stops of the 90 days, newest first, each a link that selects it for the
 // Vitals window by the URL. The newest few show and the rest wait behind
 // "Show older", unless the selected one is among them.
-export function StopsTable({ detail }: { detail: ServiceDetail }) {
+export function StopsTable({
+  detail,
+}: {
+  detail: Pick<ServiceDetail, 'downs' | 'now' | 'selection' | 'service' | 'stops' | 'system'>;
+}) {
   const { downs, now, selection, service, stops, system } = detail;
   const lines = useMemo(() => stopLines(stops, downs, now), [stops, downs, now]);
   const selectedAt = selection?.span.from;
@@ -166,7 +174,8 @@ export function StopsTable({ detail }: { detail: ServiceDetail }) {
                   )}
                   params={{ name: system, service }}
                   resetScroll={false}
-                  search={{ stop: line.stoppedAt }}
+                  // Keeps the Activity view the page was opened from.
+                  search={(previous) => ({ ...previous, stop: line.stoppedAt })}
                   to="/systems/$name/services/$service"
                 >
                   <DateTime
