@@ -3,8 +3,10 @@ import { Link } from '@tanstack/react-router';
 import type { ConditionDetailView, HistoryRow } from '../lib/condition-detail.ts';
 import { jobRunsLink } from '../lib/job-runs.ts';
 import { cn } from '../lib/utils.ts';
+import type { ConditionDetail } from '../server/condition-detail-types.ts';
 import { CommandLiteral } from './command-literal.tsx';
 import { ConditionChart } from './condition-chart.tsx';
+import { ConditionDelivery } from './condition-delivery.tsx';
 import { ConditionGlyph } from './condition-glyph.tsx';
 import { DateTime, PhraseText } from './date-time.tsx';
 import { MemoryHolders } from './memory-holders.tsx';
@@ -44,8 +46,8 @@ function Hero({ view }: { view: ConditionDetailView }) {
   return (
     <section aria-label="Reading" className="mt-5 min-w-0">
       <p className="flex items-baseline gap-1.5">
-        <span className="text-[64px] leading-none font-semibold tabular-nums">{hero.value}</span>
-        <span className="text-xl text-muted-foreground">{hero.unit}</span>
+        <span className="text-xl leading-none font-semibold tabular-nums">{hero.value}</span>
+        <span className="text-base text-muted-foreground">{hero.unit}</span>
       </p>
       <p className="mt-2 text-base wrap-anywhere">
         <PhraseText phrase={hero.text} />
@@ -96,7 +98,7 @@ export function ChartSection({
 function PackageTable({ packages }: { packages: NonNullable<ConditionDetailView['packages']> }) {
   return (
     <section className="mt-6 min-w-0">
-      <h2 className="mb-1 text-[12.5px] font-normal text-muted-foreground">Packages</h2>
+      <h2 className="mb-1 text-base font-semibold">Packages</h2>
       {packages.length === 0 ? (
         <p className="text-base">No updates pending.</p>
       ) : (
@@ -170,9 +172,18 @@ function NextStep({ nextStep }: { nextStep: NonNullable<ConditionDetailView['nex
   );
 }
 
-// An opened Condition: what it is, what it reads, how it got here, and what
-// to do. Phone-first: one column that wraps instead of scrolling sideways.
-export function ConditionDetailPanel({ now, view }: { now: number; view: ConditionDetailView }) {
+// An opened Condition: what it is, what it reads, how it got here, what became
+// of its alerts, and what to do. Phone-first: one column that wraps instead of
+// scrolling sideways.
+export function ConditionDetailPanel({
+  delivery,
+  now,
+  view,
+}: {
+  delivery?: ConditionDetail['delivery'] | undefined;
+  now: number;
+  view: ConditionDetailView;
+}) {
   return (
     <article className="min-w-0 py-4">
       <Heading view={view} />
@@ -203,7 +214,7 @@ export function ConditionDetailPanel({ now, view }: { now: number; view: Conditi
         </div>
       )}
       <section className="mt-6 min-w-0">
-        <h2 className="mb-1 text-[12.5px] font-normal text-muted-foreground">How it got here</h2>
+        <h2 className="mb-1 text-base font-semibold">How it got here</h2>
         <ol className="border-l-2 pl-3">
           {view.history.map((row, index) => (
             // The Hub's recording order distinguishes transitions at the same time.
@@ -212,6 +223,9 @@ export function ConditionDetailPanel({ now, view }: { now: number; view: Conditi
           ))}
         </ol>
       </section>
+      {delivery !== undefined && (
+        <ConditionDelivery delivery={delivery} now={now} system={view.system} />
+      )}
       {view.nextStep !== undefined && <NextStep nextStep={view.nextStep} />}
       {view.evidenceNote !== undefined && (
         <p className="mt-4 text-sm text-muted-foreground wrap-anywhere">

@@ -13,9 +13,11 @@ import type {
 import { readConditionLimits } from './condition-limits.ts';
 import { readConditionTransitions } from './condition-transitions.ts';
 import { readDiskTrends } from './disk-trends.ts';
-import { bucketStart } from './fleet-overview.ts';
+import { bucketStart, inSnapshot, readDeliveryFailingSince } from './fleet-overview.ts';
 import { conditionKind, field } from './hub-rows.ts';
 import { readMemoryHoldersAsOf } from './memory-holders.ts';
+import { readSilencedUntil } from './silences.ts';
+import { settleAll } from './snapshot.ts';
 import { parseUpdateObservations, pendingPackageOf } from './update-observations.ts';
 import { readPlatform, readVitalsWindow } from './vitals-window.ts';
 
@@ -258,11 +260,46 @@ const readNewestSampleAt = async (
   return row?.t?.getTime() ?? undefined;
 };
 
+// A delivery can span several occurrences of the same Condition. The recovery
+// links to the last one, even when the push went out during the first.
+const readAlerts = async (
+  sql: SQL,
+  {
+    clearedAt,
+    kind,
+    now,
+    raisedAt,
+    subject,
+    system,
+  }: {
+    clearedAt: Date | null;
+    kind: string;
+    now: number;
+    raisedAt: Date;
+    subject: string;
+    system: string;
+  },
+): Promise<ConditionDetail['delivery']['alerts']> => {
+  const rows: { pushed_at: Date; recovered_at: Date | null }[] = await sql`
+    SELECT pushed_at, recovered_at FROM deliveries
+    WHERE system = ${system} AND kind = ${kind} AND subject = ${subject}
+      AND pushed_at <= ${clearedAt ?? new Date(now)}
+      AND (closed_at IS NULL OR closed_at >= ${raisedAt})
+    ORDER BY pushed_at, id
+  `;
+  return rows.map((row) => ({
+    pushedAt: row.pushed_at.getTime(),
+    recoveredAt: row.recovered_at?.getTime(),
+  }));
+};
+
 // One Condition occurrence of a System, with its history of transitions, the
 // evidence and next steps while it is open, the limits the Hub judges by now,
-// the readings around it, and for high memory the processes holding the most. Undefined when the System has no such occurrence.
-// Read-only.
-export const readConditionDetail = async (
+// the readings around it, what became of its alerts, and for high memory the
+// processes holding the most. Undefined when the System has no such
+// occurrence. Read-only; call it inside a snapshot, as readConditionDetail and
+// Home do, so the occurrence and its evidence agree.
+export const readConditionDetailSnapshot = async (
   sql: SQL,
   { id, name, now }: { id: string; name: string; now: number },
 ): Promise<ConditionDetail | undefined> => {
@@ -288,7 +325,10 @@ export const readConditionDetail = async (
     memoryHolders,
     diskTrends,
     newestSampleAt,
-  ] = await Promise.all([
+    alerts,
+    silenced,
+    failingSince,
+  ] = await settleAll([
     readConditionTransitions(sql, [row]),
     readConditionLimits(sql, name),
     readSeries?.(sql, { subject: row.subject, system: name, window }),
@@ -307,6 +347,16 @@ export const readConditionDetail = async (
     kind === 'low_disk' && clearedAt === undefined
       ? readNewestSampleAt(sql, { now, system: name })
       : undefined,
+    readAlerts(sql, {
+      clearedAt: row.cleared_at,
+      kind: row.kind,
+      now,
+      raisedAt: row.raised_at,
+      subject: row.subject,
+      system: name,
+    }),
+    readSilencedUntil(sql, { now, systems: [name] }),
+    readDeliveryFailingSince(sql),
   ]);
   const vitals =
     readSeries === undefined
@@ -321,6 +371,7 @@ export const readConditionDetail = async (
   return {
     attention,
     clearedAt,
+    delivery: { alerts, failingSince, silencedUntil: silenced.get(name) },
     diskTrend: diskTrends?.map(
       ({ mount, growth, spanMs, sizeChanged, latestUsedBytes, totalBytes, lastAt }) => ({
         daysUntilFull:
@@ -355,3 +406,6 @@ export const readConditionDetail = async (
     vitals,
   };
 };
+
+// One Condition occurrence, opened, read in one snapshot.
+export const readConditionDetail = inSnapshot(readConditionDetailSnapshot);

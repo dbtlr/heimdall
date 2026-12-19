@@ -2,8 +2,9 @@ import { Link } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
 import { changesNear, sessionsSummary } from '../lib/activity-moment.ts';
-import { groupActivity, lineWords } from '../lib/activity.ts';
+import { alertNote, groupActivity, lineWords } from '../lib/activity.ts';
 import { harnessColor, harnessName } from '../lib/lane.ts';
+import { phraseText, whenAt } from '../lib/phrase.ts';
 import { rangeHolding } from '../lib/system-search.ts';
 import { formatClock, formatCost, formatDated, formatSpan } from '../lib/time.ts';
 import type { ActivityEvent } from '../server/activity-types.ts';
@@ -114,14 +115,17 @@ function SampleLink({
 }
 
 // The System's CPU, memory, and load at the moment, with a link to the System
-// page at that sample.
+// page at that sample. The sample's time names its day when it falls on the
+// day before the pin.
 function VitalsColumn({
   now,
+  pinAt,
   system,
   timeZone,
   vitals,
 }: {
   now: number;
+  pinAt: number;
   system: string;
   timeZone: string;
   vitals: MomentVitals | undefined;
@@ -139,7 +143,7 @@ function VitalsColumn({
         </b>
       </p>
       <p className="text-[13px] text-muted-foreground">
-        Sample at {formatClock(vitals.t, timeZone)}
+        Sample at {phraseText([whenAt(vitals.t, pinAt)], timeZone)}
       </p>
       <SampleLink
         className="mt-1 inline-flex min-h-11 items-center text-sm text-primary"
@@ -151,7 +155,17 @@ function VitalsColumn({
   );
 }
 
-function ChangesColumn({ events, pin }: { events: readonly ActivityEvent[]; pin: Pin }) {
+// The changes near the pin, each alert's push and recovery dated against the
+// pin as the list's alert note is, so a time across midnight names its day.
+function ChangesColumn({
+  events,
+  pin,
+  timeZone,
+}: {
+  events: readonly ActivityEvent[];
+  pin: Pin;
+  timeZone: string;
+}) {
   const lines = groupActivity(changesNear(events, pin));
   if (lines.length === 0) {
     return <p className="text-sm text-muted-foreground">No change within 15 minutes.</p>;
@@ -169,7 +183,7 @@ function ChangesColumn({ events, pin }: { events: readonly ActivityEvent[]; pin:
             <span className="ml-1.5 text-muted-foreground">on {line.system}</span>
             {words.alert !== undefined && (
               <p className="text-[13px] text-muted-foreground">
-                Alert pushed at <InZone>{(zone) => formatClock(words.alert?.at ?? 0, zone)}</InZone>
+                {phraseText(alertNote(words.alert, pin.at), timeZone)}
               </p>
             )}
           </li>
@@ -247,7 +261,7 @@ export function PinnedMomentBody({
               {events === undefined ? (
                 <ChangesLink pin={pin} />
               ) : (
-                <ChangesColumn events={events} pin={pin} />
+                <ChangesColumn events={events} pin={pin} timeZone={timeZone} />
               )}
             </div>
             <div>
@@ -261,6 +275,7 @@ export function PinnedMomentBody({
                 </h3>
                 <VitalsColumn
                   now={now}
+                  pinAt={pin.at}
                   system={pin.system}
                   timeZone={timeZone}
                   vitals={read.moment.vitals}

@@ -1,10 +1,12 @@
 import { Link } from '@tanstack/react-router';
 
 import { groupByDay } from '../lib/activity-days.ts';
+import { evidenceSearch } from '../lib/activity-return.ts';
+import type { ActivityView } from '../lib/activity-return.ts';
 import { alertNote, lineWords } from '../lib/activity.ts';
 import type { ActivityLine } from '../lib/activity.ts';
 import { joinPhrases, phraseText } from '../lib/phrase.ts';
-import { formatClock } from '../lib/time.ts';
+import { formatClock, formatDated } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import type { ActivityEvent } from '../server/activity-types.ts';
 import { MARK_COLOR } from './attention-status.tsx';
@@ -52,10 +54,24 @@ export function KindGlyph({
   );
 }
 
+const SUBJECT_LINK =
+  'rounded-sm text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
+
 // Where a line's lead change leads: a Condition to its page, a Service change
-// to the Service's page, nothing for an alert alone.
-function Title({ line, words }: { line: ActivityLine; words: ReturnType<typeof lineWords> }) {
+// to the Service's page, a stop with that stop selected so its Vitals window
+// opens, nothing for an alert alone. From the Activity page each link carries
+// the page's `view`, so the evidence page leads back to it.
+function Title({
+  line,
+  view,
+  words,
+}: {
+  line: ActivityLine;
+  view: ActivityView | undefined;
+  words: ReturnType<typeof lineWords>;
+}) {
   const [lead] = line.events;
+  const back = view === undefined ? {} : evidenceSearch(view);
   const text = (
     <>
       <b className="font-semibold">{words.title}</b>
@@ -68,8 +84,9 @@ function Title({ line, words }: { line: ActivityLine; words: ReturnType<typeof l
   if (lead?.kind === 'condition' || lead?.kind === 'drift') {
     return (
       <Link
-        className="text-foreground hover:underline"
+        className={SUBJECT_LINK}
         params={{ id: lead.conditionId, name: line.system }}
+        search={back}
         to="/systems/$name/conditions/$id"
       >
         {text}
@@ -79,8 +96,9 @@ function Title({ line, words }: { line: ActivityLine; words: ReturnType<typeof l
   if (lead?.kind === 'stop' || lead?.kind === 'version') {
     return (
       <Link
-        className="text-foreground hover:underline"
+        className={SUBJECT_LINK}
         params={{ name: line.system, service: lead.service }}
+        search={lead.kind === 'stop' ? { ...back, stop: lead.at } : back}
         to="/systems/$name/services/$service"
       >
         {text}
@@ -98,14 +116,18 @@ function Line({
   line,
   onPick,
   pinned,
+  now,
   timeZone,
   unpaired,
+  view,
 }: {
   line: ActivityLine;
+  now: number;
   onPick: ((line: ActivityLine) => void) | undefined;
   pinned: boolean;
   timeZone: string;
   unpaired: boolean;
+  view: ActivityView | undefined;
 }) {
   const words = lineWords(line);
   const note = phraseText(
@@ -135,7 +157,7 @@ function Line({
         </time>
       ) : (
         <button
-          aria-label={`Pin ${formatClock(line.at, timeZone)} on the axis`}
+          aria-label={`Pin ${formatDated(line.at, now, timeZone)} on the axis`}
           aria-pressed={pinned}
           className="self-start pt-px text-left text-[13px] text-muted-foreground tabular-nums hover:text-foreground"
           onClick={() => {
@@ -162,9 +184,9 @@ function Line({
               {LEVEL_WORD[words.level]}
             </span>
           )}
-          <Title line={line} words={words} />
+          <Title line={line} view={view} words={words} />
           <Link
-            className="rounded-md bg-secondary px-1.5 text-xs text-muted-foreground break-all"
+            className="rounded-sm text-xs text-link break-all hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             params={{ name: line.system }}
             to="/systems/$name"
           >
@@ -192,6 +214,7 @@ export function ActivityListBody({
   pinned,
   timeZone,
   unpaired,
+  view,
 }: {
   lines: readonly ActivityLine[];
   now: number;
@@ -199,6 +222,8 @@ export function ActivityListBody({
   pinned?: Pin | undefined;
   timeZone: string;
   unpaired: ReadonlySet<string>;
+  // The Activity page's view, which its evidence links carry.
+  view?: ActivityView | undefined;
 }) {
   return (
     <>
@@ -212,10 +237,12 @@ export function ActivityListBody({
               <Line
                 key={`${line.system}@${String(line.at)}@${line.events[0]?.kind ?? ''}`}
                 line={line}
+                now={now}
                 onPick={onPick}
                 pinned={isPinned(line, pinned)}
                 timeZone={timeZone}
                 unpaired={unpaired.has(line.system)}
+                view={view}
               />
             ))}
           </ol>
@@ -232,6 +259,7 @@ export function ActivityList(props: {
   onPick?: ((line: ActivityLine) => void) | undefined;
   pinned?: Pin | undefined;
   unpaired: ReadonlySet<string>;
+  view?: ActivityView | undefined;
 }) {
   return <InZone>{(timeZone) => <ActivityListBody {...props} timeZone={timeZone} />}</InZone>;
 }

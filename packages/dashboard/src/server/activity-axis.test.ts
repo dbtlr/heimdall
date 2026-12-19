@@ -20,6 +20,7 @@ test('each System gets a lane of CPU in axis buckets and its Session stretches, 
   await push(h.hub, report('server-1', [NOW - 25 * HOUR]), { token: 'server-token' });
   // An unpaired System whose history is kept, with a Session in the range.
   await push(h.hub, report('laptop-1', [NOW - 25 * HOUR]), { token: 'laptop-token' });
+  await sql`UPDATE systems SET sleeps = true, last_seen_at = ${new Date(NOW - 20 * HOUR)} WHERE name = 'laptop-1'`;
   await unpair(sql, 'laptop-1');
   await addSession(sql, { id: 'kept', requests: [-2 * 3600], system: 'laptop-1' });
   // Samples 2 minutes apart averaged in one 10-minute bucket, then one in the next.
@@ -44,6 +45,7 @@ test('each System gets a lane of CPU in axis buckets and its Session stretches, 
     { system: 'laptop-1', unpaired: true },
   ]);
   expect(page.unpaired).toEqual(['build-1', 'laptop-1']);
+  expect(page.lanes.find((lane) => lane.system === 'laptop-1')?.asleepSince).toBeUndefined();
   expect(page.systems).toEqual(['build-1', 'laptop-1', 'server-1']);
   const [server, build] = page.lanes;
   expect(build?.stretches).toEqual([
@@ -84,4 +86,31 @@ test('a lane joins the stretches of one Harness closer than the axis tells apart
     { endedAt: NOW - 4 * HOUR + 3 * MINUTE, harness: 'claude-code', startedAt: NOW - 4 * HOUR },
     { endedAt: NOW - 4 * HOUR + 100_000, harness: 'codex', startedAt: NOW - 4 * HOUR + 90_000 },
   ]);
+});
+
+test('a lane carries the buckets with no Vitals and, for a System asleep now, when the Hub last heard from it', async () => {
+  await using h = await startHub();
+  const { sql } = h.db;
+  await push(h.hub, report('laptop-1', [NOW - 3 * HOUR]), { token: 'laptop-token' });
+  await push(h.hub, report('server-1', [NOW - 2 * MINUTE]), { token: 'server-token' });
+  await sql`UPDATE systems SET sleeps = true, last_seen_at = ${new Date(NOW - 3 * HOUR)} WHERE name = 'laptop-1'`;
+  // Every 10 minutes for the day, but for 4 hours with no Report, and then the
+  // sleep that began 3 hours ago.
+  for (let minutes = -24 * 60; minutes < -3 * 60; minutes += 10) {
+    if (minutes < -14 * 60 || minutes >= -10 * 60) {
+      // oxlint-disable-next-line no-await-in-loop -- fixture rows.
+      await addVitals(sql, 'laptop-1', minutes * 60);
+    }
+  }
+
+  const page = await readActivityPage(sql, { now: NOW, range: '24h' });
+
+  const laptop = page.lanes.find(({ system }) => system === 'laptop-1');
+  const server = page.lanes.find(({ system }) => system === 'server-1');
+  expect(laptop?.asleepSince).toBe(NOW - 3 * HOUR);
+  expect(server?.asleepSince).toBeUndefined();
+  const missing = laptop?.gaps.filter(({ to }) => to <= NOW - 3 * HOUR) ?? [];
+  expect(missing).toHaveLength(1);
+  expect(missing[0]?.from).toBeGreaterThanOrEqual(NOW - 14 * HOUR - 10 * MINUTE);
+  expect(missing[0]?.to).toBeLessThanOrEqual(NOW - 10 * HOUR + 10 * MINUTE);
 });

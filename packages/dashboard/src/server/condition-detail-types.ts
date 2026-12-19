@@ -42,6 +42,13 @@ export type ConditionDetail = {
   // undefined once the occurrence has cleared.
   attention: Attention | undefined;
   clearedAt: number | undefined;
+  // Deliveries open during the occurrence, oldest first, the System's active
+  // silence, and when the Hub's current run of failed sends began.
+  delivery: {
+    alerts: { pushedAt: number; recoveredAt: number | undefined }[];
+    failingSince: number | undefined;
+    silencedUntil: number | undefined;
+  };
   // The shared SQL fit; chart buckets are only for drawing and current use.
   diskTrend?:
     | (DiskTrend & { daysUntilFull: number | undefined; newestSampleAt: number })

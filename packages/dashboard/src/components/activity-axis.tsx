@@ -1,19 +1,22 @@
 import { Link } from '@tanstack/react-router';
+import { Moon } from 'lucide-react';
 import { useState } from 'react';
 
-import { lineWords } from '../lib/activity.ts';
+import { ACTIVITY_WINDOW_WORDS, lineWords } from '../lib/activity.ts';
 import type { ActivityLine } from '../lib/activity.ts';
+import { axisBreaks } from '../lib/axis-breaks.ts';
 import { spanTicks } from '../lib/axis.ts';
+import type { Tick } from '../lib/axis.ts';
 import { chartHarnesses, harnessColor, harnessName } from '../lib/lane.ts';
 import { LANE_GRID } from '../lib/layout.ts';
 import { formatClock, pinnedX } from '../lib/time.ts';
 import type { Window } from '../lib/time.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import { cn } from '../lib/utils.ts';
-import type { AxisLane } from '../server/activity-types.ts';
+import type { ActivityRange, AxisLane } from '../server/activity-types.ts';
 import { KindGlyph } from './activity-list.tsx';
 import type { Pin } from './activity-list.tsx';
-import { AxisTrack, SessionStretches } from './axis-track.tsx';
+import { AxisBreaks, AxisTrack, SessionStretches, TickRules } from './axis-track.tsx';
 import { ConditionGlyph } from './condition-glyph.tsx';
 import { CpuPlot } from './cpu-plot.tsx';
 import { TIME_AXIS_HEIGHT, TimeAxis } from './time-axis.tsx';
@@ -125,8 +128,9 @@ function Marks({
 }
 
 // A System's lane: CPU busy with the Session stretches under it and the
-// change marks above it. Dragging across it, or arrow keys on it, pins a moment
-// on this System.
+// change marks above it, broken where no Report arrived, hatched, and where
+// the System has slept since the Hub last heard from it, shaded with a moon.
+// Dragging across it, or arrow keys on it, pins a moment on this System.
 function Lane({
   bucketMs,
   first,
@@ -135,7 +139,9 @@ function Lane({
   onDrag,
   onPin,
   pin,
+  range,
   shown,
+  ticks,
   timeZone,
   window,
 }: {
@@ -147,14 +153,17 @@ function Lane({
   onDrag: (at: number | undefined) => void;
   onPin: (pin: Pin) => void;
   pin: Pin | undefined;
+  range: ActivityRange;
   shown: number | undefined;
+  ticks: readonly Tick[];
   timeZone: string;
   window: Window;
 }) {
+  const breaks = axisBreaks(lane.gaps, { asleepSince: lane.asleepSince, window });
   return (
     <div
       className={cn(LANE_GRID, 'relative items-center')}
-      data-lane
+      data-lane={lane.system}
       style={{
         borderTopWidth: first ? 0 : LANE_BORDER,
         paddingBlock: LANE_PADDING,
@@ -171,7 +180,7 @@ function Lane({
         {lane.system}
       </Link>
       <AxisTrack
-        label={`${lane.system}: drag or use the arrow keys to pin a moment`}
+        label={`${lane.system} over ${ACTIVITY_WINDOW_WORDS[range]}: drag or use the arrow keys to pin a moment`}
         onDrag={onDrag}
         onPin={(at) => {
           onPin({ at, system: lane.system });
@@ -186,6 +195,8 @@ function Lane({
           <Marks lines={lines} onPin={onPin} timeZone={timeZone} window={window} />
         </div>
         <div className="relative">
+          <TickRules ticks={ticks} window={window} />
+          <AxisBreaks breaks={breaks} timeZone={timeZone} window={window} />
           <CpuPlot
             bucketMs={bucketMs}
             buckets={lane.buckets}
@@ -256,6 +267,14 @@ function AxisLegend() {
         </svg>
         alert sent
       </span>
+      <span className={LEGEND_ITEM}>
+        <i aria-hidden="true" className={cn(SWATCH, 'missing-hatch border border-border')} />
+        No Reports
+      </span>
+      <span className={LEGEND_ITEM}>
+        <Moon aria-hidden="true" className="size-3" />
+        Asleep
+      </span>
     </p>
   );
 }
@@ -266,6 +285,7 @@ type AxisProps = {
   lines: readonly ActivityLine[];
   onPin: (pin: Pin) => void;
   pin: Pin | undefined;
+  range: ActivityRange;
   window: Window;
 };
 
@@ -277,9 +297,11 @@ export function ActivityAxisBody({
   lines,
   onPin,
   pin,
+  range,
   timeZone,
   window,
 }: AxisProps & { timeZone: string }) {
+  const ticks = spanTicks(window, timeZone);
   // While a drag is under way the line follows it; the pin lands on release.
   const [drag, setDrag] = useState<number | undefined>();
   const linesOf = Map.groupBy(lines, (line) => line.system);
@@ -293,7 +315,9 @@ export function ActivityAxisBody({
       onDrag={setDrag}
       onPin={onPin}
       pin={pin}
+      range={range}
       shown={drag ?? pin?.at}
+      ticks={ticks}
       timeZone={timeZone}
       window={window}
     />
@@ -309,7 +333,7 @@ export function ActivityAxisBody({
           <div className={UNPAIRED_LANES}>{unpaired.map(laneOf)}</div>
         </>
       )}
-      <TimeAxis ticks={spanTicks(window, timeZone)} window={window} />
+      <TimeAxis ticks={ticks} window={window} />
       <AxisLegend />
     </div>
   );

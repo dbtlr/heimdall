@@ -247,7 +247,7 @@ export const readCpuBuckets = (
 
 // When the Hub's current run of failed alert deliveries began, none while
 // delivery works or is off.
-const readDeliveryFailingSince = async (sql: SQL): Promise<number | undefined> => {
+export const readDeliveryFailingSince = async (sql: SQL): Promise<number | undefined> => {
   const [row]: { failing_since: Date | null }[] = await sql`
     SELECT failing_since FROM delivery_status
   `;
