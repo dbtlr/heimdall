@@ -135,6 +135,27 @@ To compare what a change costs, run the [route measurement](scripts/measure-rout
 bun packages/dashboard/scripts/measure-routes.ts http://127.0.0.1:3000
 ```
 
+## Check recovery from a failed read
+
+Use the same seeded production build. From the repository root, pass the local dashboard URL to the check.
+
+```sh
+bun packages/dashboard/scripts/check-recovery.ts http://127.0.0.1:3000
+```
+
+The [check](scripts/check-recovery.ts) makes the server's reads fail in the browser, as a database outage does, then lets them through again. It prints one line for each case and fails if any of these is untrue:
+
+- On **Fleet** or **Home**, **Jobs**, **Services**, **Activity**, a System, and a Condition, at 390 and 1440 px, a refresh during the outage keeps the page mounted with the same readings, header counts, and navigation, and adds **Couldn’t refresh this page** with **Last updated at** and **Retry**. **Retry** during the outage keeps the line. **Retry** from the keyboard after it removes the line and leaves focus on the page’s title.
+- Agents opens a picked project, and the project opens a Session. Opening the Session during the outage shows **Couldn’t load this page** inside the navigation. **Try again** from the keyboard during the outage keeps that page and leaves focus on its title. After the outage, it opens the Session and leaves focus on the Session’s title.
+- On **Jobs** at 1440 px, a refresh whose header reads alone fail keeps the header's counts and adds **Couldn’t refresh this page** with **Last updated at**.
+- At 390 and 1440 px, opening another System from a System's page, or another range on **Activity**, during the outage shows **Couldn’t load this page**, never the previous address's readings.
+- On **Jobs** at 1440 px, after a failed refresh, opening **Services** during the outage and going back once the server answers removes the line without waiting for the next refresh.
+- On **Activity** at 1440 px, going back to a range whose readings the browser still holds during the outage keeps them, and **Last updated at** gives their time, not the header's newer one.
+- On the landing page, crossing 1024 px in either direction during the outage shows **Couldn’t load this page** for the layout the page has not read, and **Try again** after it opens **Fleet** or **Home**.
+- An unknown address shows **Page not found**, and **Go to overview** opens `/`.
+
+To see the empty fleet pages, serve the dashboard from a migrated database with no paired System, with only unpaired history, or with one paired System that has not reported. The [reference](../../docs/reference/dashboard.md#empty-fleet-and-error-pages) lists each page.
+
 ## Mobile status area
 
 The viewport uses `viewport-fit=cover`. Keep the fixed surface above the mobile header opaque and free of filters. Safari samples that surface while the page scrolls. A pseudo-element or a `theme-color` tag alone cannot provide the same target.

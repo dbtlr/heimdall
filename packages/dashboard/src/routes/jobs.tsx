@@ -4,6 +4,7 @@ import type { SearchSchemaInput } from '@tanstack/react-router';
 import { MissingJob, SelectedJob } from '../components/job-runs.tsx';
 import { JobsList } from '../components/jobs-list.tsx';
 import { jobsSummary } from '../lib/jobs.ts';
+import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { getJobs } from '../server/jobs-fn.ts';
 import { jobsSearch } from '../server/jobs-types.ts';
@@ -11,7 +12,9 @@ import { jobsSearch } from '../server/jobs-types.ts';
 export const Route = createFileRoute('/jobs')({
   component: JobsPage,
   // Annotated, because Router infers `deps` only from a `loaderDeps` written first, which key order forbids.
-  loader: ({ deps }: { deps: ReturnType<typeof jobsSearch> }) => getJobs({ data: deps }),
+  loader: keepReadings(({ deps }: { deps: ReturnType<typeof jobsSearch> }) =>
+    getJobs({ data: deps }),
+  ),
   loaderDeps: ({ search }) => search,
   validateSearch: (search: { job?: unknown; system?: unknown } & SearchSchemaInput) =>
     jobsSearch(search),

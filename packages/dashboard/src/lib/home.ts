@@ -11,7 +11,6 @@ import { deliveryFailingShown, fleetAttention, isAsleep } from './fleet.ts';
 import { whenAt } from './phrase.ts';
 import type { Phrase } from './phrase.ts';
 import { formatSpan, silenceLeft } from './time.ts';
-import { emptyFleetText } from './unpaired.ts';
 
 // An open Condition at a level that asks for action.
 export type Actionable = Attention & { level: 'alert' | 'warning' };
@@ -49,10 +48,9 @@ export const itemName = (item: Attention): string => {
 // "Low disk /data on server-1": an item's Condition, subject, and System.
 export const itemTitle = (item: Attention): string => `${itemName(item)} on ${item.system}`;
 
-// The verdict card's edge: the worst open level, healthy, unknown while some
-// Service lacks a confirmed up check with nothing open to act on, or no System
-// to judge.
-export type VerdictLevel = 'alert' | 'warning' | 'healthy' | 'unknown' | 'empty';
+// The verdict card's edge: the worst open level, healthy, or unknown while
+// some Service lacks a confirmed up check with nothing open to act on.
+export type VerdictLevel = 'alert' | 'warning' | 'healthy' | 'unknown';
 
 export type HomeVerdict = { level: VerdictLevel; sentence: string; support: Phrase };
 
@@ -176,7 +174,7 @@ const joined = (parts: readonly (Phrase | string | undefined)[]): Phrase =>
 // worst item and how long it has been open, whether anything is down, how many
 // Services are unknown when the sentence does not count them, Systems asleep,
 // a silence, failing alert delivery, and notes that can wait.
-// With no System to judge, it says so, and still states failing delivery.
+// With no System to judge, Home shows the keeper's scene instead.
 export const homeVerdict = (glance: VerdictInput): HomeVerdict => {
   const { attention, lanes, now } = glance;
   const failingSince = deliveryFailingShown(glance);
@@ -184,10 +182,6 @@ export const homeVerdict = (glance: VerdictInput): HomeVerdict => {
     failingSince === undefined
       ? undefined
       : ['Alert delivery has failed since ', whenAt(failingSince, now), '.'];
-  const empty = emptyFleetText(lanes);
-  if (empty !== undefined) {
-    return { level: 'empty', sentence: empty.text, support: joined([delivery]) };
-  }
   const { counts, notes } = fleetAttention(attention);
   const { lead } = pickAttention(attention);
   const paired = attention.filter((item) => !item.unpaired);

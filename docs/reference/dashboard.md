@@ -64,7 +64,7 @@ Three frames follow:
 
 ## Home and System tiles
 
-The Hub sets each [Condition level](conditions.md). The worst open level on a paired System determines the fleet verdict. Notes alone leave the verdict clear. With no alert or warning open, the verdict calls the fleet healthy only when every Service on a paired System counts as up. Otherwise it gives the unknown count, such as "1 of 1 Services is unknown", and the card's edge is muted instead of green. Unknown is coverage, not a Condition, so it raises no level. The header counts the open alerts, warnings and notes beside their marks on every page. With no alert or warning open, it says **No alerts or warnings** and makes no claim about health, because it doesn't read Service coverage. Home's verdict says whether the fleet is healthy. The header waits for a Report before it shows the counts. A failed read can leave it blank.
+The Hub sets each [Condition level](conditions.md). The worst open level on a paired System determines the fleet verdict. Notes alone leave the verdict clear. With no alert or warning open, the verdict calls the fleet healthy only when every Service on a paired System counts as up. Otherwise it gives the unknown count, such as "1 of 1 Services is unknown", and the card's edge is muted instead of green. Unknown is coverage, not a Condition, so it raises no level. The header counts the open alerts, warnings and notes beside their marks on every page. With no alert or warning open, it says **No alerts or warnings** and makes no claim about health, because it doesn't read Service coverage. Home's verdict says whether the fleet is healthy. The header waits for a Report before it shows the counts. A failed refresh keeps the counts and the **Services** badge from the last successful read, and the line above the page gives that read's time. A failed first read leaves them blank.
 
 **Needs attention** leads with the most urgent open Condition. Within a level, the newest comes first. Up to five additional entries appear before the expansion link. When no alert or warning is open, the card can still show notes and the last recovery.
 
@@ -175,8 +175,24 @@ The value is under the `heimdall:appearance` key in the browser’s local storag
 | Hidden page becomes visible | The dashboard resumes data refresh and checks the build. A different build triggers a reload. |
 | Visible page, on load and every minute | The browser checks the server’s build. A change offers **New version ready** and **Reload**. **More** also offers **Update** beside the dashboard version. |
 | A script fails to load | A confirmed build change can trigger one reload per minute. If the server is unreachable, the page shows the error. |
+| A refresh fails | The page keeps its readings, header counts, navigation, and open panels. A line above it says **Couldn’t refresh this page** with the time of the oldest readings on the page and **Retry**. The line also appears when only the header’s reads fail. The next refresh that succeeds removes the line, and so does opening a page once reads succeed again. After **Retry** succeeds, keyboard focus moves to the page’s title. Another System, range, or item opened while reads fail is a new page, and shows **Couldn’t load this page**. So does the landing page when the window crosses 1024 px while reads fail, because the layout it switches to was not read. |
 
 Navigation that takes over 150 milliseconds shows a progress line and dims the previous page. Background reads leave the page interactive. The installed web app has no service worker for offline use.
+
+## Empty fleet and error pages
+
+A drawing of the bridge keeper marks a page that has no readings to show, and stands in for the readings of paired Systems that have not reported. The heading and text carry the meaning. An empty filter result, a failed refresh, and an open Condition stay plain text on the page. Failing alert delivery stays a line beside the drawing on **Fleet** and **Home**, with a link to **Hub status**.
+
+| Condition | Page | Actions |
+| --- | --- | --- |
+| No System is paired and the Hub keeps no history | **Welcome to Heimdall** on **Fleet** and **Home** | **View setup guide** opens the pairing guide. |
+| No System is paired, and unpaired Systems left history | **No Systems paired** on **Fleet** and **Home** | **View saved history** opens **Activity**. **Pair a System** opens the pairing guide. |
+| No paired System has sent a first Report | **Waiting for the first Report** above the Systems on **Fleet** and in place of the verdict on **Home** | **View** with the System’s name opens its page when only one is paired. **Check the Collector** opens the troubleshooting guide. |
+| A paired System has not sent a first Report | **Waiting for the first Report** on that System’s page | **Check the Collector** opens the troubleshooting guide. |
+| No page, System, Service, Condition, project, or Session matches the address | **Page not found** or the missing item, with HTTP status 404 | **Go to overview** opens `/`. |
+| A page’s first read fails, another System, range, or item is opened while reads fail, or a Condition’s address does not end in an occurrence number of up to 18 digits | **Couldn’t load this page**, with HTTP status 500 from the server, inside the usual navigation | **Try again** reads the page again. **Troubleshoot the dashboard** opens the troubleshooting guide. **Error details** shows the error. |
+
+The guides open in the public Heimdall repository. The dashboard has no sign-in page.
 
 ## HTTP behavior
 

@@ -7,6 +7,7 @@ import { ConditionGlyph } from '../components/condition-glyph.tsx';
 import { Measurement } from '../components/doctor.tsx';
 import { RangePicker } from '../components/range-picker.tsx';
 import { names, readingText, stamp } from '../lib/doctor.ts';
+import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { formatDateYear } from '../lib/time.ts';
 import { getScale } from '../server/scale-fn.ts';
@@ -15,7 +16,9 @@ import type { ScaleRead, Statistic } from '../server/scale-types.ts';
 
 export const Route = createFileRoute('/doctor')({
   component: Doctor,
-  loader: ({ deps }: { deps: ReturnType<typeof scaleSearch> }) => getScale({ data: deps }),
+  loader: keepReadings(({ deps }: { deps: ReturnType<typeof scaleSearch> }) =>
+    getScale({ data: deps }),
+  ),
   loaderDeps: ({ search }) => search,
   validateSearch: (search: { range?: unknown; statistic?: unknown } & SearchSchemaInput) =>
     scaleSearch(search),

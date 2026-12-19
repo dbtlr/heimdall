@@ -48,7 +48,7 @@ const renderAt = async (path: string) => {
   const { Route } = await import('./systems.$name_.sessions.$harness.$source.$sessionId.tsx');
   const root = createRootRoute({
     component: Outlet,
-    loader: async (): Promise<RootData> => {
+    loader: async (_load): Promise<RootData> => {
       await Promise.resolve();
       return { count: 0, fleet: undefined, hubVersion: undefined };
     },

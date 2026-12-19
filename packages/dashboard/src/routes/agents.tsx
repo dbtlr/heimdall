@@ -10,6 +10,7 @@ import { AgentsSessions } from '../components/agents-sessions.tsx';
 import { CostByRole } from '../components/cost-by-role.tsx';
 import { breakdownRows, nameOf } from '../lib/agents-breakdown.ts';
 import { agentsSearch, breakdownOf, sessionsQueryOf } from '../lib/agents-search.ts';
+import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import { getAgentsOverview } from '../server/agents-overview-fn.ts';
@@ -19,10 +20,11 @@ type AgentsDeps = { query: SessionsQuery; range: AgentsRange; zone: string | und
 
 export const Route = createFileRoute('/agents')({
   component: Agents,
-  loader: ({ deps: { query, range, zone } }: { deps: AgentsDeps }) =>
+  loader: keepReadings(({ deps: { query, range, zone } }: { deps: AgentsDeps }) =>
     zone === undefined
       ? undefined
       : getAgentsOverview({ data: { ...query, range, timeZone: zone } }),
+  ),
   // The Sessions table is read with the period, in one snapshot, so a sort or
   // a page reads the page asked for rather than filtering a list in the browser.
   loaderDeps: ({ search }) => ({

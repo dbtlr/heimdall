@@ -6,12 +6,11 @@ import { cn } from '../lib/utils.ts';
 import type { PeriodTotals } from '../server/agents-overview-types.ts';
 import { PhraseText } from './date-time.tsx';
 
-// The card's left edge: the worst open level's color, the healthy green, the
-// muted ink of unknown evidence while some Service lacks a confirmed up check,
-// or the plain border while there is no System to judge.
+// The card's left edge: the worst open level's color, the healthy green, or
+// the muted ink of unknown evidence while some Service lacks a confirmed up
+// check.
 const EDGE: Record<VerdictLevel, string> = {
   alert: 'border-l-status-critical',
-  empty: 'border-l-border',
   healthy: 'border-l-status-good',
   unknown: 'border-l-muted-foreground',
   warning: 'border-l-status-serious',
