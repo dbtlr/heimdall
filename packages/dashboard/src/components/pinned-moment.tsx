@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
 
 import { changesNear, sessionsSummary } from '../lib/activity-moment.ts';
 import { groupActivity, lineWords } from '../lib/activity.ts';
@@ -6,6 +7,7 @@ import { harnessColor, harnessName } from '../lib/lane.ts';
 import { rangeHolding } from '../lib/system-search.ts';
 import { formatClock, formatCost, formatDated, formatSpan } from '../lib/time.ts';
 import type { ActivityEvent } from '../server/activity-types.ts';
+import { getPinnedMoment } from '../server/pinned-moment-fn.ts';
 import type { MomentSession, MomentVitals, PinnedMoment } from '../server/pinned-moment-types.ts';
 import type { Pin } from './activity-list.tsx';
 import { InZone } from './date-time.tsx';
@@ -15,6 +17,36 @@ export type MomentRead =
   | { state: 'failed' }
   | { moment: PinnedMoment; state: 'ready' }
   | { state: 'loading' };
+
+// What the pinned moment holds, read when the pin moves; undefined pin reads
+// nothing. Every axis with a pin reads its moment through this.
+export const useMomentRead = (pin: Pin | undefined): MomentRead => {
+  const [read, setRead] = useState<{ key: string; result: MomentRead } | undefined>();
+  const key = pin === undefined ? undefined : `${String(pin.at)}@${pin.system ?? ''}`;
+  useEffect(() => {
+    if (pin === undefined || key === undefined) {
+      return undefined;
+    }
+    let current = true;
+    const load = async () => {
+      try {
+        const moment = await getPinnedMoment({ data: pin });
+        if (current) {
+          setRead({ key, result: { moment, state: 'ready' } });
+        }
+      } catch {
+        if (current) {
+          setRead({ key, result: { state: 'failed' } });
+        }
+      }
+    };
+    void load();
+    return () => {
+      current = false;
+    };
+  }, [key, pin?.at, pin?.system]);
+  return read !== undefined && read.key === key ? read.result : { state: 'loading' };
+};
 
 const HEADING = 'mb-1.5 text-[13px] font-semibold text-muted-foreground';
 
@@ -147,10 +179,25 @@ function ChangesColumn({ events, pin }: { events: readonly ActivityEvent[]; pin:
   );
 }
 
+// The way from a pin on a page that lists no changes to the changes near it:
+// Activity over 24 hours, pinned at the same moment on the same System.
+function ChangesLink({ pin }: { pin: Pin }) {
+  return (
+    <Link
+      className="inline-flex min-h-11 items-center text-sm text-primary"
+      search={{ pin: pin.at, pinOn: pin.system, range: '24h' }}
+      to="/activity"
+    >
+      See changes near this moment in Activity
+    </Link>
+  );
+}
+
 // What the pinned card holds once the viewer's zone is known: its heading, and
 // the read's state or its columns. From `sm` three columns, the changes within
 // 15 minutes, the Sessions running with their cost, and one System's Vitals; a
-// phone gets the summary and the link.
+// phone gets the summary and the link. A page without `events`, such as Fleet's
+// Trends, lists no changes and links to them in Activity instead.
 export function PinnedMomentBody({
   events,
   now,
@@ -159,20 +206,22 @@ export function PinnedMomentBody({
   read,
   timeZone,
 }: {
-  events: readonly ActivityEvent[];
+  events: readonly ActivityEvent[] | undefined;
   now: number;
   onClear: () => void;
   pin: Pin;
   read: MomentRead;
   timeZone: string;
 }) {
-  const lines = groupActivity(changesNear(events, pin));
+  const lines = events === undefined ? [] : groupActivity(changesNear(events, pin));
   return (
     <>
       <header className="flex flex-wrap items-baseline gap-x-3">
         <h2 className="text-sm font-semibold">Pinned · {formatDated(pin.at, now, timeZone)}</h2>
         <span className="hidden text-[13px] text-muted-foreground sm:inline">
-          drag the line or pick a change
+          {events === undefined
+            ? 'drag the line or use the arrow keys'
+            : 'drag the line or pick a change'}
         </span>
         <button
           className="ml-auto inline-flex min-h-11 items-center text-sm text-primary"
@@ -195,7 +244,11 @@ export function PinnedMomentBody({
           <div className="hidden gap-x-8 sm:grid sm:grid-cols-3">
             <div>
               <h3 className={HEADING}>Changes within 15 min</h3>
-              <ChangesColumn events={events} pin={pin} />
+              {events === undefined ? (
+                <ChangesLink pin={pin} />
+              ) : (
+                <ChangesColumn events={events} pin={pin} />
+              )}
             </div>
             <div>
               <h3 className={HEADING}>{sessionsSummary(read.moment.sessions)}</h3>
@@ -247,7 +300,7 @@ export function PinnedMomentCard({
   pin,
   read,
 }: {
-  events: readonly ActivityEvent[];
+  events: readonly ActivityEvent[] | undefined;
   now: number;
   onClear: () => void;
   pin: Pin | undefined;
@@ -259,8 +312,9 @@ export function PinnedMomentCard({
         aria-label="Pinned moment"
         className="card-surface mt-3 rounded-xl border border-dashed px-4 py-3 text-sm text-muted-foreground"
       >
-        Drag across a lane, or pick a change in the list, to pin a moment and see the Sessions
-        running then.
+        {events === undefined
+          ? 'Drag across a lane, or focus one and use the arrow keys, to pin a moment and see the Sessions running then.'
+          : 'Drag across a lane, or pick a change in the list, to pin a moment and see the Sessions running then.'}
       </section>
     );
   }

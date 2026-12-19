@@ -48,6 +48,12 @@ const tickShift = (y: number): string => {
 // passes behind it instead of through it.
 const BACKING = 'rounded-sm bg-card/85 px-0.5';
 
+// For a track that draws a moment's line over its plots, such as a pin: the
+// plots' scale and limit labels rise above that line on their backings, so
+// the words stay legible while the line above and below them still marks the
+// moment. The track puts it on an element around the plots.
+export const LABELS_OVER_MARKS = '[&_[data-plot-labels]]:z-20';
+
 // The labels of a plot's value scale, each `y` percent down the layer, the
 // same place the plot draws that value.
 function ScaleTicks({
@@ -60,7 +66,7 @@ function ScaleTicks({
   format: (value: number) => string;
 }) {
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0" data-plot-labels>
       {scaleTicks(domain).map(({ value, y }) => (
         <span
           className={cn(
@@ -106,6 +112,7 @@ function LimitLines({
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 text-xs"
       data-limit-lines
+      data-plot-labels
       style={clearLeft === undefined ? undefined : { left: clearLeft }}
     >
       {limits.map((limit) => {

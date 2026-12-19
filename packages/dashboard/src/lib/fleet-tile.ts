@@ -1,14 +1,13 @@
 import type { ConditionLevel } from '@heimdall/schema';
 
 import type { Attention, AttentionKind } from '../server/attention-types.ts';
-import { QUIET_AFTER_MS } from '../server/fleet-overview-types.ts';
 import type { SystemGlance } from '../server/fleet-overview-types.ts';
 import type { TileGlance } from '../server/home-types.ts';
 import type { Disk } from '../server/system-detail-types.ts';
 import { isMaintenanceNote } from './attention.ts';
 import { diskUsage, fullestDisk } from './facts.ts';
 import { rowStatus } from './fleet-board.ts';
-import { isAsleep, levelCounts, worstActionLevel } from './fleet.ts';
+import { isAsleep, levelCounts, vitalsCurrent, worstActionLevel } from './fleet.ts';
 import { formatSpanShort } from './time.ts';
 
 // The resources a System tile draws: a meter each for memory and disk, and a
@@ -69,9 +68,7 @@ export const tileStatus = (
   const shown = rowStatus({
     asleep: tile.asleep,
     lastSeenAt,
-    latest: latest && {
-      current: lastSeenAt !== undefined && now - lastSeenAt <= QUIET_AFTER_MS,
-    },
+    latest: latest && { current: vitalsCurrent(lastSeenAt, latest.t, now) },
     open: levelCounts(tile.items),
     services,
   });

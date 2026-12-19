@@ -52,6 +52,8 @@ Open alerts, then warnings, follow on a line each. Notes and Service restarted n
 
 The board shows up to 8 lines and counts the rest. **Show all** adds `exceptions=all` to the address. **Systems** has one row per paired System in name order. Each row shows the worst open level in words, Last seen, CPU over six hours with the newest reading, memory, the Disk meter’s mount, Services and jobs by state, and up to three projects with a running Session. Only a CPU Condition colors the CPU trace, and only a memory or Low disk Condition colors its meter. A failing job marks the row’s status and **Jobs**, not the trace. A reading older than two minutes is muted and dated. A System asleep or never heard from says so across the three Vitals columns. **Healthy** needs a current Report and every Service known.
 
+**Systems** and **Trends** above the rows switch the view. **Systems** is the default. **Trends** adds `view=trends` to the address and keeps the same paired Systems, counts, and exceptions. Each System gets one lane on a shared six-hour axis, with CPU busy above its agent Session bars by Harness. **Latest** shows the newest CPU reading and its age when stale. A Session that began before the six hours starts at the left edge. Hatching marks missing Reports. Shading with a moon marks only the time since a sleeping System was last heard from, so earlier gaps stay hatched. A drag across a lane, or the arrow keys on it, pins a moment across every lane. The card under the lanes lists the Sessions running then and the pinned System’s Vitals, and links to Activity for the changes near it. The address keeps `pin` and `pinOn`. A pin outside the six hours is ignored, and switching back to **Systems** clears it. Overlap shows what ran together, not what caused the load.
+
 Three frames follow:
 
 | Frame | Shows | Limit |
@@ -73,6 +75,7 @@ The Hub sets each [Condition level](conditions.md). The worst open level on a pa
 | Crossed-out bell | The remaining silence replaces the age of the last contact. |
 | Moon | The System appears asleep. An open warning or alert still counts. |
 | A count followed by `?` | Some evidence is old or unknown. |
+| CPU line | The last six hours, the same window as the Fleet rows and **Trends**. |
 | Break in the CPU line | The Hub has no Vitals for that interval. |
 | Disk meter | The mount with the worst Low disk Condition, otherwise the fullest mount. |
 

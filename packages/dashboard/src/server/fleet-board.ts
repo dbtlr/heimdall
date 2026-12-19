@@ -2,12 +2,14 @@ import type { ConditionLevel } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
 import { isMaintenanceNote } from '../lib/attention.ts';
+import { joinStretches, stretchGapMs } from '../lib/axis-stretches.ts';
 import { diskForecast, isQuietReading } from '../lib/disk-forecast.ts';
 import type { DiskBands } from '../lib/disk-forecast.ts';
 import { diskReading, resourceLevels } from '../lib/fleet-tile.ts';
-import { isAsleep } from '../lib/fleet.ts';
+import { isAsleep, vitalsCurrent } from '../lib/fleet.ts';
 import { shownRunning } from '../lib/home-agents.ts';
 import { homeFigures, pickAttention, servicesUnknown } from '../lib/home.ts';
+import type { AxisStretch } from './activity-types.ts';
 import type { AgentsSession, PeriodTotals } from './agents-overview-types.ts';
 import { periodTotals, readRunningSessions } from './agents-overview.ts';
 import type { Attention } from './attention-types.ts';
@@ -27,14 +29,15 @@ import type {
   FleetAgents,
   FleetBoard,
   FleetJob,
+  FleetView,
   FleetSystemRow,
   FullestDisk,
   JobFigures,
   ProjectCost,
   ServiceFigures,
 } from './fleet-board-types.ts';
-import { QUIET_AFTER_MS } from './fleet-overview-types.ts';
-import { BUCKET_MS, inSnapshot } from './fleet-overview.ts';
+import { BUCKET_MS, inSnapshot, readStretches } from './fleet-overview.ts';
+import type { StretchRow } from './fleet-overview.ts';
 import { readAgentWork } from './home-agents.ts';
 import { readRecordedJobs } from './home-cards.ts';
 import type { RecordedJob, TileGlance } from './home-types.ts';
@@ -42,12 +45,31 @@ import { readTilesAndUpdates } from './home.ts';
 import type { ServiceCoverage } from './services.ts';
 
 // `all` lifts the cap on the exceptions or the disk outlooks, for the page's
-// links to every one it left out.
+// links to every one it left out. `view` is the Systems section's view; only
+// Trends reads Session stretches.
 export type FleetInput = {
   all?: { disks?: boolean; exceptions?: boolean };
   now: number;
   timeZone?: string | undefined;
   unpaired: boolean;
+  view?: FleetView | undefined;
+};
+
+// Each System's stretches as the shared axis draws them over `windowMs`: one
+// bar per Harness for those closer than it tells apart (see joinStretches),
+// so the page carries what the axis can show, however many Sessions ran.
+const axisStretchesOf = (rows: readonly StretchRow[], windowMs: number) => {
+  const gapMs = stretchGapMs(windowMs);
+  const bySystem = Map.groupBy(rows, ({ system }) => system);
+  return (system: string): AxisStretch[] =>
+    joinStretches(
+      (bySystem.get(system) ?? []).map((row) => ({
+        endedAt: row.ended_at.getTime(),
+        harness: row.harness,
+        startedAt: row.started_at.getTime(),
+      })),
+      gapMs,
+    );
 };
 
 const noJobs = (): JobFigures => ({ due: 0, failing: 0, ok: 0, overdue: 0, total: 0 });
@@ -210,7 +232,7 @@ const toJob = ({
 // Services, jobs or Sessions there are, none reading a Session's every request
 // or more than seven days of disk rollups. Call it inside a snapshot.
 const readFleetSnapshot = async (sql: SQL, input: FleetInput): Promise<FleetBoard> => {
-  const { all = {}, now, timeZone, unpaired } = input;
+  const { all = {}, now, timeZone, unpaired, view = 'systems' } = input;
   const exceptionsShown = all.exceptions === true ? Number.POSITIVE_INFINITY : EXCEPTIONS_SHOWN;
   const disksShown = all.disks === true ? Number.POSITIVE_INFINITY : DISKS_SHOWN;
   const { coverage, tiles } = await readTilesAndUpdates(sql, {
@@ -220,7 +242,8 @@ const readFleetSnapshot = async (sql: SQL, input: FleetInput): Promise<FleetBoar
   });
   const { attention, lanes } = tiles;
   const names = lanes.map(({ name }) => name);
-  const [jobs, limitsOf, trends, work, zoneless] = await Promise.all([
+  const trendsShown = view === 'trends' && names.length > 0;
+  const [jobs, limitsOf, trends, work, zoneless, stretchRows] = await Promise.all([
     readRecordedJobs(sql, { attention, now }),
     names.length === 0 ? Promise.resolve(() => undefined) : readConditionLimitsOf(sql, names),
     readDiskTrendsOf(sql, { now, systems: names }),
@@ -228,7 +251,12 @@ const readFleetSnapshot = async (sql: SQL, input: FleetInput): Promise<FleetBoar
     // Running needs no time zone, so each row names its projects before the
     // viewer's zone is known.
     timeZone === undefined ? readRunningSessions(sql, { now }) : undefined,
+    // Trends draws the paired Systems' Sessions on the rows' CPU window, in
+    // this snapshot, so the chart and the counts above it share one clock.
+    trendsShown ? readStretches(sql, { from: tiles.from, systems: names, to: now }) : undefined,
   ]);
+  const stretchesOf =
+    view === 'trends' ? axisStretchesOf(stretchRows ?? [], now - tiles.from) : () => undefined;
   const { lead, rest } = pickAttention(attention);
   const actionable = lead === undefined ? [] : [lead, ...rest];
   const successOf = new Map(
@@ -271,7 +299,7 @@ const readFleetSnapshot = async (sql: SQL, input: FleetInput): Promise<FleetBoar
           ? undefined
           : {
               cpuBusyPercent: newest.cpuBusyPercent,
-              current: lane.lastSeenAt !== undefined && now - lane.lastSeenAt <= QUIET_AFTER_MS,
+              current: vitalsCurrent(lane.lastSeenAt, newest.t, now),
               memoryUsedPercent: newest.memoryUsedPercent,
               t: newest.t,
             },
@@ -284,6 +312,7 @@ const readFleetSnapshot = async (sql: SQL, input: FleetInput): Promise<FleetBoar
       silencedUntil: lane.silencedUntil,
       sleeps: lane.sleeps,
       status: lane.status,
+      stretches: stretchesOf(lane.name),
     };
   });
   const figures = homeFigures(tiles);

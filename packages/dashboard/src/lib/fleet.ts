@@ -56,6 +56,12 @@ export const levelCountsText = (counts: ReturnType<typeof fleetAttention>['count
 export const isAsleep = (lane: Pick<SystemGlance, 'sleeps' | 'lastSeenAt'>, now: number) =>
   lane.sleeps && lane.lastSeenAt !== undefined && now - lane.lastSeenAt > QUIET_AFTER_MS;
 
+// A transcript upload can advance Last seen without adding a Vitals sample.
+export const vitalsCurrent = (lastSeenAt: number | undefined, sampledAt: number, now: number) =>
+  lastSeenAt !== undefined &&
+  now - lastSeenAt <= QUIET_AFTER_MS &&
+  now - sampledAt <= QUIET_AFTER_MS;
+
 // When delivery began failing, once that run is old enough to show; otherwise undefined.
 export const deliveryFailingShown = ({
   deliveryFailingSince,

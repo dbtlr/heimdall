@@ -33,11 +33,11 @@ import type { ServiceCoverage } from './services.ts';
 
 type Input = { now: number; unpaired: boolean };
 
-// The glance with each System's tile: its CPU over the last day, the gaps in
+// The glance with each System's tile: its CPU over the last six hours, the gaps in
 // it, and its Services; and each Service with an available update. Each part
 // is one statement over every System shown, so the count of statements does
 // not grow with the fleet. Call it inside a snapshot.
-// CPU reaches back `historyMs`, a day unless given. `coverage` is each
+// CPU reaches back `historyMs`, TILE_HISTORY_MS unless given. `coverage` is each
 // System's Services by status, from the same statement as their counts.
 export const readTilesAndUpdates = async (
   sql: SQL,

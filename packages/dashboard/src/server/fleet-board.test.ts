@@ -65,6 +65,10 @@ const hear = async (
   expect(response.status).toBe(200);
 };
 
+// A request each minute from `from` to `to`, in seconds from NOW.
+const minutes = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, index) => (from + index) * 60);
+
 const runAt = (exitStatus: number, ago: number) =>
   JSON.stringify({
     exitStatus,
@@ -172,6 +176,22 @@ describe('readFleetBoard', () => {
     expect(fleet.summary.systems).toMatchObject({ neverSeen: 1, reporting: 0, stale: 1 });
     expect(row?.latest?.current).toBe(false);
     expect(row?.services).toMatchObject({ unknown: 1, up: 0 });
+  });
+
+  test('a recent contact without new Vitals leaves the same old reading on Fleet and Home', async () => {
+    await using h = await startHub();
+    await hear(h, 'server-1', { times: [NOW - 3 * HOUR] });
+    const row = (await board(h)).systems.find(({ name }) => name === 'server-1');
+    expect(row?.lastSeenAt).toBe(NOW);
+    expect(row?.latest).toMatchObject({ current: false, t: NOW - 3 * HOUR });
+    const home = await readHome(h.db.sql, { now: NOW, unpaired: false });
+    const tile = tileOrder(home.lanes, home.attention, NOW).find(
+      ({ lane }) => lane.name === 'server-1',
+    );
+    if (tile === undefined || row === undefined) {
+      throw new Error('Expected server-1 in both views');
+    }
+    expect(tileStatus(tile, NOW)).toEqual(rowStatus(row));
   });
 
   test('no paired System gives an empty board, not zeros read as health', async () => {
@@ -480,6 +500,46 @@ describe('readFleetBoard', () => {
     expect(data).toMatchObject({ asOf: NOW, fromNewestReading: false, mount: '/data' });
   });
 
+  test('Trends reads paired Session stretches over the six hours in the same snapshot, and Systems reads none', async () => {
+    await using h = await startHub();
+    await hear(h, 'server-1');
+    // A continuous stretch can start more than a day before the left edge.
+    const start = -32 * 60;
+    await addSession(h.db.sql, {
+      id: 'crossing',
+      requests: minutes(start, -340),
+      system: 'server-1',
+    });
+    await addSession(h.db.sql, {
+      harness: 'codex',
+      id: 'inside',
+      requests: minutes(-60, -50),
+      system: 'server-1',
+    });
+    await addSession(h.db.sql, { id: 'before', requests: minutes(-500, -490), system: 'server-1' });
+    await addSession(h.db.sql, { id: 'elsewhere', requests: minutes(-60, -50), system: 'build-1' });
+
+    const systems = await board(h);
+    expect(systems.systems.map(({ name }) => name)).toEqual(['laptop-1', 'server-1']);
+    expect(systems.systems.filter(({ stretches }) => stretches !== undefined)).toEqual([]);
+
+    const trends = await readFleetBoard(h.db.sql, {
+      now: NOW,
+      timeZone: 'Europe/Berlin',
+      unpaired: false,
+      view: 'trends',
+    });
+    const [laptop, server] = trends.systems;
+    expect(laptop?.stretches).toEqual([]);
+    expect(server?.stretches).toEqual([
+      { endedAt: NOW - 340 * MINUTE, harness: 'claude-code', startedAt: NOW + start * MINUTE },
+      { endedAt: NOW - 50 * MINUTE, harness: 'codex', startedAt: NOW - 60 * MINUTE },
+    ]);
+    // The summary and exceptions beside the chart are the Systems view's.
+    expect(trends.summary).toEqual(systems.summary);
+    expect(trends.exceptions).toEqual(systems.exceptions);
+  });
+
   test('executes a constant number of SQL statements regardless of fleet size', async () => {
     await using h = await startHub();
     const populate = async (system: string) => {
@@ -496,15 +556,21 @@ describe('readFleetBoard', () => {
         system,
       });
     };
-    const statementsFor = async () => {
+    const statementsFor = async (view: 'systems' | 'trends' = 'systems') => {
       const counted = countingSql(h.db.sql);
-      await readFleetBoard(counted.sql, { now: NOW, timeZone: 'Europe/Berlin', unpaired: false });
+      await readFleetBoard(counted.sql, {
+        now: NOW,
+        timeZone: 'Europe/Berlin',
+        unpaired: false,
+        view,
+      });
       return counted.statements();
     };
 
     await populate('server-1');
     await populate('laptop-1');
     const two = await statementsFor();
+    const twoTrends = await statementsFor('trends');
     for (const system of ['edge-1', 'db-1', 'build-1', 'mini-1']) {
       // oxlint-disable-next-line no-await-in-loop -- sequential fixture setup.
       await pair(h, system);
@@ -514,6 +580,9 @@ describe('readFleetBoard', () => {
     expect((await board(h)).systems).toHaveLength(6);
     expect(await statementsFor()).toBe(two);
     expect(two).toBeGreaterThan(0);
+    // Trends adds one statement for every System's stretches, not one each.
+    expect(twoTrends).toBe(two + 1);
+    expect(await statementsFor('trends')).toBe(twoTrends);
   });
 
   test("Home's tile and Fleet's row give a quiet System the same status when it stops reporting or a Service has no check", async () => {

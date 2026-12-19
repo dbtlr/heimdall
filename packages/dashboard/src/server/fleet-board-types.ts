@@ -9,12 +9,23 @@ import type { ConditionLevel } from '@heimdall/schema';
 import type { DiskForecast } from '../lib/disk-forecast.ts';
 import type { TileResource } from '../lib/fleet-tile.ts';
 import type { Actionable } from '../lib/home.ts';
+import type { AxisStretch } from './activity-types.ts';
 import type { PeriodTotals } from './agents-overview-types.ts';
 import type { Gap, CpuBucket, LaneStatus } from './fleet-overview-types.ts';
 import type { JobState, JobSuccess } from './home-types.ts';
 
-// How far back a row's CPU trace reaches: the six-hour comparison.
+// How far back a row's CPU trace reaches: the six-hour comparison. Home's
+// tiles and the Trends view share it, so every CPU window on the landing page
+// is the same.
 export const BOARD_HISTORY_MS = 6 * 60 * 60_000;
+
+// What the Systems section shows: a row of readings per System, or Trends,
+// the same Systems' CPU and Session stretches on one six-hour axis.
+export const FLEET_VIEWS = ['systems', 'trends'] as const;
+export type FleetView = (typeof FLEET_VIEWS)[number];
+
+export const isFleetView = (value: unknown): value is FleetView =>
+  FLEET_VIEWS.some((view) => view === value);
 
 // How many items each list holds before it counts the rest.
 export const EXCEPTIONS_SHOWN = 8;
@@ -49,8 +60,8 @@ export type FullestDisk = {
 };
 
 // One paired System. `latest` is its newest Vitals sample, `current` only
-// while the Hub heard from it within the quiet limit; otherwise it is what was
-// last read, dated by `t`. `disk` and the memory figure are undefined, never
+// while the contact and sample are both within the quiet limit. Date a
+// retained reading by `t`. `disk` and the memory figure are undefined, never
 // zero, when the sample lacks them.
 export type FleetSystemRow = {
   asleep: boolean;
@@ -77,6 +88,11 @@ export type FleetSystemRow = {
   silencedUntil: number | undefined;
   sleeps: boolean;
   status: LaneStatus;
+  // The System's Session stretches over the six hours, those of one Harness
+  // closer than the axis tells apart joined, in order of start. A stretch
+  // that began before the window keeps its start. Read only for Trends;
+  // undefined, not empty, in the Systems view.
+  stretches: AxisStretch[] | undefined;
 };
 
 // A System no longer paired, kept apart: it is in no count or exception.

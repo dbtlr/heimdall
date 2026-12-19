@@ -1,20 +1,19 @@
 import { Link } from '@tanstack/react-router';
-import { useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import { useState } from 'react';
 
-import { timeAtFraction } from '../lib/activity-moment.ts';
 import { lineWords } from '../lib/activity.ts';
 import type { ActivityLine } from '../lib/activity.ts';
 import { spanTicks } from '../lib/axis.ts';
 import { chartHarnesses, harnessColor, harnessName } from '../lib/lane.ts';
 import { LANE_GRID } from '../lib/layout.ts';
-import { formatClock, pinnedX, spanBox } from '../lib/time.ts';
+import { formatClock, pinnedX } from '../lib/time.ts';
 import type { Window } from '../lib/time.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import { cn } from '../lib/utils.ts';
 import type { AxisLane } from '../server/activity-types.ts';
 import { KindGlyph } from './activity-list.tsx';
 import type { Pin } from './activity-list.tsx';
+import { AxisTrack, SessionStretches } from './axis-track.tsx';
 import { ConditionGlyph } from './condition-glyph.tsx';
 import { CpuPlot } from './cpu-plot.tsx';
 import { TIME_AXIS_HEIGHT, TimeAxis } from './time-axis.tsx';
@@ -78,34 +77,6 @@ function UnpairedDivider() {
 // The unpaired Systems' lanes, greyed.
 const UNPAIRED_LANES = 'text-muted-foreground saturate-50 [&_svg]:opacity-60';
 
-// One bar per stretch of an agent Session under a lane's CPU, colored by
-// Harness: a color that means nothing else.
-function Stretches({ lane, window }: { lane: AxisLane; window: Window }) {
-  return (
-    <div
-      aria-hidden="true"
-      className="relative overflow-hidden"
-      data-stretches
-      style={{ height: STRETCHES_STRIP_HEIGHT }}
-    >
-      {lane.stretches.map((stretch) => {
-        const { left, width } = spanBox({ end: stretch.endedAt, start: stretch.startedAt }, window);
-        return (
-          <div
-            className="absolute inset-y-px min-w-[3px] rounded-[2px]"
-            key={`${stretch.harness}-${String(stretch.startedAt)}`}
-            style={{
-              backgroundColor: harnessColor(stretch.harness),
-              left: `${String(left)}%`,
-              width: `${String(width)}%`,
-            }}
-          />
-        );
-      })}
-    </div>
-  );
-}
-
 // A button above the plot for each change line of the System: the list's
 // glyph at the line's time. Picking one pins its moment.
 function Marks({
@@ -153,52 +124,6 @@ function Marks({
   );
 }
 
-type Drag = {
-  // The time under the pointer, undefined while the track has no width.
-  at: (event: { clientX: number }) => number | undefined;
-  onDrag: (at: number | undefined) => void;
-  onPin: (at: number) => void;
-};
-
-// The pointer handlers of a lane's track. A press starts a drag whose line
-// follows the pointer, and its release pins the time under it. A pointer the
-// browser takes back, as when a touch scrolls the page, ends the drag with
-// nothing pinned, so no line is left without a pin.
-export const trackPointer = ({ at, onDrag, onPin }: Drag) => {
-  let dragging = false;
-  return {
-    onPointerCancel: () => {
-      dragging = false;
-      onDrag(undefined);
-    },
-    onPointerDown: (event: {
-      clientX: number;
-      currentTarget: { setPointerCapture: (id: number) => void };
-      pointerId: number;
-    }) => {
-      dragging = true;
-      event.currentTarget.setPointerCapture(event.pointerId);
-      onDrag(at(event));
-    },
-    onPointerMove: (event: { clientX: number }) => {
-      if (dragging) {
-        onDrag(at(event));
-      }
-    },
-    onPointerUp: (event: { clientX: number }) => {
-      if (!dragging) {
-        return;
-      }
-      dragging = false;
-      const moment = at(event);
-      onDrag(undefined);
-      if (moment !== undefined) {
-        onPin(moment);
-      }
-    },
-  };
-};
-
 // A System's lane: CPU busy with the Session stretches under it and the
 // change marks above it. Dragging across it, or arrow keys on it, pins a moment
 // on this System.
@@ -226,42 +151,6 @@ function Lane({
   timeZone: string;
   window: Window;
 }) {
-  const track = useRef<HTMLDivElement>(null);
-  // The handlers keep the drag between renders; the latest props are read
-  // through `props` so a re-render mid-drag does not end it.
-  const props = useRef({ onDrag, onPin, system: lane.system, window });
-  props.current = { onDrag, onPin, system: lane.system, window };
-  const [pointer] = useState(() =>
-    trackPointer({
-      at: (event) => {
-        const box = track.current?.getBoundingClientRect();
-        return box === undefined || box.width === 0
-          ? undefined
-          : timeAtFraction((event.clientX - box.left) / box.width, props.current.window);
-      },
-      onDrag: (moment) => {
-        props.current.onDrag(moment);
-      },
-      onPin: (moment) => {
-        props.current.onPin({ at: moment, system: props.current.system });
-      },
-    }),
-  );
-  const step = (event: KeyboardEvent) => {
-    const direction = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
-    if (direction === undefined) {
-      return;
-    }
-    event.preventDefault();
-    const from = pin?.system === lane.system ? pin.at : window.to;
-    onPin({
-      at: timeAtFraction(
-        (from + direction * bucketMs - window.from) / (window.to - window.from),
-        window,
-      ),
-      system: lane.system,
-    });
-  };
   return (
     <div
       className={cn(LANE_GRID, 'relative items-center')}
@@ -281,15 +170,16 @@ function Lane({
       >
         {lane.system}
       </Link>
-      <div
-        aria-label={`${lane.system}: drag or use the arrow keys to pin a moment`}
-        className="relative min-w-0 cursor-col-resize touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-select"
-        onKeyDown={step}
-        ref={track}
-        role="group"
-        tabIndex={0}
-        // Every handler trackPointer makes, so none is left unattached.
-        {...pointer}
+      <AxisTrack
+        label={`${lane.system}: drag or use the arrow keys to pin a moment`}
+        onDrag={onDrag}
+        onPin={(at) => {
+          onPin({ at, system: lane.system });
+        }}
+        pinAt={pin?.system === lane.system ? pin.at : undefined}
+        shownAt={shown}
+        stepMs={bucketMs}
+        window={window}
       >
         {/* Marks sit in a strip above the plot, so none covers a scale label or the limit label. */}
         <div className="relative" data-marks-strip style={{ height: MARKS_STRIP_HEIGHT }}>
@@ -315,22 +205,13 @@ function Lane({
             window={window}
           />
         </div>
-        <Stretches lane={lane} window={window} />
-        {shown !== undefined && <PinLine at={shown} window={window} />}
-      </div>
+        <SessionStretches
+          height={STRETCHES_STRIP_HEIGHT}
+          stretches={lane.stretches}
+          window={window}
+        />
+      </AxisTrack>
     </div>
-  );
-}
-
-// The vertical line at the pinned moment, in the selection color.
-function PinLine({ at, window }: { at: number; window: Window }) {
-  const x = pinnedX(at, window);
-  return x === undefined ? null : (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-y-0 z-10 w-0.5 -translate-x-1/2 bg-select"
-      style={{ left: `${String(x)}%` }}
-    />
   );
 }
 

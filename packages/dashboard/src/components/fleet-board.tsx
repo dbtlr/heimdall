@@ -27,14 +27,19 @@ import type {
   FleetBoard,
   FleetJob,
   FleetSystemRow,
+  FleetView,
 } from '../server/fleet-board-types.ts';
 import { BOARD_HISTORY_MS } from '../server/fleet-board-types.ts';
 import type { JobState } from '../server/home-types.ts';
+import type { Pin } from './activity-list.tsx';
 import { ConditionGlyph } from './condition-glyph.tsx';
 import { PhraseText } from './date-time.tsx';
 import { CpuSparkline, Meter } from './fleet-tiles.tsx';
+import { FleetTrends, TrendsLegend } from './fleet-trends.tsx';
 import { HomeCard } from './home-cards.tsx';
 import { StatusLabel, statusInk } from './patterns/status-label.tsx';
+import { viewLink, ViewLinkLabel, ViewLinks } from './patterns/view-links.tsx';
+import { PinnedMomentCard, useMomentRead } from './pinned-moment.tsx';
 
 // Which capped lists the address asks to show whole: `?exceptions=all`,
 // `?disks=all`, kept in the URL so Back restores them.
@@ -323,71 +328,161 @@ function ProjectsCell({ row }: { row: FleetSystemRow }) {
 // Last seen, CPU over six hours with its newest reading, memory, disk,
 // Services, jobs and the projects with a running Session there.
 function SystemsTable({ board }: { board: FleetBoard }) {
+  return (
+    <table className="w-full table-fixed border-collapse text-left text-sm">
+      <thead>
+        <tr className="bg-muted/50 text-[13px] text-muted-foreground">
+          <th className="w-[17%] rounded-tl-md px-2.5 py-2 font-medium" scope="col">
+            System
+          </th>
+          <th className="w-[8%] px-2.5 py-2 font-medium" scope="col">
+            Last seen
+          </th>
+          <th className="w-[20%] px-2.5 py-2 font-medium" scope="col">
+            CPU, 6 h
+          </th>
+          <th className="w-[11%] px-2.5 py-2 font-medium" scope="col">
+            Memory
+          </th>
+          <th className="w-[11%] px-2.5 py-2 font-medium" scope="col">
+            Disk
+          </th>
+          <th className="w-[10%] px-2.5 py-2 font-medium" scope="col">
+            Services
+          </th>
+          <th className="w-[13%] px-2.5 py-2 font-medium" scope="col">
+            Jobs
+          </th>
+          <th className="rounded-tr-md px-2.5 py-2 font-medium" scope="col">
+            Active projects
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {board.systems.map((row) => (
+          <tr
+            className="relative border-b hover:bg-muted/40 focus-within:bg-muted/40"
+            key={row.name}
+          >
+            <SystemCell row={row} />
+            <LastSeenCell now={board.now} row={row} />
+            <VitalsCells from={board.from} now={board.now} row={row} />
+            <CountCell cell={servicesCell(row.services)} />
+            <CountCell cell={jobsCell(row.jobs)} />
+            <ProjectsCell row={row} />
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+const VIEW_NAMES: Record<FleetView, string> = { systems: 'Systems', trends: 'Trends' };
+
+// The links between the Systems section's views. Each keeps the rest of the
+// address; leaving Trends drops its pin, which Back restores.
+function ViewSwitch({ view }: { view: FleetView }) {
+  return (
+    <ViewLinks label="Systems view">
+      {(['systems', 'trends'] as const).map((each) => (
+        <Link
+          {...viewLink(each === view)}
+          key={each}
+          resetScroll={false}
+          search={(previous) => ({
+            ...previous,
+            pin: undefined,
+            pinOn: undefined,
+            view: each === 'systems' ? undefined : each,
+          })}
+          to="/"
+        >
+          <ViewLinkLabel>{VIEW_NAMES[each]}</ViewLinkLabel>
+        </Link>
+      ))}
+    </ViewLinks>
+  );
+}
+
+// The paired Systems, a row of readings each, or in Trends on one six-hour
+// axis with their Sessions and a pinned moment. Both views show the same
+// Systems under the same counts and exceptions.
+function SystemsSection({
+  board,
+  onPin,
+  pin,
+  view,
+}: {
+  board: FleetBoard;
+  onPin: (pin: Pin | undefined) => void;
+  pin: Pin | undefined;
+  view: FleetView;
+}) {
   const empty = emptyFleetText(board.systems);
+  const trends = view === 'trends';
   return (
     <section aria-labelledby="fleet-systems" className="mt-6">
-      <div className="mb-2 flex items-baseline justify-between gap-3">
-        <h2 className="text-base font-semibold" id="fleet-systems">
-          Systems
-        </h2>
-        <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
-          <span aria-hidden="true" className="w-[18px] border-t-2 border-plot" />
-          CPU, last 6 hours, 0–100%
-        </p>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <div className="flex items-center gap-4">
+          <h2 className="text-base font-semibold" id="fleet-systems">
+            Systems
+          </h2>
+          <ViewSwitch view={view} />
+        </div>
+        {trends ? (
+          <TrendsLegend />
+        ) : (
+          <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
+            <span aria-hidden="true" className="w-[18px] border-t-2 border-plot" />
+            CPU, last 6 hours, 0–100%
+          </p>
+        )}
       </div>
-      {empty?.replacesLanes === true ? (
+      {empty?.replacesLanes === true && (
         <p className="border-t py-6 text-muted-foreground">{empty.text}</p>
-      ) : (
-        <table className="w-full table-fixed border-collapse text-left text-sm">
-          <thead>
-            <tr className="bg-muted/50 text-[13px] text-muted-foreground">
-              <th className="w-[17%] rounded-tl-md px-2.5 py-2 font-medium" scope="col">
-                System
-              </th>
-              <th className="w-[8%] px-2.5 py-2 font-medium" scope="col">
-                Last seen
-              </th>
-              <th className="w-[20%] px-2.5 py-2 font-medium" scope="col">
-                CPU, 6 h
-              </th>
-              <th className="w-[11%] px-2.5 py-2 font-medium" scope="col">
-                Memory
-              </th>
-              <th className="w-[11%] px-2.5 py-2 font-medium" scope="col">
-                Disk
-              </th>
-              <th className="w-[10%] px-2.5 py-2 font-medium" scope="col">
-                Services
-              </th>
-              <th className="w-[13%] px-2.5 py-2 font-medium" scope="col">
-                Jobs
-              </th>
-              <th className="rounded-tr-md px-2.5 py-2 font-medium" scope="col">
-                Active projects
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {board.systems.map((row) => (
-              <tr
-                className="relative border-b hover:bg-muted/40 focus-within:bg-muted/40"
-                key={row.name}
-              >
-                <SystemCell row={row} />
-                <LastSeenCell now={board.now} row={row} />
-                <VitalsCells from={board.from} now={board.now} row={row} />
-                <CountCell cell={servicesCell(row.services)} />
-                <CountCell cell={jobsCell(row.jobs)} />
-                <ProjectsCell row={row} />
-              </tr>
-            ))}
-          </tbody>
-        </table>
       )}
+      {empty?.replacesLanes !== true && trends && (
+        <FleetTrends
+          onPin={onPin}
+          pin={pin}
+          rows={board.systems}
+          window={{ from: board.from, to: board.now }}
+        />
+      )}
+      {empty?.replacesLanes !== true && !trends && <SystemsTable board={board} />}
       {empty?.replacesLanes === false && (
         <p className="pt-2 text-[13px] text-muted-foreground">{empty.text}</p>
       )}
+      {trends && empty?.replacesLanes !== true && (
+        <TrendsMoment board={board} onPin={onPin} pin={pin} />
+      )}
     </section>
+  );
+}
+
+// What the pinned moment on Trends holds: the Sessions running then and the
+// pinned System's Vitals, read when the pin moves, with the changes near it a
+// link away in Activity.
+function TrendsMoment({
+  board,
+  onPin,
+  pin,
+}: {
+  board: FleetBoard;
+  onPin: (pin: Pin | undefined) => void;
+  pin: Pin | undefined;
+}) {
+  const read = useMomentRead(pin);
+  return (
+    <PinnedMomentCard
+      events={undefined}
+      now={board.now}
+      onClear={() => {
+        onPin(undefined);
+      }}
+      pin={pin}
+      read={read}
+    />
   );
 }
 
@@ -675,18 +770,24 @@ function UnpairedRows({ board }: { board: FleetBoard }) {
 }
 
 // The desktop Fleet page: its counts in context, then the open alerts and
-// warnings when there are any, then a row per paired System, then agent work,
+// warnings when there are any, then the paired Systems as rows or Trends, then agent work,
 // the latest runs and the disk outlook in frames of their own.
 export function FleetBoardView({
   board,
   expanded,
   footer,
+  onPin,
+  pin,
   showUnpaired,
+  view,
 }: {
   board: FleetBoard;
   expanded: BoardExpansion;
   footer: ReactNode;
+  onPin: (pin: Pin | undefined) => void;
+  pin: Pin | undefined;
   showUnpaired: boolean;
+  view: FleetView;
 }) {
   return (
     <>
@@ -698,7 +799,7 @@ export function FleetBoardView({
       </header>
       <Counts board={board} />
       <Exceptions board={board} expanded={expanded.exceptions} />
-      <SystemsTable board={board} />
+      <SystemsSection board={board} onPin={onPin} pin={pin} view={view} />
       <div className="mt-5 grid grid-cols-3 items-start gap-4">
         <AgentWork agents={board.agents} />
         <LatestRuns board={board} />

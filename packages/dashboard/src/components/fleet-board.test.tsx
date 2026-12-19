@@ -10,6 +10,7 @@ import {
 } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import { axisBreaks } from '../lib/axis-breaks.ts';
 import type { Actionable } from '../lib/home.ts';
 import type {
   DiskOutlook,
@@ -18,9 +19,13 @@ import type {
   FleetJob,
   FleetSystemRow,
   ProjectCost,
+  FleetView,
 } from '../server/fleet-board-types.ts';
+import type { Pin } from './activity-list.tsx';
+import { AxisBreaks } from './axis-track.tsx';
 import { FleetBoardView } from './fleet-board.tsx';
 import type { BoardExpansion } from './fleet-board.tsx';
+import { LABELS_OVER_MARKS } from './plot-scale.tsx';
 
 const NOW = Date.UTC(2026, 11, 18, 14, 0);
 const HOUR = 3_600_000;
@@ -51,6 +56,7 @@ const row = (name: string, more: Partial<FleetSystemRow> = {}): FleetSystemRow =
   silencedUntil: undefined,
   sleeps: false,
   status: 'up',
+  stretches: undefined,
   ...more,
 });
 
@@ -135,9 +141,11 @@ const quiet = (more: Partial<FleetBoard> = {}): FleetBoard => ({
 const render = async (
   board: FleetBoard,
   expanded: BoardExpansion = { disks: false, exceptions: false },
+  trends?: { pin: Pin | undefined; view: FleetView },
 ) => {
   const root = createRootRoute({ component: Outlet });
   const paths = [
+    '/activity',
     '/agents',
     '/hub',
     '/jobs',
@@ -148,13 +156,23 @@ const render = async (
   ].map((path) => createRoute({ getParentRoute: () => root, path }));
   const page = createRoute({
     component: () => (
-      <FleetBoardView board={board} expanded={expanded} footer={null} showUnpaired={false} />
+      <FleetBoardView
+        board={board}
+        expanded={expanded}
+        footer={null}
+        onPin={() => undefined}
+        pin={trends?.pin}
+        showUnpaired={false}
+        view={trends?.view ?? 'systems'}
+      />
     ),
     getParentRoute: () => root,
     path: '/',
   });
   const router = createRouter({
-    history: createMemoryHistory({ initialEntries: ['/'] }),
+    history: createMemoryHistory({
+      initialEntries: [trends?.view === 'trends' ? '/?view=trends' : '/'],
+    }),
     routeTree: root.addChildren([page, ...paths]),
   });
   await router.load();
@@ -169,6 +187,145 @@ const sparkOf = (html: string, name: string) => {
     strokes: [...cell.matchAll(/stroke="([^"]+)"/gu)].map(([, stroke]) => stroke),
   };
 };
+
+// The style of each element in `html` that carries `attribute`, in order.
+const placed = (html: string, attribute: string) =>
+  [...html.matchAll(new RegExp(`<div[^>]*${attribute}[^>]*>`, 'gu'))].map(
+    ([tag]) => /style="([^"]*)"/u.exec(tag)?.[1],
+  );
+
+// The Trends lane of `name`: its markup up to the next lane.
+const laneOf = (html: string, name: string) => {
+  const start = html.indexOf(`data-trend-lane="${name}"`);
+  const end = html.indexOf('data-trend-lane=', start + 1);
+  return html.slice(start, end === -1 ? undefined : end);
+};
+
+// A board in Trends: a laptop asleep after missing Reports, a System never
+// heard from, and one whose Session began before the six hours.
+const trendsBoard = () =>
+  quiet({
+    exceptions: {
+      omitted: 0,
+      shown: [{ item: failing('server-1', 'backup'), lastSuccess: undefined }],
+    },
+    systems: [
+      row('laptop-1', {
+        asleep: true,
+        gaps: [
+          { from: NOW - 4 * HOUR, to: NOW - 3 * HOUR },
+          { from: NOW - 2 * HOUR - 20 * 60_000, to: NOW - 5 * 60_000 },
+        ],
+        lastSeenAt: NOW - 2 * HOUR,
+        latest: { cpuBusyPercent: 9, current: false, memoryUsedPercent: 30, t: NOW - 2 * HOUR },
+        sleeps: true,
+        status: 'asleep',
+        stretches: [],
+      }),
+      row('mini-1', {
+        cpu: [],
+        gaps: [{ from: FROM, to: NOW }],
+        lastSeenAt: undefined,
+        latest: undefined,
+        status: 'never_seen',
+        stretches: [],
+      }),
+      row('server-1', {
+        stretches: [
+          // Began 20 minutes before the six hours, so it starts at the edge.
+          { endedAt: FROM + HOUR / 3, harness: 'claude-code', startedAt: FROM - HOUR / 3 },
+          { endedAt: NOW - HOUR, harness: 'codex', startedAt: NOW - 2 * HOUR },
+        ],
+      }),
+    ],
+  });
+
+describe('FleetBoardView Trends', () => {
+  test('the switch keeps the counts and exceptions and draws every System on one six-hour axis', async () => {
+    const html = await render(trendsBoard(), undefined, { pin: undefined, view: 'trends' });
+    expect(html).toMatch(/<a[^>]*aria-current="page"[^>]*href="\/\?view=trends"/u);
+    expect(html).toContain('href="/"');
+    expect(html).toContain('1 of 1 System reporting');
+    expect(html).toContain('Job failing backup on server-1');
+    expect(html).not.toContain('<table');
+    expect([...html.matchAll(/data-trend-lane="([^"]+)"/gu)].map(([, name]) => name)).toEqual([
+      'laptop-1',
+      'mini-1',
+      'server-1',
+    ]);
+    const server = laneOf(html, 'server-1');
+    const [crossing, inside] = placed(server, 'data-stretch=');
+    expect(crossing).toContain(`left:0%;width:${String((20 / 360) * 100)}%`);
+    expect(inside).toContain(`left:${String((4 / 6) * 100)}%`);
+  });
+
+  test('known sleep is shaded from the last contact, missing Reports before it stay hatched, and an empty lane says so', async () => {
+    const html = await render(trendsBoard(), undefined, { pin: undefined, view: 'trends' });
+    const laptop = laneOf(html, 'laptop-1');
+    expect([...laptop.matchAll(/data-break="([a-z]+)"/gu)].map(([, kind]) => kind)).toEqual([
+      'missing',
+      'missing',
+      'asleep',
+    ]);
+    expect(placed(laptop, 'data-break="asleep"')[0]).toContain(`left:${String((4 / 6) * 100)}%`);
+    expect(laptop).toContain('Asleep');
+    const mini = laneOf(html, 'mini-1');
+    expect(mini).toContain('No Vitals yet');
+  });
+
+  test('overnight sleep fills the axis but names the last contact before the window', () => {
+    const window = { from: FROM, to: NOW };
+    const breaks = axisBreaks([window], { asleepSince: NOW - 20 * HOUR, window });
+    const html = renderToStaticMarkup(
+      <AxisBreaks breaks={breaks} timeZone="UTC" window={window} />,
+    );
+    expect(placed(html, 'data-break="asleep"')).toEqual(['left:0%;width:100%']);
+    expect(html).toContain('Asleep since Thu 18:00');
+  });
+
+  test('Trends dates a retained CPU reading by its sample even after a later contact', async () => {
+    const latest = { cpuBusyPercent: 42, current: false, memoryUsedPercent: 30, t: NOW - 3 * HOUR };
+    const board = quiet({ systems: [row('server-1', { latest })] });
+    const html = await render(board, undefined, { pin: undefined, view: 'trends' });
+    expect(laneOf(html, 'server-1')).toMatch(/42%<span[^>]*>3 h ago<\/span>/u);
+  });
+
+  test('a pin draws one line across every lane, empty ones included, and opens its moment', async () => {
+    const pin = { at: NOW - 3 * HOUR, system: 'mini-1' };
+    const html = await render(trendsBoard(), undefined, { pin, view: 'trends' });
+    for (const name of ['laptop-1', 'mini-1', 'server-1']) {
+      expect(placed(laneOf(html, name), 'data-pin-line')).toEqual(['left:50%']);
+    }
+    expect(html).toContain('aria-label="Pinned moment"');
+  });
+
+  test("a pin passes behind the plot's scale and limit labels, which sit on their backing above it", async () => {
+    const board = trendsBoard();
+    board.systems = board.systems.map((each) =>
+      each.name === 'server-1' ? { ...each, cpuLimitPercent: 90 } : each,
+    );
+    const html = await render(board, undefined, {
+      pin: { at: NOW - HOUR / 4, system: 'server-1' },
+      view: 'trends',
+    });
+    const server = laneOf(html, 'server-1');
+    const track = /<div[^>]*role="group"[^>]*>/u.exec(server)?.[0] ?? '';
+    expect(track).toContain(LABELS_OVER_MARKS.replaceAll('&', '&amp;'));
+    expect(server).toMatch(
+      /data-limit-lines[^>]*data-plot-labels|data-plot-labels[^>]*data-limit-lines/u,
+    );
+    expect(server).toContain('90% limit');
+    // The scale and the limits, each one layer.
+    expect([...server.matchAll(/ data-plot-labels[ =>]/gu)]).toHaveLength(2);
+  });
+
+  test('the Systems view reads as before, with Trends one link away', async () => {
+    const html = await render(quiet());
+    expect(html).toContain('<table');
+    expect(html).toContain('href="/?view=trends"');
+    expect(html).not.toContain('data-trend-lane');
+  });
+});
 
 describe('FleetBoardView', () => {
   test('a quiet day has no exception band, its counts in context, and notes and restarts left out', async () => {
