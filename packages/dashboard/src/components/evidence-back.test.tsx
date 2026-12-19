@@ -43,3 +43,17 @@ test('an evidence page opened from anywhere else keeps its usual way back', asyn
   expect(html).toContain('href="/services"');
   expect(html).not.toContain('/activity');
 });
+
+test('a Service opened from filtered Services leads back to the same filters', async () => {
+  const html = await renderInRouter(
+    <EvidenceBack
+      fallback={{ label: 'Services', search: { status: ['down'] }, to: '/services' }}
+      system="server-1"
+      view={undefined}
+    />,
+    '/systems/server-1/services/api',
+  );
+
+  expect(html).toContain('href="/services?status=%5B%22down%22%5D"');
+  expect(html).toContain('‹ Services');
+});

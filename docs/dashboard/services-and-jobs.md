@@ -8,6 +8,7 @@ The dashboard shows what each System’s provisioner recorded. If a Service or j
 2. Read the status beside the Service name, then open the row. Check the supervisor state and the health check, if the record specifies one.
 3. Under **Stops**, select a stop. Compare the result and restart count with the Vitals in **Around the stop**.
 4. In the history, look for a version change or a **Service down** Condition around that time. Open the Condition to see the Hub’s reason and when it cleared.
+5. Return to the Service page, then select **‹ Services** to return to the list with the same filters.
 
 **Restarted** beside the status cannot tell you whether the operator planned the stop. For example, a release can cause a restart while every subsequent check passes. The status beside it says whether the Service recovered.
 
@@ -42,7 +43,7 @@ See [job schedules](../reference/records.md#jobs-and-runs) for grace periods and
 
 1. Open **Maintenance**. Below 1024 px, look under **More**.
 2. Check when each System last checked its packages. If the page warns that the list may be old, investigate that check first.
-3. Review security updates, pending reboots, and available Service updates. For a Service, compare its installed version with the release on its upstream.
+3. Review security updates, pending reboots, and available Service updates. For a Service, compare its installed version with the release on its upstream. Select the Service to open its checks and version history.
 4. Apply the change through your provisioner or on the System. The dashboard reads the results.
 5. After the next successful check, confirm the new version or the cleared reboot requirement.
 

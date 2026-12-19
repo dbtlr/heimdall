@@ -12,7 +12,7 @@ export const Route = createFileRoute('/hub')({
 function Hub() {
   return (
     <main className={`${contentFrame('wide')} pb-8`}>
-      <Link className="mt-4 block text-sm text-link lg:hidden" to="/more">
+      <Link className="mt-1 flex min-h-11 items-center text-sm text-link lg:hidden" to="/more">
         ‹ More
       </Link>
       <HubStatusContent status={Route.useLoaderData()} />

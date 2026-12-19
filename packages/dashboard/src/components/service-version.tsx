@@ -10,10 +10,11 @@ export function InstalledVersion({ version }: { version: string | null }) {
   );
 }
 
-// A Service's installed version and, when one is offered, the update to it,
-// named in words: an update is neither a selection nor a Condition, so it
-// takes neutral ink. A long version, such as an image digest, wraps inside a
-// narrow card.
+// An installed version and, when one is offered, the update to it, both as
+// literals, the update named in words: an update is neither a selection nor a
+// Condition, so it takes neutral ink. Services and Maintenance's packages and
+// Service updates share it. A long version, such as an image digest, wraps
+// inside a narrow card.
 export function ServiceVersion({
   service,
 }: {

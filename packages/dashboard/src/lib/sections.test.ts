@@ -28,3 +28,10 @@ test('Jobs is its own desktop section and lives under More on a phone', () => {
   expect(phoneTabOf('/systems/server-1/services/api')).toBe('services');
   expect(phoneTabOf('/maintenance')).toBe('more');
 });
+
+test('the phone marks More on each page that desktop More holds', () => {
+  for (const path of ['/hub', '/hub/', '/doctor', '/more']) {
+    expect(sectionOf(path)).toBeUndefined();
+    expect(phoneTabOf(path)).toBe('more');
+  }
+});

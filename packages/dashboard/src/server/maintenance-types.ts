@@ -19,7 +19,7 @@ export type MaintenancePackage = PendingPackage & {
 // check that ran within a day, succeeded, and read package metadata no older
 // than seven days can, so `current` means every package source has one, `at`
 // the oldest of them. Otherwise the first source, by manager, without one
-// says why: its latest check could not run (`failed`), ran too long ago
+// says why: its latest check could not run (`failed`, `at` when it tried), ran too long ago
 // (`old`, `at` when it ran), or read metadata too old or of unknown age
 // (`metadata`, `at` the metadata's time when known), or stored in a form the
 // dashboard cannot read (`unreadable`). `none` is a System no package source
@@ -27,7 +27,7 @@ export type MaintenancePackage = PendingPackage & {
 export type MaintenanceCheck =
   | { at: number; kind: 'current' }
   | { kind: 'none' }
-  | { kind: 'failed'; manager: string; reason: string }
+  | { at: number; kind: 'failed'; manager: string; reason: string }
   | { at: number; kind: 'old'; manager: string }
   | { at: number | null; kind: 'metadata'; manager: string }
   | { kind: 'unreadable'; manager: string };

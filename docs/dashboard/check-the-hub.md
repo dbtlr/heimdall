@@ -21,7 +21,7 @@ If the Collector has a backlog, [check transcript capture](../sessions/capture.m
 1. Open **Doctor** under **More** or in the footer.
 2. On **Maximum requests per Session**, compare when the current level began with when the Hub last confirmed it. A missed measurement can leave an earlier warning open.
 3. Choose **7 days**, **30 days**, or **1 year**. This changes the history. The summary continues to show the latest check.
-4. To investigate a backlog, compare **Eligible Sessions**, **Sessions set aside**, and **Oldest wait** under **Other measurements**.
+4. To investigate a backlog, compare **Eligible Sessions**, **Sessions set aside**, and **Oldest wait** under **Other measurements**. Select a measurement to see its history. **‹ All measurements** returns to the same row in the same range.
 5. Select **View all daily readings** for exact values, limits, and check times.
 
 If the chart has a gap, look for a missing check in the daily readings. A missing value gives no evidence of recovery.

@@ -77,7 +77,7 @@ function Group({ children, count, title }: { children: ReactNode; count: number;
   }
   return (
     <>
-      <h3 className="mt-3 mb-0.5 border-t pt-2 text-xs font-normal tracking-[0.06em] text-muted-foreground uppercase first-of-type:mt-0 first-of-type:border-t-0 first-of-type:pt-0">
+      <h3 className="mt-3 mb-0.5 border-t pt-2 text-[13px] font-semibold text-muted-foreground first-of-type:mt-0 first-of-type:border-t-0 first-of-type:pt-0">
         {title}
       </h3>
       <ul>{children}</ul>
@@ -103,7 +103,7 @@ export function RecordedPanel({
   const empty = applications.length + files.length + jobs.length + services.length === 0;
   return (
     <section className="mt-[18px] card-surface rounded-xl border p-4">
-      <h2 className="mb-2 text-[12.5px] font-normal text-muted-foreground">Recorded</h2>
+      <h2 className="mb-2 text-base font-semibold">Recorded</h2>
       {empty && <p>Its provisioner has recorded nothing.</p>}
       {services.length > 0 && (
         <Group count={services.length} title="Services">

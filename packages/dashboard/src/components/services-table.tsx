@@ -1,8 +1,10 @@
 import { Link } from '@tanstack/react-router';
 import { useId } from 'react';
 
+import { servicesReturnSearch } from '../lib/activity-return.ts';
+import type { EvidenceSearch } from '../lib/activity-return.ts';
 import { whenAt } from '../lib/phrase.ts';
-import type { ServiceSummary } from '../lib/services.ts';
+import type { ServiceFilters, ServiceSummary } from '../lib/services.ts';
 import { formatSpanShort } from '../lib/time.ts';
 import { PhraseText } from './date-time.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
@@ -63,8 +65,17 @@ function StatusLine({ id, now, row }: { id: string; now: number; row: ServiceSum
 // One Service: a single link covers the row, and its status line describes it,
 // so focus announces the status once and reading the row does not repeat it.
 // The row names where the link goes, without hover. Long System names and
-// versions wrap rather than being cut off.
-function ServiceRow({ now, row }: { now: number; row: ServiceSummary }) {
+// versions wrap rather than being cut off. The link carries `back`, the
+// filters the list shows, so the Service page's way back keeps them.
+function ServiceRow({
+  back,
+  now,
+  row,
+}: {
+  back: EvidenceSearch;
+  now: number;
+  row: ServiceSummary;
+}) {
   const statusId = useId();
   return (
     <tr className="relative border-b border-border/60 hover:bg-card focus-within:bg-card">
@@ -73,6 +84,7 @@ function ServiceRow({ now, row }: { now: number; row: ServiceSummary }) {
           aria-describedby={statusId}
           className="block font-medium wrap-anywhere after:absolute after:inset-0"
           params={{ name: row.system, service: row.name }}
+          search={back}
           to="/systems/$name/services/$service"
         >
           {row.name}
@@ -99,7 +111,16 @@ function ServiceRow({ now, row }: { now: number; row: ServiceSummary }) {
   );
 }
 
-export function ServicesTable({ now, rows }: { now: number; rows: readonly ServiceSummary[] }) {
+export function ServicesTable({
+  filters,
+  now,
+  rows,
+}: {
+  filters: ServiceFilters;
+  now: number;
+  rows: readonly ServiceSummary[];
+}) {
+  const back = servicesReturnSearch(filters);
   return (
     <table className="w-full border-collapse sm:table-fixed text-left">
       <thead>
@@ -117,7 +138,7 @@ export function ServicesTable({ now, rows }: { now: number; rows: readonly Servi
       </thead>
       <tbody>
         {rows.map((row) => (
-          <ServiceRow key={`${row.system}/${row.name}`} now={now} row={row} />
+          <ServiceRow back={back} key={`${row.system}/${row.name}`} now={now} row={row} />
         ))}
       </tbody>
     </table>
