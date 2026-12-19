@@ -98,11 +98,9 @@
   /* Data that carries no level, Harness, or series: CPU and memory lines,
      meters, and the neutral marks of a trace, a timeline, or a breakdown. */
   --plot: #92a5bd;
-  /* A missing interval on a trace, and the rule under the pointer. */
-  --gap-shade: rgb(255 255 255 / 0.035);
   /* On the shared axis, missing Reports are hatched in --gap-hatch, and only
      known sleep, from a sleeping System's last contact to now, is shaded. */
-  --gap-hatch: rgb(146 165 189 / 0.45);
+  --gap-hatch: rgb(146 165 189 / 0.6);
   --sleep-shade: rgb(170 181 202 / 0.11);
   --hover-mark: var(--chart-other);
   /* Text on a solid Harness or series fill. */
@@ -178,8 +176,7 @@
   --border: #d5d1dc;
   --select: #64459a;
   --plot: #6b788c;
-  --gap-shade: rgb(37 32 56 / 0.05);
-  --gap-hatch: rgb(89 88 109 / 0.4);
+  --gap-hatch: rgb(89 88 109 / 0.7);
   --sleep-shade: rgb(37 32 56 / 0.07);
   --on-fill: #ffffff;
   --chart-1: #2666bd;
@@ -258,7 +255,6 @@
   --color-link: var(--link);
   --color-select: var(--select);
   --color-plot: var(--plot);
-  --color-gap-shade: var(--gap-shade);
   --color-sleep-shade: var(--sleep-shade);
   --color-hover-mark: var(--hover-mark);
   --color-on-fill: var(--on-fill);

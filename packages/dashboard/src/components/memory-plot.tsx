@@ -38,6 +38,8 @@ export function MemoryPlot({
   band = false,
   bucketMs,
   buckets,
+  color = PLOT_COLOR,
+  dash,
   edges,
   height = HEIGHT,
   limitPercent,
@@ -47,6 +49,9 @@ export function MemoryPlot({
   band?: boolean;
   bucketMs?: number;
   buckets: readonly MemoryBucket[];
+  // The trace's color and dashes, as its key beside the plot draws them.
+  color?: string;
+  dash?: string | undefined;
   edges?: readonly number[] | undefined;
   height?: number;
   limitPercent?: number | undefined;
@@ -76,7 +81,7 @@ export function MemoryPlot({
             ]
       }
     >
-      <PlotGradient color={PLOT_COLOR} id={fill} />
+      <PlotGradient color={color} id={fill} />
       <ChartContainer
         aria-label="Memory used"
         className="aspect-auto w-full"
@@ -85,7 +90,11 @@ export function MemoryPlot({
         role="img"
         style={{ height }}
       >
-        <ComposedChart data={memoryRows(buckets, window, bucketMs, edges)} margin={NO_MARGIN}>
+        <ComposedChart
+          accessibilityLayer={false}
+          data={memoryRows(buckets, window, bucketMs, edges)}
+          margin={NO_MARGIN}
+        >
           <XAxis
             allowDataOverflow
             dataKey="t"
@@ -105,7 +114,7 @@ export function MemoryPlot({
             <Area
               activeDot={false}
               dataKey="band"
-              fill={PLOT_COLOR}
+              fill={color}
               fillOpacity={0.16}
               isAnimationActive={false}
               stroke="none"
@@ -116,7 +125,8 @@ export function MemoryPlot({
             dataKey="used"
             dot={false}
             isAnimationActive={false}
-            stroke={PLOT_COLOR}
+            stroke={color}
+            {...(dash === undefined ? {} : { strokeDasharray: dash })}
             strokeWidth={1.5}
           />
         </ComposedChart>

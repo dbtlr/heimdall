@@ -1,13 +1,10 @@
 import type { ReactNode } from 'react';
 
-import { axisTicks } from '../lib/axis.ts';
-import { LEVEL_STROKE } from '../lib/conditions.ts';
-import { formatGiB, idleProcessesLabel, splitIdleProcesses } from '../lib/detail.ts';
+import { formatGiB } from '../lib/detail.ts';
+import { resourceLevels } from '../lib/fleet-tile.ts';
 import { binMiddle } from '../lib/long-history.ts';
-import { formatClock, formatDate, pinnedX } from '../lib/time.ts';
-import type { Window } from '../lib/time.ts';
+import type { ChartGroup, ChartLayout } from '../lib/system-search.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
-import { cn } from '../lib/utils.ts';
 import type { Attention } from '../server/attention-types.ts';
 import { isLongRange } from '../server/fleet-overview-types.ts';
 import type {
@@ -16,20 +13,24 @@ import type {
   SampleInspection,
   SystemDetail,
 } from '../server/system-detail-types.ts';
+import { AxisBreaks } from './axis-track.tsx';
 import { BucketInspector } from './bucket-inspector.tsx';
 import { ChangesLane, ChangesLegend } from './changes-lane.tsx';
 import { CostBars } from './cost-bars.tsx';
-import { CpuPlot } from './cpu-plot.tsx';
-import { DateTime, InZone } from './date-time.tsx';
-import { DetailAxis, DetailTrack, SampleSlider } from './detail-track.tsx';
+import { DetailAxis, DetailTrack, SampleSlider, SystemPinLabel } from './detail-track.tsx';
 import { FoldedChangesLane } from './folded-changes-lane.tsx';
-import { GapShades } from './gap-shades.tsx';
 import { coreCountNote, LoadPlot } from './load-plot.tsx';
-import { MemoryPlot } from './memory-plot.tsx';
-import { MoreItems } from './more-items.tsx';
-import { ProcessPlot } from './process-plot.tsx';
 import { SampleInspector } from './sample-inspector.tsx';
 import { HarnessLegend, SessionLanes } from './session-lanes.tsx';
+import {
+  BreakKey,
+  CpuMemoryGroup,
+  GUTTER,
+  HarnessGroup,
+  resourceColors,
+  SessionsReading,
+  systemTrack,
+} from './system-chart-groups.tsx';
 import { SystemDisks, SystemHarnesses } from './system-facts.tsx';
 import { SystemMaintenanceLine } from './system-open-conditions.tsx';
 import { RailConditions, RailJobs, RailServices } from './system-rail.tsx';
@@ -67,7 +68,6 @@ function Chart({
 
 // The gutter's width comes from the card: wider over the long ranges, where
 // the folded Conditions lane names a kind and its count in it.
-const GUTTER = 'pl-[var(--chart-gutter,3.5rem)]';
 const LONG_GUTTER = '7rem';
 
 const HOUR_MS = 3_600_000;
@@ -84,71 +84,14 @@ const RANGE_PLACE = { '1y': 'the year', '30d': '30 days' } as const;
 
 const percent = (value: number) => `${String(Math.round(value))}%`;
 
-// What a chart's note says of its limit: the percent the Hub judges by, or
-// nothing while the Hub has stored no limits.
-const limitWords = (limit: number | undefined) =>
-  limit === undefined ? [] : [`limit ${String(limit)}%`];
-
-// The System's Harness process plots, closed until asked for: CPU cores per
-// process tree for the busy ones, then the idle ones folded under them, as on
-// the phone. Each plot keeps the gutter, so it stays on the shared axis. With
-// no Harness process in the window, there is nothing to disclose.
-function HarnessProcesses({
-  bucketMs,
-  edges,
-  processes,
-  window,
-}: {
-  bucketMs: number;
-  edges: SystemDetail['edges'];
-  processes: SystemDetail['processes'];
-  window: Window;
-}) {
-  if (processes.length === 0) {
-    return null;
-  }
-  const { active, idle } = splitIdleProcesses(processes);
-  return (
-    <MoreItems label="Harness processes" scrolls={false}>
-      <section aria-label="Harness processes" className={cn(GUTTER, 'pt-1')}>
-        <p className="mb-1.5 text-[13px] text-muted-foreground">
-          CPU cores per process tree
-          {bucketMs > 5 * 60_000 && `, ${bucketWords(bucketMs)}, from 5-minute rollups`}
-        </p>
-        <DetailTrack>
-          <ProcessPlot
-            bucketMs={bucketMs}
-            edges={edges}
-            processes={active}
-            scaleBeside
-            window={window}
-          />
-        </DetailTrack>
-      </section>
-      {idle.length > 0 && (
-        <MoreItems label={idleProcessesLabel(idle.length)} scrolls={false}>
-          <div className={cn(GUTTER, 'pt-1')}>
-            <DetailTrack>
-              <ProcessPlot
-                bucketMs={bucketMs}
-                edges={edges}
-                processes={idle}
-                scaleBeside
-                window={window}
-              />
-            </DetailTrack>
-          </div>
-        </MoreItems>
-      )}
-    </MoreItems>
-  );
-}
-
-// The wide System page: one card stacking CPU busy, the agent Sessions, memory,
-// load, and the Conditions and changes on one time axis, with the pinned sample
-// across them; the sample's inspector, the open Conditions, Services, and jobs
-// in a rail beside them; and the disks, the installed Harnesses, and the
-// maintenance line under them. Over 30 d and 1 y the charts draw wider buckets
+// The wide System page: one card stacking CPU and memory, the agent Sessions,
+// the Harness processes, load, and the Conditions and changes on one time
+// axis, with the pinned sample across them and each chart's reading at it;
+// the sample's inspector, the open Conditions, Services, and jobs in a rail
+// beside them; and the disks, the installed Harnesses, and the maintenance
+// line under them. CPU and memory start overlaid on one percent scale and the
+// Harnesses in a lane each; `layouts` holds each group's choice and
+// `onLayout` changes one. Over 30 d and 1 y the charts draw wider buckets
 // with their low–high bands, the Sessions as cost bars, and the Conditions
 // folded to one row per kind, and the inspector shows the pinned bucket.
 export function SystemOverview({
@@ -157,7 +100,9 @@ export function SystemOverview({
   bucket,
   detail,
   failed,
+  layouts,
   loading,
+  onLayout,
   onSelect,
   recorded,
   sample,
@@ -169,19 +114,23 @@ export function SystemOverview({
   bucket: BucketInspection | null;
   detail: SystemDetail;
   failed: boolean;
+  layouts: Record<ChartGroup, ChartLayout>;
   loading: boolean;
+  onLayout: (group: ChartGroup, layout: ChartLayout) => void;
   onSelect: (t: number) => void;
   recorded: Recorded;
   sample: SampleInspection | null;
 }) {
   const timeZone = useTimeZone();
-  const window = { from: detail.from, to: detail.to };
-  const { bucketMs, edges, latest, limitPercent, long, range } = detail;
+  const track = systemTrack(detail, timeZone);
+  const { window } = track;
+  const { bucketMs, edges, latest, long, range } = detail;
   const longRange = isLongRange(range) ? range : undefined;
   const banded = longRange === undefined ? [] : ['average, low–high band'];
+  const bucketNote =
+    longRange === undefined ? undefined : `${bucketWords(bucketMs)}, from 5-minute rollups`;
   // The pinned bucket's middle, or the pinned sample.
   const selected = bucket === null ? sample?.t : binMiddle(bucket, window);
-  const sampleX = selected === undefined ? undefined : pinnedX(selected, window);
   const total = latest === undefined ? undefined : formatGiB(latest.memoryTotalBytes);
   return (
     <>
@@ -194,6 +143,13 @@ export function SystemOverview({
               longRange === undefined ? undefined : { ['--chart-gutter' as string]: LONG_GUTTER }
             }
           >
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+              <p className="text-xs text-muted-foreground">
+                {longRange === undefined ? '5-minute averages' : bucketWords(bucketMs)} · CPU
+                low–high band
+              </p>
+              <BreakKey breaks={track.breaks} />
+            </div>
             <DetailAxis
               at={at}
               bucketMs={bucketMs}
@@ -202,45 +158,30 @@ export function SystemOverview({
               selected={selected}
               window={window}
             >
-              <Chart
-                note={[
-                  'average, low–high band',
-                  ...(longRange === undefined ? [] : [bucketWords(bucketMs)]),
-                  ...limitWords(limitPercent?.cpu),
-                ].join(' · ')}
-                title="CPU busy"
-              >
-                <DetailTrack>
-                  <GapShades
-                    gaps={detail.gaps}
-                    labelHeight={140}
-                    sleeps={detail.sleeps}
-                    window={window}
-                  />
-                  <CpuPlot
-                    scaleBeside
-                    bucketMs={bucketMs}
-                    buckets={detail.cpu}
-                    edges={edges}
-                    height={140}
-                    label="CPU busy"
-                    limits={
-                      limitPercent === undefined
-                        ? []
-                        : [
-                            {
-                              color: LEVEL_STROKE.note,
-                              label: `${String(limitPercent.cpu)}% limit`,
-                              value: limitPercent.cpu,
-                            },
-                          ]
-                    }
-                    window={window}
-                  />
-                </DetailTrack>
-              </Chart>
+              <div className="pb-3">
+                <CpuMemoryGroup
+                  colors={resourceColors(resourceLevels(attention))}
+                  detail={detail}
+                  frame="card"
+                  heights={{ overlay: 180, separate: [120, 96] }}
+                  layout={layouts.cpuMemory}
+                  note={bucketNote}
+                  onLayout={(layout) => {
+                    onLayout('cpuMemory', layout);
+                  }}
+                  track={track}
+                />
+              </div>
               {long === undefined || longRange === undefined ? (
-                <Chart aside={<HarnessLegend sessions={detail.sessions} />} title="Agent Sessions">
+                <Chart
+                  aside={
+                    <span className="flex flex-wrap items-center gap-x-4">
+                      <HarnessLegend sessions={detail.sessions} />
+                      <SessionsReading bucketMs={bucketMs} sessions={detail.sessions} />
+                    </span>
+                  }
+                  title="Agent Sessions"
+                >
                   <SessionLanes sessions={detail.sessions} system={detail.name} window={window} />
                 </Chart>
               ) : (
@@ -252,33 +193,18 @@ export function SystemOverview({
                   <CostBars scaleBeside costs={long.costs} edges={long.dayEdges} window={window} />
                 </Chart>
               )}
-              <HarnessProcesses
-                bucketMs={bucketMs}
-                edges={edges}
-                processes={detail.processes}
-                window={window}
-              />
-              <Chart
-                note={[
-                  ...(total === undefined ? [] : [`of ${total} GiB`]),
-                  ...banded,
-                  ...limitWords(limitPercent?.memory),
-                ].join(' · ')}
-                title="Memory used"
-              >
-                <DetailTrack>
-                  <MemoryPlot
-                    scaleBeside
-                    band={longRange !== undefined}
-                    bucketMs={bucketMs}
-                    buckets={detail.memory}
-                    edges={edges}
-                    height={110}
-                    limitPercent={limitPercent?.memory}
-                    window={window}
-                  />
-                </DetailTrack>
-              </Chart>
+              <div className="border-t py-3">
+                <HarnessGroup
+                  detail={detail}
+                  frame="card"
+                  layout={layouts.harnesses}
+                  note={bucketNote}
+                  onLayout={(layout) => {
+                    onLayout('harnesses', layout);
+                  }}
+                  track={track}
+                />
+              </div>
               <Chart
                 note={[
                   ...(detail.cpuCores === undefined ? [] : [coreCountNote(detail.cpuCores)]),
@@ -287,6 +213,7 @@ export function SystemOverview({
                 title="Load (1 min)"
               >
                 <DetailTrack>
+                  <AxisBreaks breaks={track.breaks} timeZone={timeZone} window={window} />
                   <LoadPlot
                     scaleBeside
                     band={longRange !== undefined}
@@ -314,37 +241,16 @@ export function SystemOverview({
               )}
               <div className={GUTTER}>
                 <SampleSlider>
-                  <TimeAxis
-                    bare
-                    ticks={timeZone === undefined ? [] : axisTicks(detail.range, window, timeZone)}
-                    window={window}
-                  >
-                    {selected !== undefined && sampleX !== undefined && (
-                      <span
-                        className={cn(
-                          'absolute -top-px rounded bg-select px-2 font-semibold whitespace-nowrap text-background',
-                          sampleX > 90 && '-translate-x-full',
-                          sampleX >= 10 && sampleX <= 90 && '-translate-x-1/2',
-                        )}
-                        style={{ left: `${String(sampleX)}%` }}
-                      >
-                        {bucket === null ? (
-                          <DateTime at={selected} format="clock" />
-                        ) : (
-                          <InZone>
-                            {(zone) =>
-                              bucket.bucketMs >= DAY_MS
-                                ? formatDate(bucket.t, zone)
-                                : `${formatDate(bucket.t, zone)} ${formatClock(bucket.t, zone)}`
-                            }
-                          </InZone>
-                        )}
-                      </span>
-                    )}
+                  <TimeAxis bare ticks={track.ticks} window={window}>
+                    <SystemPinLabel range={detail.range} />
                   </TimeAxis>
                 </SampleSlider>
               </div>
             </DetailAxis>
+            <p className="mt-2 border-t pt-2 text-xs text-muted-foreground">
+              Press or drag across a chart to pin a time; on the time axis, the arrow keys step a
+              bucket. Lines that move together share a time, not necessarily a cause.
+            </p>
             {latest !== undefined && (
               <p className="sr-only">
                 Last sample: CPU busy {percent(latest.cpuBusyPercent)}, memory{' '}

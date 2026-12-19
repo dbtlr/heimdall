@@ -46,7 +46,15 @@ On a wide screen, **Overview** aligns the charts and the inspector. On a phone, 
 | 30 d | 3 local hours | A bucket of samples |
 | 1 y | 1 local day | A bucket of samples |
 
-A sample link opens the shortest range that contains it. The URL keeps `tab`, `range`, `at`, and the viewer’s time zone in `zone`. Switching Systems keeps the range and tab but clears the selection. On phones, the inspector opens in a sheet. **Close** or Escape dismisses it.
+A sample link opens the shortest range that contains it. The URL keeps `tab`, `range`, `at`, and the viewer’s time zone in `zone`. Switching Systems keeps the range, the tab, and both chart layouts but clears the selection. On phones, the inspector opens in a sheet. **Close** or Escape dismisses it. **Inspect** names the sample time, or the bucket’s span over a long range, that the sheet opens.
+
+### Chart groups and readings
+
+**CPU and memory** starts on one 0–100% chart. CPU busy is a solid line over its low-to-high band, and memory used is a dashed line for its share of the System’s memory. Each resource keeps its own limit line, and only its own Condition colors its trace. **Separate** draws CPU in percent and memory in GiB on charts of their own. **Harness processes** starts with one labelled lane for each Harness, on one scale in cores. **Overlay** draws them on one chart and tells the Harnesses apart by dashes as well as color. A Harness without its own color is gray.
+
+Each group keeps its own choice. The address holds a choice that differs from the default as `cpuMemory=separate` or `harnesses=overlay`, so Back, a refresh, and another System keep it, and changing one group leaves the other group, the pin, and the range alone.
+
+Every chart shares one time axis. Pressing or dragging across a chart moves the line and the readings beside each chart. Releasing pins that time. The line and the time axis’s label stay at the pinned time, even in a gap, while **Inspect** names the sample nearest it. On the time axis, the arrow keys step one bucket. Each reading shows the bucket that holds the time: the CPU average with its low-to-high range, memory in percent and GiB, each Harness’s cores summed over its processes with their count, and how many Sessions had a stretch in those 5 minutes, a single request included. A Harness reads **No process** where none of its processes has a point in the bucket, and **No reading** where its processes were sampled there too seldom to measure. Where the Hub has no reading, a reading says **No Reports**, or **Asleep** only for the time since a sleeping System was last heard from. A dash marks any other bucket without a reading. Earlier gaps stay hatched as missing Reports, even on a System that sleeps. Lines that rise together share a time, not necessarily a cause.
 
 ### Short ranges
 
@@ -62,7 +70,7 @@ The Hub keeps raw Vitals for 14 days. Long ranges use rollups throughout the cha
 
 - CPU, memory, and one-minute load show the average and the low-to-high range.
 - Agent bars show daily list-price cost by Harness. A three-hour selection distinguishes the cost in the bucket from the day’s cost.
-- The busiest eight Harness processes have separate CPU lines. The remaining processes share a total. The inspector includes CPU-hours and peak resident memory.
+- The busiest eight Harness processes have separate CPU lines. The remaining processes share a total in their own gray lane. The inspector includes CPU-hours and peak resident memory.
 - Service changes group by day over 30 days and by week over a year. A Monday starts a new week. The Hub normally removes completed Service stops after 90 days.
 - A decrease in the minimum uptime between rollups suggests a reboot. The first rollup can also show a reboot if uptime is under five minutes. Uptime continues during sleep.
 

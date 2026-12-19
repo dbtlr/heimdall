@@ -14,7 +14,7 @@ export type PlotLimit = { color: string; label: string; value: number };
 // The percentages a CPU or memory plot shows, 0 at the bottom to 100 at the top.
 export const PERCENT_DOMAIN: Domain = [0, 100];
 
-const percentLabel = (value: number): string => String(Math.round(value));
+const percentLabel = (value: number): string => `${String(Math.round(value))}%`;
 
 // A vertical gradient of `color`, strong at the top and clear at the bottom,
 // for the area under a plot's line. The fill is `url(#<id>)`. It lives in its
