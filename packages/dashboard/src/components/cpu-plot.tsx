@@ -72,6 +72,7 @@ function BucketTooltip({
 export function CpuPlot({
   bucketMs = BUCKET_MS,
   buckets,
+  color = PLOT_COLOR,
   edges,
   height = 46,
   limits = [],
@@ -81,6 +82,8 @@ export function CpuPlot({
 }: {
   bucketMs?: number;
   buckets: readonly CpuBucket[];
+  // The trace's color: neutral unless a CPU Condition gives it its level's.
+  color?: string | undefined;
   edges?: readonly number[] | undefined;
   height?: number;
   limits?: readonly PlotLimit[];
@@ -91,7 +94,7 @@ export function CpuPlot({
   const fill = usePlotGradientId();
   return (
     <ScaledPlot beside={scaleBeside} domain={PERCENT_DOMAIN} height={height} limits={limits}>
-      <PlotGradient color={PLOT_COLOR} id={fill} />
+      <PlotGradient color={color} id={fill} />
       <ChartContainer
         aria-label={label}
         className="aspect-auto w-full"
@@ -100,7 +103,11 @@ export function CpuPlot({
         role="img"
         style={{ height }}
       >
-        <ComposedChart data={cpuSeries(buckets, bucketMs, edges)} margin={NO_MARGIN}>
+        <ComposedChart
+          accessibilityLayer={false}
+          data={cpuSeries(buckets, bucketMs, edges)}
+          margin={NO_MARGIN}
+        >
           <XAxis
             allowDataOverflow
             dataKey="t"
@@ -130,7 +137,7 @@ export function CpuPlot({
           <Area
             activeDot={false}
             dataKey="band"
-            fill={PLOT_COLOR}
+            fill={color}
             fillOpacity={0.16}
             isAnimationActive={false}
             stroke="none"
@@ -140,7 +147,7 @@ export function CpuPlot({
             dataKey="average"
             dot={false}
             isAnimationActive={false}
-            stroke={PLOT_COLOR}
+            stroke={color}
             strokeWidth={1.5}
           />
         </ComposedChart>

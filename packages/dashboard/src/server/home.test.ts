@@ -99,7 +99,7 @@ const recordJob = async (h: Hub, system: string, name: string, exitStatus?: numb
 };
 
 describe('readHome', () => {
-  test('builds tiles with 24h CPU, gaps, and Service counts across active, restarted, asleep, quiet, and never_seen Systems', async () => {
+  test('builds tiles with the six hours of CPU Fleet rows show, gaps, and Service counts across active, restarted, asleep, quiet, and never_seen Systems', async () => {
     await using h = await startHub();
     const times = [NOW - 2 * HOUR, NOW - 2 * HOUR + 15_000, NOW - 30 * MINUTE];
     await hear(h, 'server-1', { down: ['api'], times, up: ['web', 'db'] });
@@ -113,10 +113,10 @@ describe('readHome', () => {
 
     const initial = await home(h);
     const [laptop, server] = initial.lanes;
-    expect(initial.from).toBe(NOW - DAY);
+    expect(initial.from).toBe(NOW - 6 * HOUR);
     expect(server?.services).toEqual({ total: 3, unknown: 1, up: 2 });
     expect(server?.cpu.map(({ t }) => t)).toEqual([NOW - 2 * HOUR, NOW - 30 * MINUTE]);
-    expect(server?.gaps[0]).toEqual({ from: NOW - DAY, to: NOW - 2 * HOUR });
+    expect(server?.gaps[0]).toEqual({ from: NOW - 6 * HOUR, to: NOW - 2 * HOUR });
     expect(laptop).toMatchObject({
       cpu: [],
       services: { total: 0, unknown: 0, up: 0 },

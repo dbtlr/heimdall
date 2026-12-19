@@ -3,6 +3,7 @@ import type { SearchSchemaInput } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 
+import type { Pin } from '../components/activity-list.tsx';
 import { FleetBoardView } from '../components/fleet-board.tsx';
 import { FleetTiles } from '../components/fleet-tiles.tsx';
 import { AgentsCard } from '../components/home-agents.tsx';
@@ -10,16 +11,17 @@ import { ChangesCard, JobsCard, MaintenanceCardView } from '../components/home-c
 import { HomeVerdictCard } from '../components/home-verdict.tsx';
 import { NeedsAttention } from '../components/needs-attention.tsx';
 import { UnpairedLink } from '../components/unpaired-link.tsx';
-import { validZone } from '../lib/agents-search.ts';
+import { pinWithin } from '../lib/activity-moment.ts';
+import { fleetSearch } from '../lib/fleet-search.ts';
 import { tileOrder } from '../lib/fleet-tile.ts';
 import { maintenanceCard } from '../lib/home-maintenance.ts';
 import { homeFigures, homeVerdict } from '../lib/home.ts';
 import { contentFrame } from '../lib/layout.ts';
-import { unpairedFromSearch } from '../lib/unpaired.ts';
+import { useDesktopWide } from '../lib/use-desktop-wide.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import { DESKTOP_MEDIA, isDesktopWide, landingReads } from '../lib/viewport.ts';
 import { getFleetBoard } from '../server/fleet-board-fn.ts';
-import type { FleetBoard } from '../server/fleet-board-types.ts';
+import type { FleetBoard, FleetView } from '../server/fleet-board-types.ts';
 import { getHome } from '../server/home-fn.ts';
 import type { Home as HomeData } from '../server/home-types.ts';
 
@@ -27,10 +29,9 @@ type LandingDeps = {
   disks: boolean;
   exceptions: boolean;
   unpaired: boolean;
+  view: FleetView;
   zone: string | undefined;
 };
-
-const all = (value: unknown) => (value === 'all' ? ('all' as const) : undefined);
 
 export const Route = createFileRoute('/')({
   component: Landing,
@@ -49,6 +50,7 @@ export const Route = createFileRoute('/')({
               all: { disks: deps.disks, exceptions: deps.exceptions },
               timeZone: deps.zone,
               unpaired: deps.unpaired,
+              view: deps.view,
             },
           })
         : Promise.resolve(undefined),
@@ -59,26 +61,21 @@ export const Route = createFileRoute('/')({
     disks: search.disks === 'all',
     exceptions: search.exceptions === 'all',
     unpaired: search.unpaired === true,
+    view: search.view ?? ('systems' as const),
     zone: search.zone,
   }),
-  // `unpaired` is true or absent. `zone` is the viewer's time zone, which the
-  // page adds once the browser tells it, as the Agents page does; agent work
-  // is counted in it. `exceptions` and `disks` are `all` when Fleet lists that
-  // list whole. The page has no range, so an older link that names one opens
-  // it as it is.
+  // See fleetSearch for what each parameter holds.
   validateSearch: (
     search: {
       disks?: unknown;
       exceptions?: unknown;
+      pin?: unknown;
+      pinOn?: unknown;
       unpaired?: unknown;
+      view?: unknown;
       zone?: unknown;
     } & SearchSchemaInput,
-  ) => ({
-    disks: all(search.disks),
-    exceptions: all(search.exceptions),
-    unpaired: unpairedFromSearch(search) || undefined,
-    zone: validZone(search.zone),
-  }),
+  ) => fleetSearch(search),
 });
 
 // Reads the page again when the window crosses 1024 px, so the layout it
@@ -99,7 +96,8 @@ const useReadOnLayoutChange = () => {
 
 // The landing page: the phone Home briefing below 1024 px and the Fleet board
 // from there, each from its own read, with the way to the unpaired Systems'
-// history under both.
+// history under both. The server and hydration render both, and CSS shows
+// one; then only the one the window shows stays mounted.
 function Landing() {
   const { board, home } = Route.useLoaderData();
   const search = Route.useSearch();
@@ -116,10 +114,12 @@ function Landing() {
     }
   }, [navigate, search.zone, timeZone]);
   const showUnpaired = search.unpaired === true;
+  // Once the browser knows its width, the layout it hides leaves the page.
+  const shown = landingReads(useDesktopWide());
   return (
     <main className={`${contentFrame('wide')} pb-8`}>
       <div className="lg:hidden">
-        {home !== undefined && (
+        {shown.home && home !== undefined && (
           <Home
             footer={<UnpairedLink count={home.unpairedCount} shown={showUnpaired} />}
             home={home}
@@ -129,7 +129,7 @@ function Landing() {
         )}
       </div>
       <div className="hidden lg:block">
-        {board !== undefined && (
+        {shown.board && board !== undefined && (
           <Board board={board} search={search} showUnpaired={showUnpaired} timeZone={timeZone} />
         )}
       </div>
@@ -144,16 +144,38 @@ function Board({
   timeZone,
 }: {
   board: FleetBoard;
-  search: { disks: 'all' | undefined; exceptions: 'all' | undefined };
+  search: {
+    disks: 'all' | undefined;
+    exceptions: 'all' | undefined;
+    pin: number | undefined;
+    pinOn: string | undefined;
+    view: FleetView | undefined;
+  };
   showUnpaired: boolean;
   timeZone: string | undefined;
 }) {
+  const navigate = Route.useNavigate();
   // Agent work read in another zone than the browser's waits for its own.
   const agents = board.agents?.timeZone === timeZone ? board.agents : undefined;
+  // A pin off the six hours, from an old link or a refresh hours later, is none.
+  const pin = pinWithin<Pin>(
+    search.pin === undefined ? undefined : { at: search.pin, system: search.pinOn },
+    { from: board.from, to: board.now },
+  );
+  const setPin = (next: Pin | undefined) => {
+    void navigate({
+      replace: true,
+      resetScroll: false,
+      search: (previous) => ({ ...previous, pin: next?.at, pinOn: next?.system }),
+    });
+  };
   return (
     <FleetBoardView
       board={{ ...board, agents }}
       expanded={{ disks: search.disks === 'all', exceptions: search.exceptions === 'all' }}
+      onPin={setPin}
+      pin={pin}
+      view={search.view ?? 'systems'}
       footer={
         <div className="mt-4">
           <UnpairedLink count={board.unpairedCount} shown={showUnpaired} />

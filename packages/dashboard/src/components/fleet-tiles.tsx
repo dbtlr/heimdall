@@ -13,6 +13,7 @@ import { formatSpanShort, silenceLeft } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import { QUIET_AFTER_MS } from '../server/fleet-overview-types.ts';
 import type { CpuBucket, Gap, SystemGlance } from '../server/fleet-overview-types.ts';
+import { TILE_HISTORY_MS } from '../server/home-types.ts';
 import type { TileGlance } from '../server/home-types.ts';
 import type { SessionKey } from '../server/session-view-types.ts';
 import {
@@ -193,7 +194,8 @@ export function CpuSparkline({
   );
 }
 
-// A tile's CPU over the last day, colored by its CPU Condition only.
+// A tile's CPU over the last six hours, the Fleet rows' window, colored by its
+// CPU Condition only.
 function TileSparkline({
   from,
   now,
@@ -209,7 +211,7 @@ function TileSparkline({
         dimmed={tile.asleep}
         from={from}
         gaps={tile.lane.gaps}
-        hours={24}
+        hours={TILE_HISTORY_MS / 3_600_000}
         latest={tile.lane.latest?.cpuBusyPercent}
         level={cpuTraceLevel(tile)}
         now={now}

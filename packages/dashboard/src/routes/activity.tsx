@@ -1,19 +1,16 @@
 import { createFileRoute } from '@tanstack/react-router';
 import type { SearchSchemaInput } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
 
 import { ActivityAxis } from '../components/activity-axis.tsx';
 import { ActivityRangePicker, KindChips, SystemSelect } from '../components/activity-filters.tsx';
 import { ActivityList } from '../components/activity-list.tsx';
 import type { Pin } from '../components/activity-list.tsx';
-import { PinnedMomentCard } from '../components/pinned-moment.tsx';
-import type { MomentRead } from '../components/pinned-moment.tsx';
+import { PinnedMomentCard, useMomentRead } from '../components/pinned-moment.tsx';
 import { pinWithin } from '../lib/activity-moment.ts';
 import { activityCounts, activitySearch, filterActivity, groupActivity } from '../lib/activity.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { getActivity } from '../server/activity-fn.ts';
 import type { ActivityRange } from '../server/activity-types.ts';
-import { getPinnedMoment } from '../server/pinned-moment-fn.ts';
 
 export const Route = createFileRoute('/activity')({
   component: ActivityPage,
@@ -21,38 +18,15 @@ export const Route = createFileRoute('/activity')({
   loader: ({ deps }: { deps: { range: ActivityRange } }) => getActivity({ data: deps }),
   loaderDeps: ({ search }) => ({ range: search.range }),
   validateSearch: (
-    search: { kind?: unknown; range?: unknown; system?: unknown } & SearchSchemaInput,
+    search: {
+      kind?: unknown;
+      pin?: unknown;
+      pinOn?: unknown;
+      range?: unknown;
+      system?: unknown;
+    } & SearchSchemaInput,
   ) => activitySearch(search),
 });
-
-// What the pinned moment holds, read when the pin moves; undefined pin reads nothing.
-const useMomentRead = (pin: Pin | undefined): MomentRead => {
-  const [read, setRead] = useState<{ key: string; result: MomentRead } | undefined>();
-  const key = pin === undefined ? undefined : `${String(pin.at)}@${pin.system ?? ''}`;
-  useEffect(() => {
-    if (pin === undefined || key === undefined) {
-      return undefined;
-    }
-    let current = true;
-    const load = async () => {
-      try {
-        const moment = await getPinnedMoment({ data: pin });
-        if (current) {
-          setRead({ key, result: { moment, state: 'ready' } });
-        }
-      } catch {
-        if (current) {
-          setRead({ key, result: { state: 'failed' } });
-        }
-      }
-    };
-    void load();
-    return () => {
-      current = false;
-    };
-  }, [key, pin?.at, pin?.system]);
-  return read !== undefined && read.key === key ? read.result : { state: 'loading' };
-};
 
 function ActivityPage() {
   const { bucketMs, events, from, lanes, now, range, unpaired } = Route.useLoaderData();

@@ -34,7 +34,7 @@ A drag, arrow key on the lane, change mark, or timestamp in the list can pin a m
 - **Sessions** include work across the fleet. A Session counts while a stretch is in progress and for five minutes after its last request. Duration and list-price cost cover the whole Session. A phone shows the summary.
 - **Vitals** use the newest sample on the selected System at or before the pin, up to 15 minutes earlier. If that sample is missing, the dashboard uses the five-minute rollup that contains the pin, when available.
 
-The Activity URL keeps `range`, `kind`, `system`, `pin`, and `pinOn`. The page ignores a pin outside its range. The old `/timeline` address forwards to Activity with its System filter. The old `/compare` address opens seven days for `range=7d`, otherwise 24 hours.
+The Activity URL keeps `range`, `kind`, `system`, `pin`, and `pinOn`. The page ignores a pin outside its range. Fleet’s [**Trends**](dashboard.md#fleet-board) pins a moment the same way over its six hours. Its card links to Activity over 24 hours, pinned at the same moment, for the changes. The old `/timeline` address forwards to Activity with its System filter. The old `/compare` address opens seven days for `range=7d`, otherwise 24 hours.
 
 ## System charts and the inspector
 

@@ -13,6 +13,7 @@ import {
 import type { SQL } from 'bun';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import { fleetSearch } from '../lib/fleet-search.ts';
 import { getFleetBoard } from '../server/fleet-board-fn.ts';
 import { readFleetBoard } from '../server/fleet-board.ts';
 import type { FleetInput } from '../server/fleet-board.ts';
@@ -216,4 +217,66 @@ test('unpaired history keeps its address on both layouts', async () => {
   const { desktop, phone } = layouts(html(await routerAt('/?unpaired=true')));
   expect(desktop).toContain('Unpaired, history kept');
   expect(phone).toContain('Unpaired, history kept');
+});
+
+// What Trends draws on the desktop layout: its lanes, pin lines and stretches,
+// and whether the Systems table shows instead.
+const drawn = (markup: string) => {
+  const { desktop } = layouts(markup);
+  return {
+    lanes: [...desktop.matchAll(/data-trend-lane="([^"]+)"/gu)].map(([, name]) => name),
+    pins: [...desktop.matchAll(/data-pin-line[^>]*style="([^"]*)"/gu)].map(([, style]) => style),
+    stretches: [...desktop.matchAll(/data-stretch="[^"]*"[^>]*style="([^"]*)"/gu)].map(
+      ([, style]) => style?.replace(/background-color:[^;]*;?/u, '').replace(/;$/u, ''),
+    ),
+    table: desktop.includes('<table'),
+  };
+};
+
+test('Trends keeps its view and pin through detail, Back and a refresh, ignores a pin off its six hours, and an unknown view opens Systems', async () => {
+  await using h = await withFailedBackup();
+  // A Session that began before the six hours and ran into them.
+  const minutes = Array.from({ length: 41 }, (_, index) => (-380 + index) * 60);
+  await timeline(NOW).addSession(h.db.sql, {
+    id: 'crossing',
+    requests: minutes,
+    system: 'server-1',
+  });
+  const pinAt = NOW - 3 * HOUR;
+  const trends = `/?view=trends&pin=${String(pinAt)}&pinOn=server-1`;
+
+  // Opened server-1 from Trends, then Back.
+  const router = await routerAt(trends, '/systems/server-1');
+  router.history.back();
+  await router.load();
+  expect(router.state.location.search).toMatchObject({
+    pin: pinAt,
+    pinOn: 'server-1',
+    view: 'trends',
+  });
+  const expected = {
+    lanes: ['laptop-1', 'server-1'],
+    pins: ['left:50%', 'left:50%'],
+    stretches: [`left:0%;width:${String((20 / 360) * 100)}%`],
+    table: false,
+  };
+  expect(drawn(html(router))).toEqual(expected);
+
+  // A refresh reads the board again in the same view, with the same pin.
+  await router.invalidate();
+  expect(drawn(html(router))).toEqual(expected);
+
+  const stale = await routerAt(`/?view=trends&pin=${String(NOW - 7 * HOUR)}`);
+  expect(drawn(html(stale)).pins).toEqual([]);
+
+  // An unknown view opens the Systems rows, and only Trends keeps a pin.
+  expect(fleetSearch({ pin: pinAt, view: 'timeline' })).toMatchObject({
+    pin: undefined,
+    view: undefined,
+  });
+  expect(fleetSearch({ pin: String(pinAt), pinOn: 'server-1', view: 'trends' })).toMatchObject({
+    pin: pinAt,
+    pinOn: 'server-1',
+    view: 'trends',
+  });
 });

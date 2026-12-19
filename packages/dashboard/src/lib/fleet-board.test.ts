@@ -202,6 +202,7 @@ const row = (more: Partial<FleetSystemRow> = {}): FleetSystemRow => ({
   silencedUntil: undefined,
   sleeps: false,
   status: 'up',
+  stretches: undefined,
   ...more,
 });
 

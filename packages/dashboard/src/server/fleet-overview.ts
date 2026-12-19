@@ -25,7 +25,6 @@ export const parseGlanceInput = (input: unknown): { unpaired: boolean } => ({
 
 const MINUTE_MS = 60_000;
 export const BUCKET_MS = 5 * MINUTE_MS;
-const DAY_MS = 24 * 60 * MINUTE_MS;
 
 // The start of the 5-minute bucket holding `t`. The Hub aligns buckets to
 // 2000-01-01 UTC, a whole number of 5 minutes after the epoch, so the epoch
@@ -179,9 +178,8 @@ export const toMark = (row: ConditionRow, transitions: ConditionTransition[]): C
 });
 
 // The stretches of `systems` that overlap `from` to `to`, each with its
-// Session's place and cost, by System and start. Stretches name their System
-// and a range of `started_at`, which keeps the view cheap.
-// A stretch that started over a day before `from` is left out.
+// Session's place and cost, by System and start. The end-time index finds
+// stretches that reach the window, however long ago they started.
 // A Session's totals price every request it made, and its repository is a
 // lookup of its process, so each Session is looked up once, however many
 // stretches it has; OFFSET 0 keeps that a lookup per Session, since PostgreSQL
@@ -194,8 +192,7 @@ export const readStretches = (
     SELECT system, harness, source, session_id, started_at, ended_at, link
     FROM insight.session_stretches
     WHERE system IN ${sql(systems)}
-      AND started_at BETWEEN ${new Date(from - DAY_MS)} AND ${new Date(to)}
-      AND ended_at >= ${new Date(from)}
+      AND ended_at >= ${new Date(from)} AND started_at <= ${new Date(to)}
   ), sessions AS MATERIALIZED (
     SELECT k.harness, k.system, k.source, k.session_id,
            s.first_cwd, s.last_cwd, s.first_git_branch, s.last_git_branch, s.repository,

@@ -9,8 +9,9 @@ import type { AgentsSession, PeriodTotals } from './agents-overview-types.ts';
 import type { ConditionDetail } from './condition-detail-types.ts';
 import type { CpuBucket, FleetGlance, Gap, SystemGlance } from './fleet-overview-types.ts';
 
-// How far back a tile's CPU sparkline reaches.
-export const TILE_HISTORY_MS = 24 * 60 * 60_000;
+// How far back a tile's CPU sparkline reaches: the six hours of the Fleet
+// rows and Trends, so phone and desktop show one CPU window.
+export { BOARD_HISTORY_MS as TILE_HISTORY_MS } from './fleet-board-types.ts';
 
 // How far back Home counts a down Service's stops.
 export const STOPS_WINDOW_MS = 7 * 24 * 60 * 60_000;
@@ -24,7 +25,7 @@ export type TileGlance = SystemGlance & {
   services: { total: number; unknown: number; up: number };
 };
 
-// The Systems as tiles, each over the day that ends at `now`.
+// The Systems as tiles, each over the six hours that end at `now`.
 export type SystemTiles = FleetGlance<TileGlance> & { from: number };
 
 // The evidence Home shows for the item that needs the operator most, the one
