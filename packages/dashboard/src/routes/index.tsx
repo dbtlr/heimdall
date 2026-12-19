@@ -4,7 +4,8 @@ import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 
 import type { Pin } from '../components/activity-list.tsx';
-import { FleetBoardView } from '../components/fleet-board.tsx';
+import { DeliveryFailingLine, FleetBoardView } from '../components/fleet-board.tsx';
+import { EmptyFleetScene } from '../components/fleet-scenes.tsx';
 import { FleetTiles } from '../components/fleet-tiles.tsx';
 import { AgentsCard } from '../components/home-agents.tsx';
 import { ChangesCard, JobsCard, MaintenanceCardView } from '../components/home-cards.tsx';
@@ -16,7 +17,9 @@ import { fleetSearch } from '../lib/fleet-search.ts';
 import { tileOrder } from '../lib/fleet-tile.ts';
 import { maintenanceCard } from '../lib/home-maintenance.ts';
 import { homeFigures, homeVerdict } from '../lib/home.ts';
+import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { emptyFleet } from '../lib/unpaired.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import { DESKTOP_MEDIA, isDesktopWide, landingReads } from '../lib/viewport.ts';
@@ -33,29 +36,41 @@ type LandingDeps = {
   zone: string | undefined;
 };
 
+// Phone Home below 1024 px, Fleet from there, one snapshot each. The server
+// cannot see the width, so it reads both and CSS shows one; the browser reads
+// only the one its layout shows.
+const readLanding = keepReadings(async ({ deps }: { deps: LandingDeps }) => {
+  const reads = landingReads(isDesktopWide());
+  const [home, board] = await Promise.all([
+    reads.home
+      ? getHome({ data: { timeZone: deps.zone, unpaired: deps.unpaired } })
+      : Promise.resolve(undefined),
+    reads.board
+      ? getFleetBoard({
+          data: {
+            all: { disks: deps.disks, exceptions: deps.exceptions },
+            timeZone: deps.zone,
+            unpaired: deps.unpaired,
+            view: deps.view,
+          },
+        })
+      : Promise.resolve(undefined),
+  ]);
+  return { board, home };
+});
+
 export const Route = createFileRoute('/')({
   component: Landing,
-  // Phone Home below 1024 px, Fleet from there, one snapshot each. The server
-  // cannot see the width, so it reads both and CSS shows one; the browser
-  // reads only the one its layout shows.
-  loader: async ({ deps }: { deps: LandingDeps }) => {
+  // A refresh that fails keeps the readings on screen, which hold only the
+  // layout last read. When the window has crossed 1024 px since, the layout
+  // it shows now was never read, so the page fails as a first open does.
+  loader: async (call: Parameters<typeof readLanding>[0]) => {
+    const data = await readLanding(call);
     const reads = landingReads(isDesktopWide());
-    const [home, board] = await Promise.all([
-      reads.home
-        ? getHome({ data: { timeZone: deps.zone, unpaired: deps.unpaired } })
-        : Promise.resolve(undefined),
-      reads.board
-        ? getFleetBoard({
-            data: {
-              all: { disks: deps.disks, exceptions: deps.exceptions },
-              timeZone: deps.zone,
-              unpaired: deps.unpaired,
-              view: deps.view,
-            },
-          })
-        : Promise.resolve(undefined),
-    ]);
-    return { board, home };
+    if ((reads.home && data.home === undefined) || (reads.board && data.board === undefined)) {
+      throw new Error('The dashboard has not read this layout yet.');
+    }
+    return data;
   },
   loaderDeps: ({ search }) => ({
     disks: search.disks === 'all',
@@ -189,7 +204,9 @@ function Board({
 // Home, the briefing below 1024 px: the verdict, what needs attention, agent
 // work, a tile per paired System, then the maintenance that can wait, what
 // changed, and the jobs, and the ways on to Activity and the unpaired Systems,
-// stacked in that order.
+// stacked in that order. With no System paired, the keeper's scene takes the
+// page; with paired Systems yet to send a first Report, it replaces the verdict.
+// Failing alert delivery stays in a plain line under the scene.
 function Home({
   footer,
   home,
@@ -206,17 +223,52 @@ function Home({
   const agents = home.agents?.timeZone === timeZone ? home.agents : undefined;
   const running = agents?.running ?? [];
   const tiles = tileOrder(home.lanes, home.attention, now);
+  const empty = emptyFleet(home.lanes, home.unpairedCount);
+  const unpaired = showUnpaired && (
+    <section className="mt-4">
+      <h2 className="mb-3 text-base font-semibold">Unpaired, history kept</h2>
+      {home.unpairedLanes.length === 0 ? (
+        <p>No System is unpaired.</p>
+      ) : (
+        <FleetTiles
+          from={home.from}
+          now={now}
+          running={running}
+          tiles={tileOrder(home.unpairedLanes, home.attention, now)}
+        />
+      )}
+    </section>
+  );
+  if (empty !== undefined && empty.kind !== 'waiting') {
+    return (
+      <>
+        <div className="pt-3 sm:pt-3.5">
+          <EmptyFleetScene empty={empty} />
+        </div>
+        <DeliveryFailingLine className="mt-3" glance={home} />
+        {unpaired}
+        {footer}
+      </>
+    );
+  }
   return (
     <>
       <h1 className="sr-only">Home</h1>
       <div className="flex flex-col gap-3 pt-3 sm:gap-3.5 sm:pt-3.5">
-        <HomeVerdictCard
-          agents={
-            agents === undefined ? undefined : { running: running.length, today: agents.today }
-          }
-          figures={homeFigures(home)}
-          verdict={homeVerdict(home)}
-        />
+        {empty === undefined ? (
+          <HomeVerdictCard
+            agents={
+              agents === undefined ? undefined : { running: running.length, today: agents.today }
+            }
+            figures={homeFigures(home)}
+            verdict={homeVerdict(home)}
+          />
+        ) : (
+          <>
+            <EmptyFleetScene empty={empty} heading="h2" />
+            <DeliveryFailingLine glance={home} />
+          </>
+        )}
         <NeedsAttention
           attention={home.attention}
           lastCleared={home.lastCleared}
@@ -248,21 +300,7 @@ function Home({
       >
         Activity on one time axis →
       </Link>
-      {showUnpaired && (
-        <section className="mt-4">
-          <h2 className="mb-3 text-base font-semibold">Unpaired, history kept</h2>
-          {home.unpairedLanes.length === 0 ? (
-            <p>No System is unpaired.</p>
-          ) : (
-            <FleetTiles
-              from={home.from}
-              now={now}
-              running={running}
-              tiles={tileOrder(home.unpairedLanes, home.attention, now)}
-            />
-          )}
-        </section>
-      )}
+      {unpaired}
       {footer}
     </>
   );

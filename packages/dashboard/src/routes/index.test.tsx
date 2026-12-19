@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, mock, test } from 'bun:test';
 
-import { NOW, push, report, startHub, timeline } from '@heimdall/hub/testing';
+import { NOW, push, report, startHub, timeline, unpair } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 import {
   createMemoryHistory,
@@ -14,6 +14,7 @@ import type { SQL } from 'bun';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { fleetSearch } from '../lib/fleet-search.ts';
+import { keepReadingsOf } from '../lib/kept-readings.ts';
 import { getFleetBoard } from '../server/fleet-board-fn.ts';
 import { readFleetBoard } from '../server/fleet-board.ts';
 import type { FleetInput } from '../server/fleet-board.ts';
@@ -57,7 +58,7 @@ const routerAt = async (...path: [string, ...string[]]) => {
   const { Route } = await import('./index.tsx');
   const root = createRootRoute({
     component: Outlet,
-    loader: async (): Promise<RootData> => {
+    loader: async (_load): Promise<RootData> => {
       await Promise.resolve();
       return { count: 0, fleet: undefined, hubVersion: undefined };
     },
@@ -212,12 +213,78 @@ test('a failure counts the same on both layouts, leads to its runs, and after a 
   expect(cleared.phone).toContain('Everything is healthy.');
 });
 
+test('crossing 1024 px while reads fail fails the layout never read, rather than showing it empty', async () => {
+  await using _h = await withFailedBackup();
+  for (const [from, to] of [
+    [false, true],
+    [true, false],
+  ] as const) {
+    let desktop = from;
+    Object.defineProperty(globalThis, 'matchMedia', {
+      configurable: true,
+      value: () => ({ matches: desktop }),
+    });
+    try {
+      // oxlint-disable-next-line no-await-in-loop -- each width's page reads in turn.
+      const router = await routerAt('/');
+      keepReadingsOf(router);
+      const outageFrom = database;
+      database = undefined;
+      desktop = to;
+
+      // oxlint-disable-next-line no-await-in-loop -- as above.
+      await router.invalidate({ filter: (match) => match.routeId === '/' });
+
+      expect(router.state.matches.find((match) => match.routeId === '/')?.status).toBe('error');
+      database = outageFrom;
+    } finally {
+      Reflect.deleteProperty(globalThis, 'matchMedia');
+    }
+  }
+});
+
 test('unpaired history keeps its address on both layouts', async () => {
   await using _h = await withFailedBackup();
   const { desktop, phone } = layouts(html(await routerAt('/?unpaired=true')));
   expect(desktop).toContain('Unpaired, history kept');
   expect(phone).toContain('Unpaired, history kept');
 });
+
+// A Hub whose alert delivery has failed for two hours, with the two paired
+// Systems yet to report, both unpaired, or both unpaired after server-1
+// reported, which leaves its history.
+const deliveryFailingWith = async (fleet: 'history' | 'setup' | 'waiting') => {
+  const h = await startHub();
+  h.clock.now = NOW;
+  if (fleet === 'history') {
+    expect(
+      (await push(h.hub, report('server-1', [NOW - MINUTE]), { token: 'server-token' })).status,
+    ).toBe(200);
+  }
+  if (fleet !== 'waiting') {
+    await unpair(h.db.sql, 'server-1');
+    await unpair(h.db.sql, 'laptop-1');
+  }
+  await h.db.sql`UPDATE delivery_status SET failing_since = ${new Date(NOW - 2 * HOUR)}`;
+  database = h.db.sql;
+  return h;
+};
+
+for (const [fleet, scene] of [
+  ['setup', 'Welcome to Heimdall'],
+  ['history', 'No Systems paired'],
+  ['waiting', 'Waiting for the first Report'],
+] as const) {
+  test(`the ${fleet} scene keeps failing alert delivery in a plain line on both layouts`, async () => {
+    await using _h = await deliveryFailingWith(fleet);
+    const { desktop, phone } = layouts(html(await routerAt('/')));
+    for (const page of [desktop, phone]) {
+      expect(page).toContain(scene);
+      // The time and its words fill in in the browser, which knows the zone.
+      expect(page).toMatch(/fill-status-serious[\s\S]*?href="\/hub"[^>]*>View Hub status/u);
+    }
+  });
+}
 
 // What Trends draws on the desktop layout: its lanes, pin lines and stretches,
 // and whether the Systems table shows instead.

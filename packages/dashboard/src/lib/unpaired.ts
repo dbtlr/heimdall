@@ -15,17 +15,24 @@ export const unpairedLinkText = (count: number, shown: boolean): string => {
   return `${shown ? 'Hide' : 'Show'} ${String(count)} unpaired System${count === 1 ? '' : 's'}`;
 };
 
-// What the overview says when there is little to draw: that no System is
-// paired, in place of the lanes, or that paired Systems have yet to send a
-// first Report, above their Never seen lanes so the names stay in view.
-// Undefined when any lane has been heard from.
-export const emptyFleetText = (
-  lanes: readonly { lastSeenAt: number | undefined }[],
-): { replacesLanes: boolean; text: string } | undefined => {
+// What the overview has to show when it has no readings: no System paired
+// and no history kept, which is first setup; no System paired but history kept
+// from unpaired ones; or paired Systems that have yet to send a first Report,
+// named so the page can point to them. Undefined once any paired System has
+// been heard from.
+export type EmptyFleet =
+  | { kind: 'history' }
+  | { kind: 'setup' }
+  | { kind: 'waiting'; names: string[] };
+
+export const emptyFleet = (
+  lanes: readonly { lastSeenAt: number | undefined; name: string }[],
+  unpairedCount: number,
+): EmptyFleet | undefined => {
   if (lanes.length === 0) {
-    return { replacesLanes: true, text: 'No System is paired.' };
+    return { kind: unpairedCount === 0 ? 'setup' : 'history' };
   }
   return lanes.every(({ lastSeenAt }) => lastSeenAt === undefined)
-    ? { replacesLanes: false, text: 'No System has reported yet.' }
+    ? { kind: 'waiting', names: lanes.map(({ name }) => name) }
     : undefined;
 };

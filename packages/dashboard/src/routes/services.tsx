@@ -3,6 +3,7 @@ import type { SearchSchemaInput } from '@tanstack/react-router';
 
 import { ActiveServiceFilters, ServicesFilters } from '../components/service-filters.tsx';
 import { ServicesTable } from '../components/services-table.tsx';
+import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { filterServices, servicesSearch } from '../lib/services.ts';
 import type { ServiceFilters } from '../lib/services.ts';
@@ -10,7 +11,7 @@ import { getServices } from '../server/services-fn.ts';
 
 export const Route = createFileRoute('/services')({
   component: ServicesPage,
-  loader: () => getServices(),
+  loader: keepReadings(() => getServices()),
   validateSearch: (search: { status?: unknown; system?: unknown } & SearchSchemaInput) =>
     servicesSearch(search),
 });

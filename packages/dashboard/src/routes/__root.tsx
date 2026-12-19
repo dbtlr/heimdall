@@ -1,14 +1,23 @@
 import interLatin from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url';
-import { createRootRoute, HeadContent, Link, Outlet, Scripts } from '@tanstack/react-router';
+import {
+  createRootRoute,
+  HeadContent,
+  Link,
+  Outlet,
+  rootRouteId,
+  Scripts,
+} from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
 import { AppNavigation, ServiceAttentionCount } from '../components/app-navigation.tsx';
 import { AppearanceScript, AppearanceWatcher } from '../components/appearance.tsx';
 import { AutoRefresh } from '../components/auto-refresh.tsx';
 import { NavigationProgress } from '../components/navigation-progress.tsx';
+import { RefreshNotice } from '../components/page-states.tsx';
 import { TopBar } from '../components/top-bar.tsx';
 import { UpdateWatcher } from '../components/update-notice.tsx';
 import { fleetSummary } from '../lib/fleet.ts';
+import { keepReadings, readingsKept } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { getFleetGlance } from '../server/fleet-overview-fn.ts';
 import { getHubVersion } from '../server/hub-status-fn.ts';
@@ -18,36 +27,30 @@ import { DASHBOARD_VERSION } from '../version.ts';
 
 import appCss from '../styles.css?url';
 
-// The top bar's verdict, read with every page at every width. A failed read
-// leaves it out rather than failing every page.
-const readFleetSummary = async () => {
-  try {
-    return fleetSummary(await getFleetGlance({ data: { unpaired: false } }));
-  } catch {
-    return undefined;
-  }
-};
-
-// The count of Services down beside Services. A failed read
-// shows none rather than failing every page: a failed root read would replace
-// the whole layout, its navigation and refresh included, with an error.
-const readServiceAttentionCount = async () => {
-  try {
-    return await getServiceAttentionCount();
-  } catch {
-    return 0;
-  }
-};
-
-// The footer's Hub version. A failed read leaves it unknown rather than
-// failing every page.
-const readHubVersion = async () => {
-  try {
-    return await getHubVersion();
-  } catch {
-    return undefined;
-  }
-};
+// The layout's readings, read with every page at every width: the top bar's
+// verdict, the count of Services down beside Services, and the footer's Hub
+// version. A first load whose read fails leaves that reading out rather than
+// failing every page: a failed root read would replace the whole layout, its
+// navigation and refresh included, with an error. A refresh whose read fails
+// keeps what the layout shows, and the refresh line dates it; see keepReadings.
+const readLayout = keepReadings(async ({ cause }: { cause: string }) => {
+  const read = async <T,>(reading: Promise<T>) => {
+    if (cause === 'stay') {
+      return reading;
+    }
+    try {
+      return await reading;
+    } catch {
+      return undefined;
+    }
+  };
+  const [count, glance, hubVersion] = await Promise.all([
+    read(getServiceAttentionCount()),
+    read(getFleetGlance({ data: { unpaired: false } })),
+    read(getHubVersion()),
+  ]);
+  return { count, fleet: glance && fleetSummary(glance), hubVersion };
+});
 
 export const Route = createRootRoute({
   component: Root,
@@ -77,14 +80,8 @@ export const Route = createRootRoute({
       { content: 'Heimdall', name: 'apple-mobile-web-app-title' },
     ],
   }),
-  loader: async () => {
-    const [count, fleet, hubVersion] = await Promise.all([
-      readServiceAttentionCount(),
-      readFleetSummary(),
-      readHubVersion(),
-    ]);
-    return { count, fleet, hubVersion };
-  },
+  // Typed by the router's own loader context, which a test's stand-in layout shares.
+  loader: (load) => readLayout(load),
   shellComponent: ({ children }: { children: ReactNode }) => (
     // The server renders Dusk, which a page without JavaScript keeps. The
     // appearance script resolves this device's choice, System by default, and
@@ -109,15 +106,21 @@ export const Route = createRootRoute({
       </body>
     </html>
   ),
+  // Opening a page leaves the layout's readings as they are, unless they are
+  // kept from a failed refresh: then it reads them again, so a page opened
+  // after the outage ends drops the refresh line. Otherwise the router decides.
+  shouldReload: () => readingsKept(rootRouteId) || undefined,
 });
 
+// The layout.
 function Root() {
   const { count, fleet, hubVersion } = Route.useLoaderData();
   return (
-    <ServiceAttentionCount value={count}>
+    <ServiceAttentionCount value={count ?? 0}>
       <AutoRefresh />
       <TopBar fleet={fleet} hubVersion={hubVersion} loadJumpIndex={() => getJumpIndex()} />
       <NavigationProgress>
+        <RefreshNotice />
         <Outlet />
       </NavigationProgress>
       <footer

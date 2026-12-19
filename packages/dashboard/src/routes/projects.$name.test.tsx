@@ -52,7 +52,7 @@ const renderAt = async (path: string, search = 'by=harness&range=30d') => {
   // A bare root with the app root's loader type, which the page's route types expect.
   const root = createRootRoute({
     component: Outlet,
-    loader: async (): Promise<RootData> => {
+    loader: async (_load): Promise<RootData> => {
       await Promise.resolve();
       return { count: 0, fleet: undefined, hubVersion: undefined };
     },

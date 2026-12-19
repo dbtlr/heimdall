@@ -18,7 +18,7 @@ import { jobRunsLink } from '../lib/job-runs.ts';
 import { clockAt, whenAt } from '../lib/phrase.ts';
 import type { Phrase } from '../lib/phrase.ts';
 import { formatSpanShort, silenceLeft } from '../lib/time.ts';
-import { emptyFleetText } from '../lib/unpaired.ts';
+import { emptyFleet } from '../lib/unpaired.ts';
 import { cn } from '../lib/utils.ts';
 import { NO_PROJECT } from '../server/agents-overview-types.ts';
 import type {
@@ -34,6 +34,7 @@ import type { JobState } from '../server/home-types.ts';
 import type { Pin } from './activity-list.tsx';
 import { ConditionGlyph } from './condition-glyph.tsx';
 import { PhraseText } from './date-time.tsx';
+import { EmptyFleetScene } from './fleet-scenes.tsx';
 import { CpuSparkline, Meter } from './fleet-tiles.tsx';
 import { FleetTrends, TrendsLegend } from './fleet-trends.tsx';
 import { HomeCard } from './home-cards.tsx';
@@ -70,10 +71,37 @@ function ExpandLink({
   );
 }
 
+// Failing alert delivery, which belongs to the Hub, in a plain line with the
+// way to Hub status, on Fleet and Home whether or not a System is paired.
+// Nothing while delivery works or its failure is too new to show.
+export function DeliveryFailingLine({
+  className,
+  glance,
+}: {
+  className?: string;
+  glance: Pick<FleetBoard, 'deliveryFailingSince' | 'now'>;
+}) {
+  const failingSince = deliveryFailingShown(glance);
+  if (failingSince === undefined) {
+    return null;
+  }
+  return (
+    <p className={cn('text-[13px]', className)}>
+      <StatusLabel mark="warning">
+        <PhraseText
+          phrase={['Alert delivery has failed since ', whenAt(failingSince, glance.now)]}
+        />
+      </StatusLabel>{' '}
+      <Link className={LINK} to="/hub">
+        View Hub status
+      </Link>
+    </p>
+  );
+}
+
 // The counts the page leads with, each against its whole, in one line split
-// by rules, then failing alert delivery, which belongs to the Hub.
+// by rules, then failing alert delivery.
 function Counts({ board }: { board: FleetBoard }) {
-  const failingSince = deliveryFailingShown(board);
   return (
     <>
       <p className="flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] text-muted-foreground">
@@ -83,18 +111,7 @@ function Counts({ board }: { board: FleetBoard }) {
           </span>
         ))}
       </p>
-      {failingSince !== undefined && (
-        <p className="mt-2 text-[13px]">
-          <StatusLabel mark="warning">
-            <PhraseText
-              phrase={['Alert delivery has failed since ', whenAt(failingSince, board.now)]}
-            />
-          </StatusLabel>{' '}
-          <Link className={LINK} to="/hub">
-            View Hub status
-          </Link>
-        </p>
-      )}
+      <DeliveryFailingLine className="mt-2" glance={board} />
     </>
   );
 }
@@ -418,7 +435,6 @@ function SystemsSection({
   pin: Pin | undefined;
   view: FleetView;
 }) {
-  const empty = emptyFleetText(board.systems);
   const trends = view === 'trends';
   return (
     <section aria-labelledby="fleet-systems" className="mt-6">
@@ -438,10 +454,7 @@ function SystemsSection({
           </p>
         )}
       </div>
-      {empty?.replacesLanes === true && (
-        <p className="border-t py-6 text-muted-foreground">{empty.text}</p>
-      )}
-      {empty?.replacesLanes !== true && trends && (
+      {trends && (
         <FleetTrends
           onPin={onPin}
           pin={pin}
@@ -449,13 +462,8 @@ function SystemsSection({
           window={{ from: board.from, to: board.now }}
         />
       )}
-      {empty?.replacesLanes !== true && !trends && <SystemsTable board={board} />}
-      {empty?.replacesLanes === false && (
-        <p className="pt-2 text-[13px] text-muted-foreground">{empty.text}</p>
-      )}
-      {trends && empty?.replacesLanes !== true && (
-        <TrendsMoment board={board} onPin={onPin} pin={pin} />
-      )}
+      {!trends && <SystemsTable board={board} />}
+      {trends && <TrendsMoment board={board} onPin={onPin} pin={pin} />}
     </section>
   );
 }
@@ -771,7 +779,9 @@ function UnpairedRows({ board }: { board: FleetBoard }) {
 
 // The desktop Fleet page: its counts in context, then the open alerts and
 // warnings when there are any, then the paired Systems as rows or Trends, then agent work,
-// the latest runs and the disk outlook in frames of their own.
+// the latest runs and the disk outlook in frames of their own. With no System
+// paired, the keeper's scene takes the page; with paired Systems yet to send a
+// first Report, it stands above their rows, so their names stay in view.
 export function FleetBoardView({
   board,
   expanded,
@@ -789,6 +799,19 @@ export function FleetBoardView({
   showUnpaired: boolean;
   view: FleetView;
 }) {
+  const empty = emptyFleet(board.systems, board.unpairedCount);
+  if (empty !== undefined && empty.kind !== 'waiting') {
+    return (
+      <>
+        <div className="pt-6">
+          <EmptyFleetScene empty={empty} />
+        </div>
+        <DeliveryFailingLine className="mt-3" glance={board} />
+        {showUnpaired && <UnpairedRows board={board} />}
+        {footer}
+      </>
+    );
+  }
   return (
     <>
       <header className="flex items-baseline justify-between gap-3 pt-6 pb-3">
@@ -799,6 +822,11 @@ export function FleetBoardView({
       </header>
       <Counts board={board} />
       <Exceptions board={board} expanded={expanded.exceptions} />
+      {empty !== undefined && (
+        <div className="mt-6">
+          <EmptyFleetScene empty={empty} heading="h2" />
+        </div>
+      )}
       <SystemsSection board={board} onPin={onPin} pin={pin} view={view} />
       <div className="mt-5 grid grid-cols-3 items-start gap-4">
         <AgentWork agents={board.agents} />

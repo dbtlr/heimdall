@@ -4,7 +4,7 @@ import type { Attention } from '../server/attention-types.ts';
 import type { FleetGlance, SystemGlance } from '../server/fleet-overview-types.ts';
 import { DELIVERY_FAILING_SHOWN_AFTER_MS, QUIET_AFTER_MS } from '../server/fleet-overview-types.ts';
 import { withoutNotesShownElsewhere } from './attention.ts';
-import { emptyFleetText } from './unpaired.ts';
+import { emptyFleet } from './unpaired.ts';
 
 const LEVEL_RANK: Record<ConditionLevel, number> = { alert: 0, note: 2, warning: 1 };
 
@@ -80,7 +80,7 @@ export const fleetSummary = (glance: Pick<FleetGlance, 'attention' | 'lanes'>) =
   return {
     counts,
     systems: glance.lanes.length,
-    verdictShown: emptyFleetText(glance.lanes) === undefined,
+    verdictShown: emptyFleet(glance.lanes, 0) === undefined,
   };
 };
 

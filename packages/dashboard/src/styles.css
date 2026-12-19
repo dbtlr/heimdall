@@ -205,6 +205,44 @@
   --status-critical-text: var(--status-critical);
 }
 
+/* The bridge keeper's fjord on a full-page state: the sky, water and land that
+   turn from dusk to dawn with the theme, the ink drawn on the sky, and whether
+   the night's stars or the day's sun show. The keeper and the bridge keep
+   their colors in both themes. */
+:root {
+  --keeper-sky-1: #221e37;
+  --keeper-sky-2: #634064;
+  --keeper-sky-3: #fb9069;
+  --keeper-sky-4: #ffca8b;
+  --keeper-water-1: #2f939a;
+  --keeper-water-2: #102333;
+  --keeper-far: #945775;
+  --keeper-ridge: #453654;
+  --keeper-hill: #214459;
+  --keeper-pine: #0e2130;
+  --keeper-rock: #255066;
+  --keeper-sky-ink: #fff6dd;
+  --keeper-night: 1;
+  --keeper-day: 0;
+}
+
+:root.light {
+  --keeper-sky-1: #a7d6ea;
+  --keeper-sky-2: #ffe1c2;
+  --keeper-sky-3: #ffd7a4;
+  --keeper-sky-4: #ffd192;
+  --keeper-water-1: #5dbfc4;
+  --keeper-water-2: #32839d;
+  --keeper-far: #cc9185;
+  --keeper-ridge: #897194;
+  --keeper-hill: #47738a;
+  --keeper-pine: #194354;
+  --keeper-rock: #326879;
+  --keeper-sky-ink: #624563;
+  --keeper-night: 0;
+  --keeper-day: 1;
+}
+
 /* The header's ink on the plum bar, and the phone tab bar's in Dusk: fields,
    the current section, popovers and edges in plum, over the Dusk tokens above. */
 .bar-ink,

@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 
 import { BucketInspector } from '../components/bucket-inspector.tsx';
 import { InZone, PhraseText } from '../components/date-time.tsx';
+import { EmptyFleetScene } from '../components/fleet-scenes.tsx';
+import { NotFoundPage } from '../components/page-states.tsx';
 import { RangePicker } from '../components/range-picker.tsx';
 import { RecordedPanel } from '../components/recorded-panel.tsx';
 import { SampleInspector } from '../components/sample-inspector.tsx';
@@ -19,6 +21,7 @@ import { SystemOverview } from '../components/system-overview.tsx';
 import { UnpairedBanner } from '../components/unpaired-banner.tsx';
 import { spanHolding } from '../lib/bucket-edges.ts';
 import { headerLine } from '../lib/detail.ts';
+import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { atFromSearch } from '../lib/range.ts';
 import { loadSystem } from '../lib/system-load.ts';
@@ -100,31 +103,31 @@ function InspectWords({ bucket, t }: { bucket: BucketInspection | null; t: numbe
 export const Route = createFileRoute('/systems/$name')({
   component: SystemPage,
   // Tab and sample selection reuse the loaded history; only range reloads it.
-  loader: async ({
-    deps,
-    location,
-    params,
-  }: {
-    deps: { range: Range; zone: string | undefined };
-    location: { search: Record<string, unknown> };
-    params: { name: string };
-  }) => {
-    const at = atFromSearch(location.search);
-    const { inspected, page } = await loadSystem({
-      inspect: (edges) => readInspected(params.name, at, deps.range, deps.zone, edges),
-      page: () =>
-        getSystemDetail({ data: { name: params.name, range: deps.range, timeZone: deps.zone } }),
-      range: deps.range,
-    });
-    return { ...page, at, inspected };
-  },
+  loader: keepReadings(
+    async ({
+      deps,
+      location,
+      params,
+    }: {
+      deps: { range: Range; zone: string | undefined };
+      location: { search: Record<string, unknown> };
+      params: { name: string };
+    }) => {
+      const at = atFromSearch(location.search);
+      const { inspected, page } = await loadSystem({
+        inspect: (edges) => readInspected(params.name, at, deps.range, deps.zone, edges),
+        page: () =>
+          getSystemDetail({ data: { name: params.name, range: deps.range, timeZone: deps.zone } }),
+        range: deps.range,
+      });
+      return { ...page, at, inspected };
+    },
+  ),
   loaderDeps: ({ search }) => ({ range: search.range, zone: zoneOf(search.range, search.zone) }),
   notFoundComponent: () => (
-    <>
-      <main className={`${contentFrame('wide', true)} py-6`}>
-        <p>No System has that name.</p>
-      </main>
-    </>
+    <NotFoundPage title="System not found">
+      <p>No System has that name. Check the address or go back to your overview.</p>
+    </NotFoundPage>
   ),
   validateSearch: (search: Record<string, unknown> & SearchSchemaInput) => systemSearch(search),
 });
@@ -228,6 +231,32 @@ function SystemPage() {
   // Which layout the window shows, so the other leaves the page and its charts
   // never measure a hidden box; both render until the window is known.
   const { phone, wide } = shownLayouts(useDesktopWide());
+  const navigationHeader = (
+    <SystemNavigationHeader
+      current={detail.name}
+      layouts={{ cpuMemory: search.cpuMemory, harnesses: search.harnesses }}
+      range={detail.range}
+      systems={navigation}
+      tab={search.tab}
+    />
+  );
+  // A paired System the Hub has never heard from has no tab to show yet.
+  if (detail.paired && detail.lastSeenAt === undefined) {
+    return (
+      <>
+        {navigationHeader}
+        <main className={`${contentFrame('wide')} pb-8`}>
+          <p className="py-3 text-sm text-muted-foreground">{header.lead}</p>
+          <SilenceBanner now={detail.now} until={detail.silencedUntil} />
+          <EmptyFleetScene
+            current={detail.name}
+            empty={{ kind: 'waiting', names: [detail.name] }}
+            heading="h2"
+          />
+        </main>
+      </>
+    );
+  }
   const inspectedAt = bucket?.t ?? sample?.t;
   const closeSample = () => {
     if (search.at !== undefined) {
@@ -240,13 +269,7 @@ function SystemPage() {
   };
   return (
     <>
-      <SystemNavigationHeader
-        current={detail.name}
-        layouts={{ cpuMemory: search.cpuMemory, harnesses: search.harnesses }}
-        range={detail.range}
-        systems={navigation}
-        tab={search.tab}
-      />
+      {navigationHeader}
       <main className={`${contentFrame('wide')} pb-8`}>
         <p className="py-3 text-sm text-muted-foreground">
           {header.lead}

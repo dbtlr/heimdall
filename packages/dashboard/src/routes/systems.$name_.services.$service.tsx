@@ -2,35 +2,38 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 
 import { DateTime } from '../components/date-time.tsx';
 import { EvidenceBack } from '../components/evidence-back.tsx';
+import { NotFoundPage } from '../components/page-states.tsx';
 import { ServiceHistory } from '../components/service-history.tsx';
 import { ServicePanel } from '../components/service-panel.tsx';
 import { AvailabilityCard, StopsTable } from '../components/service-stops.tsx';
 import { VitalsWindowCard } from '../components/vitals-window.tsx';
 import { activityReturn, servicesReturn, withEvidenceReturn } from '../lib/activity-return.ts';
 import type { EvidenceSearch } from '../lib/activity-return.ts';
+import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { supervisorLine } from '../lib/service-detail.ts';
 import { getServiceDetail } from '../server/service-detail-fn.ts';
 
 export const Route = createFileRoute('/systems/$name_/services/$service')({
   component: ServicePage,
-  loader: async ({
-    deps,
-    params,
-  }: {
-    deps: { stop: number | undefined };
-    params: { name: string; service: string };
-  }) => getServiceDetail({ data: { name: params.name, service: params.service, stop: deps.stop } }),
+  loader: keepReadings(
+    async ({
+      deps,
+      params,
+    }: {
+      deps: { stop: number | undefined };
+      params: { name: string; service: string };
+    }) =>
+      getServiceDetail({ data: { name: params.name, service: params.service, stop: deps.stop } }),
+  ),
   // The selected stop is in the URL, so a link to it opens its Vitals. The
   // Activity view or Services filters the page was opened from ride beside it,
   // for the way back.
   loaderDeps: ({ search }: { search: { stop?: number | undefined } }) => ({ stop: search.stop }),
   notFoundComponent: () => (
-    <>
-      <main className={`${contentFrame('narrow')} py-6`}>
-        <p>The Hub holds no such Service.</p>
-      </main>
-    </>
+    <NotFoundPage title="Service not found">
+      <p>The Hub holds no such Service. Check the address or go back to your overview.</p>
+    </NotFoundPage>
   ),
   validateSearch: (search: Record<string, unknown>): EvidenceSearch & { stop?: number } => {
     const stop = Number(search.stop);
