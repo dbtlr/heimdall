@@ -13,6 +13,7 @@ import type { Pin } from '../components/activity-list.tsx';
 import { PinnedMomentCard, useMomentRead } from '../components/pinned-moment.tsx';
 import { pinWithin } from '../lib/activity-moment.ts';
 import { activityCounts, activitySearch, filterActivity, groupActivity } from '../lib/activity.ts';
+import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { getActivity } from '../server/activity-fn.ts';
 import type { ActivityRange } from '../server/activity-types.ts';
@@ -20,7 +21,9 @@ import type { ActivityRange } from '../server/activity-types.ts';
 export const Route = createFileRoute('/activity')({
   component: ActivityPage,
   // Annotated, because Router infers `deps` only from a `loaderDeps` written first, which key order forbids.
-  loader: ({ deps }: { deps: { range: ActivityRange } }) => getActivity({ data: deps }),
+  loader: keepReadings(({ deps }: { deps: { range: ActivityRange } }) =>
+    getActivity({ data: deps }),
+  ),
   loaderDeps: ({ search }) => ({ range: search.range }),
   validateSearch: (
     search: {

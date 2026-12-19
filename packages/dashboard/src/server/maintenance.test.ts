@@ -195,7 +195,9 @@ test('judges package check freshness across failed, old metadata, never-reported
       (await readMaintenance(h.db.sql, now)).systems.map(({ check, system }) => [system, check]),
     );
   const checks = await checksOf();
+  // A failed check says when it ran, so the card can date the failure.
   expect(checks.get('server-1')).toEqual({
+    at: earlier,
     kind: 'failed',
     manager: 'Homebrew',
     reason: 'brew timed out',

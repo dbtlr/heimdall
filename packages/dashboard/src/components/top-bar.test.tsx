@@ -8,15 +8,16 @@ import {
 } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import type { FleetSummary } from '../lib/fleet.ts';
 import { AppNavigation, ServiceAttentionCount } from './app-navigation.tsx';
 import { TopBar } from './top-bar.tsx';
 
-const render = async (count = 2) => {
+const render = async (count = 2, fleet?: FleetSummary) => {
   const root = createRootRoute({
     component: () => (
       <ServiceAttentionCount value={count}>
         <TopBar
-          fleet={undefined}
+          fleet={fleet}
           hubVersion={undefined}
           loadJumpIndex={() =>
             Promise.resolve({ projects: [], services: [], sessions: [], systems: [] })
@@ -132,4 +133,18 @@ test('from 1024 px the top bar ends with an icon-only More trigger', async () =>
   expect(header.lastIndexOf('aria-label="More"')).toBeGreaterThan(
     header.indexOf('role="combobox"'),
   );
+});
+
+test('with no alert or warning open, the header counts nothing open and claims no health', async () => {
+  // Notes and unknown Services can sit behind the same zero counts, so the
+  // header names what it counts, as Home's sentence starts.
+  const html = await render(0, {
+    counts: { alert: 0, note: 2, warning: 0 },
+    systems: 1,
+    verdictShown: true,
+  });
+  const header = /<header[^>]*>[\s\S]*<\/header>/u.exec(html)?.[0] ?? '';
+  expect(header.replaceAll(/<[^>]+>/gu, ' ')).toContain('No alerts or warnings');
+  expect(header).not.toContain('All clear');
+  expect(header).not.toContain('stroke-status-good');
 });

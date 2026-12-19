@@ -2,20 +2,6 @@ import { whenAt } from '../lib/phrase.ts';
 import type { ServiceDetail } from '../server/service-detail-types.ts';
 import { DateTime } from './date-time.tsx';
 
-// The installed version under the status line, with its upstream when known,
-// and the Application the Service names when it is not recorded.
-export function InstalledLine({ installed }: { installed: ServiceDetail['installed'] }) {
-  const { missingApplication, upstream, version } = installed;
-  return (
-    <p className="mt-1 text-sm text-muted-foreground wrap-anywhere">
-      {version === null ? 'Installed version unknown' : `Installed ${version}`}
-      {version !== null && upstream !== null && ` · ${upstream}`}
-      {missingApplication !== undefined &&
-        ` · names Application ${missingApplication}, which is not recorded`}
-    </p>
-  );
-}
-
 // The result of comparing the installed version with the upstream's releases.
 function UpdateFact({ now, status }: { now: number; status: ServiceDetail['update']['status'] }) {
   if (status === undefined) {
@@ -25,11 +11,15 @@ function UpdateFact({ now, status }: { now: number; status: ServiceDetail['updat
   if (status.kind === 'current') {
     fact = 'Up to date';
   } else if (status.kind === 'unreadable') {
-    fact = `Version ${status.version} can't be compared`;
+    fact = (
+      <>
+        Version <span className="font-mono">{status.version}</span> can&apos;t be compared
+      </>
+    );
   } else {
     fact = (
       <>
-        Update {status.version}
+        Update <span className="font-mono">{status.version}</span>
         {status.source === 'upstream'
           ? status.since !== undefined && (
               <>

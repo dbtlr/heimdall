@@ -3,6 +3,7 @@ import { ChevronRight, Ellipsis } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
+import { isMorePage } from '../lib/sections.ts';
 import { cn } from '../lib/utils.ts';
 import { AppearanceSetting } from './appearance.tsx';
 import { TopBarPanel } from './patterns/top-bar-panel.tsx';
@@ -79,9 +80,6 @@ export function MonitoringLinks({
   );
 }
 
-// The pages the More trigger stands for, so it is marked while one is open.
-const MORE_PAGE = /^\/(?:hub|doctor|more)\/?$/u;
-
 const GROUP_HEADING = 'px-4 pt-3 pb-1 text-[13px] font-semibold text-muted-foreground';
 
 // More from 1024 px: an icon-only trigger at the end of the top bar that
@@ -97,7 +95,7 @@ export function DesktopMore({ hubVersion }: { hubVersion: string | undefined }) 
   return (
     <TopBarPanel
       className="hidden lg:flex"
-      current={MORE_PAGE.test(pathname)}
+      current={isMorePage(pathname)}
       icon={<Ellipsis aria-hidden="true" className="size-[22px]" />}
       label="More"
       onOpenChange={setOpen}

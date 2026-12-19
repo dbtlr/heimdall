@@ -23,6 +23,14 @@ Start on the landing page to see which Systems need attention and what work is r
 
 A silence pauses alert delivery for a System. Its Conditions stay visible. If messages stop arriving, check **Hub status** for delivery errors.
 
+## Recover when a page can’t refresh
+
+1. If a line above the page says **Couldn’t refresh this page**, read the time after **Last updated at**. The oldest readings below it are from that time.
+2. Select **Retry**, or wait for the next refresh. The line goes away when a read succeeds. If you selected **Retry** from the keyboard, focus moves to the page’s title.
+3. If a page says **Couldn’t load this page**, select **Try again**. If you selected it from the keyboard, focus moves to the title of the page that opens. If it fails again, open **Error details** and follow [Troubleshoot Heimdall](../troubleshooting/README.md#the-dashboard-cannot-read-the-database).
+
+If a System’s page says **Waiting for the first Report**, the Hub has paired that System but has no Report from it. **Fleet** says so while no paired System has reported. On each such System, run `heimdall-collector service status`.
+
 ## Find a System or Session
 
 From 640 px, press `/` outside an input field to focus the search box. On a phone, open **More** and use **Jump to**.

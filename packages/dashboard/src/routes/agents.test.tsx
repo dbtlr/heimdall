@@ -65,7 +65,7 @@ const routerAt = async (...path: [string, ...string[]]) => {
   const { Route } = await import('./agents.tsx');
   const root = createRootRoute({
     component: Outlet,
-    loader: async (): Promise<RootData> => {
+    loader: async (_load): Promise<RootData> => {
       await Promise.resolve();
       return { count: 0, fleet: undefined, hubVersion: undefined };
     },

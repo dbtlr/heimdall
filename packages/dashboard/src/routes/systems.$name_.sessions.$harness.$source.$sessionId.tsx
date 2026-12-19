@@ -2,12 +2,14 @@ import { createFileRoute, stripSearchParams } from '@tanstack/react-router';
 import type { SearchSchemaInput } from '@tanstack/react-router';
 import { useEffect, useMemo } from 'react';
 
+import { NotFoundPage } from '../components/page-states.tsx';
 import { SessionCost } from '../components/session-cost.tsx';
 import { SessionHeader } from '../components/session-header.tsx';
 import { SessionLaunchCard } from '../components/session-launch.tsx';
 import { SessionTabs } from '../components/session-tabs.tsx';
 import { SessionTimeline } from '../components/session-timeline.tsx';
 import { SessionTrace } from '../components/session-trace.tsx';
+import { keepReadings } from '../lib/kept-readings.ts';
 import { showsLaunch } from '../lib/launch-tree.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { sessionSearch } from '../lib/session-search.ts';
@@ -21,33 +23,33 @@ type SessionDeps = { range: AgentsRange | undefined; zone: string | undefined };
 
 export const Route = createFileRoute('/systems/$name_/sessions/$harness/$source/$sessionId')({
   component: SessionPage,
-  loader: async ({
-    deps,
-    params,
-  }: {
-    deps: SessionDeps;
-    params: { harness: string; name: string; sessionId: string; source: string };
-  }) => ({
-    now: Date.now(),
-    view: await getSessionView({
-      data: {
-        harness: params.harness,
-        range: deps.range,
-        sessionId: params.sessionId,
-        source: params.source,
-        system: params.name,
-        timeZone: deps.zone,
-      },
+  loader: keepReadings(
+    async ({
+      deps,
+      params,
+    }: {
+      deps: SessionDeps;
+      params: { harness: string; name: string; sessionId: string; source: string };
+    }) => ({
+      now: Date.now(),
+      view: await getSessionView({
+        data: {
+          harness: params.harness,
+          range: deps.range,
+          sessionId: params.sessionId,
+          source: params.source,
+          system: params.name,
+          timeZone: deps.zone,
+        },
+      }),
     }),
-  }),
+  ),
   // Only the period reads anew; a tab, a selection or a filter does not.
   loaderDeps: ({ search }) => ({ range: search.range, zone: search.zone }),
   notFoundComponent: () => (
-    <>
-      <main className={`${contentFrame('wide')} py-6`}>
-        <p>The Hub holds no such Session.</p>
-      </main>
-    </>
+    <NotFoundPage title="Session not found">
+      <p>The Hub holds no such Session. Check the address or go back to your overview.</p>
+    </NotFoundPage>
   ),
   // The defaults stay out of the URL, so a plain link opens the Timeline.
   search: { middlewares: [stripSearchParams({ filter: 'everything', tab: 'timeline' })] },

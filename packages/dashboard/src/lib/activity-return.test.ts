@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
 
-import { activityReturn, evidenceSearch, withActivityReturn } from './activity-return.ts';
+import {
+  activityReturn,
+  evidenceSearch,
+  servicesReturn,
+  servicesReturnSearch,
+  withActivityReturn,
+  withEvidenceReturn,
+} from './activity-return.ts';
 
 const PIN = Date.UTC(2026, 11, 17, 23, 58);
 
@@ -48,4 +55,16 @@ test('an evidence page keeps only a validated Activity view in its own search', 
     },
   );
   expect(withActivityReturn({ kind: 'drift' })).toEqual({});
+});
+
+test('a Service page keeps the validated Services filters it was opened from, and only those', () => {
+  const search = servicesReturnSearch({ status: ['down'], system: ['server-1'] });
+  expect(search).toEqual({ from: 'services', status: ['down'], system: ['server-1'] });
+  expect(servicesReturn(search)).toEqual({ status: ['down'], system: ['server-1'] });
+  expect(servicesReturnSearch({ status: [], system: [] })).toEqual({});
+  expect(withEvidenceReturn({ from: 'services', status: ['down', 'bogus'], stray: 'x' })).toEqual({
+    from: 'services',
+    status: ['down'],
+  });
+  expect(servicesReturn({ from: 'activity', status: ['down'] })).toBeUndefined();
 });
