@@ -99,7 +99,7 @@ const whyUnknown = (check: Exclude<MaintenanceCheck, { kind: 'current' }>, now: 
     return 'no package check has reported';
   }
   if (check.kind === 'failed') {
-    return `the ${check.manager} check failed (${check.reason.replace(/\.$/u, '')})`;
+    return `the ${check.manager} check failed ${ago(check.at, now)} ago (${check.reason.replace(/\.$/u, '')})`;
   }
   if (check.kind === 'unreadable') {
     return `the ${check.manager} check was stored in a form this page cannot read`;

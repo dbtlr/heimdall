@@ -6,8 +6,9 @@ import type { ServiceDetail } from '../server/service-detail-types.ts';
 import { PhraseText } from './date-time.tsx';
 import { RECORD_DOT } from './recorded-panel.tsx';
 import { UpdateLines } from './service-installed.tsx';
+import { InstalledVersion } from './service-version.tsx';
 
-const HEADING = 'text-xs tracking-[0.06em] text-muted-foreground uppercase';
+const HEADING = 'text-base font-semibold';
 
 function Fact({ children, label }: { children: ReactNode; label: string }) {
   return (
@@ -18,10 +19,17 @@ function Fact({ children, label }: { children: ReactNode; label: string }) {
   );
 }
 
-// The wide Service page's side panel: each of the Collector's checks on its own
-// row, then what the provisioner recorded, the installed version, and the
-// upstream's update. A Service its provisioner forgot has no checks to show.
-export function ServicePanel({ detail }: { detail: ServiceDetail }) {
+// The Service page's evidence, the same at every width: each of the
+// Collector's checks on its own row with its time, then what the provisioner
+// recorded, the installed version and upstream as literals, and the
+// upstream's update and any failed check of it. A wide screen holds it in a
+// side panel; a phone shows it under the title. A Service its provisioner
+// forgot has no checks to show.
+export function ServicePanel({
+  detail,
+}: {
+  detail: Pick<ServiceDetail, 'installed' | 'now' | 'recorded' | 'unit' | 'update'>;
+}) {
   const { installed, now, recorded, unit, update } = detail;
   const checks = recorded === undefined ? undefined : serviceChecks(recorded, now);
   const supervisor =
@@ -57,8 +65,14 @@ export function ServicePanel({ detail }: { detail: ServiceDetail }) {
       <dl className="mt-1 grid grid-cols-[6rem_1fr] gap-x-3 gap-y-1">
         {supervisor !== undefined && <Fact label="Supervisor">{supervisor}</Fact>}
         {unit !== undefined && <Fact label="Unit">{unit}</Fact>}
-        <Fact label="Installed">{installed.version ?? 'Unknown'}</Fact>
-        {installed.upstream !== null && <Fact label="Upstream">{installed.upstream}</Fact>}
+        <Fact label="Installed">
+          <InstalledVersion version={installed.version} />
+        </Fact>
+        {installed.upstream !== null && (
+          <Fact label="Upstream">
+            <span className="font-mono">{installed.upstream}</span>
+          </Fact>
+        )}
         {installed.missingApplication !== undefined && (
           <Fact label="Application">{installed.missingApplication}, not recorded</Fact>
         )}

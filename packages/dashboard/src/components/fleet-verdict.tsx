@@ -1,14 +1,17 @@
 import type { ConditionLevel } from '@heimdall/schema';
 
 import { levelCountsText } from '../lib/fleet.ts';
-import { cn } from '../lib/utils.ts';
-import { MARK_COLOR, STATUS_COLOR } from './attention-status.tsx';
+import { MARK_COLOR } from './attention-status.tsx';
 import { ConditionGlyph } from './condition-glyph.tsx';
 
 const LEVELS = ['alert', 'warning', 'note'] satisfies ConditionLevel[];
 
-// Doctor names the fleet explicitly because its Hub capacity warning can
-// coexist with an all-clear verdict for the paired Systems.
+// The open alerts, warnings and notes on the paired Systems, each level's
+// count beside its mark, as the header shows them on every page. With no alert
+// or warning open it says only that: unknown Services or a quiet System can
+// sit behind zero counts, and the header reads no coverage, so it never claims
+// the fleet is healthy; Home's sentence says whether it is. Doctor names the fleet explicitly
+// because its Hub capacity warning can sit beside zero fleet counts.
 export function FleetVerdict({
   counts,
   scoped = false,
@@ -18,11 +21,8 @@ export function FleetVerdict({
 }) {
   if (counts.alert + counts.warning === 0) {
     return (
-      <span
-        className={cn('flex items-center gap-1.5 text-[15.5px] font-semibold', STATUS_COLOR.up)}
-      >
-        <ConditionGlyph kind="cleared" />
-        {scoped ? 'Fleet all clear' : 'All clear'}
+      <span className="text-right text-[14px] leading-tight font-medium text-balance">
+        {scoped ? 'Fleet: no alerts or warnings' : 'No alerts or warnings'}
       </span>
     );
   }

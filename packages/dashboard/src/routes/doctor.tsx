@@ -1,6 +1,7 @@
-import { createFileRoute, Link } from '@tanstack/react-router';
+import { createFileRoute, Link, useLocation } from '@tanstack/react-router';
 import type { SearchSchemaInput } from '@tanstack/react-router';
 import { ChevronRight } from 'lucide-react';
+import { useEffect } from 'react';
 
 import { ConditionGlyph } from '../components/condition-glyph.tsx';
 import { Measurement } from '../components/doctor.tsx';
@@ -10,7 +11,7 @@ import { contentFrame } from '../lib/layout.ts';
 import { formatDateYear } from '../lib/time.ts';
 import { getScale } from '../server/scale-fn.ts';
 import { SCALE_GROUPS, scaleSearch } from '../server/scale-types.ts';
-import type { ScaleRead } from '../server/scale-types.ts';
+import type { ScaleRead, Statistic } from '../server/scale-types.ts';
 
 export const Route = createFileRoute('/doctor')({
   component: Doctor,
@@ -20,8 +21,21 @@ export const Route = createFileRoute('/doctor')({
     scaleSearch(search),
 });
 
+// The anchor of a measurement's row in the list, which its page's way back
+// names, so leaving a measurement returns to the row it was opened from.
+const measurementAnchor = (statistic: Statistic) => `measurement-${statistic}`;
+
+// The list of measurements beside the overview. Arriving with a row's anchor,
+// as the way back from a measurement does, focuses that row's link; the
+// router has already scrolled to it, so keyboard focus resumes where it left.
 function OtherMeasurements({ data }: { data: ScaleRead }) {
   const { range } = Route.useSearch();
+  const hash = useLocation({ select: (location) => location.hash });
+  useEffect(() => {
+    if (hash !== '') {
+      document.getElementById(hash.replace(/^#/u, ''))?.focus({ preventScroll: true });
+    }
+  }, [hash]);
   const day = data.latest.at(-1)?.day;
   return (
     <section className="mt-5">
@@ -59,6 +73,7 @@ function OtherMeasurements({ data }: { data: ScaleRead }) {
                   <li className="border-t" key={statistic}>
                     <Link
                       className="flex min-h-11 items-center gap-2 py-2 text-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                      id={measurementAnchor(statistic)}
                       to="/doctor"
                       search={{ range, statistic }}
                     >
@@ -99,7 +114,9 @@ function Doctor() {
         </Link>
       ) : (
         <Link
+          activeOptions={{ includeHash: true }}
           className="mt-1 flex min-h-11 items-center text-sm text-link"
+          hash={measurementAnchor(statistic)}
           to="/doctor"
           search={{ range }}
         >

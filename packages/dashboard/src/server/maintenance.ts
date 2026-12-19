@@ -88,7 +88,7 @@ const sourceCheck = (source: UpdateManager, now: number): MaintenanceCheck => {
     return { at: source.observedAt, kind: 'old', manager };
   }
   if (source.result.kind === 'unavailable') {
-    return { kind: 'failed', manager, reason: source.result.reason };
+    return { at: source.observedAt, kind: 'failed', manager, reason: source.result.reason };
   }
   const { metadataAt } = source.result;
   if (metadataAt === null || !freshUpdateTime(metadataAt, now, UPDATE_METADATA_MAX_AGE_MS)) {

@@ -10,7 +10,7 @@ import {
 } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import type { ServiceSummary } from '../lib/services.ts';
+import type { ServiceFilters, ServiceSummary } from '../lib/services.ts';
 import { ServicesTable } from './services-table.tsx';
 
 const NOW = Date.UTC(2026, 11, 14, 14);
@@ -40,10 +40,10 @@ const FIXTURE = [
   row('sync', 'up', { lastKnownAt: NOW - 9 * HOUR, system: 'laptop-1' }),
 ];
 
-const render = async () => {
+const render = async (filters: ServiceFilters = { status: [], system: [] }) => {
   const root = createRootRoute({ component: Outlet });
   const page = createRoute({
-    component: () => <ServicesTable now={NOW} rows={FIXTURE} />,
+    component: () => <ServicesTable filters={filters} now={NOW} rows={FIXTURE} />,
     getParentRoute: () => root,
     path: '/services',
   });
@@ -62,7 +62,7 @@ const render = async () => {
     html
       .split('<tr')
       .slice(2)
-      .map((part) => [/services\/([\w-]+)"/u.exec(part)?.[1] ?? '', part]),
+      .map((part) => [/services\/([\w-]+)[?"]/u.exec(part)?.[1] ?? '', part]),
   );
 };
 
@@ -132,4 +132,14 @@ test('each row shows the action its link takes', async () => {
   for (const html of Object.values(rows)) {
     expect(text(html)).toContain('View checks');
   }
+});
+
+test('a row opened from filtered Services carries the filters for the way back', async () => {
+  const { api = '' } = await render({ status: ['down'], system: ['server-1'] });
+  expect(api).toContain(
+    'href="/systems/server-1/services/api?from=services&amp;status=%5B%22down%22%5D&amp;system=%5B%22server-1%22%5D"',
+  );
+  // Unfiltered, the usual way back already returns to every Service.
+  const { web = '' } = await render();
+  expect(web).toContain('href="/systems/server-1/services/web"');
 });

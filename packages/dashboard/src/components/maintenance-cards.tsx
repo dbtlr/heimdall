@@ -4,7 +4,6 @@ import { isSecurityUpdate } from '../lib/condition-detail.ts';
 import {
   ago,
   checkSentence,
-  isUpToDate,
   managersWithSeveralInstallations,
   maintenanceSummary,
   nothingPending,
@@ -20,15 +19,19 @@ import type {
   MaintenanceServiceUpdate,
   MaintenanceSystem,
 } from '../server/maintenance-types.ts';
-import { MARK_COLOR } from './attention-status.tsx';
+import { ServiceVersion } from './service-version.tsx';
 
-const CHIP = 'flex-none rounded-full bg-status-warning/15 px-2 py-0.5 text-xs whitespace-nowrap';
+// A fact that can wait, such as a security update or a pending reboot, in
+// neutral ink: the Hub owns its urgency, and an open Condition for it shows its
+// level with the other actionable Conditions on Fleet and the System.
+const FACT = 'flex-none rounded-full border px-2 py-0.5 text-xs whitespace-nowrap';
 
 const HEADING = 'text-[13px] font-semibold text-muted-foreground';
 
 // A package: its name, its installation when the System's packages of its
-// manager are pending in more than one, the versions it would move between,
-// and for a security update a chip and how long the Hub has held it as one.
+// manager are pending in more than one, its installed version and the update
+// as literals, and for a security update a fact saying how long the Hub has
+// held it as one.
 function PackageRow({
   now,
   pkg,
@@ -47,14 +50,12 @@ function PackageRow({
           <span className="ml-1.5 text-xs text-muted-foreground">{pkg.installation}</span>
         )}
       </span>
-      <span className="min-w-0 text-xs text-muted-foreground tabular-nums">
-        {`${pkg.installed ?? '?'} → ${pkg.available ?? '?'}`}
-      </span>
+      <ServiceVersion service={{ update: pkg.available ?? undefined, version: pkg.installed }} />
       {isSecurityUpdate(pkg) && (
-        <span className={cn(CHIP, MARK_COLOR.note, 'ml-auto')}>
-          security
+        <span className={cn(FACT, 'ml-auto')}>
+          Security update
           {pkg.securitySince !== null && (
-            <span className="ml-1 text-muted-foreground">{`since ${ago(pkg.securitySince, now)}`}</span>
+            <span className="text-muted-foreground">{` since ${ago(pkg.securitySince, now)} ago`}</span>
           )}
         </span>
       )}
@@ -104,25 +105,37 @@ function Packages({ now, packages }: { now: number; packages: readonly Maintenan
   );
 }
 
-// A Service with a newer version: its versions, when its upstream's releases
-// found the update, which upstream, and a chip when its package is a security
-// update.
-function ServiceUpdateRow({ now, update }: { now: number; update: MaintenanceServiceUpdate }) {
+// A Service with a newer version: its name, linking to its page on `system`,
+// its versions as literals, when its upstream's releases found the update,
+// which upstream, and a fact when its package is a security update.
+function ServiceUpdateRow({
+  now,
+  system,
+  update,
+}: {
+  now: number;
+  system: string;
+  update: MaintenanceServiceUpdate;
+}) {
   const found = [
     update.since === undefined ? undefined : `found ${ago(update.since, now)} ago`,
     upstreamName(update.upstream),
   ].filter((part) => part !== undefined);
   return (
     <li className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 border-t py-1.5 first:border-t-0">
-      <span className="min-w-0 break-all">{update.name}</span>
-      <span className="min-w-0 text-xs text-muted-foreground tabular-nums">
-        {`${update.installed ?? '?'} → ${update.available}`}
-      </span>
+      <Link
+        className="min-w-0 break-all text-link hover:underline"
+        params={{ name: system, service: update.name }}
+        to="/systems/$name/services/$service"
+      >
+        {update.name}
+      </Link>
+      <ServiceVersion service={{ update: update.available, version: update.installed }} />
       {found.length > 0 && (
         <span className="ml-auto text-xs text-muted-foreground">{found.join(' · ')}</span>
       )}
       {update.security && (
-        <span className={cn(CHIP, MARK_COLOR.note, found.length === 0 && 'ml-auto')}>security</span>
+        <span className={cn(FACT, found.length === 0 && 'ml-auto')}>Security update</span>
       )}
     </li>
   );
@@ -131,27 +144,20 @@ function ServiceUpdateRow({ now, update }: { now: number; update: MaintenanceSer
 // One System's card: the System and its package managers with a pending
 // reboot and how long it has been required, its packages, and its Services
 // with an update. A System with none of them is a short card saying when it
-// was last checked, or why its checks cannot show it is up to date; only an
-// up to date one is quiet. A card that lists something under a check that is
-// not current says why the list may be out of date. All of it can wait, so nothing here is tinted as a
-// problem beyond the notes' own color.
+// was last checked, or why its checks cannot show it is up to date. A card
+// that lists something under a check that is not current says why the list may
+// be out of date. All of it can wait, so nothing here is tinted as a problem.
 function SystemCard({ now, system }: { now: number; system: MaintenanceSystem }) {
   const id = `maintenance-${system.system}`;
   const checkNote = nothingPending(system)
     ? checkSentence(system.check, now)
     : pendingCheckNote(system.check, now);
   return (
-    <section
-      aria-labelledby={id}
-      className={cn(
-        'min-w-0 card-surface rounded-xl border px-4 py-3.5',
-        isUpToDate(system) && 'opacity-80',
-      )}
-    >
+    <section aria-labelledby={id} className="min-w-0 card-surface rounded-xl border px-4 py-3.5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-        <h2 className="min-w-0 text-[15px] font-semibold" id={id}>
+        <h2 className="min-w-0 text-base font-semibold wrap-anywhere" id={id}>
           <Link
-            className="rounded-md bg-secondary px-2 py-0.5 hover:underline"
+            className="text-link hover:underline"
             params={{ name: system.system }}
             to="/systems/$name"
           >
@@ -160,8 +166,8 @@ function SystemCard({ now, system }: { now: number; system: MaintenanceSystem })
         </h2>
         <span className="text-xs text-muted-foreground">{system.managers.join(' · ')}</span>
         {system.rebootSince !== undefined && (
-          <span className={cn(CHIP, MARK_COLOR.note, 'ml-auto border border-current/40')}>
-            {`Reboot pending · ${ago(system.rebootSince, now)}`}
+          <span className={cn(FACT, 'ml-auto')}>
+            {`Reboot pending for ${ago(system.rebootSince, now)}`}
           </span>
         )}
       </div>
@@ -174,7 +180,12 @@ function SystemCard({ now, system }: { now: number; system: MaintenanceSystem })
           <h3 className={HEADING}>Service updates</h3>
           <ul className="mt-1 text-[13.5px]">
             {system.updates.map((update) => (
-              <ServiceUpdateRow key={update.name} now={now} update={update} />
+              <ServiceUpdateRow
+                key={update.name}
+                now={now}
+                system={system.system}
+                update={update}
+              />
             ))}
           </ul>
         </div>

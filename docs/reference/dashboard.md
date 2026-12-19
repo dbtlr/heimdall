@@ -27,7 +27,7 @@ Paths start at the dashboard’s private address. The default is `http://127.0.0
 | Doctor | `/doctor` | Hub capacity and recorded levels |
 | More | `/more` | Additional destinations, search, appearance, and versions on a phone |
 
-From 1024 px, the top bar contains **Fleet**, **Services**, **Jobs**, **Agents**, **Maintenance**, and **Activity**, then **More**, a button with three dots at its end. That **More** opens a panel with **Appearance**, the dashboard version, **Hub status**, and **Doctor**. Escape, a press outside, or following a link closes it, and focus returns to the button. The footer also links to **Hub status** and **Doctor**. Below 1024 px, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. The **More** page lists **Jobs**, **Maintenance**, the jump box, **Appearance**, the dashboard version, **Hub status**, and **Doctor**. The jump box also sits in the top bar from 640 px. A System or Condition page belongs to **Fleet** in the top bar and to **Home** in the bottom bar.
+From 1024 px, the top bar contains **Fleet**, **Services**, **Jobs**, **Agents**, **Maintenance**, and **Activity**, then **More**, a button with three dots at its end. That **More** opens a panel with **Appearance**, the dashboard version, **Hub status**, and **Doctor**. Escape, a press outside, or following a link closes it, and focus returns to the button. The footer also links to **Hub status** and **Doctor**. Below 1024 px, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. The **More** page lists **Jobs**, **Maintenance**, the jump box, **Appearance**, the dashboard version, **Hub status**, and **Doctor**. The jump box also sits in the top bar from 640 px. A System or Condition page belongs to **Fleet** in the top bar and to **Home** in the bottom bar. **Jobs**, **Maintenance**, **Hub status**, and **Doctor** mark **More** in the bottom bar. **Hub status** and **Doctor** also mark the **More** button in the top bar.
 
 The jump box loads the name index on first focus. When you focus it again, it reloads the index only if the cached copy is at least a minute old. It returns up to ten matches. Within each kind, a match at the start of a name comes first.
 
@@ -64,7 +64,7 @@ Three frames follow:
 
 ## Home and System tiles
 
-The Hub sets each [Condition level](conditions.md). The worst open level on a paired System determines the fleet verdict. Notes alone leave the verdict clear. With no alert or warning open, the verdict calls the fleet healthy only when every Service on a paired System counts as up. Otherwise it gives the unknown count, such as "1 of 1 Services is unknown", and the card's edge is muted instead of green. Unknown is coverage, not a Condition, so it raises no level. The header waits for a Report before showing a verdict. A failed read can leave it blank.
+The Hub sets each [Condition level](conditions.md). The worst open level on a paired System determines the fleet verdict. Notes alone leave the verdict clear. With no alert or warning open, the verdict calls the fleet healthy only when every Service on a paired System counts as up. Otherwise it gives the unknown count, such as "1 of 1 Services is unknown", and the card's edge is muted instead of green. Unknown is coverage, not a Condition, so it raises no level. The header counts the open alerts, warnings and notes beside their marks on every page. With no alert or warning open, it says **No alerts or warnings** and makes no claim about health, because it doesn't read Service coverage. Home's verdict says whether the fleet is healthy. The header waits for a Report before it shows the counts. A failed read can leave it blank.
 
 **Needs attention** leads with the most urgent open Condition. Within a level, the newest comes first. Up to five additional entries appear before the expansion link. When no alert or warning is open, the card can still show notes and the last recovery.
 
@@ -102,11 +102,13 @@ A Service restarted note never changes the status. While the note is open, the r
 
 The **Services** badge counts down Services and hides at zero. A restart never adds to it, however often it happens. Home’s **Services up** figure includes up and last known up Services, so it can include a restarted Service with passing checks. An open Service down Condition always excludes the Service. Beside the figure, Home counts the Services that are neither up nor down as unknown.
 
-The **Restarted** and **Updates** filters overlap the status filters. A restart or an available update leaves the status unchanged. The list puts down Services first, then remaining Services with updates, then up and unknown Services. A restart adds no priority. The URL keeps the `status` and `system` selections.
+The **Restarted** and **Updates** filters overlap the status filters. A restart or an available update leaves the status unchanged. The list puts down Services first, then remaining Services with updates, then up and unknown Services. A restart adds no priority. The URL keeps the `status` and `system` selections. A Service opened from a filtered list carries them beside `from=services`, so **‹ Services** on the Service page returns to the same filters.
 
 **Filter** opens a dialog with two groups, **Status** and **System**. Each status count includes Services on the selected Systems. Each System count includes Services with any selected status. An empty group imposes no restriction. Counts include zero. **Show** gives the total for the current draft and applies it when pressed.
 
 **Cancel**, Escape, a press outside the dialog, or a swipe down on a phone discards the draft. Each applied filter has a remove button above the list. Two or more filters add **Clear all**. Back restores the previous filters. If the dialog is open, its choices follow the restored filters.
+
+A Service page shows the same evidence at every width: each check with its time, the supervisor and unit, the installed version and upstream, the available update, and a failed upstream check with its last success. A wide screen keeps it in a side panel. A phone shows it under the title. Versions and upstreams appear in monospace as literals.
 
 ### Availability
 
@@ -130,7 +132,9 @@ The strip can show a missed time without an open Job overdue Condition. The Hub 
 
 ## Maintenance evidence
 
-Maintenance lists pending packages, security updates, reboot requirements, and available Service updates for paired Systems. Security updates appear first. A failed or stale package check leaves previous results in place.
+Maintenance lists pending packages, security updates, reboot requirements, and available Service updates for paired Systems. Security updates appear first. A failed or stale package check leaves previous results in place. A card for a failed check says how long ago it failed and why.
+
+Each card names its System as a link to the System page. Installed and available versions appear as literals, with the available version labeled **Update**. A Service update links to that Service's page on the System. **Security update** and **Reboot pending** are facts in neutral ink. The Hub sets their urgency, and an open Condition shows its level with the other actionable Conditions.
 
 **Up to date** requires no pending work and current checks for all package sources. Each check must have succeeded within a day using metadata no older than seven days.
 
@@ -145,7 +149,9 @@ At note level, Pending update and Reboot required appear on Maintenance. At warn
 - **Session insight** lists up to three failed generations and the remaining count. **Storage** includes the five largest tables and the archive size.
 - **Details** shows Condition evaluations and migrations. A Hub without a runtime status table leaves some checks unknown.
 
-**Doctor** defaults to `statistic=max_requests` and `range=30d`. Other range values are `7d` and `1y`. Capacity levels do not change System health or send alerts.
+Each part's state appears as a word beside its mark: **Current**, **Needs a look**, or **Unknown**. The verdict beside the title takes the same marks.
+
+**Doctor** defaults to `statistic=max_requests` and `range=30d`. Other range values are `7d` and `1y`. Capacity levels do not change System health or send alerts. **‹ All measurements** on a measurement keeps the range and returns to that measurement's row under **Other measurements**, with keyboard focus on the row.
 
 See [Hub runtime status](../dashboard/check-the-hub.md#find-where-data-stopped) for timing rules and [Doctor](../dashboard/check-the-hub.md#check-capacity-in-doctor) for interpreting the history.
 

@@ -1,24 +1,27 @@
 import { Link } from '@tanstack/react-router';
 
-import type { ActivityView } from '../lib/activity-return.ts';
+import type { ActivityView, ServicesView } from '../lib/activity-return.ts';
 
 const BACK = 'flex min-h-11 items-center text-base text-primary';
 
 // The way back from a Service or Condition page. Opened from Activity, it
 // returns to Activity's range, filters and pin, and the System keeps a link of
-// its own; otherwise it is the page's usual way back, `fallback`.
+// its own; otherwise it is the page's usual way back, `fallback`, which for
+// Services carries the filters the page was opened from.
 export function EvidenceBack({
   fallback,
   system,
   view,
 }: {
-  fallback: { label: string; to: '/services' } | { label: string; to: '/systems/$name' };
+  fallback:
+    | { label: string; search?: ServicesView | undefined; to: '/services' }
+    | { label: string; to: '/systems/$name' };
   system: string;
   view: ActivityView | undefined;
 }) {
   if (view === undefined) {
     return fallback.to === '/services' ? (
-      <Link className={BACK} to="/services">
+      <Link className={BACK} search={fallback.search ?? {}} to="/services">
         ‹ {fallback.label}
       </Link>
     ) : (

@@ -43,7 +43,7 @@ function ServicesPage() {
           <ServicesFilters filters={filters} onChange={change} rows={services} />
         </header>
         <ActiveServiceFilters filters={filters} onChange={change} />
-        <ServicesTable now={now} rows={rows} />
+        <ServicesTable filters={filters} now={now} rows={rows} />
         {rows.length === 0 && (
           <p className="py-8 text-center text-muted-foreground">
             {services.length === 0

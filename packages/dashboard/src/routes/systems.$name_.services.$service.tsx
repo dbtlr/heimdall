@@ -1,19 +1,15 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
 
-import { DateTime, PhraseText } from '../components/date-time.tsx';
+import { DateTime } from '../components/date-time.tsx';
 import { EvidenceBack } from '../components/evidence-back.tsx';
-import { RECORD_DOT } from '../components/recorded-panel.tsx';
 import { ServiceHistory } from '../components/service-history.tsx';
-import { InstalledLine, UpdateLines } from '../components/service-installed.tsx';
 import { ServicePanel } from '../components/service-panel.tsx';
 import { AvailabilityCard, StopsTable } from '../components/service-stops.tsx';
 import { VitalsWindowCard } from '../components/vitals-window.tsx';
-import { activityReturn, withActivityReturn } from '../lib/activity-return.ts';
+import { activityReturn, servicesReturn, withEvidenceReturn } from '../lib/activity-return.ts';
 import type { EvidenceSearch } from '../lib/activity-return.ts';
 import { contentFrame } from '../lib/layout.ts';
-import { serviceLine } from '../lib/recorded.ts';
 import { supervisorLine } from '../lib/service-detail.ts';
-import { cn } from '../lib/utils.ts';
 import { getServiceDetail } from '../server/service-detail-fn.ts';
 
 export const Route = createFileRoute('/systems/$name_/services/$service')({
@@ -26,7 +22,8 @@ export const Route = createFileRoute('/systems/$name_/services/$service')({
     params: { name: string; service: string };
   }) => getServiceDetail({ data: { name: params.name, service: params.service, stop: deps.stop } }),
   // The selected stop is in the URL, so a link to it opens its Vitals. The
-  // Activity view the page was opened from rides beside it, for the way back.
+  // Activity view or Services filters the page was opened from ride beside it,
+  // for the way back.
   loaderDeps: ({ search }: { search: { stop?: number | undefined } }) => ({ stop: search.stop }),
   notFoundComponent: () => (
     <>
@@ -38,7 +35,7 @@ export const Route = createFileRoute('/systems/$name_/services/$service')({
   validateSearch: (search: Record<string, unknown>): EvidenceSearch & { stop?: number } => {
     const stop = Number(search.stop);
     return {
-      ...withActivityReturn(search),
+      ...withEvidenceReturn(search),
       ...(search.stop !== undefined && Number.isSafeInteger(stop) ? { stop } : {}),
     };
   },
@@ -46,9 +43,9 @@ export const Route = createFileRoute('/systems/$name_/services/$service')({
 
 function ServicePage() {
   const detail = Route.useLoaderData();
-  const back = activityReturn(Route.useSearch());
-  const { installed, now, recorded, selection, service, system, unit } = detail;
-  const line = recorded === undefined ? undefined : serviceLine(recorded, now);
+  const search = Route.useSearch();
+  const back = activityReturn(search);
+  const { now, recorded, selection, service, system, unit } = detail;
   const where = recorded === undefined ? undefined : supervisorLine(recorded.supervisor, unit);
   return (
     <>
@@ -57,7 +54,7 @@ function ServicePage() {
       >
         <div className="min-w-0">
           <EvidenceBack
-            fallback={{ label: 'Services', to: '/services' }}
+            fallback={{ label: 'Services', search: servicesReturn(search), to: '/services' }}
             system={detail.system}
             view={back}
           />
@@ -70,20 +67,9 @@ function ServicePage() {
               {where !== undefined && <> · {where}</>}
             </p>
           </header>
-          {/* On a wide screen the side panel holds these. */}
-          <div className="lg:hidden">
-            {line !== undefined && (
-              <p className="mt-3 flex items-baseline gap-2 text-sm text-muted-foreground">
-                <span
-                  className={cn('size-2 shrink-0 self-center rounded-full', RECORD_DOT[line.state])}
-                />
-                <span className="min-w-0 wrap-anywhere">
-                  <PhraseText phrase={line.text} />
-                </span>
-              </p>
-            )}
-            <InstalledLine installed={installed} />
-            <UpdateLines now={now} update={detail.update} />
+          {/* The same evidence as the wide screen's side panel, under the title. */}
+          <div className="mt-3 lg:hidden">
+            <ServicePanel detail={detail} />
           </div>
           <AvailabilityCard detail={detail} />
           <div className="mt-[14px] grid gap-[14px] xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] xl:items-start">

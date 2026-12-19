@@ -2,10 +2,18 @@ import type { ReactNode } from 'react';
 
 import type { Phrase } from '../lib/phrase.ts';
 import { cn } from '../lib/utils.ts';
-import type { HubCheck, HubStatus, HubTable } from '../server/hub-status-types.ts';
+import type { HubCheck, HubCheckState, HubStatus, HubTable } from '../server/hub-status-types.ts';
 import { PhraseText } from './date-time.tsx';
+import { StatusLabel } from './patterns/status-label.tsx';
+import type { StatusMark } from './patterns/status-label.tsx';
 
-const DOT = { ok: 'bg-status-good', unknown: 'bg-muted-foreground', warning: 'bg-status-serious' };
+// Each part's state as the shared mark and a word: current on fresh evidence,
+// needs a look for the Hub's own warning, unknown before a part reports.
+const STATE: Record<HubCheckState, { mark: StatusMark; word: string }> = {
+  ok: { mark: 'up', word: 'Current' },
+  unknown: { mark: 'unknown', word: 'Unknown' },
+  warning: { mark: 'warning', word: 'Needs a look' },
+};
 
 // "A", "A and B", or "A, B, and C".
 const listText = (items: string[]) =>
@@ -19,16 +27,19 @@ const UPGRADE = 'Upgrade the Hub to record its version, delivery configuration, 
 // nothing for too long says so once, instead of every part it leaves behind
 // warning on its own. A Hub
 // older than its status table is asked to upgrade whatever else the page says.
-export const hubVerdict = (status: HubStatus): { verdict: string; summary: Phrase } => {
+export const hubVerdict = (
+  status: HubStatus,
+): { mark: StatusMark; verdict: string; summary: Phrase } => {
   const upgrade = status.runtime === 'missing' ? [` ${UPGRADE}`] : [];
   if (status.down !== undefined) {
-    return { summary: [...status.down, ...upgrade], verdict: 'Hub silent' };
+    return { mark: 'warning', summary: [...status.down, ...upgrade], verdict: 'Hub silent' };
   }
   const warnings = status.checks.filter((c) => c.state === 'warning').map((c) => c.part);
   const unknown = status.checks.some((c) => c.state === 'unknown');
   if (warnings.length > 0) {
     const one = warnings.length === 1;
     return {
+      mark: 'warning',
       summary: [
         `${listText(warnings)} ${one ? 'needs' : 'need'} attention.${unknown ? '' : ' Everything else is current.'}`,
         ...upgrade,
@@ -37,29 +48,36 @@ export const hubVerdict = (status: HubStatus): { verdict: string; summary: Phras
     };
   }
   if (status.runtime === 'missing') {
-    return { summary: [UPGRADE], verdict: 'Some status unknown' };
+    return { mark: 'unknown', summary: [UPGRADE], verdict: 'Some status unknown' };
   }
   if (status.runtime === 'empty') {
     return {
+      mark: 'unknown',
       summary: ['The Hub records its version and timer passes once it is listening.'],
       verdict: 'Some status unknown',
     };
   }
   if (unknown) {
-    return { summary: ['Some parts have not reported yet.'], verdict: 'Some status unknown' };
+    return {
+      mark: 'unknown',
+      summary: ['Some parts have not reported yet.'],
+      verdict: 'Some status unknown',
+    };
   }
-  return { summary: ['Every part of the Hub is current.'], verdict: 'All well' };
+  return { mark: 'up', summary: ['Every part of the Hub is current.'], verdict: 'All well' };
 };
 
+// One part of the Hub: its name, its state in words beside the shared mark,
+// and what its evidence says.
 function Check({ check }: { check: HubCheck }) {
+  const { mark, word } = STATE[check.state];
   return (
     <div className="grid gap-1 px-4 py-3 sm:grid-cols-[12rem_1fr]">
-      <div className="flex items-center gap-2 font-semibold">
-        <span
-          aria-label={check.state}
-          className={`size-2 shrink-0 rounded-full ${DOT[check.state]}`}
-        />
-        {check.part}
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 sm:flex-col">
+        <span className="font-semibold">{check.part}</span>
+        <span className="text-[13px]">
+          <StatusLabel mark={mark}>{word}</StatusLabel>
+        </span>
       </div>
       <div className="min-w-0 break-words text-sm">
         <p>
@@ -145,13 +163,15 @@ function FoldOnPhone({ children, label }: { children: ReactNode; label: string }
 // The checklist first, then the tables the mock shows, then one Details
 // disclosure for the rest.
 export function HubStatusContent({ status }: { status: HubStatus }) {
-  const { summary, verdict } = hubVerdict(status);
+  const { mark, summary, verdict } = hubVerdict(status);
   const titles = status.tables.map((t) => t.title);
   return (
     <>
-      <div className="flex flex-wrap items-center gap-3 pt-5 pb-3 sm:pt-6">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 pb-3 lg:pt-6">
         <h1 className="text-2xl font-semibold">Hub status</h1>
-        <span className="rounded-full border px-3 py-1 text-sm">{verdict}</span>
+        <span className="text-sm font-medium">
+          <StatusLabel mark={mark}>{verdict}</StatusLabel>
+        </span>
       </div>
       <p className="mb-5 text-sm text-muted-foreground">
         <PhraseText phrase={summary} />
