@@ -80,7 +80,11 @@ export function LoadPlot({
         role="img"
         style={{ height }}
       >
-        <ComposedChart data={loadRows(buckets, window, bucketMs, edges)} margin={NO_MARGIN}>
+        <ComposedChart
+          accessibilityLayer={false}
+          data={loadRows(buckets, window, bucketMs, edges)}
+          margin={NO_MARGIN}
+        >
           <XAxis
             allowDataOverflow
             dataKey="t"

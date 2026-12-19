@@ -1,9 +1,7 @@
-import type { ConditionMark, CpuBucket, Gap, LaneStatus } from '../server/fleet-overview-types.ts';
+import type { ConditionMark, CpuBucket, LaneStatus } from '../server/fleet-overview-types.ts';
 import { spanHolding } from './bucket-edges.ts';
 import { whenAt } from './phrase.ts';
 import type { Phrase } from './phrase.ts';
-import { spanBox } from './time.ts';
-import type { Window } from './time.ts';
 
 const BUCKET_MS = 5 * 60_000;
 
@@ -40,21 +38,6 @@ export const cpuSeries = (
           ];
     return joinsNext ? points : [...points, { average: null, band: null, t: end }];
   });
-};
-
-// A gap's label needs about this much of the window to fit.
-const MIN_LABEL_PERCENT = { asleep: 10, 'no Reports': 16 } as const;
-
-// What a shaded gap says: "asleep" for a System that sleeps, else "no
-// Reports", or nothing when the gap is too narrow to hold the words.
-export const gapLabel = (
-  gap: Gap,
-  { sleeps, window }: { sleeps: boolean; window: Window },
-): 'asleep' | 'no Reports' | undefined => {
-  const label = sleeps ? 'asleep' : 'no Reports';
-  return spanBox({ end: gap.to, start: gap.from }, window).width >= MIN_LABEL_PERCENT[label]
-    ? label
-    : undefined;
 };
 
 const STATUS_WORDS: Record<LaneStatus, string> = {

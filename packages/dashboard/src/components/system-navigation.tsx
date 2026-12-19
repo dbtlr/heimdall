@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import { statusWord } from '../lib/lane.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { DESKTOP_TABS, desktopTab, SYSTEM_TABS } from '../lib/system-search.ts';
-import type { SystemTab } from '../lib/system-search.ts';
+import type { ChartGroup, SystemSearch, SystemTab } from '../lib/system-search.ts';
 import { cn } from '../lib/utils.ts';
 import type { Range } from '../server/fleet-overview-types.ts';
 import type { SystemNavigation } from '../server/system-navigation.ts';
@@ -43,15 +43,17 @@ const statusColor = (system: SystemNavigation[number]) => {
 };
 
 // The System's local navigation stays visible: its name and status, a chip for
-// each System to switch to, and its tabs. Switching Systems keeps the tab and
-// range and drops the sample.
+// each System to switch to, and its tabs. Switching Systems keeps the tab,
+// range and chart layouts, and drops the sample.
 export function SystemNavigationHeader({
   current,
+  layouts = {},
   range,
   systems,
   tab,
 }: {
   current: string;
+  layouts?: Partial<Pick<SystemSearch, ChartGroup>>;
   range: Range;
   systems: SystemNavigation;
   tab: SystemTab;
@@ -102,7 +104,7 @@ export function SystemNavigationHeader({
               key={system.name}
               params={{ name: system.name }}
               ref={system.name === current ? activePill : undefined}
-              search={{ range, tab }}
+              search={{ range, tab, ...layouts }}
               to="/systems/$name"
             >
               <span

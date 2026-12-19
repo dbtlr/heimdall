@@ -3,7 +3,7 @@ import type { SearchSchemaInput } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
 import { BucketInspector } from '../components/bucket-inspector.tsx';
-import { PhraseText } from '../components/date-time.tsx';
+import { InZone, PhraseText } from '../components/date-time.tsx';
 import { RangePicker } from '../components/range-picker.tsx';
 import { RecordedPanel } from '../components/recorded-panel.tsx';
 import { SampleInspector } from '../components/sample-inspector.tsx';
@@ -22,7 +22,10 @@ import { headerLine } from '../lib/detail.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { atFromSearch } from '../lib/range.ts';
 import { loadSystem } from '../lib/system-load.ts';
-import { desktopTab, systemSearch } from '../lib/system-search.ts';
+import { chartLayouts, desktopTab, layoutChange, systemSearch } from '../lib/system-search.ts';
+import type { ChartGroup, ChartLayout } from '../lib/system-search.ts';
+import { formatBucket, formatClockSeconds, formatDate } from '../lib/time.ts';
+import { useDesktopWide } from '../lib/use-desktop-wide.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import { isLongRange } from '../server/fleet-overview-types.ts';
 import type { Range } from '../server/fleet-overview-types.ts';
@@ -66,6 +69,33 @@ const readInspected = async (
         sample: null,
       }
     : { bucket: null, sample: await getSample({ data: { at, name } }) };
+
+// The layouts a page renders for the width it knows: both until the window
+// says which it is, then only the one it shows.
+export const shownLayouts = (wide: boolean | undefined) => ({
+  phone: wide !== true,
+  wide: wide !== false,
+});
+
+// What the phone's Inspect button opens: the pinned sample's time, or the
+// pinned bucket's span over a long range, else the newest.
+function InspectWords({ bucket, t }: { bucket: BucketInspection | null; t: number | undefined }) {
+  if (t === undefined) {
+    return <>Inspect the newest {bucket === null ? 'sample' : 'bucket'}</>;
+  }
+  return (
+    <>
+      Inspect{' '}
+      <InZone>
+        {(zone) =>
+          bucket === null
+            ? `${formatDate(t, zone)} ${formatClockSeconds(t, zone)}`
+            : formatBucket(bucket.t, bucket.end, zone)
+        }
+      </InZone>
+    </>
+  );
+}
 
 export const Route = createFileRoute('/systems/$name')({
   component: SystemPage,
@@ -187,6 +217,18 @@ function SystemPage() {
       search: (previous) => ({ ...previous, at: Math.round(t) }),
     });
   };
+  const layouts = chartLayouts(search);
+  const changeLayout = (group: ChartGroup, layout: ChartLayout) => {
+    void navigate({
+      replace: true,
+      resetScroll: false,
+      search: (previous) => layoutChange(previous, group, layout),
+    });
+  };
+  // Which layout the window shows, so the other leaves the page and its charts
+  // never measure a hidden box; both render until the window is known.
+  const { phone, wide } = shownLayouts(useDesktopWide());
+  const inspectedAt = bucket?.t ?? sample?.t;
   const closeSample = () => {
     if (search.at !== undefined) {
       void navigate({
@@ -200,6 +242,7 @@ function SystemPage() {
     <>
       <SystemNavigationHeader
         current={detail.name}
+        layouts={{ cpuMemory: search.cpuMemory, harnesses: search.harnesses }}
         range={detail.range}
         systems={navigation}
         tab={search.tab}
@@ -211,7 +254,7 @@ function SystemPage() {
         </p>
         {!detail.paired && <UnpairedBanner name={detail.name} />}
         <SilenceBanner now={detail.now} until={detail.silencedUntil} />
-        {overview && (
+        {overview && wide && (
           <div className="hidden lg:block">
             <SystemOverview
               at={search.at}
@@ -219,7 +262,9 @@ function SystemPage() {
               bucket={bucket}
               detail={detail}
               failed={failed}
+              layouts={layouts}
               loading={loading}
+              onLayout={changeLayout}
               onSelect={select}
               recorded={records.recorded}
               sample={sample}
@@ -234,7 +279,7 @@ function SystemPage() {
             <SystemGlance detail={detail} />
           </div>
         )}
-        {charts && (
+        {charts && phone && (
           <div className="lg:hidden">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold">
@@ -244,18 +289,22 @@ function SystemPage() {
             </div>
             <div className="min-w-0">
               <SystemCharts
+                at={search.at}
+                attention={attention}
                 bucket={bucket}
                 detail={detail}
+                layouts={layouts}
+                onLayout={changeLayout}
                 onSelect={select}
                 sample={sample}
                 view={search.tab === 'vitals' ? 'vitals' : 'sessions'}
               />
               <button
                 className="my-3 min-h-11 rounded-lg border px-3 text-base text-primary"
-                onClick={() => select(bucket?.t ?? sample?.t ?? detail.now)}
+                onClick={() => select(inspectedAt ?? detail.now)}
                 type="button"
               >
-                {detail.long === undefined ? 'Inspect sample' : 'Inspect bucket'}
+                <InspectWords bucket={bucket} t={inspectedAt} />
               </button>
             </div>
             {search.tab === 'vitals' && (

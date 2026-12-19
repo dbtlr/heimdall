@@ -1,16 +1,22 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { steppedSample } from '../lib/detail.ts';
 import { LANE_GRID } from '../lib/layout.ts';
-import { formatDated, inWindow, pinnedX, xPercent } from '../lib/time.ts';
+import { formatClock, formatDate, formatDated, inWindow, pinnedX, xPercent } from '../lib/time.ts';
 import type { Window } from '../lib/time.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import { cn } from '../lib/utils.ts';
+import type { Range } from '../server/fleet-overview-types.ts';
+import { trackPointer } from './axis-track.tsx';
+import { LABELS_OVER_MARKS } from './plot-scale.tsx';
 
 type Axis = {
   at: number | undefined;
   bucketMs: number | undefined;
+  // The time a press is being dragged across, before its release pins it.
+  dragged: number | undefined;
+  drag: (t: number | undefined) => void;
   edges: readonly number[] | undefined;
   hovered: number | undefined;
   hover: (t: number | undefined) => void;
@@ -52,9 +58,21 @@ export function DetailAxis({
   window: Window;
 }) {
   const [hovered, hover] = useState<number | undefined>();
+  const [dragged, drag] = useState<number | undefined>();
   return (
     <AxisContext.Provider
-      value={{ at, bucketMs, edges, hover, hovered, select: onSelect, selected, window }}
+      value={{
+        at,
+        bucketMs,
+        drag,
+        dragged,
+        edges,
+        hover,
+        hovered,
+        select: onSelect,
+        selected,
+        window,
+      }}
     >
       {children}
     </AxisContext.Provider>
@@ -72,15 +90,31 @@ function Mark({ className, x }: { className: string; x: number | undefined }) {
   );
 }
 
-// The time under the pointer in a track.
-const timeAt = (event: React.MouseEvent<HTMLElement>, { from, to }: Window) => {
-  const box = event.currentTarget.getBoundingClientRect();
-  return from + ((event.clientX - box.left) / box.width) * (to - from);
+// The time the readings beside the charts show: the one being dragged to,
+// else the pinned time, else the sample read for it; undefined with neither.
+export const useAxisMoment = (): number | undefined => {
+  const { at, dragged, selected } = useAxis();
+  return dragged ?? at ?? selected;
 };
 
-// The plot side of a detail row: its children on the axis, with the selected
-// sample and the pointer's time marked. `onSelect` replaces the axis's select
-// for a row that picks something nearer than a time.
+// The time under the pointer in a track, undefined while it has no width.
+const timeAt = (element: HTMLElement | null, clientX: number, { from, to }: Window) => {
+  const box = element?.getBoundingClientRect();
+  return box === undefined || box.width === 0
+    ? undefined
+    : from + Math.min(1, Math.max(0, (clientX - box.left) / box.width)) * (to - from);
+};
+
+// A press on a link or button in a track, such as a Session's stretch, is
+// that control's, not the start of a drag.
+const onControl = (target: EventTarget | null) =>
+  target instanceof Element && target.closest('a, button') !== null;
+
+// The plot side of a detail row: its children on the axis, with the time the
+// readings show and the pointer's time marked. A press pins the time under it on
+// release, and dragging before then scrubs every track's line and reading to
+// the time under the pointer, as on the Activity axis. `onSelect` replaces
+// the axis's select for a row that picks something nearer than a time.
 export function DetailTrack({
   children,
   className,
@@ -90,23 +124,78 @@ export function DetailTrack({
   className?: string;
   onSelect?: ((t: number) => void) | undefined;
 }) {
-  const { hover, hovered, select, selected, window } = useAxis();
-  const selectedX = selected === undefined ? undefined : pinnedX(selected, window);
+  const { drag, dragged, hover, hovered, select, window } = useAxis();
+  const track = useRef<HTMLDivElement>(null);
+  // The handlers keep a drag across renders and read the latest props here.
+  const props = useRef({ drag, pin: onSelect ?? select, window });
+  props.current = { drag, pin: onSelect ?? select, window };
+  const [pointer] = useState(() =>
+    trackPointer({
+      at: (event) => timeAt(track.current, event.clientX, props.current.window),
+      onDrag: (t) => {
+        props.current.drag(t);
+      },
+      onPin: (t) => {
+        props.current.pin(t);
+      },
+    }),
+  );
+  // The pinned time rather than the sample read for it, which can lie across
+  // a gap from it.
+  const shown = useAxisMoment();
+  const selectedX = shown === undefined ? undefined : pinnedX(shown, window);
   return (
-    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- the pointer picks a time; the inspector also opens on the newest sample.
     <div
-      className={cn('relative min-w-0 cursor-crosshair', className)}
-      onClick={(event) => (onSelect ?? select)(timeAt(event, window))}
+      className={cn('relative min-w-0 cursor-crosshair touch-pan-y', LABELS_OVER_MARKS, className)}
+      data-detail-track
       onMouseLeave={() => hover(undefined)}
-      onMouseMove={(event) => hover(timeAt(event, window))}
+      onMouseMove={(event) => hover(timeAt(event.currentTarget, event.clientX, window))}
+      onPointerCancel={pointer.onPointerCancel}
+      onPointerDown={(event) => {
+        if (event.button === 0 && !onControl(event.target)) {
+          pointer.onPointerDown(event);
+        }
+      }}
+      onPointerMove={pointer.onPointerMove}
+      onPointerUp={pointer.onPointerUp}
+      ref={track}
     >
       {children}
       <Mark className="w-[5px] -translate-x-1/2 bg-select/25" x={selectedX} />
       <Mark className="w-px -translate-x-1/2 bg-select" x={selectedX} />
-      {hovered !== undefined && inWindow(hovered, window) && (
+      {hovered !== undefined && dragged === undefined && inWindow(hovered, window) && (
         <Mark className="w-px bg-hover-mark" x={xPercent(hovered, window)} />
       )}
     </div>
+  );
+}
+
+// The label and line share a time. Inspect names the sample or bucket that
+// supplies the readings, which can start before the pin.
+export function SystemPinLabel({ range }: { range: Range }) {
+  const { window } = useAxis();
+  const moment = useAxisMoment();
+  const zone = useTimeZone();
+  if (moment === undefined) {
+    return null;
+  }
+  const x = pinnedX(moment, window);
+  if (x === undefined) {
+    return null;
+  }
+  return (
+    <span
+      className={cn(
+        'absolute -top-px rounded bg-select px-2 font-semibold whitespace-nowrap text-background',
+        x > 90 && '-translate-x-full',
+        x >= 10 && x <= 90 && '-translate-x-1/2',
+      )}
+      style={{ left: `${String(x)}%` }}
+    >
+      {zone !== undefined && (range === '30d' || range === '1y') && formatDate(moment, zone)}
+      {range === '30d' && ' '}
+      {zone !== undefined && range !== '1y' && formatClock(moment, zone)}
+    </span>
   );
 }
 

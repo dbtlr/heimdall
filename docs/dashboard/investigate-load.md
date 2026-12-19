@@ -16,8 +16,8 @@ A pin is useful even when the Hub raised no Condition. A short spike can fit ent
 ## Check the sample
 
 1. In the pinned card, select **Open workstation-1 at this moment**. On a phone, this link is below the summary.
-2. On **Overview**, inspect the selected CPU, memory, and load readings. On a phone, open **Vitals**. If the sheet is closed, select **Inspect sample**.
-3. Check the sample time against the build log. The nearest available reading may precede the time you pinned.
+2. On **Overview**, read CPU and memory beside the shared chart. A CPU peak can cross its limit while the average stays below it. To read memory in GiB on its own scale, choose **Separate**. On a phone, open **Vitals**. If the sheet is closed, select **Inspect** with the sample time.
+3. Check the sample time against the build log. The nearest available reading may precede the time you pinned. Drag across the charts to compare the minutes before and after.
 4. If memory use rose, look for a process that held a large share of memory. Compare it with an earlier sample.
 
 If the link is missing, the Hub may have no nearby reading. Choose the System on **Fleet**, or on **Home** on a phone. Inspect the gap on its chart. A gap gives no evidence of idle CPU.
@@ -27,7 +27,7 @@ If the link is missing, the Hub may have no nearby reading. Choose the System on
 1. Return to **Activity**. On a wide screen, check the System name beside each Session. The pinned card includes running Sessions from across the fleet.
 2. Open a Session on `workstation-1`. On a phone, use the System’s **Sessions** tab to find work in the same interval.
 3. On the Session’s **Timeline**, compare the request times with the build. Use **Trace** to identify requests with tool calls.
-4. Compare those times with the Harness process readings on the System page. Check whether the Hub could link the process to a single Session.
+4. Compare those times with the Harness process lanes on the System page, which share one scale in cores. **Overlay** puts every Harness on one chart. Check whether the Hub could link the process to a single Session.
 
 A matching time shows that the work overlapped. A shared Harness process can serve several Sessions. Use the build log or a profiler to establish the cause.
 
