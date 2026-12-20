@@ -28,3 +28,26 @@ export const { plugin: configPlugin, values: configValues } = configuration({
   schema: hubFile,
   strict: true,
 });
+
+// Where each `serve` option is read from besides its flag: its environment
+// variable and its key in hub.toml. `application.ts` declares the options
+// with these, and `applied-settings.ts` reads them to record which one a
+// value came from.
+export const SERVE_INPUTS = {
+  database: { env: 'HEIMDALL_DATABASE_URL', file: 'database.url', flag: 'database' },
+  host: { env: 'HEIMDALL_HOST', file: 'host', flag: 'host' },
+  'insight-reader': {
+    env: 'HEIMDALL_INSIGHT_READER',
+    file: 'database.insight_reader',
+    flag: 'insight-reader',
+  },
+  port: { env: 'HEIMDALL_PORT', file: 'port', flag: 'port' },
+  'price-overrides': {
+    env: 'HEIMDALL_PRICE_OVERRIDES',
+    file: 'prices.overrides',
+    flag: 'price-overrides',
+  },
+  'price-source': { env: 'HEIMDALL_PRICE_SOURCE', file: 'prices.source', flag: 'price-source' },
+} as const;
+
+export type ServeInput = { readonly env: string; readonly file: string; readonly flag: string };

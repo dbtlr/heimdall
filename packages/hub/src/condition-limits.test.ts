@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 
 import type { SQL } from 'bun';
 
+import { conditionOverrides } from './applied-settings.ts';
 import { parseConditionLimits, storeConditionLimits } from './condition-limits.ts';
 import { configArgs, configFile, invoke } from './testing/cli.ts';
 import { report, storeReport, storeToken } from './testing/hub.ts';
@@ -269,5 +270,21 @@ test('stored limits hold the fleet defaults and each overridden System, replaced
   await storeConditionLimits(db.sql, parseConditionLimits({ disk: { note: 65 } }));
   expect(await storedDiskLimits(db.sql)).toEqual([
     { disk: { alert: 90, hysteresis: 5, note: 65, warning: 80 }, system: '' },
+  ]);
+});
+
+test('stored limits keep beside each row the fields its own table set, so inherited and set values differ', async () => {
+  await using db = await migratedDatabase();
+  const section = {
+    disk: { alert: 92 },
+    systems: { 'laptop-1': { clock: { warning: 150 } }, 'server-1': { disk: { alert: 97 } } },
+  };
+  await storeConditionLimits(db.sql, parseConditionLimits(section), conditionOverrides(section));
+  const rows: { overrides: unknown; system: string }[] =
+    await db.sql`SELECT system, overrides FROM condition_limits ORDER BY system`;
+  expect(rows).toEqual([
+    { overrides: { disk: { alert: 92 } }, system: '' },
+    { overrides: { clock: { warning: 150 } }, system: 'laptop-1' },
+    { overrides: { disk: { alert: 97 } }, system: 'server-1' },
   ]);
 });

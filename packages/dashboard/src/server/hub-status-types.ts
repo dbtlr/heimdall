@@ -1,14 +1,16 @@
+import type { SettingsSection } from '../lib/hub-settings.ts';
 import type { Phrase } from '../lib/phrase.ts';
 
 export type HubCheckState = 'ok' | 'warning' | 'unknown';
 
-// One row of the checklist: the part of the Hub, its state, a sentence, and
-// the evidence under it.
+// One row of the checklist: the part of the Hub, its state, a sentence, the
+// evidence under it, and the Hub settings section that shows what governs it.
 export type HubCheck = {
   part: string;
   state: HubCheckState;
   text: Phrase;
   detail: Phrase;
+  settings?: SettingsSection;
 };
 
 // A table with an optional figure beside its title, such as storage's total,

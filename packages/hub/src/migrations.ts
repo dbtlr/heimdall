@@ -4767,6 +4767,17 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 65,
   },
+  {
+    // What the running Hub applied when it started and where each value came
+    // from, and the fields each Condition limits row's own table set, so a
+    // reader can tell a built-in, a fleet default, and a System's own value
+    // apart. Both stay NULL where an older Hub wrote the row (HMD-375).
+    sql: `
+      ALTER TABLE hub_status ADD COLUMN applied jsonb;
+      ALTER TABLE condition_limits ADD COLUMN overrides jsonb;
+    `,
+    version: 66,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

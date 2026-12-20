@@ -2,11 +2,17 @@ import { expect, test } from 'bun:test';
 
 import { NOW, push, report, startHub, timeline, unpair } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
-import { FleetHealthReadSchema } from '@heimdall/schema';
+import {
+  FleetHealthReadSchema,
+  HUB_SETTINGS_MAX_SYSTEMS,
+  HubSettingsReadSchema,
+} from '@heimdall/schema';
 import type { Client } from '@modelcontextprotocol/client';
 
 import { Route } from '../routes/mcp.ts';
 import { readFleetGlance } from './fleet-overview.ts';
+import { SECRET_URL, started, startOf } from './hub-settings-testing.ts';
+import { readHubSettings } from './hub-settings.ts';
 import { connect, connectThrough, connectTo, textOf } from './mcp-testing.ts';
 
 const TOOL_NAMES = [
@@ -17,6 +23,7 @@ const TOOL_NAMES = [
   'hub_statistics',
   'hub_statistics_daily',
   'hub_refresh_passes',
+  'hub_settings',
   'session_costs',
 ];
 const MINUTE = 60_000;
@@ -295,4 +302,81 @@ test('a request to listen for changes is refused with a JSON body, and the serve
   expect(listening.headers.get('content-type')).toStartWith('application/json');
   expect(await listening.json()).toMatchObject({ error: { code: -32_601 }, id: 1 });
   expect(mcp.client.getServerCapabilities()).toEqual({ tools: { listChanged: false } });
+});
+
+const settingsOf = async (client: Client, input: Record<string, unknown> = {}) => {
+  const result = await client.callTool({ arguments: input, name: 'hub_settings' });
+  expect(result.isError ?? false).toBe(false);
+  const answer = HubSettingsReadSchema.parse(result.structuredContent);
+  expect(JSON.parse(textOf(result))).toEqual(answer);
+  return { answer, text: textOf(result) };
+};
+
+test('hub_settings answers what the Hub settings page reads, and never a secret or path', async () => {
+  await using h = await startHub();
+  await started(h, {
+    section: { disk: { alert: 92 }, systems: { 'laptop-1': { clock: { warning: 150 } } } },
+    start: startOf({
+      argv: ['serve', '--port', '9000'],
+      config: { database: { url: SECRET_URL }, delivery: {}, prices: { overrides: '/srv/p.json' } },
+      delivery: {
+        dashboard: new URL('https://dashboard.example/'),
+        token: 'tk_s3cret',
+        topic: 'heimdall-x7Qp',
+        url: new URL('https://ntfy.example.net/'),
+      },
+      env: {},
+      options: { ...startOf().options, port: '9000' },
+      priceOverrideModels: 2,
+    }),
+  });
+  await using mcp = await connectTo(h);
+
+  const { answer, text } = await settingsOf(mcp.client);
+
+  expect(answer).toEqual(
+    HubSettingsReadSchema.parse(await readHubSettings(h.db.sql, { now: NOW, query: {} })),
+  );
+  expect(answer.startup.port).toEqual({ source: 'flag', value: '9000' });
+  expect(answer.conditionLimits.fleet.set).toEqual(['disk.alert']);
+  for (const secret of ['db-s3cret', 'db.example', 'tk_s3cret', 'x7Qp', '/srv/p.json']) {
+    expect(text).not.toContain(secret);
+  }
+  const laptop = await settingsOf(mcp.client, { system: 'laptop-1' });
+  expect(laptop.answer.conditionLimits.systems.map((s) => s.system)).toEqual(['laptop-1']);
+});
+
+test('hub_settings refuses a System the Hub does not know, by name', async () => {
+  await using h = await startHub();
+  await started(h);
+  await using mcp = await connectTo(h);
+  const result = await mcp.client.callTool({
+    arguments: { system: 'nowhere-1' },
+    name: 'hub_settings',
+  });
+  expect(result.isError).toBe(true);
+  expect(textOf(result)).toBe('The Hub holds no System named "nowhere-1".');
+});
+
+test('hub_settings lists at most its cap of Systems that set their own and counts the rest', async () => {
+  await using h = await startHub();
+  const many = HUB_SETTINGS_MAX_SYSTEMS + 3;
+  const systems = Object.fromEntries(
+    Array.from({ length: many }, (_, i) => [`server-${String(i + 10)}`, { disk: { alert: 95 } }]),
+  );
+  await started(h, { section: { systems } });
+  await using mcp = await connectTo(h);
+  const { answer } = await settingsOf(mcp.client);
+  expect(answer.conditionLimits.systems).toHaveLength(HUB_SETTINGS_MAX_SYSTEMS);
+  expect(answer.conditionLimits.omitted).toEqual({ systems: 3 });
+  expect(answer.conditionLimits.systemsSettingOwn).toBe(many);
+});
+
+test('hub_settings keeps a database error, and the URL it names, out of its answer', async () => {
+  const down = new Error(`connection to ${SECRET_URL} refused`);
+  await using mcp = await connect(() => Promise.reject(down));
+  const result = await mcp.client.callTool({ arguments: {}, name: 'hub_settings' });
+  expect(result.isError).toBe(true);
+  expect(textOf(result)).toBe('The dashboard cannot answer right now; try again later.');
+  expect(textOf(result)).not.toContain('db-s3cret');
 });

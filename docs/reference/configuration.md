@@ -2,6 +2,8 @@
 
 For a setting with several sources, the first available value wins. The order is command flag, environment variable, configuration file, then default.
 
+The Hub records what `serve` applied and where each value came from as it starts listening. **Hub settings** on the dashboard and the [`hub_settings`](http.md#hub-settings) MCP tool show that record. The Hub decides each source from how it was started: a flag on its command line, a non-empty variable, or a key present in the file. It never infers a source from the value. Values in `[conditions]` and `[delivery]` come only from the file or a built-in default. The record holds no database URL, ntfy topic or token, or file path. A price list address keeps only its scheme, host, and path.
+
 ## File lookup
 
 Each binary reads one file. `--config PATH` selects an explicit path. `--no-config` skips the normal configuration file. Without either flag, the binary searches in this order.

@@ -21,6 +21,7 @@ export type { RequestFixture, SubagentFixture, ToolCallFixture } from './timelin
 
 // What the dashboard's dev seed uses to fill a scratch database the way a Hub
 // would: migrate it, pair Systems, store Reports, and load the price table.
+export { appliedSettings, conditionOverrides } from '../applied-settings.ts';
 export { parseConditionLimits, storeConditionLimits } from '../condition-limits.ts';
 export { migrate } from '../migrations.ts';
 export { BUNDLED_PRICES } from '../prices.ts';
@@ -37,6 +38,8 @@ export { listSystems } from './systems.ts';
 // upstreams the Hub checks.
 export { deliverAlerts } from '../delivery.ts';
 export { hubStatusRecorder } from '../hub-status.ts';
+export { PASS_SCHEDULES } from '../serve.ts';
+export { LITELLM_PRICE_LIST } from '../price-list.ts';
 export { recordListening } from '../listening.ts';
 export { checkedUpstream } from '../upstream-releases.ts';
 

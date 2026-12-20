@@ -1,6 +1,6 @@
 # Check Hub processing and capacity
 
-**Hub status** shows whether the Hub is processing data. **Doctor** shows how the archive and refresh workload have changed. A fleet can have no open warnings while the Hub has a capacity warning.
+**Hub status** shows whether the Hub is processing data. **Hub settings** shows what the running Hub applied when it started and where each value came from. **Doctor** shows how the archive and refresh workload have changed. A fleet can have no open warnings while the Hub has a capacity warning.
 
 ## Find where data stopped
 
@@ -15,6 +15,17 @@ Open **More** and select **Hub status**. From 1024 px, **More** is the button wi
 A successful dashboard health check only confirms that the dashboard can reach the database. The dashboard can still show stored history when the Hub stops.
 
 If the Collector has a backlog, [check transcript capture](../sessions/capture.md). A running pass is taking too long when it exceeds twice its scheduled interval plus its work budget. For example, a refresh can take up to 70 seconds before this warning appears. A new attempt leaves the previous failure visible until a pass succeeds.
+
+## See what the Hub applied
+
+Open **More** and select **Hub settings**. On desktop, the sections sit in one column beside their navigation. On a phone, each section opens its own page, and **‹ Hub settings** returns to the list. On **Hub status**, **View settings** under **Alert delivery**, **Conditions**, **Price table**, and **Retention** opens the matching section.
+
+1. Read the line under the title. It names the Hub version and when that Hub started. If the Hub is silent, the page shows the last settings it applied and how long it has recorded nothing.
+2. Check the label beside each value. **hub.toml**, **Flag**, and **Environment** mark a value an operator set. **Built-in** marks a default. **Unknown** means the Hub recorded no source, as a Hub older than this page does.
+3. A navigation entry with a status word, such as **Delivery** with **Failing**, needs a look. **View delivery** opens **Hub status**.
+4. Under **Condition limits**, read each row from left to right. A struck built-in value is one that the fleet default in `hub.toml` replaces. Each System that sets its own value follows on its own line. **Show limits for** narrows the rows to one System and keeps the choice in the address.
+
+The page shows the delivery server’s host, never the ntfy topic or token. It shows the database by its source, never its URL. It shows no file path. Values come from what the Hub recorded in its database, not from any file the dashboard can read. To change a value, edit the Hub’s [configuration](../reference/configuration.md) and restart the Hub.
 
 ## Check capacity in Doctor
 

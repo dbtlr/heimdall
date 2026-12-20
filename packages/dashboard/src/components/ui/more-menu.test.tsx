@@ -50,7 +50,7 @@ const showMore = async (path = '/') => {
       </>
     ),
   });
-  const pages = ['/', '/hub', '/doctor'].map((page) =>
+  const pages = ['/', '/hub', '/hub/settings', '/hub/settings/$section', '/doctor'].map((page) =>
     createRoute({ component: () => <p>{page}</p>, getParentRoute: () => root, path: page }),
   );
   const router = createRouter({
@@ -133,7 +133,7 @@ describe('desktop More', () => {
     expect(radio('Dark').getAttribute('aria-checked')).toBe('true');
   });
 
-  test('Hub status and Doctor are one step away, and following one closes More', async () => {
+  test('Hub status, Hub settings and Doctor are one step away, and following one closes More', async () => {
     const router = await showMore();
     const user = userEvent.setup({ document });
     await openByKeyboard(user);
@@ -143,6 +143,7 @@ describe('desktop More', () => {
     ]);
     expect(links).toEqual([
       ['/hub', 'Hub status'],
+      ['/hub/settings', 'Hub settings'],
       ['/doctor', 'Doctor'],
     ]);
     await user.click(panel()!.querySelector<HTMLElement>('a[href="/doctor"]')!);
@@ -154,6 +155,7 @@ describe('desktop More', () => {
 
   test.each([
     ['/hub', 'page'],
+    ['/hub/settings/limits', 'page'],
     ['/doctor', 'page'],
     ['/', null],
   ] as const)(

@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
 import type { Phrase } from '../lib/phrase.ts';
@@ -87,6 +88,15 @@ function Check({ check }: { check: HubCheck }) {
           <p className="mt-1 text-xs text-muted-foreground">
             <PhraseText phrase={check.detail} />
           </p>
+        )}
+        {check.settings !== undefined && (
+          <Link
+            className="inline-flex min-h-11 items-center text-[13px] text-link"
+            params={{ section: check.settings }}
+            to="/hub/settings/$section"
+          >
+            View settings
+          </Link>
         )}
       </div>
     </div>

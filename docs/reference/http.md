@@ -133,6 +133,14 @@ Use the [statistics API](#statistics-api) names and cursors. Repeat the same que
 
 Gaps and pass summaries cover the whole selection. The Hub retains daily readings for 365 days and passes for 14 days. Gaps start no earlier than the first retained reading of any statistic and end by `expectedThrough`. If `omitted.gaps` is positive, narrow the dates or select one statistic. An empty pass window outside retention gives no evidence of an idle Hub.
 
+### Hub settings
+
+[`hub_settings`](../../packages/schema/src/hub-settings-read.ts) takes an optional `system`, which narrows the Condition limits to that System. A name the Hub neither pairs nor gives limits of its own is refused.
+
+The answer holds what **Hub settings** shows. Each applied value carries a `source` of `builtin`, `file` (hub.toml), `flag`, `environment`, or `unknown`. `unknown` comes from a Hub that recorded no sources. The answer also holds delivery state, timer pass schedules and freshness, retention, and storage. `conditionLimits` holds the built-in set, the fleet default with the fields `[conditions]` sets, and up to 100 Systems that set their own, each with its `set` fields. `set` is null when an older Hub did not record them. `omitted.systems` counts Systems past the cap. Naming a System does not lift it.
+
+The answer never holds a database URL, an ntfy topic or token, or a file path. A failed read answers with the same refusal as every tool and names nothing it could not reach.
+
 ### Session costs
 
 All [`session_costs`](../../packages/schema/src/session-costs-read.ts) inputs are optional.

@@ -6,8 +6,10 @@ import { escapeControlCharacters } from '@loomcli/core';
 import type { ActionHandler } from '@loomcli/core';
 
 import type { serve } from './application.ts';
+import { appliedSettings, conditionOverrides } from './applied-settings.ts';
+import type { StartInputs } from './applied-settings.ts';
 import { parseConditionLimits, storeConditionLimits } from './condition-limits.ts';
-import type { ConditionLimits } from './condition-limits.ts';
+import type { ConditionLimits, ConditionOverrides } from './condition-limits.ts';
 import { openDatabase, STATEMENT_TIMEOUT_MS } from './database.ts';
 import { parseDeliveryChannel } from './delivery-config.ts';
 import type { DeliveryChannel } from './delivery-config.ts';
@@ -127,7 +129,10 @@ export const serveAction: ActionHandler<typeof serve> = async ({
       lockTimeout: lockTimeoutOption(host.env),
       log,
       options,
+      // Validated with the limits above, so this parse cannot fail.
+      overrides: conditionOverrides(provided.config.conditions),
       signal,
+      start: { argv: host.argv, config: provided.config, env: host.env },
     });
   } finally {
     await stopRotating();
@@ -159,12 +164,16 @@ const serveUntilStopped = async ({
   lockTimeout,
   log,
   options,
+  overrides,
   signal,
+  start,
 }: {
   clean: (message: string) => string;
   delivery: DeliveryChannel | undefined;
   home: string;
   limits: ConditionLimits;
+  overrides: ConditionOverrides;
+  start: StartInputs;
   lockTimeout: { lockTimeoutMs?: number };
   log: RuntimeLog;
   options: Parameters<ActionHandler<typeof serve>>[0]['options'];
@@ -203,9 +212,6 @@ const serveUntilStopped = async ({
       (error: unknown) =>
         log.fatal(clean(`Could not load the price table: ${describeError(error)}`)),
     );
-    await storeConditionLimits(sql, limits).catch((error: unknown) =>
-      log.fatal(clean(`Could not store the Condition limits: ${describeError(error)}`)),
-    );
     // Turning delivery off must not leave the dashboard saying it is failing.
     if (delivery === undefined) {
       await clearFailingRun(sql).catch((error: unknown) =>
@@ -238,6 +244,10 @@ const serveUntilStopped = async ({
     const warn = (message: string) => {
       void log.warn(clean(message));
     };
+    // How many models the overrides file prices, none without a file.
+    const overriddenModels = new Set(configuredPrices.map((entry) => entry.model));
+    const priceOverrideModels =
+      options['price-overrides'] === undefined ? undefined : overriddenModels.size;
     const status = hubStatusRecorder({
       now: Date.now,
       sql,
@@ -268,9 +278,20 @@ const serveUntilStopped = async ({
     let stopPricing: (() => Promise<void>) | undefined;
     const outdatedLogged = new Set<string>();
     try {
-      // Only a Hub that listens replaces the status row, and before any pass
-      // writes to it, since starting clears the previous process's passes.
+      // Only a Hub that listens replaces the stored Condition limits and the
+      // status row, the row before any pass writes to it, since starting
+      // clears the previous process's passes.
+      await storeConditionLimits(sql, limits, overrides).catch((error: unknown) =>
+        log.fatal(clean(`Could not store the Condition limits: ${describeError(error)}`)),
+      );
       await status.start({
+        applied: appliedSettings({
+          ...start,
+          delivery,
+          listening: server.url.host,
+          options,
+          priceOverrideModels,
+        }),
         deliveryConfigured: delivery !== undefined,
         passes: delivery === undefined ? otherSchedules : schedules,
         version: HUB_VERSION,
