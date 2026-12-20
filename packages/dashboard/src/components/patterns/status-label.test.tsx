@@ -30,3 +30,13 @@ test('the word takes the given ink, so a quiet fact can stay muted beside a colo
   expect(html).toMatch(/class="[^"]*text-muted-foreground[^"]*"/u);
   expect(html).not.toContain('text-status-warning-text');
 });
+
+test('expected sleep shows the moon and an unpaired System a dashed ring, each with muted words', () => {
+  const asleep = renderToStaticMarkup(<StatusLabel mark="asleep">Quiet since 07:12</StatusLabel>);
+  expect(asleep).toContain('lucide-moon');
+  expect(asleep).toContain('Quiet since 07:12');
+  const unpaired = renderToStaticMarkup(<StatusLabel mark="unpaired">Unpaired</StatusLabel>);
+  expect(unpaired).toContain('stroke-dasharray');
+  expect(statusInk('asleep')).toBe('text-muted-foreground');
+  expect(statusInk('unpaired')).toBe('text-muted-foreground');
+});

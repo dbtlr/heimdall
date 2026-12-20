@@ -1,6 +1,6 @@
 # Check Hub processing and capacity
 
-**Hub status** shows whether the Hub is processing data. **Hub settings** shows what the running Hub applied when it started and where each value came from. **Doctor** shows how the archive and refresh workload have changed. A fleet can have no open warnings while the Hub has a capacity warning.
+**Hub status** shows whether the Hub is processing data. **Hub settings** shows what the running Hub applied when it started and where each value came from. **Collectors** shows each System's pairing and whether the Hub accepts its Reports. **Doctor** shows how the archive and refresh workload have changed. A fleet can have no open warnings while the Hub has a capacity warning.
 
 ## Find where data stopped
 
@@ -26,6 +26,17 @@ Open **More** and select **Hub settings**. On desktop, the sections sit in one c
 4. Under **Condition limits**, read each row from left to right. A struck built-in value is one that the fleet default in `hub.toml` replaces. Each System that sets its own value follows on its own line. **Show limits for** narrows the rows to one System and keeps the choice in the address.
 
 The page shows the delivery server’s host, never the ntfy topic or token. It shows the database by its source, never its URL. It shows no file path. Values come from what the Hub recorded in its database, not from any file the dashboard can read. To change a value, edit the Hub’s [configuration](../reference/configuration.md) and restart the Hub.
+
+## Check a Collector's pairing
+
+Open **More** and select **Collectors**. The page lists every paired System by what it needs next, then the Pairing codes waiting and the Systems unpaired with their history kept.
+
+1. Check **Needs a look** first. **Stale for** follows the Hub's Stale System Condition. **Awaiting first Report** means the Hub has accepted no Report since the System paired, even if **Last seen** is recent.
+2. Select the System to read its pairing steps and facts. On a phone, select it to open it. If its Reports are rejected, read the reason and select **View intake** for the Hub's processing.
+3. After you pair a System, find its code under **Pairing codes for new Systems** until the Collector redeems it. Its row then moves to **Needs a look** until the first accepted Report, and then to **Reporting**.
+4. To rotate a token, issue a code for the paired System. Its inspector says **Replacement code waiting**, and so does its row unless Reports are rejected or the pairing awaits its first accepted Report. The current token keeps working until the Collector redeems the new code. The pairing then starts over and waits for its own first accepted Report.
+
+**Likely asleep** is an inference from a System that reports that it sleeps and has gone quiet. A System that stays quiet past the Hub's limit moves to **Needs a look**. After the Hub's own outage, it holds stale judgment for 10 minutes while Collectors send what they queued. During that hold a quiet System reads **Quiet since**, not stale.
 
 ## Check capacity in Doctor
 

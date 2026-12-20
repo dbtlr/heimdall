@@ -30,6 +30,12 @@ export { storeReport } from '../store.ts';
 export { refreshSessionInsight } from '../stored-insight.ts';
 export { storeToken } from '../tokens.ts';
 
+// What the Collectors page is checked against and seeded with: issuing and
+// redeeming Pairing codes, a rejected Report, and the Hub's stale judgment.
+export { issueCode, redeemCode } from '../pairing.ts';
+export { recordRejection } from '../store.ts';
+export { evaluateSystemConditions, SYSTEM_CONDITION_THRESHOLDS } from '../system-conditions.ts';
+
 // Reads back what the Hub derived about each System.
 export { listSystems } from './systems.ts';
 

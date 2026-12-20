@@ -48,9 +48,17 @@ _Avoid_: config (too broad), source alone (a transcript source), current setting
 
 _Avoid_: enrollment, registration, provisioning (a provisioner's install, not Heimdall's identity)
 
-**Pairing code**: A single-use code that the Hub issues for one System. The Collector exchanges it for its identity within 10 minutes.
+**Pairing code**: A single-use code that the Hub issues for one System. The Collector exchanges it for its identity within 10 minutes. A code waits until the Collector redeems it or it expires. A **replacement code** waits for a System that is already paired, whose current token works until the code is redeemed.
 
 _Avoid_: token (the lasting credential a Collector sends with each Report), key, password
+
+**first accepted Report**: The first Report the Hub stored under a System's current pairing. Pairing again starts over. A pairing that sent an accepted Report before the Hub recorded first Reports has an unknown first accepted Report. A rejected Report or a transcript upload never counts.
+
+_Avoid_: first contact, first seen (Last seen also moves on a rejected Report)
+
+**unpaired history**: What the Hub keeps of a System after unpairing revokes its token: its retained Vitals, records, Conditions, and Sessions. It stays, under the usual retention, until the System pairs again or a [purge](hosting/maintenance.md) deletes it.
+
+_Avoid_: deleted System (a purge deletes the history), inactive System. Retiring a System unpairs it and keeps this history.
 
 ### Installed software and jobs
 
@@ -120,7 +128,7 @@ _Avoid_: notification, page, alert (a level, not the message)
 
 _Avoid_: mute, snooze, acknowledgement
 
-**Last seen**: The most recent time the Hub heard from a System under its token. A rejected Report or a transcript upload can update this time without adding Vitals.
+**Last seen**: The most recent time the Hub heard from a System under its token. A rejected Report or a transcript upload can update this time without adding Vitals. The last accepted Report is when the Hub last stored a Report.
 
 _Avoid_: heartbeat (the mechanism, not the fact), uptime (a Vital)
 

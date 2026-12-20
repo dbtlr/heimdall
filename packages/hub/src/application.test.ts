@@ -446,6 +446,7 @@ test('serve prunes old Vitals and ended Service stops as it starts, and says not
       sentAt: now,
       system: 'laptop-1',
     },
+    token: 'laptop-token',
   });
   const old = new Date(now - 91 * 86_400_000);
   const recent = new Date(now);

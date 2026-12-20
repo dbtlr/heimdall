@@ -3,14 +3,19 @@ import type { Phrase } from '../lib/phrase.ts';
 
 export type HubCheckState = 'ok' | 'warning' | 'unknown';
 
+// A page that holds the whole of what a row or table sums up.
+export type HubLink = { label: string; to: '/collectors' };
+
 // One row of the checklist: the part of the Hub, its state, a sentence, the
-// evidence under it, and the Hub settings section that shows what governs it.
+// evidence under it, the Hub settings section that shows what governs it, and
+// a page that holds the whole of what it sums up.
 export type HubCheck = {
   part: string;
   state: HubCheckState;
   text: Phrase;
   detail: Phrase;
   settings?: SettingsSection;
+  link?: HubLink;
 };
 
 // A table with an optional figure beside its title, such as storage's total,
@@ -21,6 +26,7 @@ export type HubTable = {
   columns: string[];
   rows: Phrase[][];
   notes: Phrase[];
+  link?: HubLink;
 };
 
 // Whether the Hub's own status row could be read: `missing` when the Hub is

@@ -108,6 +108,15 @@ export type {
   ServiceStopsSection,
 } from './service-stops-section.ts';
 export {
+  COLLECTORS_MAX_CODES,
+  COLLECTORS_MAX_SYSTEMS,
+  CollectorsNewSystemCodeSchema,
+  CollectorsQuerySchema,
+  CollectorsReadSchema,
+  CollectorsSystemSchema,
+} from './collectors-read.ts';
+export type { CollectorsQuery, CollectorsRead, CollectorsSystem } from './collectors-read.ts';
+export {
   FLEET_HEALTH_MAX_CONDITIONS,
   FLEET_HEALTH_MAX_EVIDENCE_GAPS,
   FLEET_HEALTH_MAX_SYSTEMS,

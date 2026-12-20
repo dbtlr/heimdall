@@ -12,7 +12,8 @@ export const newToken = () =>
   Buffer.from(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES))).toString('base64url');
 
 // Makes `token` the one token of `system`, replacing any it held, as of
-// `pairedAt` (epoch milliseconds).
+// `pairedAt` (epoch milliseconds). The pairing starts over: it waits for its
+// own first accepted Report.
 export const storeToken = async (
   sql: SQL,
   { pairedAt, system, token }: { pairedAt: number; system: string; token: string },
@@ -22,7 +23,9 @@ export const storeToken = async (
     VALUES (${system}, ${digest(token)}, ${new Date(pairedAt)})
     ON CONFLICT (system) DO UPDATE SET
       token_hash = excluded.token_hash,
-      paired_at = excluded.paired_at
+      paired_at = excluded.paired_at,
+      first_report_at = NULL,
+      first_report_unknown = false
   `;
 };
 

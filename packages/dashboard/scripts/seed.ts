@@ -12,7 +12,7 @@ import {
   unpair,
 } from '@heimdall/hub/testing';
 import type { RequestFixture, SubagentFixture, ToolCallFixture } from '@heimdall/hub/testing';
-// Fills a scratch Hub database with four paired Systems and one unpaired, a week
+// Fills a scratch Hub database with seven paired Systems and one unpaired, a week
 // of Vitals, agent Sessions, the records, runs, checks, and Harness installs a
 // provisioner and Collector would report for some of them, and Conditions, so
 // the dashboard has a fleet to show during development. It writes through the Hub's own ingest and migration code, so
@@ -24,6 +24,13 @@ import type { SentServiceStop } from '@heimdall/schema';
 import { SQL } from 'bun';
 
 import { readFleetGlance } from '../src/server/fleet-overview.ts';
+import {
+  COLLECTOR_SYSTEMS,
+  seedCollectors,
+  SLEEPING_SYSTEM,
+  STALE_SINCE_MS,
+  STALE_SYSTEM,
+} from './seed-collectors.ts';
 import { seedHubSettings } from './seed-hub-settings.ts';
 import { seedLaunchTree } from './seed-launch-tree.ts';
 import { seedRoleSplit } from './seed-role-split.ts';
@@ -105,6 +112,32 @@ const PROFILES: Profile[] = [
     name: 'gateway-1',
     platform: 'linux',
     sleeps: [],
+    sleepsFlag: false,
+  },
+  {
+    cpu: (t) => 9 + 4 * Math.sin(t / (35 * MINUTE)),
+    disks: [{ mount: '/', totalGib: 250, usedFraction: 0.61 }],
+    memoryTotalBytes: 8 * GIB,
+    name: SLEEPING_SYSTEM,
+    platform: 'darwin',
+    // Asleep for the last 4 h 48 min, and each night before.
+    sleeps: [
+      [4.8 * HOUR, 0],
+      ...Array.from({ length: 6 }, (_, i): [number, number] => [
+        (i + 1) * DAY + 10 * HOUR,
+        (i + 1) * DAY + 3 * HOUR,
+      ]),
+    ],
+    sleepsFlag: true,
+  },
+  {
+    cpu: (t) => 30 + 15 * Math.sin(t / (25 * MINUTE)),
+    disks: [{ mount: '/', totalGib: 1000, usedFraction: 0.4 }],
+    memoryTotalBytes: 16 * GIB,
+    name: STALE_SYSTEM,
+    platform: 'linux',
+    // Quiet since before the Hub's outage: the Hub judged it stale after.
+    sleeps: [[STALE_SINCE_MS, 0]],
     sleepsFlag: false,
   },
   {
@@ -217,6 +250,7 @@ const sendVitals = async (
         sleeps: profile.sleepsFlag,
         timeZone: 'UTC',
       },
+      token: `seed-token-${profile.name}`,
     });
   }
 };
@@ -1393,6 +1427,7 @@ const seedServiceStops = async (sql: SQL, now: number) => {
         sentAt,
         serviceStops: { stops: stops.map((stop) => ({ ...stop, service: 'syncthing' })) },
       },
+      token: `seed-token-${SYSTEM}`,
     });
   await send(now - 9 * DAY + 3 * MINUTE, 6 * HOUR, [
     syncthingStop(now - 9 * DAY, 3 * MINUTE, { exitStatus: 9, result: 'signal' }),
@@ -1461,6 +1496,7 @@ const seedVersions = async (sql: SQL, now: number) => {
 const TABLES = [
   'systems',
   'paired_systems',
+  'pairing_codes',
   'projected_sessions',
   'projected_subagents',
   'projected_requests',
@@ -1485,7 +1521,7 @@ const refuseUnlessScratch = async (sql: SQL) => {
   if (!hub) {
     return;
   }
-  const seeded = new Set(PROFILES.map(({ name }) => name));
+  const seeded = new Set([...PROFILES.map(({ name }) => name), ...COLLECTOR_SYSTEMS]);
   const rows: { name: string }[] = await sql`SELECT name FROM systems`;
   const others = rows.map(({ name }) => name).filter((name) => !seeded.has(name));
   if (others.length > 0) {
@@ -1515,7 +1551,7 @@ const fill = async (sql: SQL) => {
   // the Condition limits with what each level set.
   await seedHubSettings(sql, now);
   for (const { name } of PROFILES) {
-    // oxlint-disable-next-line no-await-in-loop -- five Systems.
+    // oxlint-disable-next-line no-await-in-loop -- seven Systems.
     await storeToken(sql, { pairedAt: now - 8 * DAY, system: name, token: `seed-token-${name}` });
   }
   const provisioned = await provisionedBySystem(now);
@@ -1539,6 +1575,7 @@ const fill = async (sql: SQL) => {
   await seedRoleSplit(sql, now);
   await seedLaunchTree(sql, now);
   await unpair(sql, UNPAIRED_SYSTEM);
+  await seedCollectors(sql, now);
   // Stores the seeded Sessions' stretches and totals, as a running Hub would.
   await refreshSessionInsight(sql, { budgetMs: Number.POSITIVE_INFINITY });
   const overview = await readFleetGlance(sql, { now, unpaired: true });

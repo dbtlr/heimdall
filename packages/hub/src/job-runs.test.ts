@@ -34,6 +34,7 @@ const send = (
     onWarn: (message) => h.warnings.push(message),
     receivedAt,
     report: { ...report(system, []), jobRuns: { runs }, sentAt },
+    token: system === 'server-1' ? 'server-token' : 'laptop-token',
   });
 
 const stored = (h: Awaited<ReturnType<typeof startHub>>) =>
@@ -59,6 +60,7 @@ test('a Report stores its job runs with the output and the sent and received tim
         ],
       },
     },
+    token: 'laptop-token',
   });
 
   expect(await stored(h)).toEqual([
@@ -314,6 +316,7 @@ test('a mirrored job whose next latest run is stamped ahead keeps its held runs 
         runs: { jobs: [{ job: 'backup', latestRun, latestSuccess: latestRun }], unreadable: [] },
         sentAt,
       },
+      token: 'laptop-token',
     });
   await latest(jobRun(eight), NOW);
 

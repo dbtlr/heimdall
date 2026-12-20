@@ -403,6 +403,7 @@ describe('fleet ordering, unpaired filtering, and HTTP boundaries', () => {
           onWarn: (message) => h.warnings.push(message),
           receivedAt: NOW,
           report: report(system, [NOW]),
+          token: `${system}-token`,
         });
         await storeToken(h.db.sql, { pairedAt: NOW, system, token: `${system}-token` });
       }),

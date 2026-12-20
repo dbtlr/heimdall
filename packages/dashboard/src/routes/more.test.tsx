@@ -51,12 +51,13 @@ test('the phone More offers Appearance, starting at System, beside the dashboard
   expect(html).toMatch(/>Reload</u);
 });
 
-test('Hub status and Doctor are one step from the phone More, with no Administration entry', async () => {
+test('Hub status, Collectors and Doctor are one step from the phone More, with no Administration entry', async () => {
   const html = await renderMore();
   const links = [...html.matchAll(/<a[^>]*href="([^"]*)"[^>]*><span[^>]*>([^<]*)/gu)].map(
     ([, href, label]) => [href, label],
   );
   expect(links).toContainEqual(['/hub', 'Hub status']);
+  expect(links).toContainEqual(['/collectors', 'Collectors']);
   expect(links).toContainEqual(['/doctor', 'Doctor']);
   expect(html).not.toContain('Administration');
 });

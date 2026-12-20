@@ -138,6 +138,18 @@ test('the navigation marks failing delivery with its word, and the current secti
   expect(nav).toContain('href="/hub/settings/delivery"');
 });
 
+test('View delivery leads to Hub status without marking it the current page', async () => {
+  const html = await renderInRouter(
+    <HubSettingsContent page={settings()} section="delivery" />,
+    '/hub/settings/delivery',
+  );
+  const links = html.match(/<a[^>]*href="\/hub"[^>]*>/gu) ?? [];
+  expect(links.length).toBeGreaterThan(0);
+  for (const link of links) {
+    expect(link).not.toContain('aria-current');
+  }
+});
+
 test('an older Hub says it recorded nothing, and a silent Hub keeps its last settings', async () => {
   const older = await renderInRouter(
     <HubSettingsContent
@@ -198,6 +210,7 @@ test('Hub status links each governed checklist row to its Hub settings section',
         checks: [
           { detail: [], part: 'Alert delivery', settings: 'delivery', state: 'ok', text: ['Ok'] },
           { detail: [], part: 'Intake', state: 'ok', text: ['Ok'] },
+          { detail: [], part: 'Retention', settings: 'retention', state: 'ok', text: ['Ok'] },
         ],
         details: [],
         down: undefined,
@@ -208,6 +221,13 @@ test('Hub status links each governed checklist row to its Hub settings section',
     />,
     '/hub',
   );
-  expect(html).toMatch(/href="\/hub\/settings\/delivery"[^>]*>View settings/u);
-  expect(html.match(/View settings/gu)).toHaveLength(1);
+  // Each link reads its section's name to assistive technology; the visible text stays.
+  const links = [...html.matchAll(/<a[^>]*href="(\/hub\/settings\/[a-z]+)"[^>]*>(.*?)<\/a>/gu)];
+  expect(links.map(([, href, inner]) => [href, text(inner!).trim()])).toEqual([
+    ['/hub/settings/delivery', 'View Delivery settings'],
+    ['/hub/settings/retention', 'View Retention and storage settings'],
+  ]);
+  for (const link of links) {
+    expect(link[2]!.replaceAll(/<span class="sr-only">[^<]*<\/span>/gu, '')).toBe('View settings');
+  }
 });

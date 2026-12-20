@@ -1,9 +1,16 @@
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
+import { settingsSectionLabel } from '../lib/hub-settings.ts';
 import type { Phrase } from '../lib/phrase.ts';
 import { cn } from '../lib/utils.ts';
-import type { HubCheck, HubCheckState, HubStatus, HubTable } from '../server/hub-status-types.ts';
+import type {
+  HubCheck,
+  HubCheckState,
+  HubLink,
+  HubStatus,
+  HubTable,
+} from '../server/hub-status-types.ts';
 import { PhraseText } from './date-time.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
 import type { StatusMark } from './patterns/status-label.tsx';
@@ -68,6 +75,18 @@ export const hubVerdict = (
   return { mark: 'up', summary: ['Every part of the Hub is current.'], verdict: 'All well' };
 };
 
+// The page holding the whole of what a row or table sums up.
+function HubPageLink({ link }: { link: HubLink }) {
+  return (
+    <Link
+      className="inline-flex min-h-11 items-center text-sm text-link hover:underline"
+      to={link.to}
+    >
+      {link.label}
+    </Link>
+  );
+}
+
 // One part of the Hub: its name, its state in words beside the shared mark,
 // and what its evidence says.
 function Check({ check }: { check: HubCheck }) {
@@ -95,9 +114,10 @@ function Check({ check }: { check: HubCheck }) {
             params={{ section: check.settings }}
             to="/hub/settings/$section"
           >
-            View settings
+            View <span className="sr-only">{settingsSectionLabel(check.settings)} </span>settings
           </Link>
         )}
+        {check.link !== undefined && <HubPageLink link={check.link} />}
       </div>
     </div>
   );
@@ -150,6 +170,11 @@ export function HubTableSection({ table }: { table: HubTable }) {
               <PhraseText phrase={note} />
             </p>
           ))}
+        </div>
+      )}
+      {table.link !== undefined && (
+        <div className="border-t px-4">
+          <HubPageLink link={table.link} />
         </div>
       )}
     </section>

@@ -5,13 +5,14 @@ import { cn } from '../lib/utils.ts';
 // The mark for a Condition: a square for alert, a triangle for warning, a
 // diamond for note, a green ring for one that cleared, and a hollow grey
 // ring for evidence that does not confirm a failure. `up` is the green dot of
-// something healthy on fresh evidence.
+// something healthy on fresh evidence, and `unpaired` a dashed grey ring for
+// a System kept only as history.
 export function ConditionGlyph({
   className,
   kind,
 }: {
   className?: string;
-  kind: ConditionLevel | 'cleared' | 'unknown' | 'up';
+  kind: ConditionLevel | 'cleared' | 'unknown' | 'unpaired' | 'up';
 }) {
   return (
     <svg
@@ -22,7 +23,8 @@ export function ConditionGlyph({
         kind === 'warning' && 'fill-status-serious',
         kind === 'note' && 'fill-status-warning',
         kind === 'cleared' && 'fill-none stroke-status-good stroke-2',
-        kind === 'unknown' && 'fill-none stroke-muted-foreground stroke-[1.6]',
+        (kind === 'unknown' || kind === 'unpaired') &&
+          'fill-none stroke-muted-foreground stroke-[1.6]',
         kind === 'up' && 'fill-status-good',
         className,
       )}
@@ -32,6 +34,7 @@ export function ConditionGlyph({
       {kind === 'warning' && <path d="M6 .8 11.4 11H.6z" />}
       {kind === 'note' && <path d="M6 .5 11.5 6 6 11.5.5 6z" />}
       {(kind === 'cleared' || kind === 'unknown') && <circle cx="6" cy="6" r="4.2" />}
+      {kind === 'unpaired' && <circle cx="6" cy="6" r="4.2" strokeDasharray="2 1.6" />}
       {kind === 'up' && <circle cx="6" cy="6" r="4" />}
     </svg>
   );

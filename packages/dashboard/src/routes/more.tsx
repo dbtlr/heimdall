@@ -12,9 +12,9 @@ const HEADING = 'pt-6 pb-2 text-base font-semibold';
 
 // More, the bottom bar's last tab below 1024 px: the sections the bar has no
 // room for and the jump box, then this device's appearance and the
-// dashboard's version with a way to load a newer one, then the Hub's status
-// and Doctor. Every System is on Home. From 1024 px the top bar's More holds
-// the last two groups.
+// dashboard's version with a way to load a newer one, then the Monitoring
+// group: Hub status, Hub settings, Collectors and Doctor. Every System is on
+// Home. From 1024 px the top bar's More holds the last two groups.
 function More() {
   const { hubVersion } = useLoaderData({ from: '__root__' });
   return (

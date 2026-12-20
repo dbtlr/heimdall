@@ -50,7 +50,14 @@ const showMore = async (path = '/') => {
       </>
     ),
   });
-  const pages = ['/', '/hub', '/hub/settings', '/hub/settings/$section', '/doctor'].map((page) =>
+  const pages = [
+    '/',
+    '/hub',
+    '/hub/settings',
+    '/hub/settings/$section',
+    '/collectors',
+    '/doctor',
+  ].map((page) =>
     createRoute({ component: () => <p>{page}</p>, getParentRoute: () => root, path: page }),
   );
   const router = createRouter({
@@ -133,7 +140,7 @@ describe('desktop More', () => {
     expect(radio('Dark').getAttribute('aria-checked')).toBe('true');
   });
 
-  test('Hub status, Hub settings and Doctor are one step away, and following one closes More', async () => {
+  test('Hub status, Hub settings, Collectors and Doctor are one step away, and following one closes More', async () => {
     const router = await showMore();
     const user = userEvent.setup({ document });
     await openByKeyboard(user);
@@ -144,6 +151,7 @@ describe('desktop More', () => {
     expect(links).toEqual([
       ['/hub', 'Hub status'],
       ['/hub/settings', 'Hub settings'],
+      ['/collectors', 'Collectors'],
       ['/doctor', 'Doctor'],
     ]);
     await user.click(panel()!.querySelector<HTMLElement>('a[href="/doctor"]')!);
@@ -156,6 +164,7 @@ describe('desktop More', () => {
   test.each([
     ['/hub', 'page'],
     ['/hub/settings/limits', 'page'],
+    ['/collectors', 'page'],
     ['/doctor', 'page'],
     ['/', null],
   ] as const)(
@@ -165,6 +174,19 @@ describe('desktop More', () => {
       expect(trigger().getAttribute('aria-current')).toBe(current);
     },
   );
+
+  test.each([
+    ['/hub', 'Hub status'],
+    ['/hub/settings/limits', 'Hub settings'],
+  ])('on %s only %s is the current page in More', async (path, current) => {
+    await showMore(path);
+    await openByKeyboard(userEvent.setup({ document }));
+    expect(
+      [...panel()!.querySelectorAll('a[aria-current="page"]')].map(
+        (link) => link.querySelector('span')?.textContent,
+      ),
+    ).toEqual([current]);
+  });
 
   test('has no Administration entry', async () => {
     await showMore();
