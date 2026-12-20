@@ -22,7 +22,7 @@ export function MoreLink({
   children?: ReactNode;
   label: string;
   onNavigate?: (() => void) | undefined;
-  to: '/doctor' | '/hub' | '/jobs' | '/maintenance';
+  to: '/doctor' | '/hub' | '/hub/settings' | '/jobs' | '/maintenance';
 }) {
   return (
     <Link
@@ -69,6 +69,11 @@ export function MonitoringLinks({
       <li>
         <MoreLink label="Hub status" onNavigate={onNavigate} to="/hub">
           {hubVersion === undefined ? 'Hub version unknown' : `Hub v${hubVersion}`}
+        </MoreLink>
+      </li>
+      <li>
+        <MoreLink label="Hub settings" onNavigate={onNavigate} to="/hub/settings">
+          What the Hub applied
         </MoreLink>
       </li>
       <li>

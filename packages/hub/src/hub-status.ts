@@ -1,3 +1,4 @@
+import type { HubApplied } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
 import { describeError } from './errors.ts';
@@ -101,10 +102,14 @@ export const hubStatusRecorder = ({
       });
     },
     start: ({
+      applied,
       deliveryConfigured,
       passes,
       version,
     }: {
+      // What serve applied and where each value came from; none from a caller
+      // that does not say.
+      applied?: HubApplied;
       deliveryConfigured: boolean;
       passes: Partial<Record<HubPass, PassSchedule>>;
       version: string;
@@ -116,14 +121,18 @@ export const hubStatusRecorder = ({
         ]),
       );
       const startedAt = new Date(now());
+      // The record carries its start, so a reader can tell it from one a newer
+      // Hub left behind when an older Hub's start did not replace it.
+      const record = applied === undefined ? null : { ...applied, startedAt: startedAt.getTime() };
       // Writes the passes as they stand when it lands, so a retried start keeps
       // what the passes have recorded since.
       unstarted = (tx) => tx`
-        INSERT INTO hub_status (version, started_at, delivery_configured, last_runs)
-        VALUES (${version}, ${startedAt}, ${deliveryConfigured}, ${tx.json(runs)}::jsonb)
+        INSERT INTO hub_status (version, started_at, delivery_configured, last_runs, applied)
+        VALUES (${version}, ${startedAt}, ${deliveryConfigured}, ${tx.json(runs)}::jsonb,
+          ${record === null ? null : JSON.stringify(record)}::text::jsonb)
         ON CONFLICT (only_row) DO UPDATE SET version = EXCLUDED.version,
           started_at = EXCLUDED.started_at, delivery_configured = EXCLUDED.delivery_configured,
-          last_runs = EXCLUDED.last_runs
+          last_runs = EXCLUDED.last_runs, applied = EXCLUDED.applied
       `;
       return safely(async () => {});
     },

@@ -10,7 +10,7 @@ Heimdall estimates **list-price cost** from reported token counts and API prices
 
 1. In **Agents**, open a Session with unpriced requests.
 2. Check the request’s model, date, and token counts. A model named `unknown` means the Harness could not attribute the usage. The Hub cannot price that model.
-3. On **Hub status**, check **Price table** for the latest fetch result and the number of unpriced requests in stored totals.
+3. On **Hub status**, check **Price table** for the latest fetch result and the number of unpriced requests in stored totals. **Hub settings** under **Prices** shows the price source and overrides the Hub applied, with where each came from.
 
 The Hub fetches [LiteLLM’s public price list](https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json) at startup and about once a day. It reads standard prices for Anthropic and OpenAI chat and responses models. If a model is missing or the price is wrong, you can supply a dated override.
 

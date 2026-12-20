@@ -40,6 +40,10 @@ _Avoid_: event, metric, ping
 
 _Avoid_: metrics (too broad), telemetry
 
+**applied setting**: A value the running Hub took when it started, recorded with where it came from: a built-in default, `hub.toml`, a command-line flag, or an environment variable. A Hub that recorded none leaves the source unknown.
+
+_Avoid_: config (too broad), source alone (a transcript source), current setting (the file can change after the Hub starts)
+
 **Pairing**: The exchange that gives a Collector its System name and token for a Hub. [Pairing again](hosting/maintenance.md#move-the-hub-or-rotate-a-token) for the same System replaces the token when the Collector redeems the new code.
 
 _Avoid_: enrollment, registration, provisioning (a provisioner's install, not Heimdall's identity)

@@ -1,7 +1,11 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 
+import { HubAppliedSchema } from '@heimdall/schema';
+import type { HubApplied } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
+import { conditionOverrides } from './applied-settings.ts';
+import { parseConditionLimits, storeConditionLimits } from './condition-limits.ts';
 import { hubStatusRecorder } from './hub-status.ts';
 import type { PassRecord } from './hub-status.ts';
 import { PASS_SCHEDULES } from './serve.ts';
@@ -55,6 +59,18 @@ describe('the status recorder', () => {
     expect((await statusRow(h.db.sql))?.last_runs).toEqual({
       prune: { budget_ms: 1, interval_ms: 2 },
     });
+  });
+
+  test('start records what the Hub applied, and a start without it records none', async () => {
+    await using h = await startHub();
+    const status = recorder(h.db.sql, { now: T0 });
+    const applied = { listening: '127.0.0.1:8080' } as unknown as HubApplied;
+    await status.start({ applied, deliveryConfigured: false, passes: SCHEDULE, version: 'test' });
+    const appliedOf = async () =>
+      ((await h.db.sql`SELECT applied FROM hub_status`) as { applied: unknown }[])[0]?.applied;
+    expect(await appliedOf()).toEqual({ ...applied, startedAt: T0 });
+    await status.start({ deliveryConfigured: false, passes: SCHEDULE, version: 'test' });
+    expect(await appliedOf()).toBeNull();
   });
 
   test('a pass that is off records that in place of run times', async () => {
@@ -182,11 +198,64 @@ describe('serve', () => {
     }
   });
 
-  test('a Hub that cannot listen leaves the running Hub status row as it was', async () => {
+  test('records what it applied and where each value came from, without secrets or paths', async () => {
+    await using db = await migratedDatabase();
+    await using config = await hubConfig(db, [
+      '[delivery]',
+      'url = "http://127.0.0.1:1/"',
+      'topic = "heimdall-x7Qp"',
+      'token = "tk_s3cret"',
+      'dashboard = "https://dashboard.example/"',
+      '[conditions.disk]',
+      'alert = 92',
+      '[conditions.systems.laptop-1.clock]',
+      'warning = 150',
+    ]);
+    let applied: unknown;
+    const { code } = await invoke(['serve', ...configArgs(config), '--port', '0'], {
+      env: { HEIMDALL_HOST: '127.0.0.1' },
+      whileServing: async () => {
+        const rows: { applied: unknown }[] = await db.sql`SELECT applied FROM hub_status`;
+        applied = rows[0]?.applied;
+      },
+    });
+    expect(code).toBe(130);
+    const recorded = HubAppliedSchema.parse(applied);
+    expect(recorded).toMatchObject({
+      conditions: { source: 'file' },
+      configFile: { valuesRead: true },
+      database: { source: 'file' },
+      delivery: { server: '127.0.0.1:1', source: 'file', tokenSet: true },
+      host: { source: 'environment', value: '127.0.0.1' },
+      insightReader: { source: 'builtin', value: null },
+      port: { source: 'flag', value: '0' },
+      priceOverrides: { models: null, source: 'builtin' },
+      priceSource: { source: 'environment', value: { kind: 'off' } },
+    });
+    expect(recorded.listening).toMatch(/^127\.0\.0\.1:\d+$/u);
+    const text = JSON.stringify(applied);
+    for (const secret of ['x7Qp', 'tk_s3cret', config.path, db.url.href]) {
+      expect(text).not.toContain(secret);
+    }
+    const overrides = await db.sql`SELECT system, overrides FROM condition_limits ORDER BY system`;
+    expect(overrides).toEqual([
+      { overrides: { disk: { alert: 92 } }, system: '' },
+      { overrides: { clock: { warning: 150 } }, system: 'laptop-1' },
+    ]);
+  });
+
+  test('a Hub that cannot listen leaves the running Hub status row and Condition limits as they were', async () => {
     await using db = await migratedDatabase();
     const live = { prune: { budget_ms: 1, interval_ms: 2, started_at: T0 } };
     await db.sql`INSERT INTO hub_status (version, started_at, delivery_configured, last_runs)
       VALUES ('live', ${new Date(T0)}, true, ${db.sql.json(live)}::jsonb)`;
+    await storeConditionLimits(
+      db.sql,
+      parseConditionLimits(undefined),
+      conditionOverrides(undefined),
+    );
+    const limitsOf = () => db.sql`SELECT system, limits, overrides FROM condition_limits`;
+    const liveLimits = await limitsOf();
     const holder = Bun.serve({ fetch: () => new Response(), hostname: '127.0.0.1', port: 0 });
     try {
       await using config = await configFile([
@@ -194,6 +263,8 @@ describe('serve', () => {
         `port = ${String(holder.port)}`,
         '[database]',
         `url = "${db.url.href}"`,
+        '[conditions.disk]',
+        'alert = 95',
       ]);
       const { code, stderr } = await invoke(['serve', ...configArgs(config)]);
       expect(stderr).toContain('Could not listen on');
@@ -207,5 +278,6 @@ describe('serve', () => {
       started_at: new Date(T0),
       version: 'live',
     });
+    expect(await limitsOf()).toEqual(liveLimits);
   });
 });

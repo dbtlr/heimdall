@@ -7,7 +7,7 @@ import { verbose } from '@loomcli/plugins/verbose';
 import { version } from '@loomcli/plugins/version';
 import { createValidator, date, integer, text, url } from '@loomcli/validators';
 
-import { configPlugin, configValues } from './configuration.ts';
+import { configPlugin, configValues, SERVE_INPUTS } from './configuration.ts';
 import { deliveryTestAction } from './delivery-commands.ts';
 import { duration } from './duration.ts';
 import { INSIGHT_READER_ROLE } from './insight-reader.ts';
@@ -30,8 +30,8 @@ const shutdown = { timeout: 10_000 };
 // `[database] url` in the configuration file, where Fleet's secret path reaches it.
 const database = {
   description: 'PostgreSQL connection URL.',
-  env: 'HEIMDALL_DATABASE_URL',
-  extensions: [configInput({ path: 'database.url' })],
+  env: SERVE_INPUTS.database.env,
+  extensions: [configInput({ path: SERVE_INPUTS.database.file })],
   required: true,
   type: 'string',
   validate: url({ protocols: ['postgres', 'postgresql'] }),
@@ -42,8 +42,8 @@ const database = {
 const priceOverrides = {
   description:
     'JSON file of model prices that add to or replace the bundled and fetched list prices in their tiers, dated like them.',
-  env: 'HEIMDALL_PRICE_OVERRIDES',
-  extensions: [configInput({ path: 'prices.overrides' })],
+  env: SERVE_INPUTS['price-overrides'].env,
+  extensions: [configInput({ path: SERVE_INPUTS['price-overrides'].file })],
   type: 'string',
   validate: text({ minLength: 1 }),
 } as const;
@@ -53,8 +53,8 @@ const priceOverrides = {
 const priceSource = {
   default: LITELLM_PRICE_LIST,
   description: 'URL of the public price list to fetch list prices from, or off.',
-  env: 'HEIMDALL_PRICE_SOURCE',
-  extensions: [configInput({ path: 'prices.source' })],
+  env: SERVE_INPUTS['price-source'].env,
+  extensions: [configInput({ path: SERVE_INPUTS['price-source'].file })],
   type: 'string',
   validate: createValidator({
     parse: (raw) => {
@@ -82,16 +82,16 @@ export const serve = new Command('serve', {
   .option('host', {
     default: '127.0.0.1',
     description: 'Address to listen on.',
-    env: 'HEIMDALL_HOST',
-    extensions: [configInput({ path: 'host' })],
+    env: SERVE_INPUTS.host.env,
+    extensions: [configInput({ path: SERVE_INPUTS.host.file })],
     type: 'string',
     validate: listenHostCheck,
   })
   .option('port', {
     default: '8080',
     description: 'TCP port to listen on; 0 picks a free one.',
-    env: 'HEIMDALL_PORT',
-    extensions: [configInput({ path: 'port' })],
+    env: SERVE_INPUTS.port.env,
+    extensions: [configInput({ path: SERVE_INPUTS.port.file })],
     type: 'string',
     validate: listenPortCheck,
   })
@@ -102,8 +102,8 @@ export const serve = new Command('serve', {
   .option('insight-reader', {
     description:
       'PostgreSQL role to let read the insight views as serve starts. The provisioner creates it.',
-    env: 'HEIMDALL_INSIGHT_READER',
-    extensions: [configInput({ path: 'database.insight_reader' })],
+    env: SERVE_INPUTS['insight-reader'].env,
+    extensions: [configInput({ path: SERVE_INPUTS['insight-reader'].file })],
     type: 'string',
     validate: text({
       message: 'Use a lowercase PostgreSQL role name, such as heimdall_insight.',

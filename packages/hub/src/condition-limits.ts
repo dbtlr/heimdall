@@ -132,7 +132,9 @@ const mergeBands = <T extends Bands>(defaults: T, override: PartialBands | undef
   warning: override?.warning ?? defaults.warning,
 });
 
-export const parseConditionLimits = (value: unknown) => {
+// The `[conditions]` section as written, each limit only where it is set. A
+// section that does not parse throws an error naming each bad key.
+export const parseConditionSection = (value: unknown) => {
   const result = section.safeParse(value === undefined ? {} : value);
   if (!result.success) {
     throw new Error(
@@ -141,93 +143,99 @@ export const parseConditionLimits = (value: unknown) => {
         .join('; '),
     );
   }
-  const parsed = result.data;
-  const resolve = (
-    defaults: {
-      clock: ClockLimits;
-      cpu: typeof CPU_LIMITS;
-      disk: DiskLimits;
-      memory: typeof MEMORY_LIMITS;
-      process: typeof PROCESS_LIMITS;
-      updates: typeof UPDATE_LIMITS;
-    },
-    override: z.infer<typeof systemOverrides>,
-    name: string,
-  ): ConditionLimitSet => {
-    const cpu = {
-      noteMinutes: override.cpu?.noteMinutes ?? defaults.cpu.noteMinutes,
-      noteWindowMinutes: override.cpu?.noteWindowMinutes ?? defaults.cpu.noteWindowMinutes,
-      percent: override.cpu?.percent ?? defaults.cpu.percent,
-      warningMinutes: override.cpu?.warningMinutes ?? defaults.cpu.warningMinutes,
-      warningWindowMinutes: override.cpu?.warningWindowMinutes ?? defaults.cpu.warningWindowMinutes,
-    };
-    const memory = {
-      percent: override.memory?.percent ?? defaults.memory.percent,
-      warningMinutes: override.memory?.warningMinutes ?? defaults.memory.warningMinutes,
-      warningWindowMinutes:
-        override.memory?.warningWindowMinutes ?? defaults.memory.warningWindowMinutes,
-    };
-    const process = {
-      cores: override.process?.cores ?? defaults.process.cores,
-      noteMinutes: override.process?.noteMinutes ?? defaults.process.noteMinutes,
-      noteWindowMinutes: override.process?.noteWindowMinutes ?? defaults.process.noteWindowMinutes,
-      warningMinutes: override.process?.warningMinutes ?? defaults.process.warningMinutes,
-      warningWindowMinutes:
-        override.process?.warningWindowMinutes ?? defaults.process.warningWindowMinutes,
-    };
-    if (
-      cpu.noteMinutes > cpu.noteWindowMinutes ||
-      cpu.warningMinutes > cpu.warningWindowMinutes ||
-      cpu.noteMinutes >= cpu.warningMinutes ||
-      cpu.noteWindowMinutes > cpu.warningWindowMinutes
-    ) {
-      throw new Error(
-        `${name}.cpu: durations must fit their windows and note must precede warning.`,
-      );
-    }
-    if (memory.warningMinutes > memory.warningWindowMinutes) {
-      throw new Error(`${name}.memory: warningMinutes must fit warningWindowMinutes.`);
-    }
-    if (
-      process.noteMinutes > process.noteWindowMinutes ||
-      process.warningMinutes > process.warningWindowMinutes ||
-      process.noteMinutes >= process.warningMinutes ||
-      process.noteWindowMinutes > process.warningWindowMinutes
-    ) {
-      throw new Error(
-        `${name}.process: durations must fit their windows and note must precede warning.`,
-      );
-    }
-    return {
-      clock: validateBands(mergeBands(defaults.clock, override.clock), `${name}.clock`, 'alert'),
-      cpu,
-      disk: validateBands(mergeBands(defaults.disk, override.disk), `${name}.disk`, 'alert <= 100'),
-      memory,
-      process,
-      updates: {
-        rebootWarningDays:
-          override.updates?.rebootWarningDays ?? defaults.updates.rebootWarningDays,
-        securityWarningDays:
-          override.updates?.securityWarningDays ?? defaults.updates.securityWarningDays,
-      },
-    };
+  return result.data;
+};
+
+// The limits a `[conditions]` table sets, for the fleet default or one System.
+export type LimitOverrides = z.infer<typeof systemOverrides>;
+
+// The built-in limits, before any `[conditions]` table.
+export const BUILTIN_LIMITS = {
+  clock: CLOCK_LIMITS,
+  cpu: CPU_LIMITS,
+  disk: DISK_LIMITS,
+  memory: MEMORY_LIMITS,
+  process: PROCESS_LIMITS,
+  updates: UPDATE_LIMITS,
+} as const satisfies ConditionLimitSet;
+
+// One level's limits: `override` merged over `defaults`, each checked, with
+// errors naming `name`.
+const resolveLimits = (
+  defaults: {
+    clock: ClockLimits;
+    cpu: typeof CPU_LIMITS;
+    disk: DiskLimits;
+    memory: typeof MEMORY_LIMITS;
+    process: typeof PROCESS_LIMITS;
+    updates: typeof UPDATE_LIMITS;
+  },
+  override: z.infer<typeof systemOverrides>,
+  name: string,
+): ConditionLimitSet => {
+  const cpu = {
+    noteMinutes: override.cpu?.noteMinutes ?? defaults.cpu.noteMinutes,
+    noteWindowMinutes: override.cpu?.noteWindowMinutes ?? defaults.cpu.noteWindowMinutes,
+    percent: override.cpu?.percent ?? defaults.cpu.percent,
+    warningMinutes: override.cpu?.warningMinutes ?? defaults.cpu.warningMinutes,
+    warningWindowMinutes: override.cpu?.warningWindowMinutes ?? defaults.cpu.warningWindowMinutes,
   };
-  const defaults = resolve(
-    {
-      clock: CLOCK_LIMITS,
-      cpu: CPU_LIMITS,
-      disk: DISK_LIMITS,
-      memory: MEMORY_LIMITS,
-      process: PROCESS_LIMITS,
-      updates: UPDATE_LIMITS,
+  const memory = {
+    percent: override.memory?.percent ?? defaults.memory.percent,
+    warningMinutes: override.memory?.warningMinutes ?? defaults.memory.warningMinutes,
+    warningWindowMinutes:
+      override.memory?.warningWindowMinutes ?? defaults.memory.warningWindowMinutes,
+  };
+  const process = {
+    cores: override.process?.cores ?? defaults.process.cores,
+    noteMinutes: override.process?.noteMinutes ?? defaults.process.noteMinutes,
+    noteWindowMinutes: override.process?.noteWindowMinutes ?? defaults.process.noteWindowMinutes,
+    warningMinutes: override.process?.warningMinutes ?? defaults.process.warningMinutes,
+    warningWindowMinutes:
+      override.process?.warningWindowMinutes ?? defaults.process.warningWindowMinutes,
+  };
+  if (
+    cpu.noteMinutes > cpu.noteWindowMinutes ||
+    cpu.warningMinutes > cpu.warningWindowMinutes ||
+    cpu.noteMinutes >= cpu.warningMinutes ||
+    cpu.noteWindowMinutes > cpu.warningWindowMinutes
+  ) {
+    throw new Error(`${name}.cpu: durations must fit their windows and note must precede warning.`);
+  }
+  if (memory.warningMinutes > memory.warningWindowMinutes) {
+    throw new Error(`${name}.memory: warningMinutes must fit warningWindowMinutes.`);
+  }
+  if (
+    process.noteMinutes > process.noteWindowMinutes ||
+    process.warningMinutes > process.warningWindowMinutes ||
+    process.noteMinutes >= process.warningMinutes ||
+    process.noteWindowMinutes > process.warningWindowMinutes
+  ) {
+    throw new Error(
+      `${name}.process: durations must fit their windows and note must precede warning.`,
+    );
+  }
+  return {
+    clock: validateBands(mergeBands(defaults.clock, override.clock), `${name}.clock`, 'alert'),
+    cpu,
+    disk: validateBands(mergeBands(defaults.disk, override.disk), `${name}.disk`, 'alert <= 100'),
+    memory,
+    process,
+    updates: {
+      rebootWarningDays: override.updates?.rebootWarningDays ?? defaults.updates.rebootWarningDays,
+      securityWarningDays:
+        override.updates?.securityWarningDays ?? defaults.updates.securityWarningDays,
     },
-    parsed,
-    'conditions',
-  );
+  };
+};
+
+export const parseConditionLimits = (value: unknown) => {
+  const parsed = parseConditionSection(value);
+  const defaults = resolveLimits(BUILTIN_LIMITS, parsed, 'conditions');
   const systems = new Map(
     Object.entries(parsed.systems ?? {}).map(([system, override]) => [
       system,
-      resolve(defaults, override, `conditions.systems.${system}`),
+      resolveLimits(defaults, override, `conditions.systems.${system}`),
     ]),
   );
   return { ...defaults, systems };
@@ -235,21 +243,34 @@ export const parseConditionLimits = (value: unknown) => {
 
 export type ConditionLimits = ReturnType<typeof parseConditionLimits>;
 
+// What the fleet default and each System's table set, as written.
+export type ConditionOverrides = {
+  fleet: LimitOverrides;
+  systems: ReadonlyMap<string, LimitOverrides>;
+};
+
 // Replaces the stored limits with these, so the dashboard draws the limits
-// the Hub judges by. Takes the migration lock, as loading prices does.
-export const storeConditionLimits = async (sql: SQL, limits: ConditionLimits): Promise<void> => {
+// the Hub judges by. Beside each row go the fields its own table set, so a
+// reader can tell a value a System inherits from one it sets. Takes the
+// migration lock, as loading prices does.
+export const storeConditionLimits = async (
+  sql: SQL,
+  limits: ConditionLimits,
+  overrides: ConditionOverrides = { fleet: {}, systems: new Map() },
+): Promise<void> => {
   const { systems, ...defaults } = limits;
   const rows = [['', defaults] as const, ...systems].map(([system, effective]) => ({
     limits: effective,
+    overrides: (system === '' ? overrides.fleet : overrides.systems.get(system)) ?? {},
     system,
   }));
   await sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${MIGRATION_LOCK}))`;
     await tx`DELETE FROM condition_limits`;
     await tx`
-      INSERT INTO condition_limits (system, limits)
-      SELECT system, limits FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb)
-        AS loaded (system text, limits jsonb)
+      INSERT INTO condition_limits (system, limits, overrides)
+      SELECT system, limits, overrides FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb)
+        AS loaded (system text, limits jsonb, overrides jsonb)
     `;
   });
 };

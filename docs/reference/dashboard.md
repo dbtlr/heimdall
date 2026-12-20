@@ -24,10 +24,11 @@ Paths start at the dashboard’s private address. The default is `http://127.0.0
 | Maintenance | `/maintenance` | Package updates, reboots, and Service updates |
 | Activity | `/activity` | Changes and agent work on a shared time axis |
 | Hub status | `/hub` | Current operation of the Hub |
+| Hub settings | `/hub/settings`, `/hub/settings/<section>` | What the running Hub applied, and where each value came from |
 | Doctor | `/doctor` | Hub capacity and recorded levels |
 | More | `/more` | Additional destinations, search, appearance, and versions on a phone |
 
-From 1024 px, the top bar contains **Fleet**, **Services**, **Jobs**, **Agents**, **Maintenance**, and **Activity**, then **More**, a button with three dots at its end. That **More** opens a panel with **Appearance**, the dashboard version, **Hub status**, and **Doctor**. Escape, a press outside, or following a link closes it, and focus returns to the button. The footer also links to **Hub status** and **Doctor**. Below 1024 px, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. The **More** page lists **Jobs**, **Maintenance**, the jump box, **Appearance**, the dashboard version, **Hub status**, and **Doctor**. The jump box also sits in the top bar from 640 px. A System or Condition page belongs to **Fleet** in the top bar and to **Home** in the bottom bar. **Jobs**, **Maintenance**, **Hub status**, and **Doctor** mark **More** in the bottom bar. **Hub status** and **Doctor** also mark the **More** button in the top bar.
+From 1024 px, the top bar contains **Fleet**, **Services**, **Jobs**, **Agents**, **Maintenance**, and **Activity**, then **More**, a button with three dots at its end. That **More** opens a panel with **Appearance**, the dashboard version, **Hub status**, **Hub settings**, and **Doctor**. Escape, a press outside, or following a link closes it, and focus returns to the button. The footer also links to **Hub status** and **Doctor**. Below 1024 px, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. The **More** page lists **Jobs**, **Maintenance**, the jump box, **Appearance**, the dashboard version, **Hub status**, **Hub settings**, and **Doctor**. The jump box also sits in the top bar from 640 px. A System or Condition page belongs to **Fleet** in the top bar and to **Home** in the bottom bar. **Jobs**, **Maintenance**, **Hub status**, **Hub settings**, and **Doctor** mark **More** in the bottom bar. **Hub status**, **Hub settings**, and **Doctor** also mark the **More** button in the top bar.
 
 The jump box loads the name index on first focus. When you focus it again, it reloads the index only if the cached copy is at least a minute old. It returns up to ten matches. Within each kind, a match at the start of a name comes first.
 
@@ -150,6 +151,8 @@ At note level, Pending update and Reboot required appear on Maintenance. At warn
 - **Details** shows Condition evaluations and migrations. A Hub without a runtime status table leaves some checks unknown.
 
 Each part's state appears as a word beside its mark: **Current**, **Needs a look**, or **Unknown**. The verdict beside the title takes the same marks.
+
+**Hub settings** has six sections: **Delivery**, **Condition limits**, **Prices**, **Retention and storage**, **Timer passes**, and **Startup**. Each has its own address, `delivery`, `limits`, `prices`, `retention`, `passes`, or `startup`. Desktop shows every section and scrolls to the one in the address. A phone shows that section alone. Beside each value, a label names its source: **Built-in**, **hub.toml**, **Flag**, **Environment**, or **Unknown**. `system=<name>` narrows **Condition limits** to one System. Other Systems are counted over paired Systems. Pass states use the Hub status judgments. While the Hub is silent, delivery and each pass read **Unknown**.
 
 **Doctor** defaults to `statistic=max_requests` and `range=30d`. Other range values are `7d` and `1y`. Capacity levels do not change System health or send alerts. **‹ All measurements** on a measurement keeps the range and returns to that measurement's row under **Other measurements**, with keyboard focus on the row.
 

@@ -16,6 +16,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 const DESTINATIONS = [
   '/activity',
   '/hub',
+  '/hub/settings',
+  '/hub/settings/$section',
   '/services',
   '/systems/$name',
   '/systems/$name/conditions/$id',

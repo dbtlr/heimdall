@@ -3,9 +3,11 @@ import type { SQL } from 'bun';
 import { deliveryFailingShown, isAsleep } from '../lib/fleet.ts';
 import { agoText, isRunning, judgePass, usualMost } from '../lib/hub-passes.ts';
 import type { PassJudgment, PassRecord } from '../lib/hub-passes.ts';
+import type { SettingsSection } from '../lib/hub-settings.ts';
 import { harnessName } from '../lib/lane.ts';
 import { joinPhrases, whenAt } from '../lib/phrase.ts';
 import type { Moment, Phrase } from '../lib/phrase.ts';
+import { sizeText } from '../lib/size.ts';
 import { formatSpanShort } from '../lib/time.ts';
 import type { HubCheck, HubRuntime, HubStatus, HubTable } from './hub-status-types.ts';
 import { readSnapshot } from './snapshot.ts';
@@ -18,22 +20,6 @@ export const LISTENING_GAP_MS = 2 * 60_000;
 export const LIST_SHOWN = 3;
 // How many of the largest tables Storage names before "everything else".
 const TABLES_SHOWN = 5;
-
-const KIB = 1024;
-const MIB = KIB * 1024;
-const GIB = MIB * 1024;
-
-// "21.3 GiB", "48 MiB", "12 KiB", or "512 B".
-export const sizeText = (value: number | string) => {
-  const n = Number(value);
-  if (n >= GIB) {
-    return `${(n / GIB).toFixed(1)} GiB`;
-  }
-  if (n >= MIB) {
-    return `${String(Math.round(n / MIB))} MiB`;
-  }
-  return n >= KIB ? `${String(Math.round(n / KIB))} KiB` : `${String(n)} B`;
-};
 
 // "1 System" or "2 Systems".
 export const count = (n: number, one: string, many = `${one}s`) =>
@@ -106,7 +92,7 @@ const withoutFailure = (run: PassRecord): PassRecord => {
   return kept;
 };
 
-type Runtime = {
+export type Runtime = {
   version: string;
   started_at: Date;
   delivery_configured: boolean;
@@ -129,6 +115,100 @@ const lastSignOfLife = (heard: number | undefined, row: Runtime | undefined) => 
   return times.length === 0 ? undefined : Math.max(...times);
 };
 
+// Whether the Hub has gone silent at `now`, when it last showed it was
+// running, and the time its passes are judged as of. Until the Hub has
+// recorded nothing for the listening pass's usual most, every pass is judged
+// as of one listening interval after it was last heard, so none goes overdue
+// merely because the Hub stopped. A Hub older than its status table is judged
+// by its outage limit.
+export const hubLiveness = (heard: number | undefined, row: Runtime | undefined, now: number) => {
+  const lastHeard = lastSignOfLife(heard, row);
+  const listeningRun = row?.last_runs.listening;
+  let isDown = lastHeard !== undefined && now - lastHeard > LISTENING_GAP_MS;
+  let asOf = now;
+  if (listeningRun?.interval_ms !== undefined && lastHeard !== undefined) {
+    isDown = now - lastHeard > usualMost(listeningRun.interval_ms, listeningRun.budget_ms);
+    asOf = Math.min(now, lastHeard + listeningRun.interval_ms);
+  }
+  return { asOf, isDown, lastHeard };
+};
+
+// When alert delivery started failing, as Home shows it: the earlier of the
+// delivery status's failure and the delivery pass's own, once it has lasted
+// Home's 10 minutes. A failed send fails the delivery pass too.
+export const deliveryFailingSince = (
+  statusFailingSince: Date | null | undefined,
+  run: PassRecord | undefined,
+  now: number,
+): number | undefined => {
+  const failures = [statusFailingSince?.getTime(), run?.failing_since].filter(
+    (at) => at !== undefined,
+  );
+  return deliveryFailingShown({
+    deliveryFailingSince: failures.length === 0 ? undefined : Math.min(...failures),
+    now,
+  });
+};
+
+// How many models the price table holds, and how many of them are configured
+// and fetched. A Hub older than its fetched prices has only the table of
+// bundled and configured ones.
+export const readPriceModels = async (
+  tx: SQL,
+): Promise<{ models: number; configured: number; fetched: number }> => {
+  const [fetchedTable]: { present: boolean }[] =
+    await tx`SELECT to_regclass('fetched_model_prices') IS NOT NULL AS present`;
+  const [prices]: { models: number; configured: number; fetched: number }[] =
+    fetchedTable?.present === true
+      ? await tx`
+        SELECT count(DISTINCT model)::int AS models,
+               count(DISTINCT model) FILTER (WHERE source = 'configured')::int AS configured,
+               count(DISTINCT model) FILTER (WHERE source = 'fetched')::int AS fetched
+        FROM (SELECT model, source FROM model_prices
+              UNION ALL SELECT model, 'fetched' FROM fetched_model_prices) p`
+      : await tx`
+        SELECT count(DISTINCT model)::int AS models,
+               count(DISTINCT model) FILTER (WHERE source = 'configured')::int AS configured,
+               0 AS fetched
+        FROM model_prices`;
+  return prices ?? { configured: 0, fetched: 0, models: 0 };
+};
+
+// The oldest raw Vitals sample and the oldest rollup any System has kept.
+export const readOldestKept = async (
+  tx: SQL,
+): Promise<{ raw: Date | null; rollup: Date | null }> => {
+  const [kept]: { raw: Date | null; rollup: Date | null }[] = await tx`
+    SELECT min(v.t) AS raw, min(r.bucket) AS rollup FROM systems s
+    LEFT JOIN LATERAL (SELECT t FROM vitals_samples WHERE system = s.name ORDER BY t LIMIT 1) v ON true
+    LEFT JOIN LATERAL (SELECT bucket FROM vitals_rollups WHERE system = s.name ORDER BY bucket LIMIT 1) r ON true`;
+  return kept ?? { raw: null, rollup: null };
+};
+
+export type DeliveryRow = {
+  failing_since: Date | null;
+  open: number;
+  unpushed: number;
+  last_push: Date | null;
+};
+
+// Alert delivery's recorded state at `now`: when it started failing, how many
+// deliveries are open, the last push, and how many alerts the Hub's next
+// delivery pass would push. Undefined before the Hub made its status row.
+export const readDelivery = async (tx: SQL, now: number): Promise<DeliveryRow | undefined> => {
+  const [delivery]: DeliveryRow[] = await tx`SELECT failing_since,
+    (SELECT count(*)::int FROM deliveries WHERE closed_at IS NULL) AS open,
+    (SELECT max(pushed_at) FROM deliveries) AS last_push,
+    -- What the Hub's next delivery pass would push (duePushes in packages/hub/src/delivery.ts).
+    (SELECT count(*)::int FROM conditions c JOIN paired_systems p ON p.system = c.system
+      WHERE c.cleared_at IS NULL AND c.level = 'alert'
+        AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE (d.system, d.kind, d.subject) = (c.system, c.kind, c.subject) AND d.closed_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM silences s WHERE s.system = c.system AND s.until > ${new Date(now)})
+    ) AS unpushed
+    FROM delivery_status`;
+  return delivery;
+};
+
 // The listening pass's record with its heartbeat folded in. The pass's only
 // work is the heartbeat, so a heartbeat no older than the run's recorded start
 // shows a run started and finished then, even when a held row kept that run's
@@ -145,24 +225,32 @@ const withHeartbeat = (run: PassRecord, heard: number | undefined): PassRecord =
 };
 
 // A missing table is expected while a Hub older than its status table runs.
-// Read it outside the snapshot: a missing-relation error would otherwise abort
-// the whole transaction.
-const readRuntime = async (sql: SQL): Promise<{ kind: HubRuntime; row: Runtime | undefined }> => {
-  try {
-    const [row]: Runtime[] =
-      await sql`SELECT version, started_at, delivery_configured, last_runs FROM hub_status`;
-    return { kind: row === undefined ? 'empty' : 'recorded', row };
-  } catch (error) {
-    if (error instanceof Error && 'errno' in error && error.errno === '42P01') {
-      return { kind: 'missing', row: undefined };
-    }
-    throw error;
+// It is checked first, so the read can run inside a snapshot: a
+// missing-relation error would abort the whole transaction.
+export const readRuntime = async (
+  sql: SQL,
+): Promise<{ kind: HubRuntime; row: Runtime | undefined }> => {
+  const [table]: { present: boolean }[] =
+    await sql`SELECT to_regclass('hub_status') IS NOT NULL AS present`;
+  if (table?.present !== true) {
+    return { kind: 'missing', row: undefined };
   }
+  const [row]: Runtime[] =
+    await sql`SELECT version, started_at, delivery_configured, last_runs FROM hub_status`;
+  return { kind: row === undefined ? 'empty' : 'recorded', row };
 };
 
 // The Hub version its status row records, for the footer; undefined when the
 // row or its table is missing.
 export const readHubVersion = async (sql: SQL) => (await readRuntime(sql)).row?.version;
+
+// The Hub settings section beside each checklist row it governs.
+const SETTINGS_OF: Partial<Record<string, SettingsSection>> = {
+  'Alert delivery': 'delivery',
+  Conditions: 'limits',
+  'Price table': 'prices',
+  Retention: 'retention',
+};
 
 // Direct database reads, with counts only from parser failures. No transcript
 // content, failure reason, or delivery destination is selected or sent to the
@@ -172,7 +260,8 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
   return readSnapshot(sql, async (tx) => {
     const checks: HubCheck[] = [];
     const add = (part: string, state: HubCheck['state'], text: Phrase, detail: Phrase = []) => {
-      checks.push({ detail, part, state, text });
+      const settings = SETTINGS_OF[part];
+      checks.push({ detail, part, state, text, ...(settings === undefined ? {} : { settings }) });
     };
 
     const [listening]: { heard_at: Date | null; listening_since: Date | null }[] =
@@ -180,18 +269,8 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
     const heard = listening?.heard_at ?? null;
     const hubStartedAt = runtime.row?.started_at.getTime();
     const listeningRun = runtime.row?.last_runs.listening;
-    const lastHeard = lastSignOfLife(heard?.getTime(), runtime.row);
-    // Until the Hub has recorded nothing for the listening pass's usual most,
-    // every pass is judged as of one listening interval after it was last
-    // heard, so none goes overdue merely because the Hub stopped. Past that,
-    // the page gives one verdict. A Hub older than its status table is judged
-    // by its outage limit.
-    let isDown = lastHeard !== undefined && now - lastHeard > LISTENING_GAP_MS;
-    let asOf = now;
-    if (listeningRun?.interval_ms !== undefined && lastHeard !== undefined) {
-      isDown = now - lastHeard > usualMost(listeningRun.interval_ms, listeningRun.budget_ms);
-      asOf = Math.min(now, lastHeard + listeningRun.interval_ms);
-    }
+    // Past the listening pass's usual most, the page gives one verdict.
+    const { asOf, isDown, lastHeard } = hubLiveness(heard?.getTime(), runtime.row, now);
     const down: Phrase | undefined =
       isDown && lastHeard !== undefined
         ? [
@@ -484,21 +563,7 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
     }
     add('Conditions', conditions.state, conditions.phrase, evaluatedDetail);
 
-    const [delivery]: {
-      failing_since: Date | null;
-      open: number;
-      unpushed: number;
-      last_push: Date | null;
-    }[] = await tx`SELECT failing_since,
-      (SELECT count(*)::int FROM deliveries WHERE closed_at IS NULL) AS open,
-      (SELECT max(pushed_at) FROM deliveries) AS last_push,
-      -- What the Hub's next delivery pass would push (duePushes in packages/hub/src/delivery.ts).
-      (SELECT count(*)::int FROM conditions c JOIN paired_systems p ON p.system = c.system
-        WHERE c.cleared_at IS NULL AND c.level = 'alert'
-          AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE (d.system, d.kind, d.subject) = (c.system, c.kind, c.subject) AND d.closed_at IS NULL)
-          AND NOT EXISTS (SELECT 1 FROM silences s WHERE s.system = c.system AND s.until > ${new Date(now)})
-      ) AS unpushed
-      FROM delivery_status`;
+    const delivery = await readDelivery(tx, now);
     const silences: { system: string; until: Date }[] =
       await tx`SELECT system, until FROM silences WHERE until > ${new Date(now)} ORDER BY until, system`;
     const silenced: Phrase = joinPhrases(
@@ -526,19 +591,10 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
       ],
       ' · ',
     );
-    // A failed send fails the delivery pass too, so the pass's own failure
-    // waits for Home's 10 minutes as the delivery status's does. A pass that
-    // falls behind still warns on its own schedule.
+    // The pass's own failure waits for Home's 10 minutes as the delivery
+    // status's does. A pass that falls behind still warns on its own schedule.
     const deliveryRun = runtime.row?.last_runs.delivery;
-    const deliveryFailures = [
-      delivery?.failing_since?.getTime(),
-      deliveryRun?.failing_since,
-    ].filter((at) => at !== undefined);
-    const failingSince = deliveryFailingShown({
-      deliveryFailingSince:
-        deliveryFailures.length === 0 ? undefined : Math.min(...deliveryFailures),
-      now,
-    });
+    const failingSince = deliveryFailingSince(delivery?.failing_since, deliveryRun, now);
     const deliveryPass = pass(
       'delivery',
       'Delivery pass',
@@ -608,23 +664,7 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
           ),
     );
 
-    // A Hub older than its fetched prices has only the table of bundled and
-    // configured ones.
-    const [fetchedTable]: { present: boolean }[] =
-      await tx`SELECT to_regclass('fetched_model_prices') IS NOT NULL AS present`;
-    const [prices]: { models: number; configured: number; fetched: number }[] =
-      fetchedTable?.present === true
-        ? await tx`
-          SELECT count(DISTINCT model)::int AS models,
-                 count(DISTINCT model) FILTER (WHERE source = 'configured')::int AS configured,
-                 count(DISTINCT model) FILTER (WHERE source = 'fetched')::int AS fetched
-          FROM (SELECT model, source FROM model_prices
-                UNION ALL SELECT model, 'fetched' FROM fetched_model_prices) p`
-        : await tx`
-          SELECT count(DISTINCT model)::int AS models,
-                 count(DISTINCT model) FILTER (WHERE source = 'configured')::int AS configured,
-                 0 AS fetched
-          FROM model_prices`;
+    const prices = await readPriceModels(tx);
     const [unpriced]: { requests: string }[] =
       await tx`SELECT coalesce(sum(unpriced_requests), 0)::text AS requests FROM insight.session_model_totals`;
     const unpricedCount = Number(unpriced?.requests ?? 0);
@@ -637,7 +677,7 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
       'Price table',
       priceFetch.state,
       [
-        `${count(prices?.models ?? 0, 'model')}, ${String(prices?.configured ?? 0)} configured, ${String(prices?.fetched ?? 0)} fetched`,
+        `${count(prices.models, 'model')}, ${String(prices.configured)} configured, ${String(prices.fetched)} fetched`,
       ],
       joinPhrases(
         [
@@ -652,17 +692,14 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
       ),
     );
 
-    const [kept]: { raw: Date | null; rollup: Date | null }[] = await tx`
-      SELECT min(v.t) AS raw, min(r.bucket) AS rollup FROM systems s
-      LEFT JOIN LATERAL (SELECT t FROM vitals_samples WHERE system = s.name ORDER BY t LIMIT 1) v ON true
-      LEFT JOIN LATERAL (SELECT bucket FROM vitals_rollups WHERE system = s.name ORDER BY bucket LIMIT 1) r ON true`;
+    const kept = await readOldestKept(tx);
     const prune = pass('prune', 'Prune');
     const age = (at: Date | null | undefined) =>
       at == null ? 'none' : formatSpanShort(Math.max(0, now - at.getTime()));
     add(
       'Retention',
       prune.state,
-      [`Oldest raw sample ${age(kept?.raw)} · oldest rollup ${age(kept?.rollup)}`],
+      [`Oldest raw sample ${age(kept.raw)} · oldest rollup ${age(kept.rollup)}`],
       joinPhrases([prune.phrase, ['raw Vitals kept 14 days, rollups 365 days']], ' · '),
     );
 

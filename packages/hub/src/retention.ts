@@ -39,10 +39,14 @@ export const pruneVitals = (sql: SQL, now: number): Promise<Pruned> =>
     };
   });
 
+// How long the Hub keeps a Service stop that has ended, counted from when it
+// stopped.
+export const SERVICE_STOP_RETENTION_DAYS = 90;
+
 // Retention follows stopped_at, not when an ended view arrives. An ongoing
 // stop stays however old it is, so a later Report can settle it.
 export const pruneServiceStops = async (sql: SQL, now: number): Promise<number> => {
-  const cutoff = new Date(now - 90 * DAY_MS);
+  const cutoff = new Date(now - SERVICE_STOP_RETENTION_DAYS * DAY_MS);
   const deleted = await sql`DELETE FROM service_stops WHERE NOT ongoing AND stopped_at < ${cutoff}`;
   return deleted.count;
 };

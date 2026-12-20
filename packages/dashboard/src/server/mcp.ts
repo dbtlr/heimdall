@@ -2,6 +2,8 @@ import {
   FleetHealthQuerySchema,
   FleetHealthReadSchema,
   HubRefreshPassesQuerySchema,
+  HubSettingsQuerySchema,
+  HubSettingsReadSchema,
   HubRefreshPassesReadSchema,
   HubStatisticsDailyQuerySchema,
   HubStatisticsDailyReadSchema,
@@ -28,6 +30,7 @@ import type { SQL } from 'bun';
 import { DASHBOARD_VERSION } from '../version.ts';
 import { readFleetHealth } from './fleet-health.ts';
 import { field } from './hub-rows.ts';
+import { readHubSettings } from './hub-settings.ts';
 import { UNAVAILABLE } from './read-answer.ts';
 import { readSessionCosts } from './session-costs.ts';
 import { readHubRefreshPasses, readHubStatistics, readHubStatisticsDaily } from './statistics.ts';
@@ -176,6 +179,18 @@ const server = ({ database, now, onError }: McpInput) => {
       title: 'Hub refresh passes',
     },
     (query) => answer(query, readHubRefreshPasses),
+  );
+  mcp.registerTool(
+    'hub_settings',
+    {
+      annotations,
+      description:
+        'What the running Hub applied when it started and where each value came from: builtin, file (hub.toml), flag, environment or unknown. Delivery state, Condition limits from built-in to fleet default to each System that sets its own (up to 100, omitted counted), timer passes, retention and storage. Never database URLs, topics, tokens or paths.',
+      inputSchema: HubSettingsQuerySchema,
+      outputSchema: HubSettingsReadSchema,
+      title: 'Hub settings',
+    },
+    (query) => answer(query, readHubSettings),
   );
   mcp.registerTool(
     'session_costs',

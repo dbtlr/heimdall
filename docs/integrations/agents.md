@@ -48,6 +48,7 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
       { "name": "hub_statistics" },
       { "name": "hub_statistics_daily" },
       { "name": "hub_refresh_passes" },
+      { "name": "hub_settings" },
       { "name": "session_costs" }
     ]
   },
@@ -170,6 +171,12 @@ If **Agents** seems behind, ask the agent to check **Doctor**. These levels desc
 3. For a recent peak, ask for `hub_refresh_passes` with a window around it. For example, use `{"from":"2026-12-12T00:00Z","to":"2026-12-13T00:00Z"}` for one UTC day. Choose a day in the last 14 days.
 
 Look for consecutive passes where `elapsedMs` reached `budgetMs` and `eligible` stayed above zero. If `summary.skippedOrdinals` is positive, some observations are missing. Use the daily `longest_pressure_run` reading for the Hub’s evaluation.
+
+## Check what the Hub applied
+
+Ask the agent to call `hub_settings` with no arguments. Check `hub.settingsRecorded` and `hub.silent` first. A Hub that recorded nothing reports each `source` as `unknown`. A silent Hub reports the last settings it applied.
+
+For one System's limits, pass `{"system":"laptop-1"}`. Read `conditionLimits.fleet.set` for the fields hub.toml sets fleet-wide, and the System's `set` for its own. A field in neither comes from `builtin`.
 
 ## Estimate a project’s Session costs
 
