@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router';
+import type { RefObject } from 'react';
 
 import { ACTIVITY_KINDS, ACTIVITY_RANGES } from '../server/activity-types.ts';
 import type { ActivityKind, ActivityRange } from '../server/activity-types.ts';
@@ -63,12 +64,14 @@ export function KindChips({
 export function SystemSelect({
   counts,
   current,
+  filterRef,
   onChange,
   systems,
   unpaired,
 }: {
   counts: Record<string, number>;
   current: string | undefined;
+  filterRef?: RefObject<HTMLSelectElement | null>;
   onChange: (system: string | undefined) => void;
   systems: readonly string[];
   unpaired: ReadonlySet<string>;
@@ -79,6 +82,7 @@ export function SystemSelect({
     <label className="flex items-center gap-2">
       <span className="text-xs text-muted-foreground">System</span>
       <select
+        ref={filterRef}
         className="min-h-11 max-w-full rounded-md border bg-secondary px-2 text-sm text-foreground"
         onChange={(event) => {
           onChange(event.target.value === '' ? undefined : event.target.value);
@@ -120,16 +124,19 @@ export function ActivityRangePicker({ current }: { current: ActivityRange }) {
 // The kind and System filters in force, each removable on its own, with Clear
 // all when both are. `onChange` writes the URL.
 export function ActiveActivityFilters({
+  filterRef,
   kind,
   onChange,
   system,
 }: {
+  filterRef?: RefObject<HTMLSelectElement | null>;
   kind: ActivityKind | undefined;
   onChange: (filters: { kind?: ActivityKind | undefined; system?: string | undefined }) => void;
   system: string | undefined;
 }) {
   return (
     <ActiveFilters
+      filterRef={filterRef}
       onClear={() => {
         onChange({ kind: undefined, system: undefined });
       }}

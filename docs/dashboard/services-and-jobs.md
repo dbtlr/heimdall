@@ -8,7 +8,7 @@ The dashboard shows what each System’s provisioner recorded. If a Service or j
 2. Read the status beside the Service name, then open the row. Check the supervisor state and the health check, if the record specifies one.
 3. Under **Stops**, select a stop. Compare the result and restart count with the Vitals in **Around the stop**.
 4. In the history, look for a version change or a **Service down** Condition around that time. Open the Condition to see the Hub’s reason and when it cleared.
-5. Return to the Service page, then select **‹ Services** to return to the list with the same filters.
+5. Return to the Service page, then select **‹ Services** to return to the list with the same filters. To remove a filter with the keyboard, focus its remove button and press Enter.
 
 **Restarted** beside the status cannot tell you whether the operator planned the stop. For example, a release can cause a restart while every subsequent check passes. The status beside it says whether the Service recovered.
 

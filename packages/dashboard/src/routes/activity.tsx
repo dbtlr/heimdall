@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 import type { SearchSchemaInput } from '@tanstack/react-router';
+import { useRef } from 'react';
 
 import { ActivityAxis } from '../components/activity-axis.tsx';
 import {
@@ -37,6 +38,7 @@ export const Route = createFileRoute('/activity')({
 });
 
 function ActivityPage() {
+  const filterRef = useRef<HTMLSelectElement>(null);
   const { bucketMs, events, from, lanes, now, range, systems, unpaired } = Route.useLoaderData();
   const view = Route.useSearch();
   const { kind, pin: pinAt, pinOn, system } = view;
@@ -77,6 +79,7 @@ function ActivityPage() {
       <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
         <KindChips counts={counts} current={kind} />
         <SystemSelect
+          filterRef={filterRef}
           counts={counts.system}
           current={system}
           onChange={(next) => {
@@ -90,7 +93,12 @@ function ActivityPage() {
         </div>
       </div>
       <div className="mt-3 empty:hidden">
-        <ActiveActivityFilters kind={kind} onChange={setFilters} system={system} />
+        <ActiveActivityFilters
+          filterRef={filterRef}
+          kind={kind}
+          onChange={setFilters}
+          system={system}
+        />
       </div>
       {shownLanes.length > 0 && (
         <section

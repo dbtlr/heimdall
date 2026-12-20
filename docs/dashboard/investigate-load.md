@@ -8,7 +8,7 @@ The Collector must have sent Vitals for that period. To see individual agent Ses
 
 1. Open **Activity**. For a build that ran today, choose **24 h**. For a build in the last six hours, **Trends** on **Fleet** shows the same lanes without the changes.
 2. Find `workstation-1` on the shared time axis. If the fleet has many Systems, choose it in **System**. Hatching on the lane means the Hub has no Report for that time, so it gives no evidence of idle CPU.
-3. Drag across the System’s lane to pin a time during the build. If you know the build followed a Service stop, select that change’s time in the list. To see the Vitals around the stop, select the stop itself. **‹ Activity** on the Service page returns to the same pin.
+3. Drag across the System’s lane to pin a time during the build. With a screen reader, use the day and time announced for each change marker to find the right interval. If you know the build followed a Service stop, select that change’s time in the list. To see the Vitals around the stop, select the stop itself. **‹ Activity** on the Service page returns to the same pin.
 4. Check the time in **Pinned**. Compare the CPU trace with the minutes before and after the build.
 
 A pin is useful even when the Hub raised no Condition. A short spike can fit entirely inside the period before a sustained CPU warning.

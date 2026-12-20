@@ -1,4 +1,5 @@
 import { SlidersHorizontal } from 'lucide-react';
+import type { RefObject } from 'react';
 
 import { BUTTON_LOOKS } from '../ui/button-look.ts';
 import {
@@ -27,6 +28,7 @@ export const nounFor = (noun: FilterNoun, count: number) => (count === 1 ? noun.
 // Cancel, Escape, a press outside and a swipe down leave the URL alone.
 export function FilterDialog({
   activeCount,
+  filterRef,
   groups,
   noun,
   onApply,
@@ -37,6 +39,7 @@ export function FilterDialog({
   title,
 }: {
   activeCount: number;
+  filterRef?: RefObject<HTMLButtonElement | null> | undefined;
   groups: FilterGroup[];
   noun: FilterNoun;
   onApply: () => void;
@@ -55,6 +58,7 @@ export function FilterDialog({
       }}
     >
       <DialogTrigger
+        ref={filterRef}
         aria-label={activeCount > 0 ? `Filter, ${String(activeCount)} active` : 'Filter'}
         className="inline-flex items-center gap-2 px-3"
       >

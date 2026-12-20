@@ -9,7 +9,7 @@ import { spanTicks } from '../lib/axis.ts';
 import type { Tick } from '../lib/axis.ts';
 import { chartHarnesses, harnessColor, harnessName } from '../lib/lane.ts';
 import { LANE_GRID } from '../lib/layout.ts';
-import { formatClock, pinnedX } from '../lib/time.ts';
+import { formatDated, pinnedX } from '../lib/time.ts';
 import type { Window } from '../lib/time.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import { cn } from '../lib/utils.ts';
@@ -104,7 +104,7 @@ function Marks({
         const words = lineWords(line);
         return (
           <button
-            aria-label={`${formatClock(line.at, timeZone)} ${words.title} ${words.subject}`.trim()}
+            aria-label={`${formatDated(line.at, window.to, timeZone)} ${words.title} ${words.subject}`.trim()}
             className={cn(
               'absolute top-0 z-10 flex size-4 -translate-x-1/2 items-center justify-center',
               MARK_HIT,

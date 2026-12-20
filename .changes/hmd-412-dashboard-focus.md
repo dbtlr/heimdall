@@ -1,0 +1,1 @@
+- **Keep your place when filtering the dashboard** (HMD-412). Removing filters on Services and Activity keeps keyboard focus on the remaining filters or returns it to the filter controls. On phones, focused controls scroll above the tab bar. Screen readers announce the day and time of each Activity marker.

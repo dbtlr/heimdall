@@ -3,7 +3,7 @@
 // this module out.
 import { Link } from '@tanstack/react-router';
 import { Ellipsis } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { ActiveFilters } from './active-filters.tsx';
 import { ExclusiveChoice } from './exclusive-choice.tsx';
@@ -77,6 +77,7 @@ const SYSTEMS = [
 ];
 
 export function FilterPatternsExample() {
+  const filterRef = useRef<HTMLButtonElement>(null);
   const [applied, setApplied] = useState<string[]>([]);
   const [draft, setDraft] = useState<string[]>([]);
   const shown =
@@ -89,6 +90,7 @@ export function FilterPatternsExample() {
   return (
     <div className="space-y-3">
       <FilterDialog
+        filterRef={filterRef}
         activeCount={applied.length}
         groups={[{ choices: SYSTEMS, key: 'system', selected: draft, title: 'System' }]}
         noun={{ one: 'Service', other: 'Services' }}
@@ -100,6 +102,7 @@ export function FilterPatternsExample() {
         title="Filter Services"
       />
       <ActiveFilters
+        filterRef={filterRef}
         onClear={() => setApplied([])}
         pills={applied.map((system) => ({
           key: system,
