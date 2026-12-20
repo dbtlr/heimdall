@@ -106,7 +106,7 @@ The **Restarted** and **Updates** filters overlap the status filters. A restart 
 
 **Filter** opens a dialog with two groups, **Status** and **System**. Each status count includes Services on the selected Systems. Each System count includes Services with any selected status. An empty group imposes no restriction. Counts include zero. **Show** gives the total for the current draft and applies it when pressed.
 
-**Cancel**, Escape, a press outside the dialog, or a swipe down on a phone discards the draft. Each applied filter has a remove button above the list. Two or more filters add **Clear all**. Back restores the previous filters. If the dialog is open, its choices follow the restored filters.
+**Cancel**, Escape, a press outside the dialog, or a swipe down on a phone discards the draft. Each applied filter has a remove button above the list. Two or more filters add **Clear all**. When you remove a filter with the keyboard, focus moves to the next filter or, at the end, the previous one. When none remain, focus returns to **Filter**. Back restores the previous filters. If the dialog is open, its choices follow the restored filters.
 
 A Service page shows the same evidence at every width: each check with its time, the supervisor and unit, the installed version and upstream, the available update, and a failed upstream check with its last success. A wide screen keeps it in a side panel. A phone shows it under the title. Versions and upstreams appear in monospace as literals.
 

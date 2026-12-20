@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 
+import { groupActivity } from '../lib/activity.ts';
 import type { AxisLane } from '../server/activity-types.ts';
 import { ActivityAxisBody } from './activity-axis.tsx';
 import { renderInRouter } from './router-markup.tsx';
@@ -19,12 +20,12 @@ const lane = (system: string, more: Partial<AxisLane>): AxisLane => ({
   ...more,
 });
 
-const render = (lanes: AxisLane[]) =>
+const render = (lanes: AxisLane[], lines = groupActivity([])) =>
   renderInRouter(
     <ActivityAxisBody
       bucketMs={10 * 60_000}
       lanes={lanes}
-      lines={[]}
+      lines={lines}
       onPin={() => undefined}
       pin={undefined}
       range="24h"
@@ -63,4 +64,22 @@ test('each lane names its System and the window it pins in', async () => {
   expect(html).toContain(
     'aria-label="server-1 over the last 24 hours: drag or use the arrow keys to pin a moment"',
   );
+});
+
+test('an Activity marker names the day as well as the time across midnight', async () => {
+  const system = 'server-1';
+  const lines = groupActivity([
+    {
+      at: NOW - 13 * HOUR,
+      kind: 'stop',
+      lasted: 60_000,
+      ongoing: false,
+      restarts: 1,
+      service: 'api',
+      system,
+    },
+  ]);
+  const html = await render([lane(system, {})], lines);
+
+  expect(html).toContain('aria-label="17 Dec 23:00 api stopped');
 });

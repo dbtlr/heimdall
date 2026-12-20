@@ -16,7 +16,7 @@ For example, three Systems may install the same version and restart within ten m
 
 Activity includes level changes, Drift, and alert deliveries. It shows recovery times for delivered alerts. It retains unpaired Systems below the paired lanes. On paired Systems, maintenance notes and Service restarted notes appear in their own sections. Changes into or out of a maintenance note still appear in Activity.
 
-The filters apply before grouping. **All** can therefore have fewer lines than the sum of the individual filters. Each kind and System keeps its count, including zero. Each applied filter has a remove button above the axis, and two add **Clear all**. Changes to Harness installs and individual recorded files have no history here.
+The filters apply before grouping. **All** can therefore have fewer lines than the sum of the individual filters. Each kind and System keeps its count, including zero. Each applied filter has a remove button above the axis, and two add **Clear all**. Removing one with the keyboard moves focus to the remaining filter. Removing the last one or using **Clear all** returns focus to the **System** selector. Changes to Harness installs and individual recorded files have no history here.
 
 Each line has three separate targets. Its time pins that moment on the axis. Its subject opens the Condition or the Service. A stop opens the Service with that stop selected, so the page shows the Vitals around it. The System name opens the System. A cleared Condition keeps the level it reached beside **cleared**.
 

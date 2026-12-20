@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 import type { SearchSchemaInput } from '@tanstack/react-router';
+import { useRef } from 'react';
 
 import { ActiveServiceFilters, ServicesFilters } from '../components/service-filters.tsx';
 import { ServicesTable } from '../components/services-table.tsx';
@@ -17,6 +18,7 @@ export const Route = createFileRoute('/services')({
 });
 
 function ServicesPage() {
+  const filterRef = useRef<HTMLButtonElement>(null);
   const { now, services } = Route.useLoaderData();
   const search = Route.useSearch();
   const filters = { status: search.status ?? [], system: search.system ?? [] };
@@ -41,9 +43,14 @@ function ServicesPage() {
               {rows.length} of {services.length} Services
             </p>
           </div>
-          <ServicesFilters filters={filters} onChange={change} rows={services} />
+          <ServicesFilters
+            filterRef={filterRef}
+            filters={filters}
+            onChange={change}
+            rows={services}
+          />
         </header>
-        <ActiveServiceFilters filters={filters} onChange={change} />
+        <ActiveServiceFilters filterRef={filterRef} filters={filters} onChange={change} />
         <ServicesTable filters={filters} now={now} rows={rows} />
         {rows.length === 0 && (
           <p className="py-8 text-center text-muted-foreground">

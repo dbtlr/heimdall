@@ -165,6 +165,19 @@ const focusOnMore = (page: Page) =>
   page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'More');
 
 const cases: Record<string, () => Promise<void>> = {
+  'Activity keeps focus when removing the last of two filters and when clearing both': async () => {
+    const { page } = await open({ path: '/activity?kind=stop&system=server-1&range=7d' });
+    const system = page.getByRole('button', { name: 'Remove System server-1 filter' });
+    await system.press('Enter');
+    await system.waitFor({ state: 'detached' });
+    const kind = page.getByRole('button', { name: 'Remove Service stops filter' });
+    assert(await kind.evaluate((button) => button.matches(':focus')), 'focus the previous filter');
+    await page.goBack();
+    await page.getByRole('button', { name: 'Clear all' }).press('Enter');
+    await kind.waitFor({ state: 'detached' });
+    assert.equal(await focused(page), 'SELECT');
+    assert.equal(search(page), '?range=7d');
+  },
   'Apply writes the URL, Back restores it, and pills remove filters one by one': async () => {
     const { errors, page } = await open({ path: SERVICES });
     await openFilter(page);
@@ -179,7 +192,14 @@ const cases: Record<string, () => Promise<void>> = {
     assert.equal(await page.getByRole('button', { name: 'Clear all' }).count(), 1);
     await page.getByRole('button', { name: 'Remove Down filter' }).press('Enter');
     await page.waitForURL((url) => !url.search.includes('status='), COMMIT);
+    const remaining = page.getByRole('button', { name: 'Remove server-1 filter' });
+    assert(await remaining.evaluate((button) => button.matches(':focus')), 'focus the next filter');
     assert.equal(await page.getByRole('button', { name: 'Clear all' }).count(), 0);
+    await page.keyboard.press('Space');
+    await page.waitForURL((url) => url.search === '', COMMIT);
+    assert.equal(await focused(page), 'dialog-trigger');
+    await page.goBack();
+    await page.waitForURL(filtersBy('system', 'server-1'), COMMIT);
     await page.goBack();
     await page.waitForURL(filtersBy('status', 'down'), COMMIT);
     await page.goBack();
@@ -255,6 +275,20 @@ const cases: Record<string, () => Promise<void>> = {
     );
     assert.deepEqual(errors, []);
   },
+  'keyboard focus scrolls a Maintenance disclosure above the phone tabs': async () => {
+    const { page } = await open({ path: '/maintenance', width: 390 });
+    const disclosure = page.locator('main summary').first();
+    // Place the disclosure fully inside the viewport but behind the fixed bar.
+    const bottom = await disclosure.evaluate((element) => element.getBoundingClientRect().bottom);
+    await page.setViewportSize({ height: Math.ceil(bottom) + 10, width: 390 });
+    await disclosure.focus();
+    const edge = await page
+      .locator('[data-bottom-bar]')
+      .evaluate((bar) => bar.getBoundingClientRect().top);
+    assert(
+      (await disclosure.evaluate((element) => element.getBoundingClientRect().bottom)) <= edge,
+    );
+  },
   'linked-process labels and the unknown seat hatch stay legible in both themes': async () => {
     const problems: string[] = [];
     await Promise.all(
@@ -265,7 +299,8 @@ const cases: Record<string, () => Promise<void>> = {
         const pattern = await session.page.$$eval('pattern[id$="seat-unknown"] rect', (rects) =>
           rects.map((rect) => getComputedStyle(rect).fill),
         );
-        const agents = await open({ path: '/agents', theme, width: 1024 });
+        // Before dawn the seeded review work can all fall before local midnight.
+        const agents = await open({ path: '/agents?range=7d', theme, width: 1024 });
         const hatch = await agents.page
           .locator('[aria-label="Review by seat"] span[aria-hidden="true"]')
           .evaluateAll((swatches) =>

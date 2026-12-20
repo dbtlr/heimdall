@@ -1,5 +1,6 @@
 import { deepEqual } from '@tanstack/react-router';
 import { useState } from 'react';
+import type { RefObject } from 'react';
 
 import { filterServices, SERVICE_STATUS_FILTERS, serviceFilterCounts } from '../lib/services.ts';
 import type { ServiceFilters, ServiceStatusFilter, ServiceSummary } from '../lib/services.ts';
@@ -18,7 +19,11 @@ const isStatus = (value: string): value is ServiceStatusFilter =>
   SERVICE_STATUS_FILTERS.some((known) => known === value);
 const without = <T,>(values: T[], value: T) => values.filter((item) => item !== value);
 
-type FilterProps = { filters: ServiceFilters; onChange: (filters: ServiceFilters) => void };
+type FilterProps = {
+  filterRef?: RefObject<HTMLButtonElement | null>;
+  filters: ServiceFilters;
+  onChange: (filters: ServiceFilters) => void;
+};
 
 const withGroup = (filters: ServiceFilters, group: string, values: string[]): ServiceFilters => {
   if (group === 'status') {
@@ -52,9 +57,10 @@ const groupsFor = (rows: readonly ServiceSummary[], filters: ServiceFilters) => 
   ];
 };
 
-export function ActiveServiceFilters({ filters, onChange }: FilterProps) {
+export function ActiveServiceFilters({ filterRef, filters, onChange }: FilterProps) {
   return (
     <ActiveFilters
+      filterRef={filterRef}
       onClear={() => onChange(emptyFilters())}
       pills={[
         ...filters.status.map((status) => ({
@@ -77,6 +83,7 @@ const NOUN = { one: 'Service', other: 'Services' };
 // Filter on the Services page. Choices stay a draft until Apply hands them to
 // `onChange`, which writes the URL.
 export function ServicesFilters({
+  filterRef,
   filters,
   onChange,
   rows,
@@ -91,6 +98,7 @@ export function ServicesFilters({
   }
   return (
     <FilterDialog
+      filterRef={filterRef}
       activeCount={filters.status.length + filters.system.length}
       groups={groupsFor(rows, draft)}
       noun={NOUN}

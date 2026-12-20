@@ -86,12 +86,16 @@ export const Route = createRootRoute({
     // The server renders Dusk, which a page without JavaScript keeps. The
     // appearance script resolves this device's choice, System by default, and
     // may swap the class before the body paints, so hydration leaves it alone.
-    <html className="dark" lang="en" suppressHydrationWarning>
+    <html
+      className="dark max-lg:[--tab-space:calc(4.5rem+env(safe-area-inset-bottom))] max-lg:scroll-pb-(--tab-space)"
+      lang="en"
+      suppressHydrationWarning
+    >
       <head>
         <AppearanceScript />
         <HeadContent />
       </head>
-      <body className="pb-[calc(4.5rem+env(safe-area-inset-bottom))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] lg:pb-0">
+      <body className="max-lg:pb-(--tab-space) pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
         {/* Safari samples a real fixed element's opaque background for its status bar.
             Touch and narrow layouts need 6px even when the top safe area is zero. */}
         <div
