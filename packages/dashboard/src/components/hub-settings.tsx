@@ -4,7 +4,13 @@ import { ChevronRight } from 'lucide-react';
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 
-import { limitChains, sectionMarks, SETTINGS_SECTIONS, SOURCE_WORDS } from '../lib/hub-settings.ts';
+import {
+  limitChains,
+  sectionMarks,
+  SETTINGS_SECTIONS,
+  settingsSectionLabel,
+  SOURCE_WORDS,
+} from '../lib/hub-settings.ts';
 import type { LimitChain, SettingsSection } from '../lib/hub-settings.ts';
 import { sizeText } from '../lib/size.ts';
 import { formatClock, formatDate, formatSpan, formatSpanShort } from '../lib/time.ts';
@@ -68,9 +74,6 @@ function Facts({ children }: { children: ReactNode }) {
   );
 }
 
-const labelOf = (section: SettingsSection) =>
-  SETTINGS_SECTIONS.find(({ key }) => key === section)?.label ?? section;
-
 // One section as a card. On desktop it carries its own heading and the anchor
 // the navigation scrolls to; on a phone the page's title names it instead.
 function SettingsCard({
@@ -87,7 +90,7 @@ function SettingsCard({
   const heading = `settings-${section}-heading`;
   return (
     <section
-      aria-label={phone ? labelOf(section) : undefined}
+      aria-label={phone ? settingsSectionLabel(section) : undefined}
       aria-labelledby={phone ? undefined : heading}
       className="scroll-mt-4 overflow-hidden rounded-xl border card-surface"
       id={phone ? undefined : `settings-${section}`}
@@ -96,7 +99,7 @@ function SettingsCard({
         <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3">
           {!phone && (
             <h2 className="text-base font-semibold" id={heading}>
-              {labelOf(section)}
+              {settingsSectionLabel(section)}
             </h2>
           )}
           {aside !== undefined && (
@@ -151,7 +154,11 @@ function DeliveryCard({ phone, read }: { phone: boolean; read: HubSettingsRead }
         <>
           {status}
           {channel.kind === 'ntfy' && (
-            <Link className="inline-flex min-h-11 items-center text-link" to="/hub">
+            <Link
+              activeOptions={{ exact: true }}
+              className="inline-flex min-h-11 items-center text-link"
+              to="/hub"
+            >
               View delivery
             </Link>
           )}
@@ -759,7 +766,7 @@ export function HubSettingsContent({
             <Link className={BACK} search={(previous) => previous} to="/hub/settings">
               ‹ Hub settings
             </Link>
-            <h1 className="pt-1 text-2xl font-semibold">{labelOf(section)}</h1>
+            <h1 className="pt-1 text-2xl font-semibold">{settingsSectionLabel(section)}</h1>
             <p className="mt-1 mb-4 text-sm text-muted-foreground">
               <SettingsLede full={false} read={read} />
             </p>

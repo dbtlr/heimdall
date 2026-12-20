@@ -68,7 +68,7 @@ const answer = (status: number, body: string) =>
 type Authentication =
   | { kind: 'missing' }
   | { kind: 'unknown' }
-  | { kind: 'system'; system: string };
+  | { kind: 'system'; system: string; token: string };
 
 // Who a request's bearer token says sent it, by the paired Systems' tokens.
 const authenticate = async (request: Request, sql: SQL): Promise<Authentication> => {
@@ -77,7 +77,7 @@ const authenticate = async (request: Request, sql: SQL): Promise<Authentication>
     return { kind: 'missing' };
   }
   const system = await systemForToken(sql, token);
-  return system === undefined ? { kind: 'unknown' } : { kind: 'system', system };
+  return system === undefined ? { kind: 'unknown' } : { kind: 'system', system, token };
 };
 
 // The request body, or undefined when it exceeds `limit` bytes. A body is read
@@ -128,7 +128,7 @@ const ingest = async (request: Request, { now, onError, onWarn, sql }: HubDepend
   if (auth.kind === 'unknown') {
     return answer(403, 'No System holds this token.');
   }
-  const { system } = auth;
+  const { system, token } = auth;
   const reject = async (status: 403 | 422, reason: string) => {
     const shown = shortened(reason, MAX_REASON_LENGTH);
     // The answer tells the Collector whether to drop the Report, so it stands
@@ -153,7 +153,7 @@ const ingest = async (request: Request, { now, onError, onWarn, sql }: HubDepend
     return reject(403, `This token belongs to ${system}, not ${parsed.data.system}.`);
   }
   return Response.json(
-    await storeReport(sql, { onWarn, receivedAt: arrival, report: parsed.data }),
+    await storeReport(sql, { onWarn, receivedAt: arrival, report: parsed.data, token }),
   );
 };
 

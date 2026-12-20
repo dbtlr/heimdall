@@ -1,4 +1,6 @@
 import {
+  CollectorsQuerySchema,
+  CollectorsReadSchema,
   FleetHealthQuerySchema,
   FleetHealthReadSchema,
   HubRefreshPassesQuerySchema,
@@ -28,6 +30,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { SQL } from 'bun';
 
 import { DASHBOARD_VERSION } from '../version.ts';
+import { readCollectorsAnswer } from './collectors-answer.ts';
 import { readFleetHealth } from './fleet-health.ts';
 import { field } from './hub-rows.ts';
 import { readHubSettings } from './hub-settings.ts';
@@ -46,6 +49,16 @@ const FLEET_HEALTH_DESCRIPTION = [
   'fresh the evidence behind it is. A System the Hub has never heard from reads never_seen, not up.',
   'Read-only. An answer holds at most 100 Systems and 200 Conditions and counts what it omitted;',
   'pass system to narrow the answer to one System, where the same caps apply.',
+].join(' ');
+
+const COLLECTORS_DESCRIPTION = [
+  "Each System's pairing and Collector, and the Pairing codes waiting.",
+  'Per System: its state, when it paired, its first accepted Report (unknown for a pairing older',
+  'than the recording), its last accepted Report and Last seen, which a rejected Report or a transcript',
+  'upload also moves, Collector version and platform, clock offset, transcripts waiting, the Hub’s',
+  'Stale System and Reports rejected Conditions, and whether sleep is inferred. A code is named by its',
+  'System and expiry, never its value. Read-only. At most 100 Systems and 100 codes, counting what was',
+  'omitted; pass system to narrow, where the same caps apply.',
 ].join(' ');
 
 // A tool result that refuses or fails, in one sentence.
@@ -107,6 +120,17 @@ const server = ({ database, now, onError }: McpInput) => {
       title: 'Fleet health',
     },
     (query) => answer(query, readFleetHealth),
+  );
+  mcp.registerTool(
+    'collectors',
+    {
+      annotations,
+      description: COLLECTORS_DESCRIPTION,
+      inputSchema: CollectorsQuerySchema,
+      outputSchema: CollectorsReadSchema,
+      title: 'Collectors',
+    },
+    (query) => answer(query, readCollectorsAnswer),
   );
   mcp.registerTool(
     'system_vitals',

@@ -468,12 +468,14 @@ describe("a Report's transcripts section", () => {
       onWarn: (message) => h.warnings.push(message),
       receivedAt: NOW,
       report: { ...report('laptop-1', [NOW]), transcripts: section('capturing', 4096) },
+      token: 'laptop-token',
     });
 
     await storeReport(h.db.sql, {
       onWarn: (message) => h.warnings.push(message),
       receivedAt: NOW + 15_000,
       report: { ...later, transcripts: section('absent', 0) },
+      token: 'laptop-token',
     });
 
     expect(await stored(h.db.sql)).toEqual([
@@ -493,12 +495,14 @@ describe("a Report's transcripts section", () => {
       onWarn: (message) => h.warnings.push(message),
       receivedAt: NOW + 15_000,
       report: { ...later, transcripts: section('absent', 0) },
+      token: 'laptop-token',
     });
 
     await storeReport(h.db.sql, {
       onWarn: (message) => h.warnings.push(message),
       receivedAt: NOW + 20_000,
       report: { ...report('laptop-1', [NOW]), transcripts: section('capturing', 4096) },
+      token: 'laptop-token',
     });
 
     expect(await stored(h.db.sql)).toEqual([
@@ -512,12 +516,14 @@ describe("a Report's transcripts section", () => {
       onWarn: (message) => h.warnings.push(message),
       receivedAt: NOW,
       report: { ...report('laptop-1', [NOW]), transcripts: section('capturing', 4096) },
+      token: 'laptop-token',
     });
 
     await storeReport(h.db.sql, {
       onWarn: (message) => h.warnings.push(message),
       receivedAt: NOW + 15_000,
       report: { ...report('laptop-1', [NOW + 15_000]), sentAt: NOW + 15_000 },
+      token: 'laptop-token',
     });
 
     expect(await stored(h.db.sql)).toEqual([expect.objectContaining({ spool_bytes: '4096' })]);

@@ -1,8 +1,20 @@
 import { expect, test } from 'bun:test';
 
-import { NOW, push, report, startHub, timeline, unpair } from '@heimdall/hub/testing';
+import {
+  issueCode,
+  NOW,
+  push,
+  redeemCode,
+  report,
+  startHub,
+  storeToken,
+  timeline,
+  unpair,
+} from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 import {
+  COLLECTORS_MAX_CODES,
+  CollectorsReadSchema,
   FleetHealthReadSchema,
   HUB_SETTINGS_MAX_SYSTEMS,
   HubSettingsReadSchema,
@@ -17,6 +29,7 @@ import { connect, connectThrough, connectTo, textOf } from './mcp-testing.ts';
 
 const TOOL_NAMES = [
   'fleet_health',
+  'collectors',
   'system_vitals',
   'system_services',
   'system_jobs',
@@ -312,6 +325,17 @@ const settingsOf = async (client: Client, input: Record<string, unknown> = {}) =
   return { answer, text: textOf(result) };
 };
 
+// The `collectors` answer to `input`, which must be one the contract's schema takes.
+const collectors = async (client: Client, input: Record<string, unknown> = {}) => {
+  const result = await client.callTool({ arguments: input, name: 'collectors' });
+  if (result.isError === true) {
+    throw new Error(textOf(result));
+  }
+  const answer = CollectorsReadSchema.parse(result.structuredContent);
+  expect(JSON.parse(textOf(result))).toEqual(answer);
+  return { answer, text: textOf(result) };
+};
+
 test('hub_settings answers what the Hub settings page reads, and never a secret or path', async () => {
   await using h = await startHub();
   await started(h, {
@@ -379,4 +403,63 @@ test('hub_settings keeps a database error, and the URL it names, out of its answ
   expect(result.isError).toBe(true);
   expect(textOf(result)).toBe('The dashboard cannot answer right now; try again later.');
   expect(textOf(result)).not.toContain('db-s3cret');
+});
+
+test('collectors reads each pairing, its first accepted Report and waiting codes by System and expiry, never a code or token', async () => {
+  await using h = await startHub();
+  await hear(h, 'server-1', NOW + MINUTE);
+  const secrets = ['server-token', 'laptop-token'];
+  const replacement = await issueCode(h.db.sql, { now: NOW + 2 * MINUTE, system: 'server-1' });
+  const fresh = await issueCode(h.db.sql, { now: NOW + 2 * MINUTE, system: 'nas-1' });
+  const pi = await issueCode(h.db.sql, { now: NOW, system: 'pi-1' });
+  const pairing = await redeemCode(h.db.sql, { code: pi.code, now: NOW + MINUTE });
+  secrets.push(replacement.code, fresh.code, pi.code, pairing?.token ?? 'missing');
+  await using mcp = await connectTo(h, NOW + 4 * MINUTE);
+
+  const { answer, text } = await collectors(mcp.client);
+
+  expect(answer.newSystemCodes).toEqual([{ expiresAt: iso(NOW + 12 * MINUTE), system: 'nas-1' }]);
+  expect(answer.omitted).toEqual({ newSystemCodes: 0, systems: 0 });
+  expect(answer.systems.map((s) => [s.system, s.state, s.firstAcceptedReport])).toEqual([
+    ['laptop-1', 'awaiting', 'none_yet'],
+    ['pi-1', 'awaiting', 'none_yet'],
+    ['server-1', 'quiet', 'recorded'],
+  ]);
+  expect(answer.systems.find((s) => s.system === 'server-1')).toMatchObject({
+    firstAcceptedReportAt: iso(NOW + MINUTE),
+    lastAcceptedReportAt: iso(NOW + MINUTE),
+    lastSeenAt: iso(NOW + MINUTE),
+    replacementCodeExpiresAt: iso(NOW + 12 * MINUTE),
+    stale: null,
+  });
+  for (const secret of secrets) {
+    expect(text).not.toContain(secret);
+  }
+});
+
+test('collectors caps its lists and counts what it left out, also when narrowed to one System', async () => {
+  await using h = await startHub();
+  await storeToken(h.db.sql, { pairedAt: NOW - MINUTE, system: 'old-1', token: 'old' });
+  await unpair(h.db.sql, 'old-1');
+  for (let i = 0; i <= COLLECTORS_MAX_CODES; i += 1) {
+    // oxlint-disable-next-line no-await-in-loop -- one code per System.
+    await issueCode(h.db.sql, { now: NOW, system: `new-${String(i).padStart(3, '0')}` });
+  }
+  await using mcp = await connectTo(h);
+
+  const all = await collectors(mcp.client);
+  expect(all.answer.newSystemCodes).toHaveLength(COLLECTORS_MAX_CODES);
+  expect(all.answer.omitted).toEqual({ newSystemCodes: 1, systems: 0 });
+
+  const one = await collectors(mcp.client, { system: 'new-007' });
+  expect(one.answer.systems).toEqual([]);
+  expect(one.answer.newSystemCodes.map((c) => c.system)).toEqual(['new-007']);
+  expect(one.answer.omitted).toEqual({ newSystemCodes: 0, systems: 0 });
+
+  const refused = await mcp.client.callTool({
+    arguments: { system: 'server-9' },
+    name: 'collectors',
+  });
+  expect(refused.isError).toBe(true);
+  expect(textOf(refused)).toContain('no System named "server-9"');
 });

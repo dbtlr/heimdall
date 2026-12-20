@@ -12,6 +12,7 @@ Start on the landing page to see which Systems need attention and what work is r
 | Which updates can wait? | [Plan maintenance](services-and-jobs.md#plan-maintenance) |
 | Which project or model accounts for today’s estimate? | [Trace list-price cost to a Session](session-costs.md) |
 | Have Collectors stopped reporting? | [Check Hub intake and processing](check-the-hub.md) |
+| Did a new System pair and send its first Report? | [Check a Collector's pairing](check-the-hub.md#check-a-collectors-pairing) |
 | Can the Hub keep up with the archive? | [Read Doctor](check-the-hub.md#check-capacity-in-doctor) |
 
 ## Read the fleet verdict

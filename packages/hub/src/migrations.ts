@@ -4778,6 +4778,31 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 66,
   },
+  {
+    // When the current pairing's first accepted Report arrived, and when the
+    // System's latest accepted Report did. Redeeming a code starts a pairing
+    // with no first Report. A rejected Report or a transcript upload moves
+    // Last seen and neither of these. Each accepted Report has measured the
+    // clock offset at its arrival, so that time is the latest accepted Report
+    // so far. A pairing with an accepted Report since it began has an unknown
+    // first Report, which stays unknown until the System pairs again; one
+    // without waits for its first. Before migration 33 measured the offset,
+    // only Last seen tells, so a pairing that old heard from at all is unknown.
+    sql: `
+      ALTER TABLE paired_systems
+        ADD COLUMN first_report_at timestamptz,
+        ADD COLUMN first_report_unknown boolean NOT NULL DEFAULT false;
+      UPDATE paired_systems p SET first_report_unknown = true
+      FROM systems s
+      WHERE s.name = p.system AND (s.clock_offset_at >= p.paired_at
+        OR (s.last_seen_at >= p.paired_at
+          AND p.paired_at < (SELECT applied_at FROM schema_migrations WHERE version = 33)));
+
+      ALTER TABLE systems ADD COLUMN last_report_at timestamptz;
+      UPDATE systems SET last_report_at = clock_offset_at;
+    `,
+    version: 67,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

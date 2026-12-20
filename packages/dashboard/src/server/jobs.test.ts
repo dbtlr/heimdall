@@ -19,6 +19,7 @@ const addSystem = async (h: Hub, system: string) => {
     onWarn: (message) => h.warnings.push(message),
     receivedAt: NOW,
     report: report(system, [NOW]),
+    token: system === 'server-1' ? 'server-token' : 'laptop-token',
   });
   await h.db.sql`UPDATE systems SET time_zone = 'UTC' WHERE name = ${system}`;
 };

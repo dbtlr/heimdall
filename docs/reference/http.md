@@ -111,6 +111,7 @@ The server keeps no session. Each read-only tool returns the same JSON as `struc
 | Tool | Inputs | Maximum per answer |
 | --- | --- | --- |
 | [`fleet_health`](../../packages/schema/src/fleet-health-read.ts) | Optional `system` or `unpaired` (default `false`) | 100 Systems, 200 Conditions, 200 evidence gaps |
+| [`collectors`](../../packages/schema/src/collectors-read.ts) | Optional `system` | 100 Systems and 100 Pairing codes for new Systems |
 | [`system_vitals`](../../packages/schema/src/system-read.ts) | Required `system`, optional `range` (default `12h`) and `until` (default `now`) | 181 points, 90 gaps, 64 mounts in the latest sample |
 | [`system_services`](../../packages/schema/src/system-read.ts) | Required `system`, optional `service` and `range` (default `24h`) | 200 Services and the 200 newest matching stops |
 | [`system_jobs`](../../packages/schema/src/system-read.ts) | Required `system`, optional `job` | 200 jobs, each with its latest 14 runs and missed times from the last 14 cells on **Jobs** |
@@ -119,7 +120,9 @@ Names match exactly. A named System can be unpaired. `range` accepts `6h`, `12h`
 
 The Service window ends at `now` and includes ongoing stops however old. The Hub keeps completed stops for 90 days.
 
-These four tools have no paging. `omitted` counts entries the caps dropped. Narrow by name or shorten the window. Each job’s `omittedRuns` counts distinct older runs, or is `null` for unknown history. Naming a job keeps the 14-run limit.
+`collectors` gives each System what **Collectors** shows: its `state`, pairing, first and last accepted Report, Last seen, Collector version and platform, clock offset, transcripts waiting, the Hub's Stale System and Reports rejected Conditions, `asleepInferred`, and any replacement code's expiry. `firstAcceptedReport` is `unknown` for a pairing that sent an accepted Report before the Hub recorded first Reports. A code appears by its System and expiry only. Unpaired Systems with history follow the paired ones. A named System can also be one that is only waiting on a code.
+
+These five tools have no paging. `omitted` counts entries the caps dropped. Narrow by name or shorten the window. Each job’s `omittedRuns` counts distinct older runs, or is `null` for unknown history. Naming a job keeps the 14-run limit.
 
 ### Hub statistics
 

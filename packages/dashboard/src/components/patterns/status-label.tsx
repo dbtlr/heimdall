@@ -1,15 +1,28 @@
+import { Moon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { cn } from '../../lib/utils.ts';
 import { ConditionGlyph } from '../condition-glyph.tsx';
 
-export type StatusMark = 'alert' | 'cleared' | 'note' | 'unknown' | 'up' | 'warning';
+// A Condition's level or a fact's state. `asleep` is the moon of expected
+// sleep, and `unpaired` the dashed ring of a System kept only as history.
+export type StatusMark =
+  | 'alert'
+  | 'asleep'
+  | 'cleared'
+  | 'note'
+  | 'unknown'
+  | 'unpaired'
+  | 'up'
+  | 'warning';
 
 const INK: Record<StatusMark, string> = {
   alert: 'text-status-critical-text',
+  asleep: 'text-muted-foreground',
   cleared: 'text-status-good-text',
   note: 'text-status-warning-text',
   unknown: 'text-muted-foreground',
+  unpaired: 'text-muted-foreground',
   up: 'text-status-good-text',
   warning: 'text-status-serious-text',
 };
@@ -32,7 +45,11 @@ export function StatusLabel({
 }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      <ConditionGlyph kind={mark} />
+      {mark === 'asleep' ? (
+        <Moon aria-hidden="true" className="size-3 flex-none text-muted-foreground" />
+      ) : (
+        <ConditionGlyph kind={mark} />
+      )}
       <span className={cn(className ?? statusInk(mark))}>{children}</span>
     </span>
   );

@@ -130,7 +130,7 @@ function Root() {
       <footer
         className={`${contentFrame('wide')} hidden py-6 text-sm text-muted-foreground lg:block`}
       >
-        <Link className="hover:text-foreground" to="/hub">
+        <Link activeOptions={{ exact: true }} className="hover:text-foreground" to="/hub">
           Heimdall dashboard v{DASHBOARD_VERSION} · Hub{' '}
           {hubVersion === undefined ? 'version unknown' : `v${hubVersion}`} ·{' '}
           <span className="text-link">Hub status</span>

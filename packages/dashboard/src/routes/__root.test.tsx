@@ -155,3 +155,10 @@ test('a page opened once a failed refresh’s outage ends reads the layout again
   expect(page.textContent).toContain('media-1 readings');
   expect(page.textContent).not.toContain('Couldn’t refresh this page');
 });
+
+test('on a Hub settings address the footer’s Hub status link is not the current page', async () => {
+  const { page } = await layoutAt('/hub/settings/limits');
+  const hub = page.querySelector('footer a[href="/hub"]');
+  expect(hub).not.toBeNull();
+  expect(hub?.getAttribute('aria-current')).toBeNull();
+});

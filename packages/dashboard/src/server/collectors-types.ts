@@ -1,0 +1,59 @@
+import type { ConditionLevel } from '@heimdall/schema';
+
+// What the Collectors page and the `collectors` MCP tool read of each
+// System's Collector and pairing. Times are epoch milliseconds. A Pairing
+// code's value is never read: the Hub keeps only its digest, and this read
+// does not select that either.
+
+// The current pairing's first accepted Report: its arrival, none yet, or
+// unknown because the pairing began before the Hub recorded it.
+export type FirstReport = { kind: 'at'; at: number } | { kind: 'pending' } | { kind: 'unknown' };
+
+// An open Condition of the Hub's that bears on the Collector, with the level
+// the Hub set.
+export type CollectorCondition = {
+  id: string;
+  level: ConditionLevel;
+  // When the Hub raised it, and when it last took new evidence.
+  raisedAt: number;
+  latestAt: number;
+  reason: string;
+};
+
+// One System paired now, or unpaired with its history kept.
+export type CollectorRow = {
+  name: string;
+  // When the current pairing began; undefined once unpaired.
+  pairedAt: number | undefined;
+  // Undefined once unpaired: the first Report belongs to a pairing.
+  firstReport: FirstReport | undefined;
+  // When the Hub last accepted a Report from the System, under any pairing.
+  lastReportAt: number | undefined;
+  // When the Hub last heard from the System, accepted or not (glossary: Last seen).
+  lastSeenAt: number | undefined;
+  version: string | undefined;
+  platform: string | undefined;
+  arch: string | undefined;
+  clockOffsetMs: number | undefined;
+  clockOffsetAt: number | undefined;
+  // Transcripts waiting on the System, as its latest Report said; undefined
+  // when no Report has said.
+  spool: { bytes: number; oldestAt: number | undefined } | undefined;
+  sleeps: boolean;
+  // The Hub's open Stale System and Reports rejected Conditions.
+  stale: CollectorCondition | undefined;
+  rejected: CollectorCondition | undefined;
+  // A Pairing code waiting to replace this pairing: only when its expiry.
+  replacementExpiresAt: number | undefined;
+};
+
+// A Pairing code waiting for a System that holds no token: its name and expiry.
+export type NewSystemCode = { system: string; expiresAt: number };
+
+export type CollectorsRead = {
+  now: number;
+  // Paired Systems first, then unpaired ones, each by name.
+  collectors: CollectorRow[];
+  // By expiry, the soonest first.
+  newSystemCodes: NewSystemCode[];
+};

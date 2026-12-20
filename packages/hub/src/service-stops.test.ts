@@ -22,6 +22,7 @@ test('a Report stores its Service stops with the sent and received times', async
     onWarn: (message) => h.warnings.push(message),
     receivedAt: NOW + 1000,
     report: { ...report('laptop-1', []), serviceStops: { stops: [STOP] } },
+    token: 'laptop-token',
   });
 
   expect(await plainRows(h.db.sql<Record<string, unknown>[]>`SELECT * FROM service_stops`)).toEqual(
@@ -49,6 +50,7 @@ test('an ended stop replaces its ongoing view, including null results and an unk
       onWarn: (message) => h.warnings.push(message),
       receivedAt: sentAt,
       report: { ...report('laptop-1', []), sentAt, serviceStops: { stops: [stop] } },
+      token: 'laptop-token',
     });
   await send({ ...STOP, ongoing: true, restarts: 1, startedAt: null }, NOW);
   await send({ ...STOP, exitStatus: null, restarts: 3, result: null, startedAt: null }, NOW + 1000);
@@ -68,6 +70,7 @@ test('an older Report cannot replace a newer view of the same stop', async () =>
     onWarn: (message) => h.warnings.push(message),
     receivedAt: NOW + 1000,
     report: { ...report('laptop-1', []), sentAt: NOW + 1000, serviceStops: { stops: [STOP] } },
+    token: 'laptop-token',
   });
   await storeReport(h.db.sql, {
     onWarn: (message) => h.warnings.push(message),
@@ -76,6 +79,7 @@ test('an older Report cannot replace a newer view of the same stop', async () =>
       ...report('laptop-1', []),
       serviceStops: { stops: [{ ...STOP, ongoing: true, startedAt: null }] },
     },
+    token: 'laptop-token',
   });
 
   expect(
@@ -104,6 +108,7 @@ test('a corrected clock replaces a future-dated view, and a full batch stores ev
       sentAt: NOW + 60_000,
       serviceStops: { stops: [{ ...STOP, ongoing: true, startedAt: null }] },
     },
+    token: 'laptop-token',
   });
   await storeReport(h.db.sql, {
     onWarn: (message) => h.warnings.push(message),
@@ -117,6 +122,7 @@ test('a corrected clock replaces a future-dated view, and a full batch stores ev
         })),
       },
     },
+    token: 'laptop-token',
   });
 
   expect(
@@ -144,6 +150,7 @@ test('Service stop times preserve milliseconds across the wire timestamp range',
       ...report('laptop-1', []),
       serviceStops: { stops: [{ ...STOP, startedAt: late, stoppedAt: early }] },
     },
+    token: 'laptop-token',
   });
 
   const times: { stopped_at: Date; started_at: Date }[] = await h.db

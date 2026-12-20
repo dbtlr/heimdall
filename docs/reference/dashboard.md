@@ -25,10 +25,11 @@ Paths start at the dashboard’s private address. The default is `http://127.0.0
 | Activity | `/activity` | Changes and agent work on a shared time axis |
 | Hub status | `/hub` | Current operation of the Hub |
 | Hub settings | `/hub/settings`, `/hub/settings/<section>` | What the running Hub applied, and where each value came from |
+| Collectors | `/collectors` | Each pairing, its Reports, Pairing codes waiting, and unpaired history. `system=<name>` selects a Collector |
 | Doctor | `/doctor` | Hub capacity and recorded levels |
 | More | `/more` | Additional destinations, search, appearance, and versions on a phone |
 
-From 1024 px, the top bar contains **Fleet**, **Services**, **Jobs**, **Agents**, **Maintenance**, and **Activity**, then **More**, a button with three dots at its end. That **More** opens a panel with **Appearance**, the dashboard version, **Hub status**, **Hub settings**, and **Doctor**. Escape, a press outside, or following a link closes it, and focus returns to the button. The footer also links to **Hub status** and **Doctor**. Below 1024 px, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. The **More** page lists **Jobs**, **Maintenance**, the jump box, **Appearance**, the dashboard version, **Hub status**, **Hub settings**, and **Doctor**. The jump box also sits in the top bar from 640 px. A System or Condition page belongs to **Fleet** in the top bar and to **Home** in the bottom bar. **Jobs**, **Maintenance**, **Hub status**, **Hub settings**, and **Doctor** mark **More** in the bottom bar. **Hub status**, **Hub settings**, and **Doctor** also mark the **More** button in the top bar.
+From 1024 px, the top bar contains **Fleet**, **Services**, **Jobs**, **Agents**, **Maintenance**, and **Activity**, then **More**, a button with three dots at its end. That **More** opens a panel with **Appearance**, the dashboard version, **Hub status**, **Hub settings**, **Collectors**, and **Doctor**. Escape, a press outside, or following a link closes it, and focus returns to the button. The footer also links to **Hub status** and **Doctor**. Below 1024 px, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. The **More** page lists **Jobs**, **Maintenance**, the jump box, **Appearance**, the dashboard version, **Hub status**, **Hub settings**, **Collectors**, and **Doctor**. The jump box also sits in the top bar from 640 px. A System or Condition page belongs to **Fleet** in the top bar and to **Home** in the bottom bar. **Jobs**, **Maintenance**, **Hub status**, **Hub settings**, **Collectors**, and **Doctor** mark **More** in the bottom bar. **Hub status**, **Hub settings**, **Collectors**, and **Doctor** also mark the **More** button in the top bar.
 
 The jump box loads the name index on first focus. When you focus it again, it reloads the index only if the cached copy is at least a minute old. It returns up to ten matches. Within each kind, a match at the start of a name comes first.
 
@@ -146,7 +147,7 @@ At note level, Pending update and Reboot required appear on Maintenance. At warn
 **Hub status** combines evidence about listening, database access, intake, Session insight, stored totals, Conditions, delivery, upstream checks, prices, and retention.
 
 - **Hub silent** means the latest sign of life exceeded the expected interval. The page reports overall silence once. The Listening check can also warn while other work continues.
-- **Systems and Collectors** lists contact times, versions, clock offsets, transcript queues, problem Reports, and pending Pairing codes.
+- **Systems and Collectors** lists contact times, versions, clock offsets, transcript queues, problem Reports, and up to three pending Pairing codes. **View all Pairing codes** opens **Collectors**, and so does **View Collectors** on **Intake**.
 - **Session insight** lists up to three failed generations and the remaining count. **Storage** includes the five largest tables and the archive size.
 - **Details** shows Condition evaluations and migrations. A Hub without a runtime status table leaves some checks unknown.
 
@@ -155,6 +156,24 @@ Each part's state appears as a word beside its mark: **Current**, **Needs a look
 **Hub settings** has six sections: **Delivery**, **Condition limits**, **Prices**, **Retention and storage**, **Timer passes**, and **Startup**. Each has its own address, `delivery`, `limits`, `prices`, `retention`, `passes`, or `startup`. Desktop shows every section and scrolls to the one in the address. A phone shows that section alone. Beside each value, a label names its source: **Built-in**, **hub.toml**, **Flag**, **Environment**, or **Unknown**. `system=<name>` narrows **Condition limits** to one System. Other Systems are counted over paired Systems. Pass states use the Hub status judgments. While the Hub is silent, delivery and each pass read **Unknown**.
 
 **Doctor** defaults to `statistic=max_requests` and `range=30d`. Other range values are `7d` and `1y`. Capacity levels do not change System health or send alerts. **‹ All measurements** on a measurement keeps the range and returns to that measurement's row under **Other measurements**, with keyboard focus on the row.
+
+## Collectors
+
+**Collectors** lists every paired System, every Pairing code waiting, and every unpaired System whose history the Hub kept. The summary counts each group. From 1024 px, the list sits beside an inspector for the selected Collector. Below 1024 px, selecting a Collector opens it in place of the list, and **‹ Collectors** returns focus to its row. The `system` parameter keeps the selection, so Back and shared links restore it. Without it, desktop selects the first Collector of the first group.
+
+| Group | A System belongs here when |
+| --- | --- |
+| **Needs a look** | The Hub's Stale System Condition is open (**Stale for** the time since the Hub raised it), no Report has been accepted since pairing (**Awaiting first Report**), or Reports rejected is open |
+| **Pairing codes for new Systems** | A code is waiting for a System that holds no token. A row shows the System's name and when the code expires, never the code |
+| **Reporting** | The Hub accepted a Report in the last 2 minutes (**Reporting**), or the System has gone quiet and the Hub has not judged it stale (**Quiet since**), as within the stale limit or during the Hub's hold after its own outage |
+| **Likely asleep** | The System reports that it sleeps and has been quiet for 2 minutes. The row says **Inferred: it sleeps** |
+| **Unpaired, history kept** | The System holds no token, and the Hub kept its history |
+
+The first match wins in that order, so a stale System that sleeps reads as stale. A code that replaces a current pairing appears as **Replacement code waiting** in that System's inspector, where the current token works until the code is redeemed. The System's row shows it too, unless its Reports are rejected or the pairing awaits its first accepted Report.
+
+The inspector shows the pairing's steps: **Paired**, **First accepted Report**, **Last accepted Report**, and any waiting replacement code. Then it shows the Collector's version and platform, **Last seen**, the clock offset and when the Hub measured it, and the transcripts waiting on the System. **Unknown: paired before the Hub recorded it** marks a pairing that sent an accepted Report before the Hub began recording first Reports. A pairing made before the Hub measured clock offsets shows it once the Hub heard from it at all, because only **Last seen** covers that time. **Last seen** also moves on a rejected Report or a transcript upload, so it never counts as an accepted Report. When Reports are rejected, the inspector gives the latest reason and **View intake** opens **Hub status**.
+
+With no System paired, no code waiting, and no unpaired System with history, the page shows the first-setup drawing with a link to the pairing guide.
 
 See [Hub runtime status](../dashboard/check-the-hub.md#find-where-data-stopped) for timing rules and [Doctor](../dashboard/check-the-hub.md#check-capacity-in-doctor) for interpreting the history.
 

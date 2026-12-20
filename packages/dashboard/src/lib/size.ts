@@ -13,3 +13,12 @@ export const sizeText = (value: number | string) => {
   }
   return n >= KIB ? `${String(Math.round(n / KIB))} KiB` : `${String(n)} B`;
 };
+
+// A clock offset as "+0.2 s" or "−0.1 s", or "unknown".
+export const offsetText = (ms: number | null | undefined) => {
+  if (ms == null) {
+    return 'unknown';
+  }
+  const seconds = (ms / 1000).toFixed(1);
+  return ms > 0 ? `+${seconds} s` : `${seconds.replace('-', '−')} s`;
+};

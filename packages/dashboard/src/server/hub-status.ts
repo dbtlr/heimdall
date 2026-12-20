@@ -7,9 +7,9 @@ import type { SettingsSection } from '../lib/hub-settings.ts';
 import { harnessName } from '../lib/lane.ts';
 import { joinPhrases, whenAt } from '../lib/phrase.ts';
 import type { Moment, Phrase } from '../lib/phrase.ts';
-import { sizeText } from '../lib/size.ts';
+import { offsetText, sizeText } from '../lib/size.ts';
 import { formatSpanShort } from '../lib/time.ts';
-import type { HubCheck, HubRuntime, HubStatus, HubTable } from './hub-status-types.ts';
+import type { HubCheck, HubLink, HubRuntime, HubStatus, HubTable } from './hub-status-types.ts';
 import { readSnapshot } from './snapshot.ts';
 
 // The gap in the Hub's listening record that counts as an outage, as the Hub
@@ -36,15 +36,6 @@ const when = (at: Date | null | undefined, now: number): Phrase =>
 
 const ago = (at: Date | null | undefined, now: number) =>
   at == null ? 'unknown' : agoText(at.getTime(), now);
-
-// A clock offset as "+0.2 s" or "−0.1 s".
-const offsetText = (ms: number | null) => {
-  if (ms === null) {
-    return 'unknown';
-  }
-  const seconds = (ms / 1000).toFixed(1);
-  return ms > 0 ? `+${seconds} s` : `${seconds.replace('-', '−')} s`;
-};
 
 // A parser's progress: a rebuild's share of generations read, else how far
 // it trails what the archive holds.
@@ -259,9 +250,22 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
   const runtime = await readRuntime(sql);
   return readSnapshot(sql, async (tx) => {
     const checks: HubCheck[] = [];
-    const add = (part: string, state: HubCheck['state'], text: Phrase, detail: Phrase = []) => {
+    const add = (
+      part: string,
+      state: HubCheck['state'],
+      text: Phrase,
+      detail: Phrase = [],
+      link?: HubLink,
+    ) => {
       const settings = SETTINGS_OF[part];
-      checks.push({ detail, part, state, text, ...(settings === undefined ? {} : { settings }) });
+      checks.push({
+        detail,
+        part,
+        state,
+        text,
+        ...(settings === undefined ? {} : { settings }),
+        ...(link === undefined ? {} : { link }),
+      });
     };
 
     const [listening]: { heard_at: Date | null; listening_since: Date | null }[] =
@@ -365,6 +369,7 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
         `${count(systems.length, 'System')} paired · ${stale.length === 0 ? 'none' : String(stale.length)} stale`,
       ],
       [capped(stale.map((s) => `${s.name} last seen ${lastSeen(s)}`)).join(' · ')],
+      { label: 'View Collectors', to: '/collectors' },
     );
 
     const parts: { system: string; part: string; budget: string; unreadable: number }[] = await tx`
@@ -393,6 +398,14 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
       await tx`SELECT system, expires_at FROM pairing_codes WHERE expires_at > ${new Date(now)} ORDER BY system`;
     const tables: HubTable[] = [];
     tables.push({
+      ...(codes.length === 0
+        ? {}
+        : {
+            link: {
+              label: `View all ${count(codes.length, 'Pairing code')}`,
+              to: '/collectors' as const,
+            },
+          }),
       columns: [
         'System',
         'Last seen',

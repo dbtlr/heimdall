@@ -22,12 +22,14 @@ export function MoreLink({
   children?: ReactNode;
   label: string;
   onNavigate?: (() => void) | undefined;
-  to: '/doctor' | '/hub' | '/hub/settings' | '/jobs' | '/maintenance';
+  to: '/collectors' | '/doctor' | '/hub' | '/hub/settings' | '/jobs' | '/maintenance';
 }) {
   return (
     <Link
-      // Doctor keeps its chart's options in the address; the page is still current.
-      activeOptions={{ includeSearch: false }}
+      // Doctor and Collectors keep a view in the address; the page is still
+      // current. Hub settings is current on each section's address, under
+      // /hub/settings; Hub status only on /hub itself.
+      activeOptions={{ exact: to === '/hub', includeSearch: false }}
       className={cn(ROW, 'hover:text-link aria-[current=page]:bg-secondary')}
       onClick={onNavigate}
       to={to}
@@ -74,6 +76,11 @@ export function MonitoringLinks({
       <li>
         <MoreLink label="Hub settings" onNavigate={onNavigate} to="/hub/settings">
           What the Hub applied
+        </MoreLink>
+      </li>
+      <li>
+        <MoreLink label="Collectors" onNavigate={onNavigate} to="/collectors">
+          Pairings, Reports, and Pairing codes
         </MoreLink>
       </li>
       <li>

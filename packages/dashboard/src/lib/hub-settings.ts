@@ -20,6 +20,10 @@ export const SETTINGS_SECTIONS = [
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]['key'];
 
+// A section's name, as the navigation and its links read it.
+export const settingsSectionLabel = (section: SettingsSection) =>
+  SETTINGS_SECTIONS.find(({ key }) => key === section)?.label ?? section;
+
 export const settingsSectionOf = (value: unknown): SettingsSection | undefined =>
   SETTINGS_SECTIONS.find(({ key }) => key === value)?.key;
 

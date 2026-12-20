@@ -4,6 +4,7 @@ import {
   checkedUpstream as hubChecksUpstream,
   deliverAlerts,
   hubStatusRecorder,
+  issueCode,
   NOW,
   push,
   recordListening,
@@ -373,5 +374,27 @@ test('the price table counts bundled/configured/fetched models and reflects pass
   expect(row(await readHubStatus(h.db.sql, NOW), 'Price table')).toMatchObject({
     detail: 'Price fetch unknown · Every stored request has a price',
     state: 'unknown',
+  });
+});
+
+test('pairing notes beyond three lead to every Pairing code on Collectors, and Intake leads to Collectors', async () => {
+  await using h = await startHub();
+  await runningHub(h);
+  for (const system of ['nas-1', 'laptop-2', 'server-3', 'media-2', 'desk-1']) {
+    // oxlint-disable-next-line no-await-in-loop -- one code per System.
+    await issueCode(h.db.sql, { now: NOW, system });
+  }
+  const status = await readHubStatus(h.db.sql, NOW + 1000);
+  const table = tableOf(status, 'Systems and Collectors');
+  expect(table?.notes.map(text)).toEqual([
+    'Pairing code issued for desk-1, expires in 9 min.',
+    'Pairing code issued for laptop-2, expires in 9 min.',
+    'Pairing code issued for media-2, expires in 9 min.',
+    '2 more',
+  ]);
+  expect(table?.link).toEqual({ label: 'View all 5 Pairing codes', to: '/collectors' });
+  expect(status.checks.find((c) => c.part === 'Intake')?.link).toEqual({
+    label: 'View Collectors',
+    to: '/collectors',
   });
 });

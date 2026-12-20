@@ -25,6 +25,7 @@ const send = (h: Hub, stops: SentServiceStop[], system = 'laptop-1') =>
     onWarn: (message) => h.warnings.push(message),
     receivedAt: NOW + 410,
     report: { ...report(system, []), serviceStops: { stops } },
+    token: system === 'server-1' ? 'server-token' : 'laptop-token',
   });
 
 const ask = (

@@ -24,6 +24,7 @@ import { storeHarnessProcesses } from './harness-processes.ts';
 import { storeServiceVersions } from './service-versions.ts';
 import { shortened } from './shortened.ts';
 import { storable, storableJson } from './storable.ts';
+import { digest } from './tokens.ts';
 import { storeUpdates } from './update-observations.ts';
 
 export type StoreResult = { skipped: number; stored: number };
@@ -44,14 +45,15 @@ export const seeSystem = async (sql: SQL, { at, system }: { at: number; system: 
 // unless the Hub already holds one for the same System and time.
 // `onWarn` is told of each part of the Report dropped while the rest is stored,
 // only once the Report commits, so a Report that fails and is sent again warns
-// once.
+// once. `token` is the ingest token the Report came with.
 export const storeReport = async (
   sql: SQL,
   {
     onWarn,
     receivedAt,
     report,
-  }: { onWarn: (message: string) => void; receivedAt: number; report: Report },
+    token,
+  }: { onWarn: (message: string) => void; receivedAt: number; report: Report; token: string },
 ): Promise<StoreResult> => {
   const warnings: string[] = [];
   const result = await sql.begin(async (tx) => {
@@ -65,17 +67,29 @@ export const storeReport = async (
         : null;
     const coresAt = cores === null ? null : new Date(newest!.t);
     const futureCutoff = new Date(receivedAt + FUTURE_SAMPLE_TOLERANCE_MS);
+    // A Hub older than migration 67 moves the clock offset at each Report it
+    // accepts but not the last accepted Report, which never trails the offset
+    // otherwise. Its latest accepted Report is then that offset's time.
+    const [previous]: { clock_offset_at: Date | null; last_report_at: Date | null }[] = await tx`
+      SELECT clock_offset_at, last_report_at FROM systems WHERE name = ${report.system}
+    `;
+    const olderHubAccepted =
+      previous?.clock_offset_at != null &&
+      (previous.last_report_at === null || previous.clock_offset_at > previous.last_report_at)
+        ? previous.clock_offset_at
+        : null;
     await tx`
       INSERT INTO systems (
         name, last_seen_at, collector_version, collector_platform, collector_arch, time_zone, sleeps, cpu_cores, cpu_cores_at,
-        clock_offset_ms, clock_offset_at
+        clock_offset_ms, clock_offset_at, last_report_at
       )
       VALUES (${report.system}, ${seenAt}, ${storable(report.collector.version)},
               ${report.collector.platform}, ${storable(report.collector.arch)},
               ${report.timeZone ?? null}, ${report.sleeps ?? null}, ${cores}, ${coresAt},
-              ${report.sentAt - receivedAt}, ${seenAt})
+              ${report.sentAt - receivedAt}, ${seenAt}, ${seenAt})
       ON CONFLICT (name) DO UPDATE SET
         last_seen_at = GREATEST(systems.last_seen_at, excluded.last_seen_at),
+        last_report_at = GREATEST(systems.last_report_at, excluded.last_report_at),
         collector_version = excluded.collector_version,
         collector_platform = excluded.collector_platform,
         collector_arch = excluded.collector_arch,
@@ -95,6 +109,20 @@ export const storeReport = async (
         -- Only the latest offset is kept, whichever way the Hub's clock moved.
         clock_offset_ms = excluded.clock_offset_ms,
         clock_offset_at = excluded.clock_offset_at
+    `;
+    // The current pairing's first accepted Report, once. A Report sent with
+    // the token a redemption replaced, even one that authenticated before the
+    // redemption committed, belongs to the pairing before. An older Hub's
+    // redemption leaves the pairing before's first Report, earlier than
+    // paired_at, and once an older Hub accepted a Report since paired_at the
+    // first is unknown.
+    await tx`
+      UPDATE paired_systems SET
+        first_report_unknown = COALESCE(paired_at <= ${olderHubAccepted}, false),
+        first_report_at = CASE WHEN paired_at <= ${olderHubAccepted} THEN NULL ELSE ${seenAt}::timestamptz END
+      WHERE system = ${report.system} AND token_hash = ${digest(token)}
+        AND (first_report_at IS NULL OR first_report_at < paired_at)
+        AND NOT first_report_unknown AND paired_at <= ${seenAt}
     `;
     // The samples travel as one JSON parameter, so a Report of any size is one
     // statement. The samples the insert stored, and only those, roll up into

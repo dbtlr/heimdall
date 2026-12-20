@@ -35,6 +35,7 @@ test('the phone marks More on each page that desktop More holds', () => {
     '/hub/',
     '/hub/settings',
     '/hub/settings/limits',
+    '/collectors',
     '/doctor',
     '/more',
   ]) {
