@@ -6,7 +6,8 @@ import { FilterPillLabel } from './filter-pill.tsx';
 
 export type FilterPill = { key: string; label: string; remove: () => void };
 
-// The filters in force, each removable on its own. Two or more add Clear all.
+// Keyboard removal moves focus to the next filter or back to the previous one at the end.
+// The last removal and Clear all return focus to the control in filterRef.
 export function ActiveFilters({
   filterRef,
   onClear,
