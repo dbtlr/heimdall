@@ -13,15 +13,19 @@ import {
 } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 import {
+  COLLECTOR_USAGE_MAX_POINTS,
   COLLECTORS_MAX_CODES,
+  CollectorUsageReadSchema,
   CollectorsReadSchema,
   FleetHealthReadSchema,
   HUB_SETTINGS_MAX_SYSTEMS,
   HubSettingsReadSchema,
 } from '@heimdall/schema';
+import { sample } from '@heimdall/schema/testing';
 import type { Client } from '@modelcontextprotocol/client';
 
 import { Route } from '../routes/mcp.ts';
+import { readCollectorUsageSnapshot } from './collector-usage.ts';
 import { readFleetGlance } from './fleet-overview.ts';
 import { SECRET_URL, started, startOf } from './hub-settings-testing.ts';
 import { readHubSettings } from './hub-settings.ts';
@@ -30,6 +34,7 @@ import { connect, connectThrough, connectTo, textOf } from './mcp-testing.ts';
 const TOOL_NAMES = [
   'fleet_health',
   'collectors',
+  'collector_usage',
   'system_vitals',
   'system_services',
   'system_jobs',
@@ -459,6 +464,101 @@ test('collectors caps its lists and counts what it left out, also when narrowed 
   const refused = await mcp.client.callTool({
     arguments: { system: 'server-9' },
     name: 'collectors',
+  });
+  expect(refused.isError).toBe(true);
+  expect(textOf(refused)).toContain('no System named "server-9"');
+});
+
+// The `collector_usage` answer to `input`, which its schema must take.
+const usage = async (client: Client, input: Record<string, unknown>) => {
+  const result = await client.callTool({ arguments: input, name: 'collector_usage' });
+  expect(result.isError ?? false).toBe(false);
+  const answer = CollectorUsageReadSchema.parse(result.structuredContent);
+  expect(JSON.parse(textOf(result))).toEqual(answer);
+  return answer;
+};
+
+// server-1's Collector sampled every 15 s over the last 40 minutes but for
+// 20 minutes offline, with one short spike.
+const sendUsage = async (h: Hub) => {
+  const samples = [];
+  for (let t = NOW - 40 * MINUTE; t < NOW; t += 15_000) {
+    if (t < NOW - 30 * MINUTE || t >= NOW - 10 * MINUTE) {
+      const spike = t === NOW - 38 * MINUTE;
+      samples.push({
+        ...sample(t),
+        collector: { cpuPercent: spike ? 40 : 0.5, rssBytes: spike ? 90_000_000 : 50_000_000 },
+      });
+    }
+  }
+  h.clock.now = NOW;
+  const response = await push(
+    h.hub,
+    { ...report('server-1', []), samples },
+    { token: 'server-token' },
+  );
+  expect(response.status).toBe(200);
+};
+
+test('collector_usage answers what the Collectors page reads, the spike as the highest sample and the offline interval as a gap', async () => {
+  await using h = await startHub();
+  await sendUsage(h);
+  await using mcp = await connectTo(h);
+
+  const answer = await usage(mcp.client, { range: '12h', system: 'server-1' });
+  const page = await readCollectorUsageSnapshot(h.db.sql, {
+    name: 'server-1',
+    now: NOW,
+    range: '12h',
+  });
+
+  expect(answer.window).toEqual({
+    bucketMs: 5 * MINUTE,
+    from: iso(NOW - 720 * MINUTE),
+    range: '12h',
+    to: iso(NOW),
+  });
+  expect(answer.points).toEqual(
+    page.buckets.map((bucket) => ({
+      at: iso(bucket.t),
+      cpuPercent: { average: bucket.cpuAverage, highest: bucket.cpuHigh },
+      rssBytes: { average: bucket.rssAverage, highest: bucket.rssHigh },
+      samples: bucket.samples,
+    })),
+  );
+  expect(answer.points[0]?.cpuPercent.highest).toBe(40);
+  expect(answer.gaps).toEqual(page.gaps.map((gap) => ({ from: iso(gap.from), to: iso(gap.to) })));
+  expect(answer.gaps.at(-1)).toEqual({ from: iso(NOW - 30 * MINUTE), to: iso(NOW - 10 * MINUTE) });
+  expect(answer.latest).toEqual({ at: iso(NOW - 15_000), cpuPercent: 0.5, rssBytes: 50_000_000 });
+  expect(answer.omitted).toEqual({ gaps: 0 });
+});
+
+test('collector_usage keeps every range within its point cap by widening buckets, and keeps missing readings null', async () => {
+  await using h = await startHub();
+  await sendUsage(h);
+  await using mcp = await connectTo(h);
+
+  const widths: Record<string, number> = {};
+  for (const range of ['6h', '24h', '7d', '30d', '1y']) {
+    // oxlint-disable-next-line no-await-in-loop -- one range after another.
+    const answer = await usage(mcp.client, { range, system: 'server-1' });
+    expect(answer.points.length).toBeLessThanOrEqual(COLLECTOR_USAGE_MAX_POINTS);
+    widths[range] = answer.window.bucketMs / MINUTE;
+  }
+  expect(widths).toEqual({ '1y': 3 * 24 * 60, '24h': 10, '30d': 360, '6h': 5, '7d': 60 });
+
+  // A day's buckets still hold the spike as their highest sample.
+  const day = await usage(mcp.client, { range: '24h', system: 'server-1' });
+  expect(day.points.map((point) => point.cpuPercent.highest)).toContain(40);
+
+  await storeToken(h.db.sql, { pairedAt: NOW, system: 'pi-1', token: 'pi-token' });
+  const silent = await usage(mcp.client, { system: 'pi-1' });
+  expect(silent).toMatchObject({ cpuCores: null, latest: null, points: [] });
+  expect(silent.gaps).toEqual([{ from: iso(NOW - 720 * MINUTE), to: iso(NOW) }]);
+
+  const refused = await mcp.client.callTool({
+    arguments: { system: 'server-9' },
+    name: 'collector_usage',
   });
   expect(refused.isError).toBe(true);
   expect(textOf(refused)).toContain('no System named "server-9"');

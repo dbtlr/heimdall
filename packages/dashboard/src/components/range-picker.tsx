@@ -16,8 +16,17 @@ const GROUPS = [
 
 // The links that pick how far back the page looks. The range lives in the URL,
 // so a link to a range shares it. A rule and, from 1024 px, a name keep the
-// sampled ranges apart from the rollups.
-export function RangePicker({ current, daily = false }: { current: Range; daily?: boolean }) {
+// sampled ranges apart from the rollups; `named={false}` keeps only the rule,
+// for a picker in a narrow card.
+export function RangePicker({
+  current,
+  daily = false,
+  named = true,
+}: {
+  current: Range;
+  daily?: boolean;
+  named?: boolean;
+}) {
   const groups = daily ? [{ label: '', ranges: ['7d', '30d', '1y'] as const }] : GROUPS;
   const dailyLabels: Partial<Record<Range, string>> = {
     '1y': '1 year',
@@ -31,7 +40,7 @@ export function RangePicker({ current, daily = false }: { current: Range; daily?
           className={cn('flex items-center', daily && 'w-full', index > 0 && 'ml-1 border-l pl-1')}
           key={group.label}
         >
-          {group.label && (
+          {named && group.label && (
             <span className="hidden px-1.5 text-xs text-muted-foreground lg:inline">
               {group.label}
             </span>

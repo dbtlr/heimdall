@@ -16,19 +16,24 @@ const TIME_AXIS_LINE = 16;
 export const TIME_AXIS_HEIGHT = TIME_AXIS_PADDING + TIME_AXIS_LINE;
 
 // The labels under the lanes at `ticks`, with any `children` over them. A
-// narrow screen drops the minor ones and any that would crowd an end's label.
+// narrow screen drops the minor ones and any that would crowd an end's label;
+// a `compact` axis drops them at every width.
 export function TimeAxis({
   bare = false,
   children,
+  compact = false,
   ticks,
   window,
 }: {
   // Without the empty label column of the lanes, for tracks that span their card.
   bare?: boolean;
   children?: ReactNode;
+  // For a track in a narrow card, which stays narrow on a wide screen.
+  compact?: boolean;
   ticks: readonly Tick[];
   window: Window;
 }) {
+  const crowding = (tick: Tick) => tick.minor || crowdsAnEndWhenNarrow(tick, window);
   return (
     <div
       className={cn(!bare && LANE_GRID)}
@@ -41,12 +46,12 @@ export function TimeAxis({
         data-time-axis-ticks
         style={{ height: TIME_AXIS_LINE }}
       >
-        {ticks.map((tick) => (
+        {(compact ? ticks.filter((tick) => !crowding(tick)) : ticks).map((tick) => (
           <span
             className={cn(
               'absolute whitespace-nowrap',
               ALIGN[tick.edge],
-              (tick.minor || crowdsAnEndWhenNarrow(tick, window)) && 'hidden sm:block',
+              crowding(tick) && 'hidden sm:block',
             )}
             key={tick.at}
             style={{ left: `${String(xPercent(tick.at, window))}%` }}

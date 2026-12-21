@@ -43,6 +43,7 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
     "tools": [
       { "name": "fleet_health" },
       { "name": "collectors" },
+      { "name": "collector_usage" },
       { "name": "system_vitals" },
       { "name": "system_services" },
       { "name": "system_jobs" },
@@ -155,6 +156,7 @@ Use the exact `system` from `fleet_health`, even for an unpaired System. Each ca
 | Is the web Service up after its restart? | `system_services` | `{"system":"server-1","service":"web"}` |
 | Did the backup run when scheduled? | `system_jobs` | `{"system":"server-1","job":"backup"}` |
 | Has the new System sent its first accepted Report? | `collectors` | `{"system":"pi-1"}` |
+| Does the Collector itself use much CPU or memory? | `collector_usage` | `{"system":"server-1","range":"24h"}` |
 
 For **Vitals**, check `samples` beside each average. A gap means the Hub has no Vitals for those buckets. The bucket containing the end of the window can still be empty and never counts as a gap. To inspect a peak, shorten `range` and set `until` just after it. The `latest` sample can fall outside the window.
 
@@ -163,6 +165,8 @@ For a **Service**, check its own `status`. A Service can be `up` with a `restart
 For a **job**, check `runsAt` and `runsKnown`. If `runsKnown` is false, the Hub cannot judge the latest runs. A job can become `overdue` before its first run. A missed time during sleep can appear before the job is overdue because the Hub waits for awake time.
 
 For a **Collector**, check `firstAcceptedReport` and `lastAcceptedReportAt`, not `lastSeenAt`, which a rejected Report or a transcript upload also moves. A `stale` Condition is the Hub's judgment. `asleepInferred` is an inference. The answer never holds a Pairing code or a token.
+
+For the **Collector's own use**, compare each point's `highest` with its `average`. A short spike shows in `highest` and is smoothed in `average`. A gap means the Hub has no Report there, not idle use. CPU is in percent of all `cpuCores`, so 1% on 8 cores is 8% of one core.
 
 Check `omitted` before treating a list as complete. If it counts Services or jobs, ask again with the exact `service` or `job`. Each job lists up to 14 runs. `omittedRuns` counts older runs. When history is unknown, `runs`, `missed`, and `omittedRuns` are all `null`.
 

@@ -70,6 +70,34 @@ export const SystemVitalsReadSchema = z.strictObject({
 export type SystemVitalsQuery = z.infer<typeof SystemVitalsQuerySchema>;
 export type SystemVitalsRead = z.infer<typeof SystemVitalsReadSchema>;
 
+// The Collector's own process on one System: its CPU in percent of all the
+// System's cores and its resident memory, never the whole System's Vitals.
+export const COLLECTOR_USAGE_MAX_POINTS = 181;
+export const COLLECTOR_USAGE_MAX_GAPS = 90;
+export const CollectorUsageQuerySchema = z.strictObject(SystemVitalsQuerySchema.shape);
+
+const spread = z.strictObject({
+  average: z.number().describe('Over every sample in the bucket.'),
+  highest: z.number().describe('The highest single sample in the bucket.'),
+});
+const usagePoint = z.strictObject({
+  at: TIME,
+  cpuPercent: spread,
+  rssBytes: spread,
+  samples: COUNT,
+});
+export const CollectorUsageReadSchema = z.strictObject({
+  ...header,
+  cpuCores: COUNT.nullable(),
+  gaps: z.array(z.strictObject({ from: TIME, to: TIME })).max(COLLECTOR_USAGE_MAX_GAPS),
+  latest: z.strictObject({ at: TIME, cpuPercent: z.number(), rssBytes: z.number() }).nullable(),
+  omitted: z.strictObject({ gaps: COUNT }),
+  points: z.array(usagePoint).max(COLLECTOR_USAGE_MAX_POINTS),
+  window: z.strictObject({ ...windowFields, bucketMs: z.int().positive() }),
+});
+export type CollectorUsageQuery = z.infer<typeof CollectorUsageQuerySchema>;
+export type CollectorUsageRead = z.infer<typeof CollectorUsageReadSchema>;
+
 const SUBJECT = z.string().min(1).max(256);
 const condition = z.strictObject({ id: z.string(), raisedAt: TIME, reason: z.string() });
 export const SYSTEM_MAX_SERVICES = 200;

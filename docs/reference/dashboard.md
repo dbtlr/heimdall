@@ -25,7 +25,7 @@ Paths start at the dashboard’s private address. The default is `http://127.0.0
 | Activity | `/activity` | Changes and agent work on a shared time axis |
 | Hub status | `/hub` | Current operation of the Hub |
 | Hub settings | `/hub/settings`, `/hub/settings/<section>` | What the running Hub applied, and where each value came from |
-| Collectors | `/collectors` | Each pairing, its Reports, Pairing codes waiting, and unpaired history. `system=<name>` selects a Collector |
+| Collectors | `/collectors` | Each pairing, its Reports, Pairing codes waiting, unpaired history, and the Collector's own CPU and memory. `system=<name>` selects a Collector, `range` sets its chart, and `zone` keeps the viewer’s time zone, which the `30d` and `1y` buckets follow |
 | Doctor | `/doctor` | Hub capacity and recorded levels |
 | More | `/more` | Additional destinations, search, appearance, and versions on a phone |
 
@@ -157,6 +157,8 @@ Each part's state appears as a word beside its mark: **Current**, **Needs a look
 
 **Doctor** defaults to `statistic=max_requests` and `range=30d`. Other range values are `7d` and `1y`. Capacity levels do not change System health or send alerts. **‹ All measurements** on a measurement keeps the range and returns to that measurement's row under **Other measurements**, with keyboard focus on the row.
 
+See [Hub runtime status](../dashboard/check-the-hub.md#find-where-data-stopped) for timing rules and [Doctor](../dashboard/check-the-hub.md#check-capacity-in-doctor) for interpreting the history.
+
 ## Collectors
 
 **Collectors** lists every paired System, every Pairing code waiting, and every unpaired System whose history the Hub kept. The summary counts each group. From 1024 px, the list sits beside an inspector for the selected Collector. Below 1024 px, selecting a Collector opens it in place of the list, and **‹ Collectors** returns focus to its row. The `system` parameter keeps the selection, so Back and shared links restore it. Without it, desktop selects the first Collector of the first group.
@@ -173,9 +175,11 @@ The first match wins in that order, so a stale System that sleeps reads as stale
 
 The inspector shows the pairing's steps: **Paired**, **First accepted Report**, **Last accepted Report**, and any waiting replacement code. Then it shows the Collector's version and platform, **Last seen**, the clock offset and when the Hub measured it, and the transcripts waiting on the System. **Unknown: paired before the Hub recorded it** marks a pairing that sent an accepted Report before the Hub began recording first Reports. A pairing made before the Hub measured clock offsets shows it once the Hub heard from it at all, because only **Last seen** covers that time. **Last seen** also moves on a rejected Report or a transcript upload, so it never counts as an accepted Report. When Reports are rejected, the inspector gives the latest reason and **View intake** opens **Hub status**.
 
-With no System paired, no code waiting, and no unpaired System with history, the page shows the first-setup drawing with a link to the pairing guide.
+Under the facts, **Collector process** graphs the Collector's own use, not the whole System's Vitals. **CPU** is in percent of all the System's cores, as the Collector measures its process. **Resident memory** is in MiB. Both lanes share one time axis. The solid or dashed line is each bucket's average, and the dotted line is the highest sample in the bucket. Beside each lane, **latest sample** gives the newest raw reading, with its age once it is over 2 minutes old.
 
-See [Hub runtime status](../dashboard/check-the-hub.md#find-where-data-stopped) for timing rules and [Doctor](../dashboard/check-the-hub.md#check-capacity-in-doctor) for interpreting the history.
+The `range` parameter accepts the System page's ranges, `6h`, `12h` (the default), `24h`, `7d`, `30d`, and `1y`, and keeps the choice when another Collector is selected. Buckets are 5 minutes wide up to 7 days. Over 30 days they are 3 hours and over 1 year one day, on the viewer's clock. A bucket with no Report breaks both lines under the **No Reports** hatch, never a zero. For a System that sleeps and has gone quiet, only the time since its last Report reads as asleep. A Collector whose Reports the Hub never accepted shows **No accepted samples yet.**
+
+With no System paired, no code waiting, and no unpaired System with history, the page shows the first-setup drawing with a link to the pairing guide.
 
 ## Appearance
 

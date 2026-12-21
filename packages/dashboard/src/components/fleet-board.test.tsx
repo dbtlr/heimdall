@@ -280,7 +280,22 @@ describe('FleetBoardView Trends', () => {
       <AxisBreaks breaks={breaks} timeZone="UTC" window={window} />,
     );
     expect(placed(html, 'data-break="asleep"')).toEqual(['left:0%;width:100%']);
-    expect(html).toContain('Asleep since Thu 18:00');
+    expect(html.replaceAll(/<[^>]+>/gu, '')).toContain('Asleep since Thu 18:00');
+  });
+
+  test('a sleep break too narrow for its start time names only the sleep and keeps the time for screen readers', () => {
+    const window = { from: FROM, to: NOW };
+    const breaks = axisBreaks([], { asleepSince: NOW - 2 * HOUR, window });
+    const html = renderToStaticMarkup(
+      <AxisBreaks breaks={breaks} timeZone="UTC" window={window} />,
+    );
+    // The break is a container, and the time shows only from 11rem wide.
+    expect(html).toMatch(
+      /data-break="asleep"[^>]*class="[^"]*@container|class="[^"]*@container[^"]*"[^>]*data-break="asleep"/u,
+    );
+    expect(html).toMatch(
+      /Asleep<span class="sr-only @min-\[11rem\]:not-sr-only"> since [^<]+<\/span>/u,
+    );
   });
 
   test('Trends dates a retained CPU reading by its sample even after a later contact', async () => {

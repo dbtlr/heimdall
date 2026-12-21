@@ -35,6 +35,7 @@ Open **More** and select **Collectors**. The page lists every paired System by w
 2. Select the System to read its pairing steps and facts. On a phone, select it to open it. If its Reports are rejected, read the reason and select **View intake** for the Hub's processing.
 3. After you pair a System, find its code under **Pairing codes for new Systems** until the Collector redeems it. Its row then moves to **Needs a look** until the first accepted Report, and then to **Reporting**.
 4. To rotate a token, issue a code for the paired System. Its inspector says **Replacement code waiting**, and so does its row unless Reports are rejected or the pairing awaits its first accepted Report. The current token keeps working until the Collector redeems the new code. The pairing then starts over and waits for its own first accepted Report.
+5. To check that the Collector itself stays light, read **Collector process** under its facts. Choose a range, such as **24 h**. A short spike appears on the dotted **Highest sample** line and barely moves the average. A hatched **No Reports** stretch is time with no Report, not idle time.
 
 **Likely asleep** is an inference from a System that reports that it sleeps and has gone quiet. A System that stays quiet past the Hub's limit moves to **Needs a look**. After the Hub's own outage, it holds stale judgment for 10 minutes while Collectors send what they queued. During that hold a quiet System reads **Quiet since**, not stale.
 
