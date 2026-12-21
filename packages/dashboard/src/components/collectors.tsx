@@ -18,7 +18,9 @@ import { offsetText, sizeText } from '../lib/size.ts';
 import { formatSpanShort } from '../lib/time.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
 import { cn } from '../lib/utils.ts';
+import type { CollectorUsage } from '../server/collector-usage-types.ts';
 import type { CollectorRow, CollectorsRead } from '../server/collectors-types.ts';
+import { CollectorUsageSection } from './collector-usage.tsx';
 import { PhraseText } from './date-time.tsx';
 import { EmptyFleetScene } from './fleet-scenes.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
@@ -61,7 +63,8 @@ function CollectorListRow({
         // A phone opens the Collector as its own view, from the top; desktop
         // keeps the list where it was beside the inspector.
         resetScroll={wide !== true}
-        search={{ system: row.name }}
+        // The process chart's range and the viewer's zone stay as they were.
+        search={(previous) => ({ ...previous, system: row.name })}
         to="/collectors"
       >
         <span
@@ -277,9 +280,15 @@ function Reason({ now, row }: { now: number; row: CollectorRow }) {
   );
 }
 
+// Each part of the inspector: a card of its own on a phone, and from 1024 px
+// a part of the one card, under a rule.
+const PART =
+  'rounded-xl border card-surface lg:rounded-none lg:border-0 lg:border-t lg:bg-transparent';
+
 // The selected Collector. From 1024 px it is a card beside the list; below,
 // it is the page, with a way back to the list. Later sections, such as the
-// Collector's own process, follow the facts as `children`.
+// Collector's own process, follow the facts as `children`, a card of their
+// own on a phone.
 export function CollectorInspector({
   children,
   now,
@@ -323,13 +332,15 @@ export function CollectorInspector({
             </p>
           )}
         </div>
-        <div className="rounded-xl border card-surface lg:rounded-none lg:border-0 lg:border-t lg:bg-transparent">
+        <div className={PART}>
           <div className="pt-2">
             <Timeline steps={stepsOf(row, now)} />
           </div>
           <Facts now={now} row={row} />
-          {children}
         </div>
+        {children !== undefined && children !== false && (
+          <div className={cn(PART, 'mt-3 lg:mt-0')}>{children}</div>
+        )}
       </div>
     </section>
   );
@@ -351,7 +362,7 @@ export function CollectorsContent({
   read,
   selected,
 }: {
-  read: CollectorsRead;
+  read: CollectorsRead & { usage?: CollectorUsage | undefined };
   selected: string | undefined;
 }) {
   const groups = collectorGroups(read);
@@ -391,7 +402,11 @@ export function CollectorsContent({
           </p>
         ) : (
           <div className={cn(!detail && 'max-lg:hidden')}>
-            <CollectorInspector now={read.now} row={row} />
+            <CollectorInspector now={read.now} row={row}>
+              {read.usage?.name === row.name && (
+                <CollectorUsageSection row={row} usage={read.usage} />
+              )}
+            </CollectorInspector>
           </div>
         )}
       </div>

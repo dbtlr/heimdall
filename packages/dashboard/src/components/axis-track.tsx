@@ -224,11 +224,11 @@ export function AxisBreaks({
       gap.kind === 'asleep' && timeZone !== undefined
         ? ` since ${formatWhen(gap.since, window.to, timeZone)}`
         : '';
-    const words = gap.kind === 'missing' ? 'No Reports' : `Asleep${since}`;
+    const words = gap.kind === 'missing' ? 'No Reports' : 'Asleep';
     return (
       <div
         className={cn(
-          'pointer-events-none absolute inset-y-0 flex items-end justify-center overflow-hidden pb-0.5 text-xs text-muted-foreground',
+          'pointer-events-none @container absolute inset-y-0 flex items-end justify-center overflow-hidden pb-0.5 text-xs text-muted-foreground',
           gap.kind === 'missing' ? 'missing-hatch' : 'bg-sleep-shade',
         )}
         data-break={gap.kind}
@@ -239,9 +239,15 @@ export function AxisBreaks({
           <span className="flex items-center gap-1.5 rounded-sm bg-card/80 px-1.5 whitespace-nowrap">
             {gap.kind === 'asleep' && <Moon aria-hidden="true" className="size-3" />}
             {words}
+            {/* Only a break wide enough shows when the sleep began; a narrow
+                plot names it without clipping the time. */}
+            {since !== '' && <span className="sr-only @min-[11rem]:not-sr-only">{since}</span>}
           </span>
         ) : (
-          <span className="sr-only">{words}</span>
+          <span className="sr-only">
+            {words}
+            {since}
+          </span>
         )}
       </div>
     );

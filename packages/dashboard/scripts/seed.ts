@@ -41,6 +41,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const SAMPLE_EVERY_MS = 30 * SECOND;
 const GIB = 1024 ** 3;
+const MIB = 1024 ** 2;
 
 // The seeded System that is unpaired after it reports, with its history kept.
 const UNPAIRED_SYSTEM = 'build-2';
@@ -215,6 +216,10 @@ const sendVitals = async (
   sent: { earlier: Provisioned | undefined; provisioned: Provisioned | undefined },
 ) => {
   const random = noise(profile.name.length * 7919);
+  // Its own stream, so the Collector's readings leave the System's as they were.
+  // `noise` runs from -1 to 1; this one from 0 to 1.
+  const next = noise(profile.name.length * 104_729);
+  const own = () => (next() + 1) / 2;
   const times = sampleTimes(profile, now);
   for (const { chunk, sections } of batchesOf(times, now, sent)) {
     const body = report(profile.name, chunk);
@@ -239,6 +244,13 @@ const sendVitals = async (
         }),
       );
       sample.uptimeSeconds = (sample.t - (now - 7 * DAY)) / SECOND;
+      // The Collector's own use: a fraction of a percent of all cores with a
+      // short spike now and then, and resident memory around 40 MiB.
+      const spike = own() < 0.004 ? 2 + 6 * own() : 0;
+      sample.collector = {
+        cpuPercent: 0.2 + 0.3 * own() + spike,
+        rssBytes: Math.round((36 + 8 * own()) * MIB),
+      };
     }
     // oxlint-disable-next-line no-await-in-loop -- a week of Reports, in order.
     await storeReport(sql, {

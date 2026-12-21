@@ -1,4 +1,6 @@
 import {
+  CollectorUsageQuerySchema,
+  CollectorUsageReadSchema,
   CollectorsQuerySchema,
   CollectorsReadSchema,
   FleetHealthQuerySchema,
@@ -37,7 +39,12 @@ import { readHubSettings } from './hub-settings.ts';
 import { UNAVAILABLE } from './read-answer.ts';
 import { readSessionCosts } from './session-costs.ts';
 import { readHubRefreshPasses, readHubStatistics, readHubStatisticsDaily } from './statistics.ts';
-import { readSystemJobs, readSystemServices, readSystemVitals } from './system-read.ts';
+import {
+  readCollectorUsage,
+  readSystemJobs,
+  readSystemServices,
+  readSystemVitals,
+} from './system-read.ts';
 
 // The dashboard's MCP server: read-only tools over stateless
 // Streamable HTTP, each answering from the read a page uses.
@@ -131,6 +138,18 @@ const server = ({ database, now, onError }: McpInput) => {
       title: 'Collectors',
     },
     (query) => answer(query, readCollectorsAnswer),
+  );
+  mcp.registerTool(
+    'collector_usage',
+    {
+      annotations,
+      description:
+        "The Collector's own process on one System, not the whole System: CPU in percent of all its cores and resident memory in bytes, each bucket's average over its samples and highest sample, with gaps where the Hub has no Report, and the latest sample. Up to 181 points and 90 gaps. Shorten range to see narrower buckets.",
+      inputSchema: CollectorUsageQuerySchema,
+      outputSchema: CollectorUsageReadSchema,
+      title: 'Collector usage',
+    },
+    (query) => answer(query, readCollectorUsage),
   );
   mcp.registerTool(
     'system_vitals',

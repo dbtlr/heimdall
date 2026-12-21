@@ -14,7 +14,7 @@ const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 
 // The width of the Hub's rollups.
-const ROLLUP_MS = 5 * MINUTE_MS;
+export const ROLLUP_MS = 5 * MINUTE_MS;
 
 // The Vitals shown before and after the moment they surround.
 export const AROUND_MS = 30 * MINUTE_MS;

@@ -137,6 +137,10 @@ export {
   SYSTEM_MAX_DISKS,
   SYSTEM_MAX_JOBS,
   SYSTEM_MAX_RUNS,
+  COLLECTOR_USAGE_MAX_GAPS,
+  COLLECTOR_USAGE_MAX_POINTS,
+  CollectorUsageQuerySchema,
+  CollectorUsageReadSchema,
   SYSTEM_MAX_SERVICES,
   SYSTEM_MAX_STOPS,
   SYSTEM_RANGES,
@@ -148,6 +152,8 @@ export {
   SystemVitalsReadSchema,
 } from './system-read.ts';
 export type {
+  CollectorUsageQuery,
+  CollectorUsageRead,
   SystemJobsQuery,
   SystemJobsRead,
   SystemServicesQuery,

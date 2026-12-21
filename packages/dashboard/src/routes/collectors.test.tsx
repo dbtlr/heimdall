@@ -10,11 +10,13 @@ import {
 } from '@tanstack/react-router';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import type { CollectorUsage } from '../server/collector-usage-types.ts';
 import type { CollectorRow, CollectorsRead } from '../server/collectors-types.ts';
 import { Route as CollectorsRoute } from './collectors.tsx';
 
 const NOW = Date.UTC(2026, 11, 14, 12, 0, 0);
 const MINUTE = 60_000;
+const MIB = 1024 ** 2;
 
 const row = (name: string, over: Partial<CollectorRow> = {}): CollectorRow => ({
   arch: 'arm64',
@@ -58,7 +60,10 @@ const DATA: CollectorsRead = {
 };
 
 // The Collectors page at `url`, reading `data` instead of the Hub.
-const renderCollectors = async (url: string, data = DATA) => {
+const renderCollectors = async (
+  url: string,
+  data: CollectorsRead & { usage?: CollectorUsage } = DATA,
+) => {
   const { component, validateSearch } = CollectorsRoute.options;
   if (component === undefined) {
     throw new Error('The Collectors route lost its component.');
@@ -130,4 +135,78 @@ test('with nothing paired and no code waiting, the page is first setup', async (
   });
   expect(html).toContain('Welcome to Heimdall');
   expect(html).toMatch(/<h1[^>]*>Collectors<\/h1>/u);
+});
+
+const usageOf = (over: Partial<CollectorUsage> = {}): CollectorUsage => ({
+  bucketMs: 5 * MINUTE,
+  buckets: [
+    {
+      cpuAverage: 2.5,
+      cpuHigh: 40,
+      rssAverage: 52 * MIB,
+      rssHigh: 80 * MIB,
+      samples: 20,
+      t: NOW - 60 * MINUTE,
+    },
+    {
+      cpuAverage: 0.5,
+      cpuHigh: 0.5,
+      rssAverage: 50 * MIB,
+      rssHigh: 50 * MIB,
+      samples: 20,
+      t: NOW - 55 * MINUTE,
+    },
+  ],
+  cpuCores: 4,
+  edges: undefined,
+  from: NOW - 720 * MINUTE,
+  gaps: [{ from: NOW - 50 * MINUTE, to: NOW - 30 * MINUTE }],
+  latest: { cpuPercent: 0.42, rssBytes: 55 * MIB, t: NOW - 15_000 },
+  name: 'server-1',
+  range: '12h',
+  sampled: true,
+  to: NOW,
+  ...over,
+});
+
+test('the Collector process section says it is the Collector’s own use and shows each lane’s latest sample and the gaps', async () => {
+  const html = await renderCollectors('/collectors?system=server-1', { ...DATA, usage: usageOf() });
+  expect(html).toContain('Collector process');
+  expect(html).toContain('Heimdall’s own use, not the whole System. 5 min buckets.');
+  expect(html).toContain('% of all 4 cores');
+  expect(html).toContain('>0.4%<');
+  expect(html).toContain('>55 MiB<');
+  expect(html.match(/latest sample/gu)).toHaveLength(2);
+  expect(html).toContain('CPU, 5 min average');
+  expect(html).toContain('Highest sample');
+  expect(html).toContain('data-break="missing"');
+  // The range links keep the selected Collector, and the 12 h range is current.
+  expect(linkTo(html, '/collectors?system=server-1&amp;range=24h')).toBeDefined();
+  expect(linkTo(html, '/collectors?system=server-1&amp;range=12h')).toContain(
+    'aria-current="page"',
+  );
+});
+
+test('over 30 d the section names the long-range bucket width', async () => {
+  const html = await renderCollectors('/collectors?system=server-1&range=30d', {
+    ...DATA,
+    usage: usageOf({ bucketMs: 3 * 60 * MINUTE, range: '30d' }),
+  });
+  expect(html).toContain('3 h buckets.');
+  expect(html).toContain('CPU, 3 h average');
+});
+
+test('a Collector with no accepted sample says so instead of drawing zero', async () => {
+  const html = await renderCollectors('/collectors?system=pi-1', {
+    ...DATA,
+    usage: usageOf({ buckets: [], gaps: [], latest: undefined, name: 'pi-1', sampled: false }),
+  });
+  expect(html).toContain('No accepted samples yet.');
+  expect(html).not.toContain('latest sample');
+  expect(html).not.toContain('role="img"');
+});
+
+test('choosing another Collector keeps the chart’s range', async () => {
+  const html = await renderCollectors('/collectors?system=server-1&range=7d');
+  expect(linkTo(html, '/collectors?system=pi-1&amp;range=7d')).toBeDefined();
 });

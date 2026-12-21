@@ -1,12 +1,16 @@
 import { ConditionLevelSchema } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
+import { collectorGroups, selectedCollector } from '../lib/collectors.ts';
+import type { CollectorUsage } from './collector-usage-types.ts';
+import { readCollectorUsageSnapshot } from './collector-usage.ts';
 import type {
   CollectorCondition,
   CollectorRow,
   CollectorsRead,
   FirstReport,
 } from './collectors-types.ts';
+import type { Range } from './fleet-overview-types.ts';
 import { readSnapshot } from './snapshot.ts';
 
 type Row = {
@@ -121,3 +125,27 @@ export const readCollectorsSnapshot = async (sql: SQL, now: number): Promise<Col
 
 export const readCollectors = (sql: SQL, now: number): Promise<CollectorsRead> =>
   readSnapshot(sql, (tx) => readCollectorsSnapshot(tx, now));
+
+// The Collectors page: every Collector, and the selected one's own use over
+// `range`, the one `system` names, else the one the page selects by default,
+// in one snapshot. The long ranges' buckets follow `timeZone`, the viewer's.
+export const readCollectorsPage = (
+  sql: SQL,
+  {
+    now,
+    range,
+    system,
+    timeZone,
+  }: { now: number; range: Range; system: string | undefined; timeZone: string | undefined },
+): Promise<CollectorsRead & { usage?: CollectorUsage | undefined }> =>
+  readSnapshot(sql, async (tx) => {
+    const read = await readCollectorsSnapshot(tx, now);
+    const row = selectedCollector(collectorGroups(read), system);
+    return {
+      ...read,
+      usage:
+        row === undefined
+          ? undefined
+          : await readCollectorUsageSnapshot(tx, { name: row.name, now, range, timeZone }),
+    };
+  });

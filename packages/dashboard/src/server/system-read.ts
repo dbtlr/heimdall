@@ -1,5 +1,7 @@
-import { SYSTEM_MAX_DISKS, SYSTEM_MAX_SERVICES } from '@heimdall/schema';
+import { COLLECTOR_USAGE_MAX_GAPS, SYSTEM_MAX_DISKS, SYSTEM_MAX_SERVICES } from '@heimdall/schema';
 import type {
+  CollectorUsageQuery,
+  CollectorUsageRead,
   ServiceCheck,
   SystemJobsQuery,
   SystemJobsRead,
@@ -10,7 +12,10 @@ import type {
 } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
+import { bucketFor } from '../lib/bucket-width.ts';
 import { currentServiceStatus } from '../lib/services.ts';
+import { MAX_POINTS, ROLLUP_MS } from '../lib/vitals-window.ts';
+import { readLatestUsage, readUsageBuckets } from './collector-usage.ts';
 import { readConditionLimits } from './condition-limits.ts';
 import { RANGE_MS } from './fleet-overview-types.ts';
 import { findGaps, laneStatus } from './fleet-overview.ts';
@@ -53,18 +58,32 @@ const onSystem =
       return row === undefined ? undefined : read(tx, row, now, query);
     });
 
+// The window a query asks for: `range` wide, by default 12 hours, ending at
+// `until` or `now`, never past `now`; a string explains a refused query.
+const windowOf = (
+  { range = '12h', until }: { range?: SystemVitalsQuery['range']; until?: string | undefined },
+  now: number,
+): { from: number; to: number } | string => {
+  const end = until === undefined ? now : instantOf(until)?.getTime();
+  if (end === undefined) {
+    return 'Give until as an ISO 8601 date and time, such as 2026-10-24T07:40:05Z.';
+  }
+  const to = Math.min(now, end);
+  const from = to - RANGE_MS[range];
+  if (from < now - RANGE_MS['1y']) {
+    return 'The window starts more than a year ago, before the Vitals the Hub keeps.';
+  }
+  return { from, to };
+};
+
 export const readSystemVitals = onSystem<SystemVitalsQuery, SystemVitalsRead>(
   async (tx, row, now, query) => {
-    const { system, range = '12h', until } = query;
-    const end = until === undefined ? now : instantOf(until)?.getTime();
-    if (end === undefined) {
-      return 'Give until as an ISO 8601 date and time, such as 2026-10-24T07:40:05Z.';
+    const { system, range = '12h' } = query;
+    const window = windowOf(query, now);
+    if (typeof window === 'string') {
+      return window;
     }
-    const to = Math.min(now, end);
-    const from = to - RANGE_MS[range];
-    if (from < now - RANGE_MS['1y']) {
-      return 'The window starts more than a year ago, before the Vitals the Hub keeps.';
-    }
+    const { from, to } = window;
     const [latest] = await readLatestSample(tx, system);
     const { rows, limits, bucketMs, source } = await readVitalsBuckets(tx, {
       from,
@@ -109,6 +128,48 @@ export const readSystemVitals = onSystem<SystemVitalsQuery, SystemVitalsRead>(
         samples,
       })),
       window: { bucketMs, from: iso(from), range, source, to: iso(to) },
+    };
+  },
+);
+
+// The Collector's own CPU and resident memory over the window, read with the
+// Collectors page's reader from the 5-minute rollups, in buckets wide enough
+// for at most 181 points: the page's 5 minutes up to 12 h, wider beyond.
+export const readCollectorUsage = onSystem<CollectorUsageQuery, CollectorUsageRead>(
+  async (tx, row, now, query) => {
+    const { system, range = '12h' } = query;
+    const window = windowOf(query, now);
+    if (typeof window === 'string') {
+      return window;
+    }
+    const { from, to } = window;
+    const bucketMs = Math.max(ROLLUP_MS, bucketFor(to - from, MAX_POINTS));
+    const [buckets, latest] = await Promise.all([
+      readUsageBuckets(tx, { from, name: system, to, widthMs: bucketMs }),
+      readLatestUsage(tx, system),
+    ]);
+    const gaps = findGaps(
+      buckets.map(({ t }) => t),
+      { from, now: to, widthMs: bucketMs },
+    );
+    return {
+      ...header(system, row, now),
+      cpuCores: row.cpu_cores,
+      gaps: gaps
+        .slice(0, COLLECTOR_USAGE_MAX_GAPS)
+        .map((gap) => ({ from: iso(gap.from), to: iso(gap.to) })),
+      latest:
+        latest === undefined
+          ? null
+          : { at: iso(latest.t), cpuPercent: latest.cpuPercent, rssBytes: latest.rssBytes },
+      omitted: { gaps: Math.max(0, gaps.length - COLLECTOR_USAGE_MAX_GAPS) },
+      points: buckets.map((bucket) => ({
+        at: iso(bucket.t),
+        cpuPercent: { average: bucket.cpuAverage, highest: bucket.cpuHigh },
+        rssBytes: { average: bucket.rssAverage, highest: bucket.rssHigh },
+        samples: bucket.samples,
+      })),
+      window: { bucketMs, from: iso(from), range, to: iso(to) },
     };
   },
 );

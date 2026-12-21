@@ -49,6 +49,7 @@ import {
 } from './hub-rows.ts';
 import type { ChecksRow, RecordRow, RunRow } from './hub-rows.ts';
 import { readMemoryHolders } from './memory-holders.ts';
+import { readRollupBuckets } from './rollup-buckets.ts';
 import { readServices } from './services.ts';
 import { readSilencedUntil } from './silences.ts';
 import { readSnapshot } from './snapshot.ts';
@@ -251,33 +252,6 @@ const VITALS = `
   max(v.memory_total_max)::float8 AS memory_total,
   min(v.load_1_min) AS load_low, (sum(v.load_1_sum) / sum(v.samples))::float8 AS load,
   max(v.load_1_max) AS load_high
-`;
-
-// System `name`'s 5-minute Vitals rollups from the one holding `from` up to `to`.
-const readVitalsRollups = (
-  sql: SQL,
-  { from, name, to }: { from: number; name: string; to: number },
-): Promise<VitalsRow[]> => sql`
-  SELECT v.system, v.bucket, ${sql.unsafe(VITALS)}
-  FROM vitals_rollups v
-  WHERE v.system = ${name} AND v.bucket >= ${new Date(bucketStart(from))} AND v.bucket < ${new Date(to)}
-  GROUP BY v.system, v.bucket
-  ORDER BY v.bucket
-`;
-
-// System `name`'s Vitals up to `to` in the buckets of `edges`, from their
-// 5-minute rollups.
-const readVitalsBuckets = (
-  sql: SQL,
-  { edges, name, to }: { edges: readonly number[]; name: string; to: number },
-): Promise<VitalsRow[]> => sql`
-  WITH e AS (SELECT ${edgeArray(edges)}::timestamptz[] AS edges)
-  SELECT v.system, e.edges[width_bucket(v.bucket, e.edges)] AS bucket, ${sql.unsafe(VITALS)}
-  FROM vitals_rollups v, e
-  WHERE v.system = ${name} AND v.bucket >= ${new Date(edges[0] ?? to)}
-    AND v.bucket < ${new Date(Math.min(to, edges.at(-1) ?? to))}
-  GROUP BY 1, 2
-  ORDER BY 2
 `;
 
 // The System's first 5-minute rollup holds a reboot when its smallest uptime
@@ -547,9 +521,11 @@ const readSystemDetailSnapshot = async (
   ] = await Promise.all([
     sql`SELECT installs FROM harness_installs WHERE system = ${name}`,
     readLatestSample(sql, name),
-    edges === undefined
-      ? readVitalsRollups(sql, { from, name, to: now })
-      : readVitalsBuckets(sql, { edges: edges.buckets, name, to: now }),
+    readRollupBuckets<VitalsRow>(sql, VITALS, {
+      ...(edges === undefined ? { from, widthMs } : { edges: edges.buckets }),
+      name,
+      to: now,
+    }),
     edges !== undefined
       ? readProcessRollups(sql, { edges: edges.buckets, name, now })
       : // Cores per bucket from the first and last reading in it: CPU time is
