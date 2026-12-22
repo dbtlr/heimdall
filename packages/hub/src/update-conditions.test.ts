@@ -4,8 +4,7 @@ import type { PendingUpdate, UpdateManager, UpdatesSection } from '@heimdall/sch
 
 import { readAttention } from '../../dashboard/src/server/attention.ts';
 import { parseConditionLimits } from './condition-limits.ts';
-import { unpair } from './pairing.ts';
-import { NOW, push, report, startHub } from './testing/hub.ts';
+import { NOW, push, report, startHub, unpair } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 import { startTestServer } from './testing/postgres.ts';
 import { storeToken } from './tokens.ts';

@@ -5,10 +5,9 @@ import type { ConditionLevel } from '@heimdall/schema';
 import { blameHubClock, evaluateClockConditions, judgeClockSkew } from './clock-conditions.ts';
 import type { ClockSkewFacts, ClockSkewVerdict } from './clock-conditions.ts';
 import { CLOCK_LIMITS, parseConditionLimits } from './condition-limits.ts';
-import { unpair } from './pairing.ts';
 import { SYSTEM_CONDITION_THRESHOLDS } from './system-conditions.ts';
 import type { SystemConditionThresholds } from './system-conditions.ts';
-import { NOW, push, report, startHub, storeToken } from './testing/hub.ts';
+import { NOW, push, report, startHub, storeToken, unpair } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 
 const SECOND = 1000;

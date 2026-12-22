@@ -6,7 +6,9 @@ import {
   createClient,
   NOW,
   operate,
+  push,
   redeem,
+  report,
   startHub,
   stubNtfy,
   TOPIC,
@@ -22,6 +24,8 @@ import {
   PairingCodeWithdrawnSchema,
   SilenceClearedSchema,
   SilenceSetSchema,
+  SystemUnpairedSchema,
+  SystemVitalsReadSchema,
 } from '@heimdall/schema';
 import type { Client } from '@modelcontextprotocol/client';
 
@@ -301,6 +305,50 @@ test('a client with the pairing_codes grant issues a code it sees once, and with
   expect(withdrawn).toMatchObject({ operation: 'withdraw_pairing_code' });
   expect((await withdraw()).structuredContent).toEqual({ change: null });
   expect((await redeem(h.hub, { code: pairingCode.code })).status).toBe(400);
+});
+
+test('a client with the unpair grant unpairs a System by the id collectors gives, which leaves monitoring and stays readable', async () => {
+  await using h = await startHub();
+  await using hub = serveHub((request) => h.hub.fetch(request));
+  await push(h.hub, report('laptop-1', [NOW]), { token: 'laptop-token' });
+  const agent = await createAgent(h, 'agent', ['unpair']);
+  const other = await createAgent(h, 'other', ['silence', 'delivery_test', 'pairing_codes']);
+  await using mcp = await connectAs(h, hub.url, agent.token);
+  await using asOther = await connectAs(h, hub.url, other.token);
+  await using anonymous = await connectAs(h, hub.url);
+  const laptop = async () => {
+    const read = await call(mcp.client, 'collectors', { system: 'laptop-1' });
+    return CollectorsReadSchema.parse(read.structuredContent).systems[0];
+  };
+  const id = (await laptop())?.pairingId;
+
+  expect(await failureOf(call(asOther.client, 'unpair_system', { id }))).toMatchObject({
+    code: 'forbidden',
+  });
+  expect(await failureOf(call(anonymous.client, 'unpair_system', { id }))).toMatchObject({
+    code: 'unauthorized',
+  });
+  expect((await call(mcp.client, 'unpair_system', { id: 'laptop-1' })).isError).toBe(true);
+  expect((await laptop())?.pairingId).toBe(id ?? 'none');
+
+  const unpairIt = async () =>
+    SystemUnpairedSchema.parse((await call(mcp.client, 'unpair_system', { id })).structuredContent)
+      .change;
+  expect(await unpairIt()).toMatchObject({
+    actor: { name: 'agent' },
+    operation: 'unpair_system',
+    target: { id, kind: 'pairing', name: 'laptop-1' },
+  });
+  expect(await unpairIt()).toBeNull();
+
+  const fleet = await call(mcp.client, 'fleet_health', {});
+  expect(FleetHealthReadSchema.parse(fleet.structuredContent)).toMatchObject({
+    systems: [{ system: 'server-1' }],
+    unpairedSystems: 1,
+  });
+  expect(await laptop()).toMatchObject({ paired: false, pairingId: null, state: 'unpaired' });
+  const vitals = await call(mcp.client, 'system_vitals', { system: 'laptop-1' });
+  expect(SystemVitalsReadSchema.parse(vitals.structuredContent).latest).not.toBeNull();
 });
 
 test('an answer holding a Pairing code that this version cannot read is told to nobody', async () => {

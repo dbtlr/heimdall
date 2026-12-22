@@ -373,7 +373,7 @@ test('unpairing suppresses delivery and closes open deliveries without recovery 
     await d.db
       .sql`SELECT closed_at, recovered_at FROM deliveries WHERE subject = 'sshd' ORDER BY id`,
   ).toEqual([
-    { closed_at: new Date(at(1)), recovered_at: null },
+    { closed_at: new Date(NOW), recovered_at: null },
     { closed_at: null, recovered_at: null },
   ]);
 });

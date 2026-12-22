@@ -21,6 +21,7 @@ import { DELIVERY_LOCK } from './delivery.ts';
 // 4. The System's row in `pairing_codes`, then in `paired_systems`. Clearing
 //    away other Systems' expired codes comes last and waits for none of them.
 // 5. The System's row in `silences`.
+// 6. The System's open rows in `deliveries`.
 
 // Waits up to `waitMs` for a delivery pass in progress, then keeps new ones
 // from starting until `tx` ends. The wait can outlast the pool's statement
@@ -138,6 +139,20 @@ export const clearSilence = async (
         operation: 'clear_silence',
         target: { id, kind: 'silence', name: cleared.system },
       });
+};
+
+// Ends the silence of a System whose pairing is ending, and answers it if it
+// still held delivery at `now`. The unpairing records it, so this leaves no
+// record. `tx` holds the System's row in `paired_systems`.
+export const endSilence = async (
+  tx: SQL,
+  system: string,
+  now: number,
+): Promise<{ id: string; until: Date } | undefined> => {
+  const [ended]: { id: string; until: Date }[] = await tx`
+    DELETE FROM silences WHERE system = ${system} RETURNING id::text, until
+  `;
+  return ended !== undefined && ended.until.getTime() > now ? ended : undefined;
 };
 
 // The id of the silence holding `system`'s delivery at `now`, held until `tx`

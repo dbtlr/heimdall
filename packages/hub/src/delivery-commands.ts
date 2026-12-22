@@ -83,7 +83,7 @@ export const deliveryTestAction: ActionHandler<typeof deliveryTest> = async ({
       : started;
   if (result.outcome === 'applied') {
     if (finished.kind === 'unstored') {
-      out.fatal(finished.why);
+      out.fatal(`Could not record the test. ${finished.why}`);
     }
   } else {
     if (finished.kind === 'unstored') {

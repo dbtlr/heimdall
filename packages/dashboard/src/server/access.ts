@@ -28,18 +28,21 @@ const omittedOf = (rows: { total: number }[]) => (rows[0]?.total ?? 0) - rows.le
 
 const readDevices = async (tx: SQL) => {
   const rows: (IssuerRow & {
+    approval_code: string;
     approved_at: Date;
     id: string;
     last_used_at: Date | null;
     name: string;
     total: number;
   })[] = await tx`
-    SELECT d.id::text, d.name, d.approved_at, d.last_used_at, d.issuer_device::text,
+    SELECT d.id::text, d.name, d.approval_code::text, d.approved_at, d.last_used_at,
+      d.issuer_device::text,
       coalesce(i.name, d.issuer_name) AS issuer_name, count(*) OVER ()::int AS total
     FROM approved_devices d LEFT JOIN approved_devices i ON i.id = d.issuer_device
     ORDER BY d.approved_at DESC, d.id DESC LIMIT ${ACCESS_MAX_DEVICES}`;
   return {
     items: rows.map((row): AccessDevice => ({
+      approvalCode: row.approval_code,
       approvedAt: row.approved_at.getTime(),
       id: row.id,
       issuer: issuerOf(row),

@@ -13,7 +13,7 @@ export const newToken = () =>
 
 // Makes `token` the one token of `system`, replacing any it held, as of
 // `pairedAt` (epoch milliseconds). The pairing starts over: it waits for its
-// own first accepted Report. `code` is the id of the Pairing code it came from.
+// own first accepted Report, under its own id. `code` is the id of the Pairing code it came from.
 export const storeToken = async (
   sql: SQL,
   {
@@ -27,6 +27,7 @@ export const storeToken = async (
     INSERT INTO paired_systems (system, token_hash, paired_at, pairing_code)
     VALUES (${system}, ${digest(token)}, ${new Date(pairedAt)}, ${code ?? null}::bigint)
     ON CONFLICT (system) DO UPDATE SET
+      id = DEFAULT,
       token_hash = excluded.token_hash,
       paired_at = excluded.paired_at,
       pairing_code = excluded.pairing_code,

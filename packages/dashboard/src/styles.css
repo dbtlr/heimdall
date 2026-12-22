@@ -34,6 +34,8 @@
    exactly one of `html.dark` and `html.light` before first paint. `dark:` utilities
    follow Dusk. */
 @custom-variant dark (&:is(.dark *));
+/* Tall enough to keep a header in view and still show the page under it. */
+@custom-variant tall (@media (min-height: 32rem));
 
 /* The Slate visual system's tokens, as shadcn's CSS variables. Each color is
    written once per theme; a token that shares it refers to the one that holds

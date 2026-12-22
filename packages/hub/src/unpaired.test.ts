@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test';
 
-import { unpair } from './pairing.ts';
 import { evaluateSystemConditions, SYSTEM_CONDITION_THRESHOLDS } from './system-conditions.ts';
-import { issue, listSystems, NOW, push, redeem, report, startHub } from './testing/hub.ts';
+import { issue, listSystems, NOW, push, redeem, report, startHub, unpair } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 
 const MINUTE = 60_000;

@@ -9,7 +9,7 @@ import {
   leadReason,
   rowDetail,
   rowStatus,
-  selectedCollector,
+  selection,
 } from './collectors.ts';
 import { phraseText } from './phrase.ts';
 import type { Phrase } from './phrase.ts';
@@ -37,10 +37,12 @@ const row = (name: string, over: Partial<CollectorRow> = {}): CollectorRow => ({
   lastSeenAt: NOW - 20_000,
   name,
   pairedAt: NOW - 60 * MINUTE,
+  pairingId: '1',
   platform: 'linux',
   rejected: undefined,
   replacementExpiresAt: undefined,
   replacementId: undefined,
+  silencedUntil: undefined,
   sleeps: false,
   spool: { bytes: 0, oldestAt: undefined },
   stale: undefined,
@@ -213,11 +215,21 @@ test('the summary counts paired states, both kinds of code, and unpaired history
 });
 
 test('a selection in the URL picks its row; otherwise the first row of the first group with Collectors', () => {
-  const groups = collectorGroups(
-    read([row('media-1'), row('build-1', { stale: condition(25) })], ['nas-1']),
-  );
-  expect(selectedCollector(groups, undefined)?.name).toBe('build-1');
-  expect(selectedCollector(groups, 'media-1')?.name).toBe('media-1');
-  expect(selectedCollector(groups, 'nas-1')?.name).toBe('build-1');
-  expect(selectedCollector(collectorGroups(read([], ['nas-1'])), undefined)).toBeUndefined();
+  const both = read([row('media-1'), row('build-1', { stale: condition(25) })], ['nas-1']);
+  expect(selection(both, undefined)?.name).toBe('build-1');
+  expect(selection(both, 'media-1')?.name).toBe('media-1');
+  expect(selection(both, 'gone-1')?.name).toBe('build-1');
+  // A waiting code is a row to select, and the first one only where no System is listed.
+  expect(selection(both, 'nas-1')).toMatchObject({ code: { system: 'nas-1' }, row: undefined });
+  expect(selection(read([], ['nas-1']), undefined)?.name).toBe('nas-1');
+  expect(selection(read([], []), undefined)).toBeUndefined();
+});
+
+test('a System with history that waits on a code is listed once, with the codes, and keeps its facts', () => {
+  const old = read([row('nas-1', { firstReport: undefined, pairedAt: undefined })], ['nas-1']);
+  expect(collectorGroups(old).map((group) => group.key)).toEqual(['codes']);
+  expect(selection(old, 'nas-1')).toMatchObject({
+    code: { system: 'nas-1' },
+    row: { name: 'nas-1' },
+  });
 });

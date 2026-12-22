@@ -1,7 +1,7 @@
 import { ConditionLevelSchema } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
-import { collectorGroups, selectedCollector } from '../lib/collectors.ts';
+import { selection } from '../lib/collectors.ts';
 import type { CollectorUsage } from './collector-usage-types.ts';
 import { readCollectorUsageSnapshot } from './collector-usage.ts';
 import type {
@@ -16,6 +16,7 @@ import { readSnapshot } from './snapshot.ts';
 type Row = {
   name: string;
   paired_at: Date | null;
+  pairing_id: string | null;
   first_report_at: Date | null;
   first_report_unknown: boolean | null;
   last_report_at: Date | null;
@@ -30,6 +31,7 @@ type Row = {
   spool_oldest_at: Date | null;
   replacement_expires_at: Date | null;
   replacement_id: string | null;
+  silenced_until: Date | null;
 };
 
 type ConditionRow = {
@@ -77,16 +79,18 @@ const conditionOf = (row: ConditionRow | undefined): CollectorCondition | undefi
 export const readCollectorsSnapshot = async (sql: SQL, now: number): Promise<CollectorsRead> => {
   const at = new Date(now);
   const rows: Row[] = await sql`
-    SELECT coalesce(p.system, s.name) AS name, p.paired_at, p.first_report_at,
+    SELECT coalesce(p.system, s.name) AS name, p.paired_at,
+      p.id::text AS pairing_id, p.first_report_at,
       p.first_report_unknown, s.last_report_at, s.last_seen_at, s.collector_version,
       s.collector_platform, s.collector_arch, s.clock_offset_ms::float8 AS clock_offset_ms,
       s.clock_offset_at, s.sleeps,
       t.spool_bytes::text, t.spool_oldest_at, c.expires_at AS replacement_expires_at,
-      c.id::text AS replacement_id
+      c.id::text AS replacement_id, q.until AS silenced_until
     FROM paired_systems p
     FULL JOIN systems s ON s.name = p.system
     LEFT JOIN transcript_sources t ON t.system = coalesce(p.system, s.name)
     LEFT JOIN pairing_codes c ON c.system = p.system AND c.expires_at > ${at}
+    LEFT JOIN silences q ON q.system = p.system AND q.until > ${at}
     ORDER BY p.system IS NULL, 1`;
   const conditions: ConditionRow[] = await sql`
     SELECT id::text, system, kind, level, raised_at, latest_at, latest_reason FROM conditions
@@ -107,10 +111,12 @@ export const readCollectorsSnapshot = async (sql: SQL, now: number): Promise<Col
     lastSeenAt: ms(row.last_seen_at),
     name: row.name,
     pairedAt: ms(row.paired_at),
+    pairingId: row.pairing_id ?? undefined,
     platform: row.collector_platform ?? undefined,
     rejected: row.paired_at === null ? undefined : open(row.name, 'reports_rejected'),
     replacementExpiresAt: ms(row.replacement_expires_at),
     replacementId: row.replacement_id ?? undefined,
+    silencedUntil: ms(row.silenced_until),
     sleeps: row.sleeps === true,
     spool:
       row.spool_bytes === null
@@ -147,7 +153,7 @@ export const readCollectorsPage = (
 ): Promise<CollectorsRead & { usage?: CollectorUsage | undefined }> =>
   readSnapshot(sql, async (tx) => {
     const read = await readCollectorsSnapshot(tx, now);
-    const row = selectedCollector(collectorGroups(read), system);
+    const row = selection(read, system)?.row;
     return {
       ...read,
       usage:

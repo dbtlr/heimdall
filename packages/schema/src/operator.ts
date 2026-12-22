@@ -85,6 +85,32 @@ export const ChangeRecordSchema = z.object({
 });
 export type ChangeRecord = z.infer<typeof ChangeRecordSchema>;
 
+// The answers to issuing an approval code, the only one that ever holds it, and
+// to a change of a device. `change` is null when nothing needed to change.
+export const ApprovalCodeIssuedSchema = z.object({
+  approvalCode: z.object({ code: z.string(), expiresAt: z.iso.datetime(), id: z.string() }),
+  change: ChangeRecordSchema,
+});
+export const DeviceChangedSchema = z.object({
+  change: ChangeRecordSchema.nullable(),
+  device: z.object({ id: z.string(), name: z.string() }),
+});
+// The answers to setting a client's grants, and to creating a client or replacing
+// its token, the only ones that ever hold the token.
+const ClientSchema = z.object({
+  // A later Hub can name grants this one does not know.
+  grants: z.array(z.string()),
+  id: z.string(),
+  name: z.string(),
+});
+export const ClientChangedSchema = z.object({
+  change: ChangeRecordSchema.nullable(),
+  client: ClientSchema,
+});
+export const ClientTokenSchema = ClientChangedSchema.extend({ token: z.string() });
+// The answer to removing something: a device, a client, or a waiting code.
+export const RemovedSchema = z.object({ change: ChangeRecordSchema.nullable() });
+
 // Who set a silence, by the name it has now or had last. A silence older than
 // the Hub's record of setters has an `unknown` one. Only a client and a device
 // have an id and a name.
@@ -141,6 +167,16 @@ export const WithdrawPairingCodeInputSchema = z.strictObject({
     .string()
     .regex(OPERATOR_ID)
     .describe("The code's id, from collectors or from issue_pairing_code. Never the code itself."),
+});
+
+// The answer to unpairing a System, and the input of the MCP tool that does it.
+// It names one pairing, so a late repeat never ends a newer one.
+export const SystemUnpairedSchema = z.object({ change: ChangeRecordSchema.nullable() });
+export const UnpairSystemInputSchema = z.strictObject({
+  id: z
+    .string()
+    .regex(OPERATOR_ID)
+    .describe("The pairing's id: pairingId from collectors. Never a System's name."),
 });
 
 // The inputs of the MCP tools that change a silence. An agent gives a time from

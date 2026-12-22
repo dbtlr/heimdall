@@ -1,37 +1,47 @@
 # Manage the browsers that can change Hub state
 
-Anyone on your private network can read the dashboard. Only an **approved device**, which is one browser that you approved, can change what the Hub holds. Issue an approval code, check which devices are approved, and revoke one you lost.
+Anyone on your private network can read the dashboard. In a browser, only an **approved device**, which is one browser that you approved, can change what the Hub holds. A program needs a [client](../integrations/clients.md) with a grant for that change. Issue an approval code, check which devices are approved, and revoke one you lost.
 
-**The dashboard has no page for this yet.** The Hub accepts the code through its [operator API](../reference/http.md#approval-endpoints). There, an approved device can manage other devices and [clients](../integrations/clients.md), [silence a System’s alerts](../hub/alerts.md#pause-delivery-during-maintenance), [test alert delivery](../hub/alerts.md#test-delivery-again), and [issue or withdraw a Pairing code](../collectors/pair.md#issue-a-code-without-the-hubs-command-line). No other change is available yet.
+The dashboard does this under **More › Access**. The Hub’s command line does the same, and it is the only way to approve the first device or to recover when every device is lost. An approved device can also [silence a System’s alerts](../hub/alerts.md#silence-a-system-from-the-dashboard), [test alert delivery](../hub/alerts.md#test-from-the-dashboard), [issue or withdraw a Pairing code](../collectors/pair.md#issue-a-code-without-the-hubs-command-line), and [unpair a System](maintenance.md#unpair-without-the-hubs-command-line).
 
 ## Before you start
 
-- Use the account that runs the Hub, on the Hub’s System. These commands read the same `hub.toml` as `heimdall-hub pair`.
+- For the commands, use the account that runs the Hub, on the Hub’s System. They read the same `hub.toml` as `heimdall-hub pair`.
 - Do not use a Pairing code. It connects a Collector and never approves a browser.
 
-## Issue an approval code
+## Approve a browser
 
-1. On the Hub’s System, issue the code. The Hub and the dashboard can be stopped.
+1. Get an approval code. Whoever uses it can make every change the Hub offers, so give it to nobody else.
 
-   ```sh
-   heimdall-hub access approve
-   ```
+   - **On an approved device**, open **More › Access** and select **Approve another device**. Keep the dialog open to see when the code is used.
+   - **On the Hub’s System**, for the first device or to recover access, issue it here. The Hub and the dashboard can be stopped.
 
-   The output has this form. The code and the time vary.
+     ```sh
+     heimdall-hub access approve
+     ```
 
-   ```text
-   Approval code: 7K3M-Q9XA
-   It works once and expires at 2026-12-22T12:10:00.000Z.
-   Enter it on the dashboard, in the browser to approve.
-   ```
+     The output has this form. The code and the time vary.
 
-2. Redeem the code within 10 minutes, while the Hub and the dashboard run. Whoever redeems it can make every change the Hub offers, so give it to nobody else. If you issue another code here, the first one stops working.
+     ```text
+     Approval code: 7K3M-Q9XA
+     It works once and expires at 2026-12-22T12:10:00.000Z.
+     Enter it on the dashboard, in the browser to approve.
+     ```
 
-The new device chooses its own name, such as `iPhone`. A web app installed on a phone can need its own code, because it can keep cookies apart from the browser.
+2. **In the browser to approve**, open **More**. Beside **Changes**, select **Approve**.
+3. Enter the code within 10 minutes. Change the suggested name if you want another, then select **Approve this device**.
+
+The page now says that this browser is approved, and under which name. **More** reads **Allowed on this device**. If you issue another code from the same place, the first one stops working.
+
+A web app installed on a phone can need its own code, because it can keep cookies apart from the browser.
+
+If the page says that the Hub did not answer, look for the device under **Access** before you use another code. If it is there, revoke it first, because that browser never received its token.
 
 ## Check which devices are approved
 
-On the Hub’s System, list them.
+Open **More › Access**. **Devices** shows who approved each one and when it was last used. Any browser on your network can read this page. **Recent changes** shows what each device, client, and command changed in the last year.
+
+On the Hub’s System, this command lists the same devices.
 
 ```sh
 heimdall-hub access devices
@@ -48,7 +58,11 @@ The last use can trail the real one by an hour. A device reads **never used** un
 
 ## Revoke a device
 
-**Revoking cannot be undone.** To use that browser again, approve it with a new code. Use the `id` from the list, because any approved device can change a name.
+**Revoking cannot be undone.** To use that browser again, approve it with a new code.
+
+On an approved device, open **More › Access** and find the device. On a phone, open it first. Select **Revoke**, check the name, then select **Revoke device**. You can also rename a device there.
+
+On the Hub’s System, use the `id` from the list, because any approved device can change a name.
 
 ```sh
 heimdall-hub access revoke 2
@@ -58,11 +72,13 @@ heimdall-hub access revoke 2
 Revoked iPhone. The Hub refuses its next request.
 ```
 
-The devices it approved and the clients it created keep working. If you revoke a stolen device, check both lists for what it added and revoke that too.
+The devices it approved and the clients it created keep working. If you revoke a stolen device, check both lists for what it added and revoke that too. It can also have replaced the token or changed the grants of **any** client, whoever created it. Check every client’s grants, then replace its token or revoke it.
+
+A Pairing code it issued still works until it is used or expires. Withdraw any that waits under **Collectors**. Then check **Recent changes** for each System it issued a code for, and unpair any you did not pair yourself.
 
 ## Revoke a client
 
-A [client](../integrations/clients.md) is a program, such as an agent or a provisioner, with a token of its own. If you cannot use an approved device, revoke a client here. **Revoking cannot be undone.**
+A [client](../integrations/clients.md) is a program, such as an agent or a provisioner, with a token of its own. On an approved device, [revoke it under **More › Access**](../integrations/clients.md#revoke-a-client). If you cannot use one, revoke the client here. **Revoking cannot be undone.** A Pairing code it issued still works until it is used or expires. Withdraw any that waits under **Collectors**. Then check **Recent changes** for each System it issued a code for, and unpair any you did not pair yourself.
 
 1. On the Hub’s System, list the clients.
 
@@ -90,7 +106,7 @@ A [client](../integrations/clients.md) is a program, such as an agent or a provi
 ## Recover when every device is lost
 
 1. List the devices and revoke the lost ones. A lost device keeps its name until you revoke it.
-2. Issue a new approval code and redeem it in the new browser.
+2. Issue a new approval code on the Hub’s System and [enter it in the new browser](#approve-a-browser).
 
 If a browser that should be approved cannot make a change, check the dashboard’s log for `Changes to the Hub:`. The dashboard may not know the [Hub’s address](../reference/configuration.md#hub-address-for-changes).
 

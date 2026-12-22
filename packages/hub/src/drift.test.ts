@@ -5,8 +5,7 @@ import type { FilesRecord } from '@heimdall/schema';
 
 import { evaluateDrift, judgeDrift } from './drift.ts';
 import type { DriftFacts } from './drift.ts';
-import { unpair } from './pairing.ts';
-import { listSystems, push, report, startHub } from './testing/hub.ts';
+import { listSystems, push, report, startHub, unpair } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 
 // Times are on 10 October 2026.

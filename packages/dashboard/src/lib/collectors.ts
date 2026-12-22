@@ -76,10 +76,14 @@ const ATTENTION_RANK: Partial<Record<CollectorState, number>> = {
 };
 
 // The page's groups in order, each only when it holds something. A
-// replacement code stays with the System it replaces.
+// replacement code stays with the System it replaces, and a System with history
+// that waits on a code is listed once, with the codes.
 export const collectorGroups = (read: CollectorsRead): CollectorGroup[] => {
+  const waits = new Set(read.newSystemCodes.map((code) => code.system));
   const rowsOf = (key: 'attention' | 'reporting' | 'asleep' | 'unpaired') =>
-    read.collectors.filter((row) => GROUP_OF[collectorState(row, read.now)] === key);
+    read.collectors.filter(
+      (row) => GROUP_OF[collectorState(row, read.now)] === key && !waits.has(row.name),
+    );
   const attention = rowsOf('attention').toSorted(
     (a, b) =>
       (ATTENTION_RANK[collectorState(a, read.now)] ?? 0) -
@@ -97,14 +101,33 @@ export const collectorGroups = (read: CollectorsRead): CollectorGroup[] => {
   );
 };
 
-// The Collector the URL selects, else the first row of the first group with
-// Collectors. Pairing codes are not selectable.
-export const selectedCollector = (
-  groups: readonly CollectorGroup[],
+// One System on the page: its Collector's row, the code waiting for it while it
+// holds no token, or both for one that waits on a code with its history kept.
+export type Selection = {
+  code: NewSystemCode | undefined;
+  name: string;
+  row: CollectorRow | undefined;
+};
+
+export const systemNamed = (read: CollectorsRead, name: string): Selection => ({
+  code: read.newSystemCodes.find((code) => code.system === name),
+  name,
+  row: read.collectors.find((row) => row.name === name),
+});
+
+// The System the address selects, else the first row of the first group with
+// Collectors, else the first code waiting.
+export const selection = (
+  read: CollectorsRead,
   selected: string | undefined,
-): CollectorRow | undefined => {
-  const rows = groups.flatMap((group) => (group.key === 'codes' ? [] : group.rows));
-  return rows.find((row) => row.name === selected) ?? rows[0];
+): Selection | undefined => {
+  const chosen = selected === undefined ? undefined : systemNamed(read, selected);
+  if (chosen?.row !== undefined || chosen?.code !== undefined) {
+    return chosen;
+  }
+  const rows = collectorGroups(read).flatMap((group) => (group.key === 'codes' ? [] : group.rows));
+  const first = rows[0]?.name ?? read.newSystemCodes[0]?.system;
+  return first === undefined ? undefined : systemNamed(read, first);
 };
 
 const ago = (at: number, now: number) => agoText(at, now);

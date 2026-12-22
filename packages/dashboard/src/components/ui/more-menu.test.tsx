@@ -17,6 +17,7 @@ import { createAgent } from '@ui-sdk/react/agent';
 import { APPEARANCE_KEY, chooseAppearance } from '../../lib/appearance.ts';
 import type { UpdateState } from '../../lib/update-watch.ts';
 import { DesktopMore, DeviceRows } from '../more-menu.tsx';
+import { approvedAs, reader, refusal, showRouted } from '../routed-dom.tsx';
 import { UpdateContext } from '../update-notice.tsx';
 import { settle, show, useDocument } from './test-dom.ts';
 
@@ -55,6 +56,8 @@ const showMore = async (path = '/') => {
     '/hub',
     '/hub/settings',
     '/hub/settings/$section',
+    '/access',
+    '/access/approve',
     '/collectors',
     '/doctor',
   ].map((page) =>
@@ -140,17 +143,19 @@ describe('desktop More', () => {
     expect(radio('Dark').getAttribute('aria-checked')).toBe('true');
   });
 
-  test('Hub status, Hub settings, Collectors and Doctor are one step away, and following one closes More', async () => {
+  test('Approve, Hub status, Hub settings, Access, Collectors and Doctor are one step away, and following one closes More', async () => {
     const router = await showMore();
     const user = userEvent.setup({ document });
     await openByKeyboard(user);
     const links = [...panel()!.querySelectorAll('a')].map((link) => [
       link.getAttribute('href'),
-      link.querySelector('span')?.textContent,
+      link.querySelector('.font-semibold')?.textContent,
     ]);
     expect(links).toEqual([
+      ['/access/approve', 'Changes'],
       ['/hub', 'Hub status'],
       ['/hub/settings', 'Hub settings'],
+      ['/access', 'Access'],
       ['/collectors', 'Collectors'],
       ['/doctor', 'Doctor'],
     ]);
@@ -223,12 +228,11 @@ describe('this device in More', () => {
     async (choice, action, state) => {
       localStorage.setItem(APPEARANCE_KEY, choice);
       const onReload = mock(() => {});
-      show(
+      await showRouted(
         <UpdateContext value={state}>
           <DeviceRows onReload={onReload} />
         </UpdateContext>,
       );
-      await settle();
       const button = [...document.querySelectorAll('button')].find(
         (candidate) => candidate.textContent === action,
       );
@@ -273,8 +277,7 @@ describe('this device in More', () => {
       },
     });
     try {
-      show(<DeviceRows />);
-      await settle();
+      await showRouted(<DeviceRows />);
       await userEvent.setup({ document }).click(radio('Light'));
       expect(document.documentElement.className).toBe('light');
       expect(document.body.textContent).toContain('This page only');
@@ -282,4 +285,20 @@ describe('this device in More', () => {
       Object.defineProperty(globalThis, 'localStorage', saved!);
     }
   });
+
+  test.each([
+    ['Read only on this device', reader, true],
+    ['Allowed on this device', approvedAs('iPhone'), false],
+    ['No longer approved: read only', () => refusal(401, 'unauthorized'), true],
+    ['Can’t reach the Hub right now', () => refusal(502, 'hub_unreachable'), false],
+    ['Needs a newer Hub', () => refusal(404, 'unknown_operation'), false],
+  ] as const)(
+    'Changes reads "%s", and offers Approve only to a reader',
+    async (words, answer, offered) => {
+      await showRouted(<DeviceRows />, { answer });
+      expect(document.body.textContent).toContain(words);
+      const links = [...document.querySelectorAll('a')].map((link) => link.getAttribute('href'));
+      expect(links).toEqual(offered ? ['/access/approve'] : []);
+    },
+  );
 });

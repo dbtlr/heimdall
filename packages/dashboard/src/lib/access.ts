@@ -1,0 +1,272 @@
+import { CLIENT_GRANTS } from '@heimdall/schema';
+import type { ClientGrant } from '@heimdall/schema';
+
+import type { AccessChange, ChangeCursor, Issuer } from '../server/access-types.ts';
+import { formatDated, formatDateYear, formatSpanShort, localMonth, silenceLeft } from './time.ts';
+
+// The words of the Access page and of approving a browser.
+
+// The page's sections, in its order.
+export const ACCESS_SECTIONS = [
+  { key: 'devices', label: 'Devices' },
+  { key: 'clients', label: 'Clients' },
+  { key: 'changes', label: 'Recent changes' },
+] as const;
+
+export type AccessSection = (typeof ACCESS_SECTIONS)[number]['key'];
+
+const HUB_COMMAND_LINE = 'Hub command line';
+
+// Who approved a device or issued a code, in a table's cell.
+export const issuerName = (issuer: Issuer): string =>
+  issuer.kind === 'cli' ? HUB_COMMAND_LINE : issuer.name;
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+
+// When a device or a client last made a request, from the time the Hub stored.
+// It stores a use at most once an hour, so a stored time within the hour says
+// no more than that.
+export const lastUsed = (at: number | undefined, now: number): string => {
+  if (at === undefined) {
+    return 'Never';
+  }
+  return now - at < HOUR_MS ? 'In the last hour' : `${formatSpanShort(now - at)} ago`;
+};
+
+// `lastUsed` as a sentence's start: "Used 2 h ago", "Never used".
+export const lastUsedText = (at: number | undefined, now: number): string =>
+  at === undefined ? 'Never used' : `Used ${lastUsed(at, now).replace(/^In/u, 'in')}`;
+
+// A date that can be years old: "Today 14:02", "12 Dec 09:14", or
+// "3 Nov 2025" from another year.
+export const formatSince = (t: number, now: number, timeZone: string): string =>
+  localMonth(t, timeZone).year === localMonth(now, timeZone).year || now - t < DAY_MS
+    ? formatDated(t, now, timeZone)
+    : formatDateYear(t, timeZone);
+
+// Each grant by name, what it lets a client do after "may", and what that means.
+export const GRANT_WORDS: Record<ClientGrant, { does: string; hint: string; label: string }> = {
+  delivery_test: {
+    does: 'test alert delivery',
+    hint: 'Send a low-priority test message to the active channel.',
+    label: 'Test alert delivery',
+  },
+  pairing_codes: {
+    does: 'issue and withdraw Pairing codes',
+    hint: 'Includes replacement codes for paired Systems.',
+    label: 'Issue and withdraw Pairing codes',
+  },
+  silence: {
+    does: 'silence Systems',
+    hint: 'Start, replace and clear silences. Conditions still show.',
+    label: 'Silence Systems',
+  },
+  unpair: {
+    does: 'unpair Systems',
+    hint: 'Revokes a System’s token. Its history stays.',
+    label: 'Unpair Systems',
+  },
+};
+
+export const grantCount = (count: number) => `${String(count)} ${count === 1 ? 'grant' : 'grants'}`;
+
+// The grants a person changed and has not saved: whether the client should have
+// each one. It holds no other grant, so saving it never touches one that
+// somebody else changed meanwhile.
+export type GrantDraft = Readonly<Partial<Record<ClientGrant, boolean>>>;
+
+const draftOf = (draft: GrantDraft, keeps: (grant: ClientGrant) => boolean): GrantDraft =>
+  Object.fromEntries(Object.entries(draft).filter(([grant]) => isGrant(grant) && keeps(grant)));
+
+// What is left of a draft beside what the Hub holds.
+export const unsavedDraft = (saved: readonly ClientGrant[], draft: GrantDraft): GrantDraft =>
+  draftOf(draft, (grant) => draft[grant] !== saved.includes(grant));
+
+// The grants a client has once `draft` is applied to what the Hub holds.
+export const draftedGrants = (
+  saved: readonly ClientGrant[],
+  draft: GrantDraft,
+): readonly ClientGrant[] => [
+  ...saved.filter((grant) => draft[grant] !== false),
+  ...CLIENT_GRANTS.filter((grant) => draft[grant] === true && !saved.includes(grant)),
+];
+
+export const toggledDraft = (
+  saved: readonly ClientGrant[],
+  draft: GrantDraft,
+  grant: ClientGrant,
+): GrantDraft =>
+  unsavedDraft(saved, { ...draft, [grant]: !(draft[grant] ?? saved.includes(grant)) });
+
+const isGrant = (value: unknown): value is ClientGrant =>
+  typeof value === 'string' && Object.hasOwn(GRANT_WORDS, value);
+
+const LIST = new Intl.ListFormat('en', { type: 'conjunction' });
+
+const grantsIn = (value: unknown): string =>
+  LIST.format(
+    (Array.isArray(value) ? value : []).map((grant) =>
+      isGrant(grant) ? GRANT_WORDS[grant].does : String(grant),
+    ),
+  );
+
+const detailOf = (value: unknown, key: string): unknown =>
+  typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined;
+
+const textIn = (value: unknown, key: string): string | undefined => {
+  const text = detailOf(value, key);
+  return typeof text === 'string' ? text : undefined;
+};
+
+// What each operation did, by the names the Hub recorded.
+const DID: Record<string, (name: string, change: AccessChange) => string> = {
+  approve_device: (name) => `Device ${name} approved`,
+  clear_silence: (name) => `Silence on ${name} cleared`,
+  create_client: (name) => `Client ${name} added`,
+  issue_approval_code: () => 'Approval code issued',
+  issue_pairing_code: (name, { detail }) =>
+    `Pairing code issued for ${name}${detail?.replaced ? ', replacing the one waiting' : ''}`,
+  rename_device: (name, { detail }) =>
+    `Device ${textIn(detail, 'previousName') ?? ''} renamed to ${name}`,
+  replace_client_token: (name) => `Token of client ${name} replaced`,
+  revoke_client: (name) => `Client ${name} revoked`,
+  revoke_device: (name) => `Device ${name} revoked`,
+  set_client_grants: (name, { detail }) => {
+    const [added, removed] = [grantsIn(detail?.added), grantsIn(detail?.removed)];
+    return `Client ${name} ${[
+      ...(added === '' ? [] : [`may now ${added}`]),
+      ...(removed === '' ? [] : [`may no longer ${removed}`]),
+    ].join(', and ')}`;
+  },
+  set_silence: (name, { at, detail }) => {
+    const until = Date.parse(textIn(detail, 'until') ?? '');
+    const span = Number.isNaN(until) ? '' : ` for ${silenceLeft(at, until)}`;
+    return `${name} silenced${span}${detail?.replaced ? ', replacing its earlier silence' : ''}`;
+  },
+  test_delivery: () => 'Delivery test sent',
+  unpair_system: (name, { detail }) => {
+    const ended = [
+      ...(detail?.silence ? ['silence'] : []),
+      ...(detail?.pairingCode ? ['waiting Pairing code'] : []),
+    ];
+    return `${name} unpaired${ended.length === 0 ? '' : `, which ended its ${ended.join(' and ')}`}`;
+  },
+  withdraw_approval_code: () => 'Approval code withdrawn',
+  withdraw_pairing_code: (name) => `Pairing code withdrawn for ${name}`,
+};
+
+// The same operations as something a caller tried, after "tried to".
+const TRIED: Record<string, string> = {
+  clear_silence: 'clear a silence',
+  create_client: 'add a client',
+  issue_approval_code: 'issue an approval code',
+  issue_pairing_code: 'issue a Pairing code',
+  rename_device: 'rename a device',
+  replace_client_token: 'replace a client’s token',
+  revoke_client: 'revoke a client',
+  revoke_device: 'revoke a device',
+  set_client_grants: 'change a client’s grants',
+  set_silence: 'silence a System',
+  test_delivery: 'test alert delivery',
+  unpair_system: 'unpair a System',
+  withdraw_approval_code: 'withdraw an approval code',
+  withdraw_pairing_code: 'withdraw a Pairing code',
+};
+
+// An operation a later Hub added, as its own words: `set_widget` is "set widget".
+const spelled = (operation: string) => operation.replaceAll('_', ' ');
+
+const times = (count: number) => (count === 1 ? 'once' : `${String(count)} times`);
+
+const whatHappened = (change: AccessChange): string => {
+  const { count, operation, outcome, target } = change;
+  if (outcome === 'refused') {
+    return `Not allowed to ${TRIED[operation] ?? spelled(operation)}, tried ${times(count)} that day`;
+  }
+  const did = DID[operation]?.(target?.name ?? 'unknown', change);
+  if (outcome === 'applied') {
+    return did ?? `${spelled(operation)}${target?.name ? `: ${target.name}` : ''}`;
+  }
+  // Only a delivery test acts outside the Hub, so only it can end otherwise.
+  const subject = operation === 'test_delivery' ? 'Delivery test' : spelled(operation);
+  const [failed, unknown] =
+    operation === 'test_delivery'
+      ? ['not sent', 'may have been sent']
+      : ['did not go through', 'may have gone through'];
+  return `${subject} ${outcome === 'failed' ? failed : unknown}`;
+};
+
+// A change in plain words: what happened, why when it did not go through, and
+// who made it. A device's approval names whoever issued its code, since the
+// record's actor is the device itself.
+export const changeWords = (
+  change: AccessChange,
+): { by: string; reason: string | undefined; text: string } => {
+  const { actor, detail, operation, outcome, reason } = change;
+  const by =
+    operation === 'approve_device' && outcome === 'applied'
+      ? `with a code from ${textIn(detailOf(detail, 'issuedBy'), 'name') ?? `the ${HUB_COMMAND_LINE}`}`
+      : `by ${actor.name ?? `the ${HUB_COMMAND_LINE}`}`;
+  return {
+    by,
+    // A refusal's own words already say why.
+    reason: outcome === 'refused' ? undefined : (reason ?? undefined),
+    text: whatHappened(change),
+  };
+};
+
+// A page of changes in the address, and back.
+export const cursorText = ({ id, lastAt }: ChangeCursor) => `${String(lastAt)}-${id}`;
+
+export const readCursor = (text: unknown): ChangeCursor | undefined => {
+  const found = typeof text === 'string' ? /^(\d{1,15})-([1-9]\d{0,17})$/u.exec(text) : null;
+  const [, lastAt, id] = found ?? [];
+  return lastAt === undefined || id === undefined ? undefined : { id, lastAt: Number(lastAt) };
+};
+
+const BROWSERS: readonly (readonly [RegExp, string])[] = [
+  [/\bEdg(?:e|A|iOS)?\//u, 'Edge'],
+  [/\bOPR\//u, 'Opera'],
+  [/\b(?:Firefox|FxiOS)\//u, 'Firefox'],
+  [/\b(?:Chrome|CriOS)\//u, 'Chrome'],
+  [/\bSafari\//u, 'Safari'],
+];
+
+const MACHINES: readonly (readonly [RegExp, string])[] = [
+  [/\bMac OS X\b/u, 'Mac'],
+  [/\bWindows\b/u, 'Windows'],
+  [/\bCrOS\b/u, 'Chromebook'],
+  [/\bLinux\b/u, 'Linux'],
+];
+
+const named = (names: readonly (readonly [RegExp, string])[], userAgent: string) =>
+  names.find(([pattern]) => pattern.test(userAgent))?.[1];
+
+// A name to suggest for this browser, which the person can change. A phone or
+// tablet goes by its own name, with "app" for one opened from its home screen,
+// and a computer by its browser: "iPhone", "iPhone app", "Firefox on Linux".
+export const suggestedName = ({
+  isInstalled,
+  touchPoints,
+  userAgent,
+}: {
+  isInstalled: boolean;
+  touchPoints: number;
+  userAgent: string;
+}): string => {
+  const app = isInstalled ? ' app' : '';
+  if (/\biPhone\b/u.test(userAgent)) {
+    return `iPhone${app}`;
+  }
+  // An iPad says it is a Mac, and no Mac has a touch screen.
+  if (/\biPad\b/u.test(userAgent) || (/\bMacintosh\b/u.test(userAgent) && touchPoints > 1)) {
+    return `iPad${app}`;
+  }
+  if (/\bAndroid\b/u.test(userAgent)) {
+    return `Android${/\bMobile\b/u.test(userAgent) ? ' phone' : ' tablet'}${app}`;
+  }
+  const machine = named(MACHINES, userAgent);
+  const browser = named(BROWSERS, userAgent) ?? 'Browser';
+  return `${browser}${machine === undefined ? '' : ` on ${machine}`}${app}`;
+};

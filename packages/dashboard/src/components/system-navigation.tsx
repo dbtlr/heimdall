@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
+import type { ReactNode } from 'react';
 
 import { statusWord } from '../lib/lane.ts';
 import { contentFrame } from '../lib/layout.ts';
@@ -76,14 +77,17 @@ function ChipMark({ isCurrent, system }: { isCurrent: boolean; system: SystemNav
 
 // The System's local navigation stays visible: its name and status, a chip for
 // each System to switch to, and its tabs. Switching Systems keeps the tab,
-// range and chart layouts, and drops the sample.
+// range and chart layouts, and drops the sample. `action` ends the title's row,
+// and can take a row of its own on a phone.
 export function SystemNavigationHeader({
+  action,
   current,
   layouts = {},
   range,
   systems,
   tab,
 }: {
+  action?: ReactNode;
   current: string;
   layouts?: Partial<Pick<SystemSearch, ChartGroup>>;
   range: Range;
@@ -97,10 +101,11 @@ export function SystemNavigationHeader({
     activePill.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [current]);
   return (
-    // Under the top bar, it sticks below the strip that paints the status area.
-    <header className="sticky top-[max(6px,env(safe-area-inset-top))] z-20 border-b bg-background sm:pointer-fine:top-[env(safe-area-inset-top)]">
+    // Under the top bar, it sticks below the strip that paints the status area. On
+    // a short viewport, such as a zoomed one, it would cover the page, so it scrolls.
+    <header className="tall:sticky top-[max(6px,env(safe-area-inset-top))] z-20 border-b bg-background sm:pointer-fine:top-[env(safe-area-inset-top)]">
       <div className={contentFrame('wide')}>
-        <div className="flex min-h-14 items-center gap-3">
+        <div className="flex min-h-14 flex-wrap items-center gap-x-3">
           <Link
             className="flex min-h-11 shrink-0 items-center text-base text-muted-foreground lg:hidden"
             to="/"
@@ -119,6 +124,7 @@ export function SystemNavigationHeader({
               {statusLabel(selected)}
             </span>
           )}
+          {action}
         </div>
         <nav
           aria-label="Systems"

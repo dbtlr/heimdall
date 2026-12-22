@@ -1,4 +1,5 @@
 import { Link } from '@tanstack/react-router';
+import { useRef } from 'react';
 import type { ReactNode } from 'react';
 
 import {
@@ -9,9 +10,9 @@ import {
   leadReason,
   rowDetail,
   rowStatus,
-  selectedCollector,
+  systemNamed,
 } from '../lib/collectors.ts';
-import type { CollectorGroup } from '../lib/collectors.ts';
+import type { CollectorGroup, Selection } from '../lib/collectors.ts';
 import { agoText } from '../lib/hub-passes.ts';
 import type { Phrase } from '../lib/phrase.ts';
 import { offsetText, sizeText } from '../lib/size.ts';
@@ -19,11 +20,14 @@ import { formatSpanShort } from '../lib/time.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
 import { cn } from '../lib/utils.ts';
 import type { CollectorUsage } from '../server/collector-usage-types.ts';
-import type { CollectorRow, CollectorsRead } from '../server/collectors-types.ts';
+import type { CollectorRow, CollectorsRead, NewSystemCode } from '../server/collectors-types.ts';
 import { CollectorUsageSection } from './collector-usage.tsx';
 import { PhraseText } from './date-time.tsx';
 import { EmptyFleetScene } from './fleet-scenes.tsx';
+import { PairingCodeSection, useNewSystem, usePairingCodes } from './pairing-codes.tsx';
+import type { PairingCodes } from './pairing-codes.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
+import { UnpairedLine, UnpairSystem, useUnpairing } from './unpair-system.tsx';
 
 // The anchor of a Collector's row, which the phone's way back names, so
 // returning from a Collector puts focus back on its row.
@@ -35,19 +39,18 @@ const ROW = 'grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.
 const expiresIn = (expiresAt: number, now: number) =>
   `expires in ${formatSpanShort(Math.max(0, expiresAt - now))}`;
 
-// One Collector in the list: a link that selects it, with its name and
-// evidence on the left and its status and version on the right.
-function CollectorListRow({
-  now,
-  row,
+// One System in the list: a link that selects it, with its name and what
+// `children` say of it.
+function ListRow({
+  children,
+  name,
   selected,
 }: {
-  now: number;
-  row: CollectorRow;
+  children: ReactNode;
+  name: string;
   selected: boolean;
 }) {
   const wide = useDesktopWide();
-  const { mark, words } = rowStatus(row, now);
   return (
     <li className="border-t">
       <Link
@@ -59,44 +62,85 @@ function CollectorListRow({
           'min-h-11 border-l-2 border-l-transparent hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
           selected && 'lg:border-l-select lg:bg-select/15',
         )}
-        id={collectorAnchor(row.name)}
+        id={collectorAnchor(name)}
         // A phone opens the Collector as its own view, from the top; desktop
         // keeps the list where it was beside the inspector.
         resetScroll={wide !== true}
         // The process chart's range and the viewer's zone stay as they were.
-        search={(previous) => ({ ...previous, system: row.name })}
+        search={(previous) => ({ ...previous, system: name })}
         to="/collectors"
       >
         <span
           className={cn('text-sm wrap-anywhere text-foreground', selected && 'lg:font-semibold')}
         >
-          {row.name}
+          {name}
         </span>
-        <span className="text-right text-[13px]">
-          <StatusLabel mark={mark}>
-            <PhraseText phrase={words} />
-          </StatusLabel>
-        </span>
-        <span className="text-xs text-muted-foreground">
-          <PhraseText phrase={rowDetail(row, now)} />
-        </span>
-        <span className="text-right font-mono text-xs text-muted-foreground">
-          {row.version ?? (row.pairedAt === undefined ? '' : 'version unknown')}
-        </span>
+        {children}
       </Link>
     </li>
   );
 }
 
-function Group({
-  group,
+// A Collector's row: its evidence on the left, its status and version on the right.
+function CollectorListRow({
+  now,
+  row,
+  selected,
+}: {
+  now: number;
+  row: CollectorRow;
+  selected: boolean;
+}) {
+  const { mark, words } = rowStatus(row, now);
+  return (
+    <ListRow name={row.name} selected={selected}>
+      <span className="text-right text-[13px]">
+        <StatusLabel mark={mark}>
+          <PhraseText phrase={words} />
+        </StatusLabel>
+      </span>
+      <span className="text-xs text-muted-foreground">
+        <PhraseText phrase={rowDetail(row, now)} />
+      </span>
+      <span className="text-right font-mono text-xs text-muted-foreground">
+        {row.version ?? (row.pairedAt === undefined ? '' : 'version unknown')}
+      </span>
+    </ListRow>
+  );
+}
+
+// A row for a System that waits on its code: new, or unpaired with history.
+function CodeListRow({
+  code,
+  hasHistory,
   now,
   selected,
 }: {
-  group: CollectorGroup;
+  code: NewSystemCode;
+  hasHistory: boolean;
   now: number;
+  selected: boolean;
+}) {
+  return (
+    <ListRow name={code.system} selected={selected}>
+      <span className="text-right text-[13px]">{expiresIn(code.expiresAt, now)}</span>
+      <span className="text-xs text-muted-foreground">
+        {hasHistory ? 'Unpaired, history kept' : 'New System'}
+      </span>
+    </ListRow>
+  );
+}
+
+function Group({
+  group,
+  read,
+  selected,
+}: {
+  group: CollectorGroup;
+  read: CollectorsRead;
   selected: string | undefined;
 }) {
+  const { now } = read;
   const id = `collectors-${group.key}`;
   return (
     <section aria-labelledby={id}>
@@ -106,10 +150,13 @@ function Group({
       <ul>
         {group.key === 'codes'
           ? group.codes.map((code) => (
-              <li className={cn(ROW, 'min-h-11 border-t')} key={code.system}>
-                <span className="text-sm wrap-anywhere">{code.system}</span>
-                <span className="text-right text-[13px]">{expiresIn(code.expiresAt, now)}</span>
-              </li>
+              <CodeListRow
+                code={code}
+                hasHistory={systemNamed(read, code.system).row !== undefined}
+                key={code.system}
+                now={now}
+                selected={code.system === selected}
+              />
             ))
           : group.rows.map((row) => (
               <CollectorListRow
@@ -125,6 +172,21 @@ function Group({
 }
 
 type Step = { label: string; value: Phrase; done: boolean };
+
+// The step of a code that waits for a System without a token. `isHere` is
+// whether the page still shows the code itself.
+const codeStep = (
+  { expiresAt }: NewSystemCode,
+  { isHere, now }: { isHere: boolean; now: number },
+): Step => ({
+  done: false,
+  label: 'Pairing code',
+  value: [
+    `Waiting, ${expiresIn(expiresAt, now)}, at `,
+    { at: expiresAt, format: 'clock' },
+    isHere ? '.' : '. The code was shown once.',
+  ],
+});
 
 // The current pairing's steps, oldest first, with a waiting replacement last.
 const stepsOf = (row: CollectorRow, now: number): Step[] => {
@@ -283,29 +345,54 @@ function Reason({ now, row }: { now: number; row: CollectorRow }) {
 // Each part of the inspector: a card of its own on a phone, and from 1024 px
 // a part of the one card, under a rule.
 const PART =
-  'rounded-xl border card-surface lg:rounded-none lg:border-0 lg:border-t lg:bg-transparent';
+  'rounded-xl border card-surface lg:rounded-none lg:border-0 lg:border-t lg:bg-transparent lg:bg-none lg:shadow-none';
 
-// The selected Collector. From 1024 px it is a card beside the list; below,
-// it is the page, with a way back to the list. Later sections, such as the
-// Collector's own process, follow the facts as `children`, a card of their
+// The status of the System on a phone, where its row is out of sight.
+function InspectorStatus({ now, row }: { now: number; row: CollectorRow | undefined }) {
+  const { mark, words } =
+    row === undefined ? { mark: 'unknown' as const, words: ['Not paired'] } : rowStatus(row, now);
+  return (
+    <p className="text-sm lg:hidden">
+      <StatusLabel mark={mark}>
+        <PhraseText phrase={words} />
+      </StatusLabel>
+    </p>
+  );
+}
+
+// The selected System: its Collector, the code it waits on, or both. From
+// 1024 px it is a card beside the list; below, it is the page, with a way back
+// to the list. Its Pairing code follows the timeline. Later sections, such as
+// the Collector's own process, follow the facts as `children`, a card of their
 // own on a phone.
-export function CollectorInspector({
+function CollectorInspector({
   children,
-  now,
-  row,
+  codes,
+  read,
+  shown: { code, name, row },
+  unpairing,
 }: {
   children?: ReactNode;
-  now: number;
-  row: CollectorRow;
+  codes: PairingCodes;
+  read: CollectorsRead;
+  shown: Selection;
+  unpairing: ReturnType<typeof useUnpairing>;
 }) {
-  const { mark, words } = rowStatus(row, now);
-  const headingId = `collector-heading-${row.name}`;
+  const { now } = read;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const headingId = `collector-heading-${name}`;
+  const steps = [
+    ...(row === undefined ? [] : stepsOf(row, now)),
+    ...(code === undefined
+      ? []
+      : [codeStep(code, { isHere: codes.notes.waiting?.shown !== undefined, now })]),
+  ];
   return (
     <section aria-labelledby={headingId}>
       <div className="lg:hidden">
         <Link
           className="flex min-h-11 items-center text-sm text-link"
-          hash={collectorAnchor(row.name)}
+          hash={collectorAnchor(name)}
           to="/collectors"
         >
           ‹ Collectors
@@ -313,33 +400,71 @@ export function CollectorInspector({
       </div>
       <div className="lg:rounded-xl lg:border lg:card-surface">
         <header className="flex flex-wrap items-center justify-between gap-x-4 lg:px-5 lg:pt-2">
-          <h2 className="text-2xl font-semibold wrap-anywhere lg:text-base" id={headingId}>
-            {row.name}
+          <h2
+            className={cn(
+              'rounded-sm text-2xl font-semibold wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-4 lg:text-base',
+              row === undefined && 'lg:py-3',
+            )}
+            id={headingId}
+            ref={heading}
+            tabIndex={-1}
+          >
+            {name}
           </h2>
-          <OpenSystem name={row.name} />
+          {row !== undefined && <OpenSystem name={name} />}
         </header>
-        <div className="space-y-1 pb-3 lg:px-5">
-          <p className="text-sm lg:hidden">
-            <StatusLabel mark={mark}>
-              <PhraseText phrase={words} />
-            </StatusLabel>
-          </p>
-          <Reason now={now} row={row} />
-          {collectorState(row, now) === 'awaiting' && row.lastSeenAt !== undefined && (
-            <p className="text-[13px] text-muted-foreground">
-              Last seen moves with any request under the token, but no Report has been accepted
-              since pairing.
-            </p>
-          )}
+        <div className="pb-3 lg:px-5">
+          <div className="space-y-1">
+            <InspectorStatus now={now} row={row} />
+            {row !== undefined && <Reason now={now} row={row} />}
+            {row !== undefined &&
+              collectorState(row, now) === 'awaiting' &&
+              row.lastSeenAt !== undefined && (
+                <p className="text-[13px] text-muted-foreground">
+                  Last seen moves with any request under the token, but no Report has been accepted
+                  since pairing.
+                </p>
+              )}
+          </div>
+          <UnpairedLine last={unpairing.last} read={read} />
         </div>
         <div className={PART}>
-          <div className="pt-2">
-            <Timeline steps={stepsOf(row, now)} />
-          </div>
-          <Facts now={now} row={row} />
+          {steps.length > 0 && (
+            <div className="pt-2">
+              <Timeline steps={steps} />
+            </div>
+          )}
+          <PairingCodeSection
+            codes={codes}
+            heading={heading}
+            isFirst={steps.length === 0}
+            isLast={row === undefined}
+            key={name}
+            read={read}
+            system={name}
+          />
+          {row !== undefined && <Facts now={now} row={row} />}
         </div>
         {children !== undefined && children !== false && (
           <div className={cn(PART, 'mt-3 lg:mt-0')}>{children}</div>
+        )}
+        {row !== undefined && (
+          <UnpairSystem
+            card={PART}
+            heading={heading}
+            key={name}
+            now={now}
+            onConfirm={async (pairingId) => {
+              await codes.select(name, { isOpening: false });
+              const sent = await unpairing.unpair(name, pairingId);
+              // The question can leave with the pairing, and focus with it.
+              if (sent.kind === 'done' && document.activeElement === document.body) {
+                heading.current?.focus();
+              }
+              return sent;
+            }}
+            row={row}
+          />
         )}
       </div>
     </section>
@@ -366,14 +491,22 @@ export function CollectorsContent({
   selected: string | undefined;
 }) {
   const groups = collectorGroups(read);
-  const row = selectedCollector(groups, selected);
-  // On a phone, the list shows until a Collector is chosen.
-  const detail = row !== undefined && row.name === selected;
-  if (read.collectors.length === 0 && read.newSystemCodes.length === 0) {
+  const unpairing = useUnpairing(selected);
+  const codes = usePairingCodes(read, { selected, unpaired: unpairing.last?.system });
+  const newSystem = useNewSystem(read, codes);
+  const { system } = codes;
+  const shown = system === undefined ? undefined : systemNamed(read, system);
+  // On a phone, the list shows until a System is chosen.
+  const detail = system !== undefined && system === selected;
+  if (system === undefined && read.collectors.length === 0 && read.newSystemCodes.length === 0) {
     return (
       <>
         <BackToMore />
-        <h1 className="pt-1 pb-4 text-2xl font-semibold lg:pt-6">Collectors</h1>
+        <div className="flex flex-col justify-between gap-x-4 lg:flex-row">
+          <h1 className="pt-1 pb-4 text-2xl font-semibold lg:pt-6">Collectors</h1>
+          {newSystem.trigger}
+        </div>
+        {newSystem.form !== undefined && <div className="max-w-xl pb-4">{newSystem.form}</div>}
         <EmptyFleetScene empty={{ kind: 'setup' }} heading="h2" />
       </>
     );
@@ -381,30 +514,41 @@ export function CollectorsContent({
   return (
     <>
       {!detail && <BackToMore />}
-      <div className={cn(detail && 'max-lg:sr-only')}>
-        <h1 className="pt-1 pb-2 text-2xl font-semibold lg:pt-6">Collectors</h1>
-        <p className="mb-5 max-w-[80ch] text-sm text-muted-foreground">{collectorsSummary(read)}</p>
+      <div className="flex flex-col justify-between gap-x-4 lg:flex-row lg:items-start">
+        <div className={cn(detail && 'max-lg:sr-only')}>
+          <h1 className="pt-1 pb-2 text-2xl font-semibold lg:pt-6">Collectors</h1>
+          <p className="mb-5 max-w-[80ch] text-sm text-muted-foreground">
+            {collectorsSummary(read)}
+          </p>
+        </div>
+        <div className={cn('contents', detail && 'max-lg:hidden')}>{newSystem.trigger}</div>
       </div>
-      <div className="grid items-start gap-4 lg:grid-cols-2">
+      {/* The form stands above the inspector, and on a phone above the list. */}
+      <div className="grid items-start gap-4 lg:grid-cols-2 lg:grid-rows-[auto_1fr]">
+        {newSystem.form !== undefined && (
+          <div className={cn('lg:col-start-2', detail && 'max-lg:hidden')}>{newSystem.form}</div>
+        )}
         <div
           className={cn(
-            'overflow-hidden rounded-xl border card-surface [&_section:first-child>ul>li:first-child]:border-t',
+            'overflow-hidden rounded-xl border card-surface lg:col-start-1 lg:row-span-2 lg:row-start-1 [&_section:first-child>ul>li:first-child]:border-t',
             detail && 'max-lg:hidden',
           )}
         >
           {groups.map((group) => (
-            <Group group={group} key={group.key} now={read.now} selected={row?.name} />
+            <Group group={group} key={group.key} read={read} selected={system} />
           ))}
         </div>
-        {row === undefined ? (
-          <p className="hidden text-sm text-muted-foreground lg:block">
-            No System is paired yet. A System appears here once its Collector redeems its code.
-          </p>
-        ) : (
-          <div className={cn(!detail && 'max-lg:hidden')}>
-            <CollectorInspector now={read.now} row={row}>
-              {read.usage?.name === row.name && (
-                <CollectorUsageSection row={row} usage={read.usage} />
+        {shown !== undefined && (
+          <div
+            className={cn(
+              'lg:col-start-2',
+              newSystem.form === undefined && 'lg:row-span-2',
+              !detail && 'max-lg:hidden',
+            )}
+          >
+            <CollectorInspector codes={codes} read={read} shown={shown} unpairing={unpairing}>
+              {shown.row !== undefined && read.usage?.name === shown.name && (
+                <CollectorUsageSection row={shown.row} usage={read.usage} />
               )}
             </CollectorInspector>
           </div>

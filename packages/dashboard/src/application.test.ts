@@ -278,6 +278,7 @@ test('serve sends pages as no-cache and failed answers as no-store, so a reload 
       },
     };
     const seen: Record<string, string | null> = {};
+    const unframed: string[] = [];
     const answers: Record<string, { body: string; probe: string | null; status: number }> = {};
 
     await invoke(['serve', '--port', '0'], {
@@ -296,6 +297,9 @@ test('serve sends pages as no-cache and failed answers as no-store, so a reload 
           ].map(async (path) => {
             const response = await fetch(new URL(path, url));
             seen[path] = response.headers.get('cache-control');
+            if (response.headers.get('content-security-policy') === "frame-ancestors 'none'") {
+              unframed.push(path);
+            }
             answers[path] = {
               body: await response.text(),
               probe: response.headers.get('x-probe'),
@@ -315,6 +319,8 @@ test('serve sends pages as no-cache and failed answers as no-store, so a reload 
       '/more': 'no-cache',
       '/upper': 'no-cache',
     });
+    // Every page refuses to be framed, whatever its caching or status.
+    expect(unframed.toSorted()).toEqual(['/assets/gone-abc.js', '/cached-page', '/more', '/upper']);
     // A rewritten answer keeps its status, body, and other headers.
     expect(answers['/more']).toEqual({ body: '<!doctype html>', probe: 'kept', status: 203 });
     expect(answers['/broken']).toEqual({ body: 'Error', probe: null, status: 500 });

@@ -10,7 +10,6 @@ import { RangePicker } from '../components/range-picker.tsx';
 import { RecordedPanel } from '../components/recorded-panel.tsx';
 import { SampleInspector } from '../components/sample-inspector.tsx';
 import { SampleSheet } from '../components/sample-sheet.tsx';
-import { SilenceBanner } from '../components/silence-line.tsx';
 import { SystemActivity } from '../components/system-activity.tsx';
 import { SystemCharts } from '../components/system-charts.tsx';
 import { SystemFacts } from '../components/system-facts.tsx';
@@ -18,6 +17,11 @@ import { SystemGlance } from '../components/system-glance.tsx';
 import { SystemNavigationHeader } from '../components/system-navigation.tsx';
 import { SystemMaintenance, SystemOpenConditions } from '../components/system-open-conditions.tsx';
 import { SystemOverview } from '../components/system-overview.tsx';
+import {
+  SilenceAlertsButton,
+  SystemSilence,
+  SystemSilenceProvider,
+} from '../components/system-silence.tsx';
 import { UnpairedBanner } from '../components/unpaired-banner.tsx';
 import { spanHolding } from '../lib/bucket-edges.ts';
 import { headerLine } from '../lib/detail.ts';
@@ -233,6 +237,7 @@ function SystemPage() {
   const { phone, wide } = shownLayouts(useDesktopWide());
   const navigationHeader = (
     <SystemNavigationHeader
+      action={<SilenceAlertsButton />}
       current={detail.name}
       layouts={{ cpuMemory: search.cpuMemory, harnesses: search.harnesses }}
       range={detail.range}
@@ -243,18 +248,18 @@ function SystemPage() {
   // A paired System the Hub has never heard from has no tab to show yet.
   if (detail.paired && detail.lastSeenAt === undefined) {
     return (
-      <>
+      <SystemSilenceProvider detail={detail}>
         {navigationHeader}
         <main className={`${contentFrame('wide')} pb-8`}>
           <p className="py-3 text-sm text-muted-foreground">{header.lead}</p>
-          <SilenceBanner now={detail.now} until={detail.silence?.until} />
+          <SystemSilence />
           <EmptyFleetScene
             current={detail.name}
             empty={{ kind: 'waiting', names: [detail.name] }}
             heading="h2"
           />
         </main>
-      </>
+      </SystemSilenceProvider>
     );
   }
   const inspectedAt = bucket?.t ?? sample?.t;
@@ -268,7 +273,7 @@ function SystemPage() {
     }
   };
   return (
-    <>
+    <SystemSilenceProvider detail={detail}>
       {navigationHeader}
       <main className={`${contentFrame('wide')} pb-8`}>
         <p className="py-3 text-sm text-muted-foreground">
@@ -276,7 +281,7 @@ function SystemPage() {
           <PhraseText phrase={header.tail} />
         </p>
         {!detail.paired && <UnpairedBanner name={detail.name} />}
-        <SilenceBanner now={detail.now} until={detail.silence?.until} />
+        <SystemSilence />
         {overview && wide && (
           <div className="hidden lg:block">
             <SystemOverview
@@ -359,6 +364,6 @@ function SystemPage() {
           )}
         </SampleSheet>
       )}
-    </>
+    </SystemSilenceProvider>
   );
 }

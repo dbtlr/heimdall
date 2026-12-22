@@ -8,9 +8,8 @@ import { parseConditionLimits } from './condition-limits.ts';
 import { evaluateConditions } from './evaluate-conditions.ts';
 import { judgeHotProcessConditions } from './hot-process-conditions.ts';
 import type { HotProcessFacts } from './hot-process-conditions.ts';
-import { unpair } from './pairing.ts';
 import { SYSTEM_CONDITION_THRESHOLDS } from './system-conditions.ts';
-import { NOW, push, report, startHub, storeToken } from './testing/hub.ts';
+import { NOW, push, report, startHub, storeToken, unpair } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 import { startTestServer } from './testing/postgres.ts';
 

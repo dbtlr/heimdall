@@ -1,10 +1,10 @@
 ---
-description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, to silence a System's alerts, to test alert delivery, and to issue Pairing codes."
+description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, to silence a System's alerts, to test alert delivery, to issue Pairing codes, and to unpair a System."
 ---
 
 # Let an agent read fleet health and Session costs
 
-Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each read uses one snapshot. An agent that you [grant it](#give-the-agent-its-own-identity) can also silence a System’s alerts, test alert delivery, or issue a Pairing code. The agent needs no database role and no push to parse.
+Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each read uses one snapshot. An agent that you [grant it](#give-the-agent-its-own-identity) can also silence a System’s alerts, test alert delivery, issue a Pairing code, or unpair a System. The agent needs no database role and no push to parse.
 
 The dashboard serves a Model Context Protocol (MCP) server at `/mcp`. The agent's Harness starts each request, and the dashboard reads the Hub's database to answer.
 
@@ -18,7 +18,7 @@ flowchart TD
     H -->|Sends the test message| N[ntfy]
 ```
 
-Every tool only reads, except `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, and `withdraw_pairing_code`. The Hub decides whether the agent may use those five. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
+Every tool only reads, except `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, and `unpair_system`. The Hub decides whether the agent may use those six. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
 
 ## Before you start
 
@@ -58,7 +58,8 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
       { "name": "clear_silence" },
       { "name": "test_delivery" },
       { "name": "issue_pairing_code" },
-      { "name": "withdraw_pairing_code" }
+      { "name": "withdraw_pairing_code" },
+      { "name": "unpair_system" }
     ]
   },
   "jsonrpc": "2.0",
@@ -106,9 +107,9 @@ Another Harness takes the same address in its own MCP configuration. Choose the 
 
 ## Give the agent its own identity
 
-Reading needs no token, so skip this section unless the agent should silence alerts, test their delivery, or issue Pairing codes. The read tools ignore the token. Creating a client needs the dashboard’s **Access** page, which ships in the same release as these tools.
+Reading needs no token, so skip this section unless the agent should silence alerts, test their delivery, issue Pairing codes, or unpair Systems. The read tools ignore the token. Creating a client needs a browser that is an [approved device](../hosting/approve-devices.md).
 
-1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it only what it needs from `silence`, `delivery_test`, and `pairing_codes`.
+1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it only what it needs from `silence`, `delivery_test`, `pairing_codes`, and `unpair`.
 2. **On the agent’s System**, put the token in the `HEIMDALL_CLIENT_TOKEN` environment variable of the account that runs the Harness.
 3. If you already added the server, remove it.
 
@@ -190,7 +191,7 @@ A silence holds alert messages for one paired System. Its Conditions stay visibl
 
 `clear_silence` takes the `id` of one silence, so it cannot end a newer one. If `change` is null, that silence had already ended or was replaced. Read `fleet_health` again to see whether another one holds.
 
-A failed change returns a tool error with a `code`.
+If the Hub refuses a change or does not answer, the tool error has a `code`. An input that the tool does not accept, such as a wrong duration, returns one plain sentence instead.
 
 | `code` | What to do |
 | --- | --- |
@@ -231,6 +232,22 @@ A Pairing code lets one Collector report as the System it names. First [give the
 On the new System, you or the agent [redeems the code](../collectors/pair.md#pair-the-collector). If `paired` in the answer is true, the System’s Collector keeps reporting until then. Ask the agent to check `collectors` first, because a new code replaces one that somebody else issued.
 
 A withdrawal takes the `id` of one code, so it cannot end a newer code or a working token. If `change` is null, that code had expired, or was withdrawn or replaced. If the `code` is `conflict`, a Collector already used it. For `forbidden`, grant `pairing_codes` to this client. The other errors are those of a [silence](#silence-alerts-during-maintenance). Read `collectors` after an unknown outcome.
+
+## Unpair a System
+
+Unpairing cuts a System off from the Hub and keeps its history. First [give the agent its own identity](#give-the-agent-its-own-identity) with the `unpair` grant. **The System’s token stops working at once.** Only a new Pairing code connects it again, and issuing one needs the separate `pairing_codes` grant.
+
+| Ask the agent | Tool | Example arguments |
+| --- | --- | --- |
+| Which pairing does `laptop-1` have? | `collectors` | `{"system":"laptop-1"}` |
+| End that pairing | `unpair_system` | `{"id":"9"}` |
+| What did `laptop-1` last report? | `system_vitals` | `{"system":"laptop-1"}` |
+
+`unpair_system` takes `pairingId` from `collectors`, never a name, so it cannot end a newer pairing. It also withdraws the System’s waiting code, ends its silence, and closes its open alert deliveries without a message. Its Conditions stay, so `fleet_health` can still count one at alert. `change.detail` names the code and the silence. If `change` is null, that pairing had already ended or was replaced.
+
+Two things need a person or another tool. The Collector keeps running until someone [uninstalls it on the System](../hosting/maintenance.md#retire-a-system), and only the Hub’s command line can [delete the history](../hosting/maintenance.md#delete-a-retired-systems-history).
+
+For `forbidden`, grant `unpair` to this client. The other errors are those of a [silence](#silence-alerts-during-maintenance). Read `collectors` after an unknown outcome.
 
 ## Investigate one System
 

@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 
-import { unpair } from './pairing.ts';
 import {
   issue,
   issueCode,
@@ -11,6 +10,7 @@ import {
   redeem,
   report,
   startHub,
+  unpair,
 } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 
@@ -221,7 +221,7 @@ test("unpairing revokes only that System's token and keeps its history", async (
   await using h = await startHub();
   await push(h.hub, report('laptop-1', [NOW]), { token: 'laptop-token' });
 
-  expect(await unpair(h.db.sql, 'laptop-1')).toEqual({ revoked: true, withdrawn: false });
+  expect(await unpair(h.db.sql, 'laptop-1')).toMatchObject({ kind: 'unpaired' });
 
   expect((await push(h.hub, report('laptop-1', [NOW]), { token: 'laptop-token' })).status).toBe(
     403,
@@ -239,9 +239,9 @@ test('unpairing withdraws a pending code and is a no-op for an unpaired System',
   await using h = await startHub();
   const code = await issue(h, 'desktop-1');
 
-  expect(await unpair(h.db.sql, 'desktop-1')).toEqual({ revoked: false, withdrawn: true });
+  expect(await unpair(h.db.sql, 'desktop-1')).toMatchObject({ kind: 'withdrawn' });
   await expectFailure(await redeem(h.hub, { code }));
-  expect(await unpair(h.db.sql, 'desktop-1')).toEqual({ revoked: false, withdrawn: false });
+  expect(await unpair(h.db.sql, 'desktop-1')).toEqual({ kind: 'gone' });
 });
 
 test('issuing and redeeming clear away expired codes', async () => {

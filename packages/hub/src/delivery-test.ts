@@ -58,8 +58,8 @@ export const startDeliveryTest = async (
 };
 
 // What came of a send. `reason` is for the change record, and `error` is what
-// stopped it as the sender words it. Neither holds the topic, the token, or the
-// server's address.
+// stopped it as the sender words it. Neither holds the topic or the token, and
+// only `error` can name the server's host.
 export type TestResult =
   | { error: string; outcome: 'failed' | 'unknown'; reason: string }
   | { outcome: 'applied'; reason: null };

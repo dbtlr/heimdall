@@ -20,7 +20,7 @@ Reading needs no credential on the trusted network and gives no authority to mak
 
 The Hub alone enforces permission for that API, in the transaction that makes the change. Provisioners call the Hub directly. The dashboard forwards a browser’s change or an MCP client’s call with that caller’s own credential, and never writes to the database. Hiding a control is not enforcement. Browsers send cookies unprompted, so the dashboard also checks that a browser’s change came from its own pages.
 
-The Hub records who made each change, what it was, its target, when, and the outcome. A change affects Hub state only and never instructs a Collector. An approval code and a Pairing code cannot stand in for each other.
+The Hub records who made each change, what it was, its target, when, and the outcome. A change affects Hub state only, except a delivery test, which sends one message through the Hub’s own channel. No change instructs a Collector. An approval code and a Pairing code cannot stand in for each other.
 
 ## What stays private
 

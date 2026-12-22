@@ -1,7 +1,7 @@
 import { OPERATOR_PATH } from '@heimdall/schema';
 
 // The cookie that holds an approved device's token. Its name says whether it
-// was set over HTTPS, so renewing or deleting it needs no other word on that.
+// was set over HTTPS, so renewing it needs no other word on that.
 const SECURE_NAME = '__Secure-heimdall-device';
 const PLAIN_NAME = 'heimdall-device';
 

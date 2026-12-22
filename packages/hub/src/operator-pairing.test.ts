@@ -213,8 +213,9 @@ test('a client issues and withdraws codes only with the pairing_codes grant', as
 });
 
 // What can meet on one System that is paired and has a code waiting, and what
-// each answers.
-type Act = 'redeem' | 'replace' | 'unpair' | 'withdraw';
+// each answers. `end` unpairs over the API and names the pairing it ends;
+// `unpair` is the CLI's, which names the System.
+type Act = 'end' | 'redeem' | 'replace' | 'unpair' | 'withdraw';
 
 // Runs `first` and `second` on laptop-1's waiting code so that both wait for
 // its row, in that order. Answers what each said, and what was left: the tokens
@@ -223,8 +224,16 @@ const meet = async (first: Act, second: Act) => {
   await using h = await startHub();
   const { token } = await approveDevice(h, 'Desk Firefox');
   const { pairingCode } = await issueBy(h, token);
+  const [pairing] = await h.db.sql`
+    SELECT id::text FROM paired_systems WHERE system = 'laptop-1'`;
   let rotated: string | undefined;
   const acts: Record<Act, () => Promise<string>> = {
+    end: async () => {
+      const { body } = await answerOf(
+        operate(h.hub, ['DELETE', `/pairings/${pairing.id}`], { token }),
+      );
+      return body.change === null ? 'gone' : 'done';
+    },
     redeem: async () => {
       rotated = await tokenOf(redeem(h.hub, { code: pairingCode.code }));
       return rotated === undefined ? 'refused' : 'done';
@@ -233,7 +242,7 @@ const meet = async (first: Act, second: Act) => {
       await issueBy(h, token);
       return 'done';
     },
-    unpair: async () => JSON.stringify(await unpair(h.db.sql, 'laptop-1')),
+    unpair: async () => (await unpair(h.db.sql, 'laptop-1')).kind,
     withdraw: async () => {
       const { body, status } = await answerOf(remove(h, token, pairingCode.id));
       if (status !== 200) {
@@ -274,9 +283,6 @@ const meet = async (first: Act, second: Act) => {
   };
 };
 
-const BOTH = '{"revoked":true,"withdrawn":true}';
-const TOKEN_ONLY = '{"revoked":true,"withdrawn":false}';
-
 test.each([
   ['withdraw', 'replace', ['done', 'done'], ['new'], ['old']],
   ['replace', 'withdraw', ['done', 'gone'], ['new'], ['old']],
@@ -284,12 +290,18 @@ test.each([
   ['redeem', 'withdraw', ['done', 'conflict'], [], ['new']],
   ['replace', 'redeem', ['done', 'refused'], ['new'], ['old']],
   ['redeem', 'replace', ['done', 'done'], ['new'], ['new']],
-  ['withdraw', 'unpair', ['done', TOKEN_ONLY], [], []],
-  ['unpair', 'withdraw', [BOTH, 'gone'], [], []],
-  ['redeem', 'unpair', ['done', TOKEN_ONLY], [], []],
-  ['unpair', 'redeem', [BOTH, 'refused'], [], []],
-  ['replace', 'unpair', ['done', BOTH], [], []],
-  ['unpair', 'replace', [BOTH, 'done'], ['new'], []],
+  ['withdraw', 'unpair', ['done', 'unpaired'], [], []],
+  ['unpair', 'withdraw', ['unpaired', 'gone'], [], []],
+  ['redeem', 'unpair', ['done', 'unpaired'], [], []],
+  ['unpair', 'redeem', ['unpaired', 'refused'], [], []],
+  ['replace', 'unpair', ['done', 'unpaired'], [], []],
+  ['unpair', 'replace', ['unpaired', 'done'], ['new'], []],
+  ['withdraw', 'end', ['done', 'done'], [], []],
+  ['end', 'withdraw', ['done', 'gone'], [], []],
+  ['redeem', 'end', ['done', 'gone'], [], ['new']],
+  ['end', 'redeem', ['done', 'refused'], [], []],
+  ['replace', 'end', ['done', 'done'], [], []],
+  ['end', 'replace', ['done', 'done'], ['new'], []],
 ] as const)(
   '%s then %s at once on one code leave one consistent pairing',
   async (first, second, said, codes, tokens) => {

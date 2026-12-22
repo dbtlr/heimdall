@@ -5,6 +5,9 @@ import { openDatabase } from './database.ts';
 import { describeError } from './errors.ts';
 import { describeLockWait, migrateWhenFree } from './migration-wait.ts';
 
+// How long a command waits for a delivery pass in progress.
+export const CLI_DELIVERY_WAIT_MS = 2 * 60_000;
+
 const INTERRUPTED = 'Interrupted while preparing the database.';
 
 // The parts of a Loom action context the commands use.
@@ -58,7 +61,9 @@ export const withDatabase = async <T>(
     if (signal?.aborted === true) {
       return await interrupted();
     }
-    return await work(sql).catch((error: unknown) => fail(describeError(error)));
+    return await work(sql).catch((error: unknown) =>
+      signal?.aborted === true ? interrupted() : fail(describeError(error)),
+    );
   } finally {
     await sql.close();
   }

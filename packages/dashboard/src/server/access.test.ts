@@ -39,6 +39,7 @@ test('devices show who issued their code and their last use, waiting codes show 
 
   expect(read?.devices).toMatchObject([
     {
+      approvalCode: first.approvalCode.id,
       approvedAt: NOW + MINUTE,
       issuer: { id: desk.id, kind: 'device', name: 'Work' },
       lastUsedAt: undefined,

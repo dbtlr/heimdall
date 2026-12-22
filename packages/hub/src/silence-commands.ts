@@ -3,7 +3,7 @@ import type { ActionHandler } from '@loomcli/core';
 
 import type { silence } from './application.ts';
 import { CLI_ACTOR } from './change-records.ts';
-import { withDatabase } from './commands.ts';
+import { CLI_DELIVERY_WAIT_MS, withDatabase } from './commands.ts';
 import { minutesText } from './delivery.ts';
 import {
   activeSilences,
@@ -14,8 +14,6 @@ import {
 } from './silences.ts';
 
 const MINUTE = 60_000;
-// How long the command waits for a delivery pass in progress.
-const DELIVERY_WAIT_MS = 2 * MINUTE;
 
 // `heimdall-hub silence [system]`: with a System and `--for`, holds delivery
 // for it until then; with `--clear`, ends its silence; with no System, lists
@@ -73,7 +71,7 @@ export const silenceAction: ActionHandler<typeof silence> = async ({
   } else if (forMs !== undefined) {
     const result = await withDatabase(options.database, context, (sql) =>
       sql.begin(async (tx) => {
-        await lockDelivery(tx, DELIVERY_WAIT_MS);
+        await lockDelivery(tx, CLI_DELIVERY_WAIT_MS);
         return setSilence(tx, { actor: CLI_ACTOR, now, system, until: now + forMs });
       }),
     );

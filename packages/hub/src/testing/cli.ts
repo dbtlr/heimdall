@@ -31,19 +31,22 @@ const assertInside = (cwd: string, home: string) => {
 // file, which must then name a list the test serves: no run reaches the real
 // price list. `terminal`
 // stands in for the process's own, so output does not depend on where the
-// tests run; without it, no stream is a terminal.
+// tests run; without it, no stream is a terminal. The run is interrupted when
+// `stop` aborts.
 export const invoke = async (
   argv: string[],
   {
     cwd,
     env = {},
     configuredPriceSource = false,
+    stop,
     terminal,
     whileServing,
   }: {
     cwd?: string | undefined;
     env?: Record<string, string>;
     configuredPriceSource?: boolean;
+    stop?: AbortSignal;
     terminal?: MockTerminal | undefined;
     whileServing?: (hub: URL) => Promise<void>;
   } = {},
@@ -75,7 +78,10 @@ export const invoke = async (
     }
   }, POLL_MS);
   try {
-    const code = await app.run({ process: mock, signal: controller.signal });
+    const code = await app.run({
+      process: mock,
+      signal: stop === undefined ? controller.signal : AbortSignal.any([controller.signal, stop]),
+    });
     await serving;
     const { text } = mock.stdout;
     return { bytes: Buffer.from(text), code, stderr: mock.stderr.text, stdout: text };

@@ -25,11 +25,13 @@ Paths start at the dashboard’s private address. The default is `http://127.0.0
 | Activity | `/activity` | Changes and agent work on a shared time axis |
 | Hub status | `/hub` | Current operation of the Hub |
 | Hub settings | `/hub/settings`, `/hub/settings/<section>` | What the running Hub applied, and where each value came from |
+| Access | `/access`, `/access/devices/<id>`, `/access/clients/<id>` | Approved devices, approval codes waiting, clients with their grants, and the recorded changes. `before` starts an older page of changes. From 1024 px, a client opens beside the list. Below that, a device or a client has its own page. |
+| Approve this device | `/access/approve` | Makes this browser an [approved device](../hosting/approve-devices.md) with a code |
 | Collectors | `/collectors` | Each pairing, its Reports, Pairing codes waiting, unpaired history, and the Collector's own CPU and memory. `system=<name>` selects a Collector, `range` sets its chart, and `zone` keeps the viewer’s time zone, which the `30d` and `1y` buckets follow |
 | Doctor | `/doctor` | Hub capacity and recorded levels |
 | More | `/more` | Additional destinations, search, appearance, and versions on a phone |
 
-From 1024 px, the top bar contains **Fleet**, **Services**, **Jobs**, **Agents**, **Maintenance**, and **Activity**, then **More**, a button with three dots at its end. That **More** opens a panel with **Appearance**, the dashboard version, **Hub status**, **Hub settings**, **Collectors**, and **Doctor**. Escape, a press outside, or following a link closes it, and focus returns to the button. The footer also links to **Hub status** and **Doctor**. Below 1024 px, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. The **More** page lists **Jobs**, **Maintenance**, the jump box, **Appearance**, the dashboard version, **Hub status**, **Hub settings**, **Collectors**, and **Doctor**. The jump box also sits in the top bar from 640 px. A System or Condition page belongs to **Fleet** in the top bar and to **Home** in the bottom bar. **Jobs**, **Maintenance**, **Hub status**, **Hub settings**, **Collectors**, and **Doctor** mark **More** in the bottom bar. **Hub status**, **Hub settings**, **Collectors**, and **Doctor** also mark the **More** button in the top bar.
+From 1024 px, the top bar contains **Fleet**, **Services**, **Jobs**, **Agents**, **Maintenance**, and **Activity**, then **More**, a button with three dots at its end. That **More** opens a panel with **Appearance**, the dashboard version, **Changes**, **Hub status**, **Hub settings**, **Access**, **Collectors**, and **Doctor**. Escape, a press outside, or following a link closes it, and focus returns to the button. The footer also links to **Hub status** and **Doctor**. Below 1024 px, the bottom bar contains **Home**, **Services**, **Agents**, **Activity**, and **More**. The **More** page lists **Jobs**, **Maintenance**, the jump box, **Appearance**, the dashboard version, **Changes**, **Hub status**, **Hub settings**, **Access**, **Collectors**, and **Doctor**. The jump box also sits in the top bar from 640 px. A System or Condition page belongs to **Fleet** in the top bar and to **Home** in the bottom bar. **Jobs**, **Maintenance**, **Hub status**, **Hub settings**, **Access**, **Collectors**, and **Doctor** mark **More** in the bottom bar. **Hub status**, **Hub settings**, **Access**, **Collectors**, and **Doctor** also mark the **More** button in the top bar.
 
 The jump box loads the name index on first focus. When you focus it again, it reloads the index only if the cached copy is at least a minute old. It returns up to ten matches. Within each kind, a match at the start of a name comes first.
 
@@ -166,10 +168,10 @@ See [Hub runtime status](../dashboard/check-the-hub.md#find-where-data-stopped) 
 | Group | A System belongs here when |
 | --- | --- |
 | **Needs a look** | The Hub's Stale System Condition is open (**Stale for** the time since the Hub raised it), no Report has been accepted since pairing (**Awaiting first Report**), or Reports rejected is open |
-| **Pairing codes for new Systems** | A code is waiting for a System that holds no token. A row shows the System's name and when the code expires, never the code |
+| **Pairing codes for new Systems** | A code is waiting for a System that holds no token. A row shows the System's name, whether it is new or unpaired with history, and when the code expires, never the code. Select it to open that System |
 | **Reporting** | The Hub accepted a Report in the last 2 minutes (**Reporting**), or the System has gone quiet and the Hub has not judged it stale (**Quiet since**), as within the stale limit or during the Hub's hold after its own outage |
 | **Likely asleep** | The System reports that it sleeps and has been quiet for 2 minutes. The row says **Inferred: it sleeps** |
-| **Unpaired, history kept** | The System holds no token, and the Hub kept its history |
+| **Unpaired, history kept** | The System holds no token, no code waits for it, and the Hub kept its history |
 
 The first match wins in that order, so a stale System that sleeps reads as stale. A code that replaces a current pairing appears as **Replacement code waiting** in that System's inspector, where the current token works until the code is redeemed. The System's row shows it too, unless its Reports are rejected or the pairing awaits its first accepted Report.
 
@@ -178,6 +180,17 @@ The inspector shows the pairing's steps: **Paired**, **First accepted Report**, 
 Under the facts, **Collector process** graphs the Collector's own use, not the whole System's Vitals. **CPU** is in percent of all the System's cores, as the Collector measures its process. **Resident memory** is in MiB. Both lanes share one time axis. The solid or dashed line is each bucket's average, and the dotted line is the highest sample in the bucket. Beside each lane, **latest sample** gives the newest raw reading, with its age once it is over 2 minutes old.
 
 The `range` parameter accepts the System page's ranges, `6h`, `12h` (the default), `24h`, `7d`, `30d`, and `1y`, and keeps the choice when another Collector is selected. Buckets are 5 minutes wide up to 7 days. Over 30 days they are 3 hours and over 1 year one day, on the viewer's clock. A bucket with no Report breaks both lines under the **No Reports** hatch, never a zero. For a System that sleeps and has gone quiet, only the time since its last Report reads as asleep. A Collector whose Reports the Hub never accepted shows **No accepted samples yet.**
+
+An [approved browser](../hosting/approve-devices.md) also gets controls. Any other browser sees none of them.
+
+| Control | Where | What it does |
+| --- | --- | --- |
+| **Issue code for a new System** | The page header | [Issues a code](../collectors/pair.md#issue-a-code-without-the-hubs-command-line) by System name |
+| **Issue replacement code**, **Issue Pairing code**, **Issue another code** | After the pairing's steps | Issues a code for the selected System and replaces any code that waits for it |
+| **Withdraw code** | Beside it, while a code waits | Asks once, then [ends that code](../collectors/pair.md#withdraw-a-code) and leaves the System's token alone |
+| **Unpair**, with the System's name | Last in a paired System's inspector | Asks once, then [ends the pairing](../hosting/maintenance.md#unpair-without-the-hubs-command-line). The System stays selected, now under **Unpaired, history kept** |
+
+A new code shows once, in the page that issued it, with the command to run and how long it works. It stays while that page is open, even after you select another System. The page never puts it in the address or in the browser's storage. When the code is used, replaced, withdrawn, or expires, the page drops it and says which.
 
 With no System paired, no code waiting, and no unpaired System with history, the page shows the first-setup drawing with a link to the pairing guide.
 
@@ -198,6 +211,26 @@ The value is under the `heimdall:appearance` key in the browser’s local storag
 Each page load asks the Hub once whether this browser is an [approved device](../glossary.md#authority-to-change-hub-state), and again after a change. While the Hub does not answer, a visible page asks every 30 seconds and its controls stay disabled.
 
 The browser keeps the names of the [operations](http.md#approval-endpoints) it could use last under `heimdall:operations` in local storage, so an approved page has its final layout from the first frame. The names give no authority. No page script can read the device’s token.
+
+**Changes** under **More** says what this browser may do.
+
+| Text | Meaning |
+| --- | --- |
+| **Read only on this device** | It is not approved. **Approve** opens the form. |
+| **Allowed on this device** | It is an approved device. |
+| **No longer approved: read only** | It was revoked. |
+| **Can’t reach the Hub right now** | The Hub did not answer, so nothing can be changed. The page does not guess whether the browser is approved. |
+| **Needs a newer Hub** | The Hub predates changes from the dashboard. |
+
+**Access** shows a last use within the hour as **In the last hour**, because the Hub stores a use at most once an hour.
+
+| Control | Where it appears |
+| --- | --- |
+| **Silence alerts** | In the header of a paired System that no silence holds, on every tab |
+| **Change end**, **Clear silence** | In the banner of a silenced System |
+| **Send test message** | On the **Delivery** card of **Hub settings**, if the Hub has a channel |
+
+Every browser sees the banner, with who set the current end and when. The end that a panel shows follows the dashboard server’s clock, not the device’s. If a silence ends, is cleared, or is replaced while the page is open, the page says so and shows what holds now. A draft in an open panel stays.
 
 ## Page refresh and build updates
 

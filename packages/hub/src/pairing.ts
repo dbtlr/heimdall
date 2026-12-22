@@ -3,6 +3,8 @@ import type { SQL } from 'bun';
 
 import { recordChange } from './change-records.ts';
 import type { Actor } from './change-records.ts';
+import { closeDeliveries } from './delivery.ts';
+import { endSilence } from './silences.ts';
 import { digest, newToken, storeToken, whenPaired } from './tokens.ts';
 
 // Crockford's base32 alphabet: no I, L, O, or U, which read as other characters.
@@ -64,6 +66,28 @@ const deleteExpired = async (tx: SQL, now: number) => {
   `;
 };
 
+type CodeRow = { expires_at: Date; fresh: boolean; id: string };
+
+// Takes `system`'s row in `pairing_codes` until `tx` ends. A row it has is
+// answered unchanged. Otherwise this stores one with `codeHash` and
+// `expiresAt`, which is `fresh`. Either way nothing else can issue, redeem, or
+// withdraw a code for the System meanwhile.
+const holdCodeRow = async (
+  tx: SQL,
+  { codeHash, expiresAt, system }: { codeHash: Buffer; expiresAt: Date; system: string },
+): Promise<CodeRow> => {
+  const [row]: CodeRow[] = await tx`
+    INSERT INTO pairing_codes (code_hash, system, expires_at)
+    VALUES (${codeHash}, ${system}, ${expiresAt})
+    ON CONFLICT (system) DO UPDATE SET system = excluded.system
+    RETURNING id::text, expires_at, code_hash = ${codeHash} AS fresh
+  `;
+  if (row === undefined) {
+    throw new Error('The Pairing code was not stored.');
+  }
+  return row;
+};
+
 // Issues a Pairing code for `system` at `now` (epoch milliseconds), replacing
 // the one the System has waiting, whoever issued it. The replacement gets its
 // own id, so withdrawing the old one never touches it. The Hub keeps only the
@@ -74,17 +98,8 @@ export const issueCode = async (
 ): Promise<IssuedCode> => {
   const code = newCode();
   const expiresAt = new Date(now + CODE_LIFETIME_MS);
-  // Where the System has a row, this takes it and answers it unchanged, so what
-  // the new code replaces is exact even when two are issued at once.
-  const [held]: { expires_at: Date; fresh: boolean; id: string }[] = await tx`
-    INSERT INTO pairing_codes (code_hash, system, expires_at)
-    VALUES (${digest(code)}, ${system}, ${expiresAt})
-    ON CONFLICT (system) DO UPDATE SET system = excluded.system
-    RETURNING id::text, expires_at, code_hash = ${digest(code)} AS fresh
-  `;
-  if (held === undefined) {
-    throw new Error('The Pairing code was not stored.');
-  }
+  // Held first, so what the new code replaces is exact even when two are issued at once.
+  const held = await holdCodeRow(tx, { codeHash: digest(code), expiresAt, system });
   const [row]: { id: string }[] = held.fresh
     ? [held]
     : await tx`
@@ -179,20 +194,78 @@ export const redeemCode = (
     return spent === undefined ? undefined : { system: spent.system, token };
   });
 
-// Revokes `system`'s token and withdraws its pending code, answering which of
-// the two it held. The System's history stays. It takes the code row first,
-// as redemption does: unpair waits for a redemption in flight to commit, then
-// revokes the token it stored, and the two never lock in opposite orders.
-export const unpair = (
-  sql: SQL,
-  system: string,
-): Promise<{ revoked: boolean; withdrawn: boolean }> =>
-  sql.begin(async (tx) => {
-    const withdrawn: unknown[] = await tx`
-      DELETE FROM pairing_codes WHERE system = ${system} RETURNING system
-    `;
-    const revoked: unknown[] = await tx`
-      DELETE FROM paired_systems WHERE system = ${system} RETURNING system
-    `;
-    return { revoked: revoked.length > 0, withdrawn: withdrawn.length > 0 };
+// What unpairing a System came to: its pairing ended; only a code waited, which
+// is withdrawn; or there was nothing to end. A withdrawn code that had already
+// expired ends nothing, so its `change` is null.
+export type Unpaired =
+  | { change: ChangeRecord; kind: 'unpaired' }
+  | { change: ChangeRecord | null; kind: 'withdrawn' }
+  | { kind: 'gone' };
+
+// Ends `system`'s pairing at `now`: its token, the code it has waiting, its
+// silence, and its open deliveries, which close without a message. Its history
+// stays. With `pairing`, it ends that one pairing and touches nothing once
+// another replaced it. `tx` already holds `lockDelivery`, so no message about
+// the System leaves after this commits. Holding the code's row first, as
+// redeeming and issuing do, makes each of those come before this or after it.
+export const unpairSystem = async (
+  tx: SQL,
+  { actor, now, pairing, system }: { actor: Actor; now: number; pairing?: string; system: string },
+): Promise<Unpaired> => {
+  // Where no code waits, the row stored here keeps others out and is deleted below.
+  const code = await holdCodeRow(tx, {
+    codeHash: digest(newToken()),
+    expiresAt: new Date(now),
+    system,
   });
+  const [paired]: { id: string }[] = await tx`
+    SELECT id::text FROM paired_systems WHERE system = ${system} FOR UPDATE
+  `;
+  const deleteCode = () => tx`DELETE FROM pairing_codes WHERE system = ${system}`;
+  if (pairing !== undefined && paired?.id !== pairing) {
+    if (code.fresh) {
+      await deleteCode();
+    }
+    return { kind: 'gone' };
+  }
+  const waiting = !code.fresh && code.expires_at.getTime() > now;
+  if (paired === undefined && waiting) {
+    const withdrawn = await withdrawCode(tx, { actor, id: code.id, now });
+    return { change: withdrawn.kind === 'withdrawn' ? withdrawn.change : null, kind: 'withdrawn' };
+  }
+  await deleteCode();
+  if (paired === undefined) {
+    return code.fresh ? { kind: 'gone' } : { change: null, kind: 'withdrawn' };
+  }
+  const silence = await endSilence(tx, system, now);
+  await tx`DELETE FROM paired_systems WHERE system = ${system}`;
+  await closeDeliveries(tx, system, now);
+  const change = await recordChange(tx, {
+    actor,
+    detail: {
+      pairingCode: waiting ? { expiresAt: code.expires_at.toISOString(), id: code.id } : null,
+      silence:
+        silence === undefined ? null : { id: silence.id, until: silence.until.toISOString() },
+    },
+    now,
+    operation: 'unpair_system',
+    target: { id: paired.id, kind: 'pairing', name: system },
+  });
+  return { change, kind: 'unpaired' };
+};
+
+// Ends the pairing `id` as `unpairSystem` does. Undefined when it already ended
+// or a newer one replaced it, which this never touches.
+export const endPairing = async (
+  tx: SQL,
+  { actor, id, now }: { actor: Actor; id: string; now: number },
+): Promise<ChangeRecord | undefined> => {
+  const [row]: { system: string }[] = await tx`
+    SELECT system FROM paired_systems WHERE id = ${id}::bigint
+  `;
+  if (row === undefined) {
+    return undefined;
+  }
+  const ended = await unpairSystem(tx, { actor, now, pairing: id, system: row.system });
+  return ended.kind === 'unpaired' ? ended.change : undefined;
+};

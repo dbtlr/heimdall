@@ -27,9 +27,11 @@ import {
   SystemJobsReadSchema,
   SystemServicesQuerySchema,
   SystemServicesReadSchema,
+  SystemUnpairedSchema,
   SystemVitalsQuerySchema,
   SystemVitalsReadSchema,
   TestDeliveryInputSchema,
+  UnpairSystemInputSchema,
   WithdrawPairingCodeInputSchema,
 } from '@heimdall/schema';
 import {
@@ -75,12 +77,12 @@ const FLEET_HEALTH_DESCRIPTION = [
 
 const COLLECTORS_DESCRIPTION = [
   "Each System's pairing and Collector, and the Pairing codes waiting.",
-  'Per System: its state, when it paired, its first accepted Report (unknown for a pairing older',
-  'than the recording), its last accepted Report and Last seen, which a rejected Report or a transcript',
-  'upload also moves, Collector version and platform, clock offset, transcripts waiting, the Hub’s',
-  'Stale System and Reports rejected Conditions, and whether sleep is inferred. A code is named by its',
-  'System, expiry and id, never its value. Read-only. At most 100 Systems and 100 codes, counting what was',
-  'omitted; pass system to narrow, where the same caps apply.',
+  'Per System: its state, when it paired and the pairingId that unpairs it, its first accepted Report',
+  '(unknown for a pairing older than the recording), its last accepted Report and Last seen, which a',
+  'rejected Report or a transcript upload also moves, Collector version and platform, clock offset,',
+  'transcripts waiting, the Hub’s Stale System and Reports rejected Conditions, and whether sleep is',
+  'inferred. A code is named by its System, expiry and id, never its value. Read-only. At most 100',
+  'Systems and 100 codes, counting what was omitted; pass system to narrow, where the same caps apply.',
 ].join(' ');
 
 const SET_SILENCE_DESCRIPTION = [
@@ -124,6 +126,17 @@ const WITHDRAW_PAIRING_CODE_DESCRIPTION = [
   'code had expired, or was withdrawn or replaced. The error conflict means that it was already used,',
   'so only unpairing the System ends the token it gave. Needs a client token with the pairing_codes',
   "grant in the MCP connection's Authorization header. An error is JSON with error and code.",
+].join(' ');
+
+const UNPAIR_SYSTEM_DESCRIPTION = [
+  'Unpair one System by its pairingId from collectors. At once its token stops working, its waiting',
+  'Pairing code is withdrawn, its silence ends, and its open alert deliveries close without a message. Its',
+  'history stays: Vitals, records, Conditions and Sessions, still readable by its name. This does not',
+  'uninstall the Collector, which keeps running on the System and is refused until someone stops it',
+  'there. To report again the System needs a new Pairing code. A null change means that the pairing',
+  'had already ended or was replaced. Needs a client token with the unpair grant in the MCP',
+  "connection's Authorization header. An error is JSON with error and code. After hub_unreachable or",
+  'unavailable the outcome is unknown: read collectors before trying again.',
 ].join(' ');
 
 // A tool result that refuses or fails, in one sentence.
@@ -431,6 +444,22 @@ const server = (
     },
     ({ id }) =>
       change({ method: 'DELETE', path: `/pairing-codes/${id}` }, PairingCodeWithdrawnSchema),
+  );
+  mcp.registerTool(
+    'unpair_system',
+    {
+      annotations: {
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+        readOnlyHint: false,
+      },
+      description: UNPAIR_SYSTEM_DESCRIPTION,
+      inputSchema: UnpairSystemInputSchema,
+      outputSchema: SystemUnpairedSchema,
+      title: 'Unpair a System',
+    },
+    ({ id }) => change({ method: 'DELETE', path: `/pairings/${id}` }, SystemUnpairedSchema),
   );
   return mcp;
 };

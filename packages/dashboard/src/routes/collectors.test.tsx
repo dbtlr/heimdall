@@ -27,10 +27,12 @@ const row = (name: string, over: Partial<CollectorRow> = {}): CollectorRow => ({
   lastSeenAt: NOW - 20_000,
   name,
   pairedAt: NOW - 60 * MINUTE,
+  pairingId: '1',
   platform: 'linux',
   rejected: undefined,
   replacementExpiresAt: undefined,
   replacementId: undefined,
+  silencedUntil: undefined,
   sleeps: false,
   spool: { bytes: 0, oldestAt: undefined },
   stale: undefined,
@@ -101,7 +103,14 @@ test('every Pairing code for a new System is listed by name and expiry, with no 
   }
   expect(html).toContain('expires in 6 min');
   expect(html).not.toMatch(/[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}/u);
-  expect(linkTo(html, '/collectors?system=nas-1')).toBeUndefined();
+});
+
+test('a waiting code is a row that opens its System, and a browser that is not approved gets no control', async () => {
+  const html = await renderCollectors('/collectors?system=nas-1');
+  expect(linkTo(html, '/collectors?system=nas-1')).toContain('aria-current="page"');
+  expect(html).toContain('aria-labelledby="collector-heading-nas-1"');
+  expect(linkTo(html, '/systems/nas-1')).toBeUndefined();
+  expect(html).not.toContain('<button');
 });
 
 test('with no selection the first Collector of the first group is selected, and the phone keeps the list', async () => {
@@ -109,7 +118,7 @@ test('with no selection the first Collector of the first group is selected, and 
   expect(linkTo(html, '/collectors?system=pi-1')).toContain('aria-current="true"');
   expect(linkTo(html, '/collectors?system=server-1')).not.toContain('aria-current');
   // The inspector is desktop-only until a Collector is chosen.
-  expect(html).toMatch(/class="max-lg:hidden"><section aria-labelledby="collector-heading-pi-1"/u);
+  expect(html).toMatch(/max-lg:hidden"><section aria-labelledby="collector-heading-pi-1"/u);
 });
 
 test('a selection in the URL selects its row and opens it on a phone, with a way back to its row', async () => {

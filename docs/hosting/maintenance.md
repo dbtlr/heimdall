@@ -16,25 +16,70 @@ Keep the Hub account’s `~/.local/state/heimdall/` directory too. If PostgreSQL
 
 The Collector binds its identity to the Hub’s URL origin. Changing the scheme, hostname, or port changes the origin. A path change alone keeps the same origin.
 
-1. If the Hub moved, update `hub` in each affected `collector.toml`. Check the [new listener](README.md#connect-a-remote-collector) from the Collector’s System.
+1. If the Hub moved, update `hub` in each affected `collector.toml`. Check the [new listener](README.md#connect-a-remote-collector) from the Collector’s System. Also restart the dashboard with `heimdall-dashboard service restart`, because it keeps the old address.
 2. [Pair the Collector again](../collectors/pair.md#pair-the-collector) with its existing System name. To rotate just one token, leave the URL unchanged. The old token works on the same Hub until redemption. Until then, **Collectors** shows **Replacement code waiting** on the System, and you can [withdraw the code](../collectors/pair.md#withdraw-a-code) without ending the old token. If you moved to a different database, retire the identity on the old Hub separately.
 3. After the restart, check the paired name and Hub address with `heimdall-collector service status`. Confirm new readings on the dashboard.
 
 ## Retire a System
 
-Stop the Collector on the retiring System with `heimdall-collector service uninstall`. This leaves the local state and configuration in place.
+Retiring a System takes two steps, one on that System and one on the Hub. Neither does the other’s work, and neither deletes history.
 
-On the Hub’s System, confirm the System name before you revoke access. For example, to retire `laptop-1`, run this command.
+| Action | What it ends | What stays |
+| --- | --- | --- |
+| [Withdraw a Pairing code](../collectors/pair.md#withdraw-a-code) | One code that nobody has used | The System’s token, so its Collector keeps reporting |
+| Uninstall the Collector’s Service, on the System | The Collector’s process there | The pairing. The Hub sees a System that went quiet and can raise **Stale System**. |
+| Unpair the System, on the Hub | Its token, its waiting code, its silence, and its open alert deliveries, without a message | Its history, including Conditions that were still open. The Collector keeps running if nobody stopped it, and the Hub refuses it. |
+| [Purge the System](#delete-a-retired-systems-history), on the Hub | Its history, permanently | Its transcripts, unless you delete them too |
 
-```sh
-heimdall-hub unpair laptop-1
-```
+1. **On the retiring System**, stop the Collector. This leaves the local state and configuration in place.
 
-The Hub revokes its token and withdraws any pending Pairing code. The dashboard hides the System from the usual overview. Open `/?unpaired` on the dashboard to check its history. **Collectors** lists it under **Unpaired, history kept**. You can pair it again later.
+   ```sh
+   heimdall-collector service uninstall
+   ```
+
+   If you cannot reach the System, continue. Unpairing cuts it off from the Hub.
+
+2. **On the Hub’s System**, confirm the System name and unpair it. This example retires `laptop-1`.
+
+   ```sh
+   heimdall-hub unpair laptop-1
+   ```
+
+   Expected output
+
+   ```text
+   Unpaired laptop-1. Its token no longer authenticates Reports; its history stays.
+   ```
+
+3. Open `/?unpaired` on the dashboard to check its history. The usual overview leaves the System out. **Collectors** lists it under **Unpaired, history kept**.
+
+If the output says that `laptop-1 is not paired`, check the name on **Collectors**.
+
+To use the System again, [pair it](../collectors/pair.md) under the same name. It needs a new Pairing code, and its new Reports join the history the Hub kept. If its Collector kept running, the samples it queued meanwhile arrive too. A silence does not come back.
+
+### Unpair without the Hub’s command line
+
+**In an [approved browser](approve-devices.md):**
+
+1. Open **More**, then **Collectors**, and select the System.
+2. Select **Unpair laptop-1** at the end of its details. Read what changes and what stays. It names a waiting code or a silence only if there is one.
+3. Select **Unpair laptop-1** again to confirm.
+4. Check that the System reads **Unpaired**. **View its history** opens what the Hub kept. **Issue Pairing code** pairs it again.
+
+This does not stop the Collector on the System. If the page says that the System was paired again since, nothing changed. Check who paired it before you try again.
+
+**From a program:**
+
+| From | How |
+| --- | --- |
+| A coding agent | [Grant it `unpair`](../integrations/agents.md#unpair-a-system) and ask it |
+| A provisioner | Call the [unpairing endpoint](../reference/http.md#unpairing-endpoint) |
+
+Each of these names one pairing by its `id`, so a late request cannot end a newer pairing. The Hub [records](../reference/http.md#change-records) who unpaired the System, whichever way you use.
 
 ## Delete a retired System’s history
 
-**A purge permanently deletes history.** Check the System name and back up the database first. If you only need to stop Reports, finish at the unpair step.
+**A purge permanently deletes history.** Check the System name and back up the database first. If you only need to stop Reports, finish at the unpair step. Only this command purges. No browser, agent, or provisioner can.
 
 On the Hub’s System, choose one command.
 

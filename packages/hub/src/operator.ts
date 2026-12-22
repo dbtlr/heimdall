@@ -49,7 +49,7 @@ import {
   startDeliveryTest,
 } from './delivery-test.ts';
 import { failureCap } from './failure-cap.ts';
-import { issueCode, showCode, withdrawCode } from './pairing.ts';
+import { endPairing, issueCode, showCode, withdrawCode } from './pairing.ts';
 import { bearerToken, parseJson } from './request.ts';
 import { clearSilence, lockDelivery, setSilence } from './silences.ts';
 import type { SetSilence } from './silences.ts';
@@ -230,7 +230,8 @@ const limitRowWaits = async (tx: SQL) => {
   await tx.unsafe(`SET LOCAL lock_timeout = ${String(ROW_WAIT_MS)}`);
 };
 
-const lockForSilence = async (tx: SQL) => {
+// For a change after which no message about the System may leave.
+const lockBehindDelivery = async (tx: SQL) => {
   await lockDelivery(tx, DELIVERY_WAIT_MS);
   await limitRowWaits(tx);
 };
@@ -361,7 +362,7 @@ const OPERATIONS: readonly Operation[] = [
   },
   {
     grant: 'silence',
-    lock: lockForSilence,
+    lock: lockBehindDelivery,
     method: 'PUT',
     name: 'set_silence',
     path: /^\/systems\/(?<id>[^/]+)\/silence$/u,
@@ -438,6 +439,16 @@ const OPERATIONS: readonly Operation[] = [
       }
       return done(result.kind === 'gone' ? null : result.change);
     }),
+  },
+  {
+    grant: 'unpair',
+    lock: lockBehindDelivery,
+    method: 'DELETE',
+    name: 'unpair_system',
+    path: /^\/pairings\/(?<id>[^/]+)$/u,
+    read: takingNothing(async (tx, context) =>
+      done((await endPairing(tx, { ...context, id: rowId(context.id) })) ?? null),
+    ),
   },
 ];
 
