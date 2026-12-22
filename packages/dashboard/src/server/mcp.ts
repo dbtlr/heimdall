@@ -4,6 +4,7 @@ import {
   CollectorUsageReadSchema,
   CollectorsQuerySchema,
   CollectorsReadSchema,
+  DeliveryTestedSchema,
   FleetHealthQuerySchema,
   FleetHealthReadSchema,
   HubRefreshPassesQuerySchema,
@@ -25,6 +26,7 @@ import {
   SystemServicesReadSchema,
   SystemVitalsQuerySchema,
   SystemVitalsReadSchema,
+  TestDeliveryInputSchema,
 } from '@heimdall/schema';
 import {
   createMcpHandler,
@@ -92,6 +94,16 @@ const CLEAR_SILENCE_DESCRIPTION = [
   "grant in the MCP connection's Authorization header. An error is JSON with error and code.",
 ].join(' ');
 
+const TEST_DELIVERY_DESCRIPTION = [
+  'Send one real, low-priority test message through the channel the running Hub delivers alerts to,',
+  'so it arrives on the devices that receive them. Each call sends another. Success means that ntfy',
+  'accepted it, not that a device showed it. An error with a change means the test ran: outcome',
+  'failed did not arrive, and unknown may have, so check the device; reason says what else to check.',
+  "Needs a client token with the delivery_test grant in the MCP connection's Authorization header.",
+  'Any other error is JSON with error and code. After hub_unreachable or unavailable the message may',
+  'have been sent.',
+].join(' ');
+
 // A tool result that refuses or fails, in one sentence.
 const refusal = (text: string): CallToolResult => ({
   content: [{ text, type: 'text' }],
@@ -154,7 +166,8 @@ const server = (
     }
   };
   // Asks the Hub for a change and answers what it says, in the fields `schema`
-  // names: a newer Hub can add others.
+  // names: a newer Hub can add others. A change the Hub attempted outside its
+  // database, and that did not succeed as far as it knows, is an error too.
   const change = async (
     request: Omit<HubRequest, 'authorization'>,
     schema: z.ZodType<Record<string, unknown>>,
@@ -168,7 +181,10 @@ const server = (
       onError(new Error('The Hub’s answer to a change is not one this version knows.'));
       return changeRefusal(NO_ANSWER.body);
     }
-    return answered(parsed.data);
+    const outcome = field(parsed.data.change, 'outcome');
+    return outcome === 'failed' || outcome === 'unknown'
+      ? { ...answered(parsed.data), isError: true }
+      : answered(parsed.data);
   };
   mcp.registerTool(
     'fleet_health',
@@ -336,6 +352,26 @@ const server = (
       title: 'Clear a silence',
     },
     ({ id }) => change({ method: 'DELETE', path: `/silences/${id}` }, SilenceClearedSchema),
+  );
+  mcp.registerTool(
+    'test_delivery',
+    {
+      // It takes nothing away, but each call sends a message through ntfy.
+      annotations: {
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
+        readOnlyHint: false,
+      },
+      description: TEST_DELIVERY_DESCRIPTION,
+      inputSchema: TestDeliveryInputSchema,
+      outputSchema: DeliveryTestedSchema,
+      title: 'Send a test message',
+    },
+    () => {
+      const body = { bytes: '{}', type: 'application/json' };
+      return change({ body, method: 'POST', path: '/delivery-tests' }, DeliveryTestedSchema);
+    },
   );
   return mcp;
 };

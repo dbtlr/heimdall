@@ -1,10 +1,9 @@
 import { expect, test } from 'bun:test';
 
 import { clear, raise } from './conditions.ts';
-import { parseDeliveryChannel } from './delivery-config.ts';
 import { deliverAlerts } from './delivery.ts';
 import { createHub } from './hub.ts';
-import { ntfySender } from './ntfy.ts';
+import { ntfySender, statusVerdict, unansweredVerdict, withoutAddress } from './ntfy.ts';
 import {
   answerOf,
   approveDevice,
@@ -15,48 +14,13 @@ import {
   startHub,
   storeToken,
 } from './testing/hub.ts';
+import { channelTo, stubNtfy } from './testing/ntfy.ts';
 import { migratedDatabase } from './testing/postgres.ts';
-
-type Received = { authorization: string | null; body: unknown; path: string };
-
-// A stand-in ntfy server that records each publish and answers `status`, or
-// redirects elsewhere when `status` is 301.
-const stubNtfy = (status = 200) => {
-  const received: Received[] = [];
-  const server = Bun.serve({
-    fetch: async (request) => {
-      received.push({
-        authorization: request.headers.get('authorization'),
-        body: request.method === 'POST' ? await request.json() : undefined,
-        path: new URL(request.url).pathname,
-      });
-      return status === 301
-        ? Response.redirect('/elsewhere', 301)
-        : Response.json({ id: 'x' }, { status });
-    },
-    hostname: '127.0.0.1',
-    port: 0,
-  });
-  return { received, server, [Symbol.dispose]: () => void server.stop(true) };
-};
-
-const channel = (server: { url: URL }, token?: string) => {
-  const parsed = parseDeliveryChannel({
-    dashboard: 'https://dashboard.example/',
-    token,
-    topic: 'heimdall-x7Qp',
-    url: server.url.href,
-  });
-  if (parsed === undefined) {
-    throw new Error('A channel was expected.');
-  }
-  return parsed;
-};
 
 test('a push publishes JSON to the server with the topic in the body and the token as a bearer', async () => {
   using ntfy = stubNtfy();
 
-  await ntfySender(channel(ntfy.server, 'tk_s3cret'))({
+  await ntfySender(channelTo(ntfy.server, 'tk_s3cret'))({
     click: 'https://dashboard.example/systems/server-1/conditions/7',
     message: 'nginx: inactive (dead). At alert for under a minute.',
     priority: 'high',
@@ -82,7 +46,7 @@ test('a push publishes JSON to the server with the topic in the body and the tok
 test('a refused publish throws with its status and never the topic or token', async () => {
   using ntfy = stubNtfy(403);
 
-  const sent = ntfySender(channel(ntfy.server, 'tk_s3cret'))({
+  const sent = ntfySender(channelTo(ntfy.server, 'tk_s3cret'))({
     click: 'https://dashboard.example/',
     message: 'Cleared. Reached alert once.',
     priority: 'low',
@@ -98,15 +62,58 @@ test('a refused publish throws with its status and never the topic or token', as
 test('a redirect fails the send instead of publishing nothing', async () => {
   using ntfy = stubNtfy(301);
 
-  const sent = ntfySender(channel(ntfy.server))({
+  const sent = ntfySender(channelTo(ntfy.server))({
     click: 'https://dashboard.example/',
     message: 'nginx: inactive (dead).',
     priority: 'high',
     title: 'Service down on server-1: nginx',
   });
 
-  expect(await failure(sent)).toBeInstanceOf(Error);
+  expect(String(await failure(sent))).toContain('The ntfy server answered 301.');
   expect(ntfy.received.map((r) => r.path)).toEqual(['/']);
+});
+
+test('an answer that is not 2xx failed, except a proxy that lost the server behind it', () => {
+  const outcomes = [301, 400, 401, 403, 404, 413, 429, 500, 502, 503, 504].map((status) => {
+    const { outcome, reason } = statusVerdict(status);
+    expect(reason).toContain(` answered ${String(status)}`);
+    return [status, outcome];
+  });
+  expect(outcomes.filter(([, outcome]) => outcome === 'unknown')).toEqual([
+    [502, 'unknown'],
+    [504, 'unknown'],
+  ]);
+  expect(statusVerdict(403).reason).toBe(
+    'The ntfy server answered 403, so check the topic and the access token in hub.toml.',
+  );
+});
+
+test('a request without an answer failed only when its error comes before anything was sent', () => {
+  for (const code of [
+    'ECONNREFUSED',
+    'ENOTFOUND',
+    'EPROTO',
+    'DEPTH_ZERO_SELF_SIGNED_CERT',
+    'ERR_TLS_CERT_ALTNAME_INVALID',
+    'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  ]) {
+    expect([code, unansweredVerdict({ code }).outcome]).toEqual([code, 'failed']);
+  }
+  for (const error of [{ code: 'ECONNRESET' }, { code: 'ETIMEDOUT' }, new Error('odd'), null]) {
+    expect(unansweredVerdict(error).outcome).toBe('unknown');
+  }
+  const timedOut = unansweredVerdict(new DOMException('The operation timed out.', 'TimeoutError'));
+  expect(timedOut.outcome).toBe('unknown');
+  expect(timedOut.reason).toContain('did not answer within 10 seconds');
+});
+
+test('an address that Bun quotes in an error is left out, since it can hold a credential', () => {
+  // Bun's message for a certificate that names another host.
+  const quoted =
+    'ERR_TLS_CERT_ALTNAME_INVALID fetching "https://me:pa55@ntfy.example/?auth=x". For more information, pass `verbose: true` in the second argument to fetch()';
+  expect(withoutAddress(quoted)).toBe(
+    'ERR_TLS_CERT_ALTNAME_INVALID. For more information, pass `verbose: true` in the second argument to fetch()',
+  );
 });
 
 test('a Condition at alert reaches ntfy as one push, then one recovered message 10 minutes after it clears', async () => {
@@ -114,7 +121,7 @@ test('a Condition at alert reaches ntfy as one push, then one recovered message 
   await using db = await migratedDatabase();
   await storeToken(db.sql, { pairedAt: NOW, system: 'server-1', token: 'server-token' });
   await db.sql`INSERT INTO systems (name, last_seen_at) VALUES ('server-1', now())`;
-  const send = ntfySender(channel(ntfy.server));
+  const send = ntfySender(channelTo(ntfy.server));
   const pass = (minutes: number) =>
     deliverAlerts(db.sql, {
       dashboard: new URL('https://dashboard.example/'),
@@ -156,7 +163,7 @@ test('a client’s silence holds a push and a recovery through a Hub restart, an
     token: desk.token,
   });
   await h.db.sql`INSERT INTO systems (name, last_seen_at) VALUES ('server-1', now())`;
-  const send = ntfySender(channel(ntfy.server));
+  const send = ntfySender(channelTo(ntfy.server));
   const pass = (minutes: number) =>
     deliverAlerts(h.db.sql, {
       dashboard: new URL('https://dashboard.example/'),

@@ -46,7 +46,7 @@ const READ_TOOLS = [
   'hub_settings',
   'session_costs',
 ];
-const CHANGE_TOOLS = ['set_silence', 'clear_silence'];
+const CHANGE_TOOLS = ['set_silence', 'clear_silence', 'test_delivery'];
 const TOOL_NAMES = [...READ_TOOLS, ...CHANGE_TOOLS];
 const MINUTE = 60_000;
 
@@ -132,7 +132,13 @@ test('the server offers tools that say whether they change anything, and no reso
   expect(tools.map(({ name }) => name)).toEqual(TOOL_NAMES);
   for (const tool of tools) {
     const changes = CHANGE_TOOLS.includes(tool.name);
-    expect(tool.annotations).toMatchObject({ destructiveHint: changes, readOnlyHint: !changes });
+    // Only the test message leaves the Hub, and it takes nothing away.
+    const sends = tool.name === 'test_delivery';
+    expect(tool.annotations).toMatchObject({
+      destructiveHint: changes && !sends,
+      openWorldHint: sends,
+      readOnlyHint: !changes,
+    });
     expect(tool.inputSchema.additionalProperties).toBe(false);
     expect(tool.outputSchema?.additionalProperties).toBe(false);
   }

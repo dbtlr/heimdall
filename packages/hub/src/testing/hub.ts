@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { issueApprovalCode, lockApprovals, redeemApprovalCode } from '../approvals.ts';
 import { CLI_ACTOR } from '../change-records.ts';
 import { createClient as storeClient } from '../clients.ts';
+import type { DeliveryChannel } from '../delivery-config.ts';
 import { createHub } from '../hub.ts';
 import { issueCode } from '../pairing.ts';
 import { storeToken } from '../tokens.ts';
@@ -43,6 +44,9 @@ export { evaluateSystemConditions, SYSTEM_CONDITION_THRESHOLDS } from '../system
 // Reads back what the Hub derived about each System.
 export { listSystems } from './systems.ts';
 
+// A stand-in ntfy server and a channel to it.
+export { channelTo, stubNtfy, TOPIC } from './ntfy.ts';
+
 // What the dashboard's Hub status page is checked against: the Hub's own
 // status recorder, listening heartbeat, and delivery pass, and which
 // upstreams the Hub checks.
@@ -60,8 +64,12 @@ export const NOW = Date.UTC(2026, 9, 6, 12, 0, 0);
 
 // A Hub on a migrated database, holding nothing a test before it stored, where two Systems are paired, with
 // tokens a test can name. The wall clock reads `clock.now` and the monotonic
-// clock `clock.elapsed`, so a test can move either between requests.
-export const startHub = async (options: { fresh?: boolean } = {}) => {
+// clock `clock.elapsed`, so a test can move either between requests. It delivers
+// through `delivery`, and has no channel without it.
+export const startHub = async ({
+  delivery,
+  ...options
+}: { delivery?: DeliveryChannel; fresh?: boolean } = {}) => {
   const db = await migratedDatabase(options);
   await storeToken(db.sql, { pairedAt: NOW, system: 'server-1', token: 'server-token' });
   await storeToken(db.sql, { pairedAt: NOW, system: 'laptop-1', token: 'laptop-token' });
@@ -69,6 +77,7 @@ export const startHub = async (options: { fresh?: boolean } = {}) => {
   const errors: unknown[] = [];
   const warnings: string[] = [];
   const hub = createHub({
+    delivery,
     elapsed: () => clock.elapsed,
     now: () => clock.now,
     onError: (error) => errors.push(error),
@@ -86,6 +95,38 @@ export const startHub = async (options: { fresh?: boolean } = {}) => {
 };
 
 export type Hub = Awaited<ReturnType<typeof startHub>>;
+
+// Starts `waiting` while another session holds the advisory lock `lock`, runs
+// `work` once it waits for that lock, and answers what it came to after.
+export const whileLocked = async <T>(
+  h: Hub,
+  lock: string,
+  waiting: () => Promise<T>,
+  work: () => Promise<unknown>,
+) => {
+  const holder = await h.db.sql.reserve();
+  await holder`SELECT pg_advisory_lock(hashtext(${lock}))`;
+  const waited = waiting();
+  try {
+    for (;;) {
+      // oxlint-disable-next-line no-await-in-loop -- polls for the wait to begin.
+      const [row]: { n: number }[] = await holder`
+        SELECT count(*)::int AS n FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+        WHERE l.locktype = 'advisory' AND NOT l.granted AND d.datname = current_database()
+      `;
+      if (row?.n === 1) {
+        break;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- polls for the wait to begin.
+      await Bun.sleep(5);
+    }
+    await work();
+  } finally {
+    await holder`SELECT pg_advisory_unlock(hashtext(${lock}))`;
+    await holder.release();
+  }
+  return waited;
+};
 
 // Issues a Pairing code for `system` at the Hub's current time, as `heimdall-hub pair` does.
 export const issue = async (h: Hub, system: string) =>

@@ -6,7 +6,7 @@ description: "Give an agent or provisioner its own token, grant it specific chan
 
 A **client** is one program that identifies itself to the Hub with its own token, such as a coding agent or a provisioner. A new client can only read. You grant it each kind of change separately, and you can revoke it without affecting any other client.
 
-Reading needs no client. **Only the `silence` grant has an effect today.** You can already set the other grants, and each takes effect when a Hub version adds its changes.
+Reading needs no client. **Only the `silence` and `delivery_test` grants have an effect today.** You can already set the other two, and each takes effect when a Hub version adds its changes.
 
 ## Before you start
 
@@ -80,6 +80,29 @@ A provisioner with the `silence` grant can hold a System’s alerts while it wor
    ```
 
 If someone replaced the silence meanwhile, clearing yours answers `"change": null` and leaves theirs in place. If the program stops before the last step, the silence ends by itself. See the [silence endpoints](../reference/http.md#silence-endpoints) for each refusal.
+
+## Test alert delivery
+
+A program with the `delivery_test` grant can check that the Hub’s alerts reach ntfy. **This sends one real, low-priority message** to everyone who receives them. Use the `client.header` file from [Check the token](#check-the-token).
+
+```sh
+curl -sS -X POST -H @client.header -H 'content-type: application/json' \
+  -d '{}' http://127.0.0.1:8080/api/v1/operator/delivery-tests
+```
+
+This excerpt from an HTTP 200 response shows a message that ntfy refused. It omits the other fields.
+
+```json
+{
+  "change": {
+    "operation": "test_delivery",
+    "outcome": "failed",
+    "reason": "The ntfy server answered 403, so check the topic and the access token in hub.toml."
+  }
+}
+```
+
+**Read `outcome`, not the HTTP status.** The status is 200 for a failed test too. Only `applied` means that ntfy accepted the message. After `unknown` or a lost answer, check the device before you send another. See the [delivery test](../reference/http.md#delivery-test) for each outcome and refusal.
 
 ## Replace a token
 

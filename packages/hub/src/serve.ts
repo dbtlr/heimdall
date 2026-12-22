@@ -232,6 +232,7 @@ const serveUntilStopped = async ({
       stopGranting = await keepInsightReaderGranted({ clean, log, reader, sql });
     }
     const hub = createHub({
+      delivery,
       now: Date.now,
       onError: (error) => {
         void log.warn(clean(`Could not answer a request: ${describeError(error)}`));

@@ -296,6 +296,7 @@ export {
   CLIENT_GRANTS,
   ClearSilenceInputSchema,
   ClientGrantSchema,
+  DeliveryTestedSchema,
   MAX_OPERATOR_BYTES,
   OPERATOR_ID,
   OPERATOR_PATH,
@@ -308,6 +309,7 @@ export {
   SilenceClearedSchema,
   SilenceSetSchema,
   SilenceSetterSchema,
+  TestDeliveryInputSchema,
 } from './operator.ts';
 export type {
   ChangeRecord,

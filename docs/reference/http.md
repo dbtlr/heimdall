@@ -100,7 +100,7 @@ For either paged route, repeat the filters and set `after` to the previous respo
 
 ## Operator API
 
-The Hub serves the [approval endpoints](#approval-endpoints), the [client endpoints](#client-endpoints), and the [silence endpoints](#silence-endpoints). The dashboard forwards a browser’s requests to them, and its [MCP tools](#change-a-silence) can set and clear a silence. **Not available yet:** the dashboard’s **Access** page, and the operations that every [grant](#grants) but `silence` allows. Where this section describes those, it is the contract for them. [Who may change Hub state](../architecture.md#who-may-change-hub-state) states the rules behind it.
+The Hub serves the [approval endpoints](#approval-endpoints), the [client endpoints](#client-endpoints), the [silence endpoints](#silence-endpoints), and the [delivery test](#delivery-test). The dashboard forwards a browser’s requests to them, and its MCP tools can [change a silence](#change-a-silence) and [test alert delivery](#test-alert-delivery). **Not available yet:** the dashboard’s **Access** page, and the operations that the `pairing_codes` and `unpair` [grants](#grants) allow. Where this section describes those, it is the contract for them. [Who may change Hub state](../architecture.md#who-may-change-hub-state) states the rules behind it.
 
 The base path is `/api/v1/operator` on the Hub. Bodies are JSON with `Content-Type: application/json`, up to 16 KiB. Every answer has `Cache-Control: no-store`. The Hub sends no cross-origin (CORS) headers.
 
@@ -115,7 +115,7 @@ The Hub accepts one credential, `Authorization: Bearer <token>`. It identifies a
 | Provisioner | Calls the Hub directly with its client token. |
 | Local CLI | Works on the database without this API, under the same recording rules. |
 
-The dashboard waits up to 30 seconds and follows no redirect. It returns the Hub’s status, body, and `Retry-After` to a browser, except for the token in a redemption. A client’s new token does reach the browser, because the operator has to copy it. An MCP tool that makes a change instead answers as [every MCP tool does](#mcp-server): a refusal or failure is a tool result with `isError`, holding the Hub’s `error` and `code`.
+The dashboard waits up to 30 seconds and follows no redirect. It returns the Hub’s status, body, and `Retry-After` to a browser, except for the token in a redemption. A client’s new token does reach the browser, because the operator has to copy it. An MCP tool that makes a change instead answers as [every MCP tool does](#mcp-server): a refusal or failure is a tool result with `isError`, holding the Hub’s `error` and `code`. A [delivery test](#test-alert-delivery) that did not succeed holds its `change` instead.
 
 Devices, clients, grants, waiting codes, and change records are ordinary dashboard reads. They never include a token, a code, or a hash.
 
@@ -221,6 +221,28 @@ An approved device or a client with the `silence` [grant](#grants) can use these
 
 **Delivery.** Setting a silence waits for alert messages that the Hub is already sending, so none for that System leaves after the answer. If that takes more than 20 seconds, for example because ntfy is slow, the answer is 503 `unavailable` and nothing changed. A silence holds delivery only. Conditions stay visible and count toward health.
 
+### Delivery test
+
+An approved device or a client with the `delivery_test` [grant](#grants) can use this endpoint. The local CLI makes the same test with [`heimdall-hub delivery test`](../hub/alerts.md#test-delivery-again).
+
+| Request | Result |
+| --- | --- |
+| `POST /delivery-tests` with `{}` | Sends one real, low-priority message to everyone who receives alerts. Answers `change`. |
+
+The Hub sends through the channel it applied when it started. It does not read `hub.toml` again, and the request cannot name a channel. The answer is 200 whether or not the message arrived, so read `change.outcome`. `change.reason` says what to check, without the topic, the token, or the server’s address.
+
+| `outcome` | When |
+| --- | --- |
+| `applied` | ntfy accepted the message. That does not show that a device received it. |
+| `failed` | ntfy, or the server at its address, refused the message, or the Hub never connected to it |
+| `unknown` | The message may have arrived. There was no answer within 10 seconds, the connection ended before the answer, or a proxy answered 502 or 504 for ntfy. |
+
+**Refusals.** A Hub that started without a `[delivery]` section answers 409 `conflict`. So does a second test while one is being sent, whoever sent the first. Neither sends a message or leaves a record.
+
+**Delivery status.** An accepted message ends the run of failed sends that **Hub status** shows. Any other outcome leaves the status as it was, so a failed test never starts that run or moves its start.
+
+**Interrupted test.** If the Hub stops before it records the result, the outcome stays `unknown`. Another test can start 15 seconds after that one began.
+
 ### Grants
 
 A client starts with no grants. Each grant allows one kind of change.
@@ -253,7 +275,7 @@ A change answers 200 with `change`, its [change record](#change-records), beside
 | 404 | `not_found` | The System, device, or client to change does not exist. |
 | 404 | `unknown_operation` | This Hub version has no such operation. |
 | 409 | `name_taken` | Another approved device already holds the name, or another client does for a client name. |
-| 409 | `conflict` | The current state rules the change out. |
+| 409 | `conflict` | The current state rules the change out. The sentence says how. |
 | 429 | `too_many_failed_codes` | `Retry-After` gives the wait in seconds. |
 | 502 | `hub_unreachable` | The dashboard has no Hub address, or got no usable answer. |
 | 503 | `unavailable` | The Hub could not complete the request. |
@@ -270,7 +292,7 @@ After 502, 503, or a lost connection, the outcome is unknown. Read the current s
 - **Redeeming a code** happens once. If the answer is lost, repeating it answers `invalid_code`. If the device then appears in the list as never used, its browser never received the token. Revoke that device, then issue and redeem a new code. Until it is revoked, it holds its name.
 - **Creating a client** shows its token once. If the answer is lost, revoke that client and create it again. Until it is revoked, it holds its name.
 - **Replacing a client’s token** uses `POST` and shows the new token once. If the answer is lost, replace it again. The client keeps its grants, and the lost token ends. Assume that the old token ended with the first request.
-- **Sending a test message** can send a second one.
+- **Sending a test message** can send a second one. If the answer is lost, check the device before you repeat it.
 
 ### Change records
 
@@ -278,8 +300,8 @@ After 502, 503, or a lost connection, the outcome is unknown. Read the current s
 | --- | --- |
 | `id`, `at` | Record identifier, and time by the Hub System’s clock |
 | `actor` | `kind` (`cli`, `device`, or `client`), with the `id` and `name` it had then. Both are null for `cli`. |
-| `operation` | `issue_approval_code`, `withdraw_approval_code`, `approve_device`, `rename_device`, `revoke_device`, `create_client`, `set_client_grants`, `replace_client_token`, `revoke_client`, `set_silence`, or `clear_silence`. Later operations add names. |
-| `target` | `kind`, `id`, and `name` of what changed. An approval code has no name, so its `name` is null. A silence’s `name` is its System’s. The whole field is null for `refused`. |
+| `operation` | `issue_approval_code`, `withdraw_approval_code`, `approve_device`, `rename_device`, `revoke_device`, `create_client`, `set_client_grants`, `replace_client_token`, `revoke_client`, `set_silence`, `clear_silence`, or `test_delivery`. Later operations add names. |
+| `target` | `kind`, `id`, and `name` of what changed. An approval code has no name, so its `name` is null. A silence’s `name` is its System’s. A delivery test has the kind `delivery_channel`, without an `id` or a `name`. The whole field is null for `refused`. |
 | `detail` | The operation’s own settings, such as an expiry. Never a credential. |
 | `outcome` | `applied`, `refused`, `failed`, or `unknown` |
 | `reason` | One sentence for `refused`, `failed`, or `unknown`. Null for `applied`. |
@@ -289,7 +311,7 @@ The Hub writes the record in the same transaction as the change. An operation th
 
 The Hub records a `forbidden` attempt as `refused`. One record per caller, operation, and UTC day counts them all. Its `target` and `detail` are null, because the Hub refuses before it checks what the caller sent. No other [error](#answers-and-errors) leaves a record, and neither does a request that changes nothing. When failed codes pause redemption, the Hub logs one line without the codes.
 
-The Hub keeps change records for 365 days. The local CLI records the same operations. Its purge, transcript, and price commands are not operator operations and leave no change record.
+The Hub keeps change records for 365 days. The local CLI records the same operations. Its purge, transcript, and price commands are not operator operations and leave no change record. `heimdall-hub delivery test` still sends its message when the database is unavailable, and says that the test was not recorded.
 
 ### When the Hub is unreachable or a different version
 
@@ -304,7 +326,7 @@ Within `v1`, operations and fields are only added. The Hub refuses an unknown re
 
 ## MCP server
 
-`POST /mcp` on the dashboard answers Model Context Protocol clients over Streamable HTTP. Reading needs no login. The two tools that [change a silence](#change-a-silence) need a client’s token. Send `Content-Type: application/json` and an `Accept` header that names both `application/json` and `text/event-stream`.
+`POST /mcp` on the dashboard answers Model Context Protocol clients over Streamable HTTP. Reading needs no login. The tools that [change a silence](#change-a-silence) and [test alert delivery](#test-alert-delivery) need a client’s token. Send `Content-Type: application/json` and an `Accept` header that names both `application/json` and `text/event-stream`.
 
 | Request | Response |
 | --- | --- |
@@ -339,7 +361,7 @@ These six tools have no paging. `omitted` counts entries the caps dropped. Narro
 
 ### Change a silence
 
-These two tools are the only ones that change anything. The dashboard passes the request’s `Authorization` header to the Hub, and the Hub decides as it does for any [caller](#how-each-caller-reaches-the-hub).
+Only these two tools and [`test_delivery`](#test-alert-delivery) are not read-only. The dashboard passes the request’s `Authorization` header to the Hub, and the Hub decides as it does for any [caller](#how-each-caller-reaches-the-hub).
 
 | Tool | Inputs | Answer |
 | --- | --- | --- |
@@ -349,6 +371,12 @@ These two tools are the only ones that change anything. The dashboard passes the
 The dashboard turns `for` into the end that it sends to the Hub, by its own clock. Repeating `set_silence` therefore moves the end. The Hub refuses `365d` if the dashboard’s clock is ahead of the Hub’s.
 
 A refusal by the Hub, a missing token, or an unreachable Hub returns a tool result with `isError`. Its text is JSON with the `error` and `code` of the [operator API](#answers-and-errors). After `hub_unreachable` or `unavailable`, read `fleet_health` before you repeat the call. A refused input, such as an invalid duration, returns one sentence and never reaches the Hub.
+
+### Test alert delivery
+
+[`test_delivery`](../../packages/schema/src/operator.ts) takes no input and sends one real message through the Hub’s [delivery test](#delivery-test). It is the only tool that reaches an outside service, and each call sends another message.
+
+It answers `change` when ntfy accepted the message. If the `outcome` is `failed` or `unknown`, the tool result has `isError` and still holds `change`, with the `reason`. Every other error is JSON with `error` and `code`, as for a silence. After `hub_unreachable` or `unavailable`, the message may have been sent.
 
 ### Hub statistics
 

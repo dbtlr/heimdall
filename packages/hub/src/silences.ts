@@ -15,7 +15,8 @@ import { DELIVERY_LOCK } from './delivery.ts';
 // silence, an unpairing, a delivery pass, and a revocation never wait for each
 // other in a ring:
 // 1. The delivery lock, which a delivery pass holds while it sends.
-// 2. The approvals lock (`lockApprovals`).
+// 2. The approvals lock (`lockApprovals`), or the delivery test lock
+//    (`lockDeliveryTest`). Nothing takes both.
 // 3. The caller's row, then other devices' and clients' rows.
 // 4. The System's row in `pairing_codes`, then in `paired_systems`.
 // 5. The System's row in `silences`.

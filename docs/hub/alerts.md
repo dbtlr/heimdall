@@ -30,6 +30,27 @@ The Hub sends alert messages to one ntfy topic. Delivery is off until you config
 4. Open **Heimdall test** on your device. Check that its link opens the dashboard.
 5. **Existing alerts can send immediately.** Run `heimdall-hub service restart` to enable automatic delivery.
 
+## Test delivery again
+
+A test sends one real, low-priority message to everyone who receives your alerts. Repeat it after you change ntfy, or when an alert did not arrive.
+
+| From | How |
+| --- | --- |
+| The Hub’s System | Run `heimdall-hub delivery test`. It reads `hub.toml`, so it can check a change before you restart the Hub. |
+| A browser that is an [approved device](../hosting/approve-devices.md) | Use the test control on the dashboard. It ships in the same release as this page. |
+| A coding agent | [Grant its client `delivery_test`](../integrations/agents.md#test-alert-delivery), then ask it. |
+| A provisioner or script | [Call the Hub](../integrations/clients.md#test-alert-delivery) with its client’s token. |
+
+Every way but the first uses the channel that the running Hub applied when it started. If you changed `hub.toml`, run `heimdall-hub service restart` first.
+
+| Outcome | Meaning | What to do |
+| --- | --- | --- |
+| Applied | ntfy accepted the message | Check that **Heimdall test** arrived on your device. If it did not, check the device’s subscription to the topic. |
+| Failed | ntfy refused the message, or the Hub could not connect | Follow the reason. For 401 or 403, check the topic and the token. |
+| Unknown | The message may have arrived | Check your device before you send another. Then check the ntfy server. |
+
+The command prints `Could not send the test message` for both failed and unknown. The [change record](../reference/http.md#change-records) tells them apart. A message that ntfy accepted also ends the delivery failure on **Hub status**. A failed test never causes one. Only one test runs at a time.
+
 ## Interpret a message
 
 The Hub checks delivery every 30 seconds. It sends one push when a Condition reaches alert. After 10 minutes below alert, the Hub sends a recovery message. Repeated alerts during those 10 minutes count toward the same delivery.

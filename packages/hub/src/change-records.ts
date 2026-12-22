@@ -20,6 +20,7 @@ export type OperationName =
   | 'revoke_device'
   | 'set_client_grants'
   | 'set_silence'
+  | 'test_delivery'
   | 'withdraw_approval_code';
 
 type Change = {
@@ -31,19 +32,22 @@ type Change = {
   target: { id: string | null; kind: string; name: string | null };
 };
 
-// Records an applied change at `now` (epoch milliseconds). `tx` is the
-// change's own transaction, so neither exists without the other.
-export const recordChange = async (
+type Result = Pick<ChangeRecord, 'reason'> & {
+  outcome: Exclude<ChangeRecord['outcome'], 'refused'>;
+};
+
+const insertRecord = async (
   tx: SQL,
   { actor, detail, now, operation, target }: Change,
+  { outcome, reason }: Result,
 ): Promise<ChangeRecord> => {
   const at = new Date(now);
   const [row]: { id: string }[] = await tx`
     INSERT INTO change_records (at, last_at, actor_kind, actor_id, actor_name, operation,
-      target_kind, target_id, target_name, detail, outcome)
+      target_kind, target_id, target_name, detail, outcome, reason)
     VALUES (${at}, ${at}, ${actor.kind}, ${actor.id}, ${actor.name}, ${operation},
       ${target.kind}, ${target.id}, ${target.name},
-      ${detail === undefined ? null : storableJson(detail)}::text::jsonb, 'applied')
+      ${detail === undefined ? null : storableJson(detail)}::text::jsonb, ${outcome}, ${reason})
     RETURNING id::text
   `;
   if (row === undefined) {
@@ -57,10 +61,35 @@ export const recordChange = async (
     id: row.id,
     lastAt: at.toISOString(),
     operation,
-    outcome: 'applied',
-    reason: null,
+    outcome,
+    reason,
     target,
   };
+};
+
+// Records an applied change at `now` (epoch milliseconds). `tx` is the
+// change's own transaction, so neither exists without the other.
+export const recordChange = (tx: SQL, change: Change): Promise<ChangeRecord> =>
+  insertRecord(tx, change, { outcome: 'applied', reason: null });
+
+// Records a change about to be made outside the database as `unknown`, which
+// stays true if its result never comes. `tx` must commit before the change is made.
+export const recordAttempt = (
+  tx: SQL,
+  { reason, ...change }: Change & { reason: string },
+): Promise<ChangeRecord> => insertRecord(tx, change, { outcome: 'unknown', reason });
+
+// Replaces the `unknown` of `attempt` with what came of it.
+export const settleAttempt = async (
+  sql: SQL,
+  attempt: ChangeRecord,
+  { outcome, reason }: Result,
+): Promise<ChangeRecord> => {
+  await sql`
+    UPDATE change_records SET outcome = ${outcome}, reason = ${reason}
+    WHERE id = ${attempt.id}::bigint
+  `;
+  return { ...attempt, outcome, reason };
 };
 
 // Counts a refusal of `actor` for want of authority at `now`: one record for
