@@ -87,7 +87,7 @@ export const detail = (more: Partial<SystemDetail> = {}): SystemDetail => ({
   processes,
   range: '6h',
   sessions: [],
-  silencedUntil: undefined,
+  silence: undefined,
   sleeps: true,
   status: 'asleep',
   to: NOW,

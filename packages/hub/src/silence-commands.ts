@@ -1,16 +1,26 @@
+import { parseDuration } from '@heimdall/schema';
 import type { ActionHandler } from '@loomcli/core';
 
 import type { silence } from './application.ts';
+import { CLI_ACTOR } from './change-records.ts';
 import { withDatabase } from './commands.ts';
 import { minutesText } from './delivery.ts';
-import { parseDuration } from './duration.ts';
-import { activeSilences, clearSilence, setSilence } from './silences.ts';
+import {
+  activeSilences,
+  clearSilence,
+  holdActiveSilence,
+  lockDelivery,
+  setSilence,
+} from './silences.ts';
 
 const MINUTE = 60_000;
+// How long the command waits for a delivery pass in progress.
+const DELIVERY_WAIT_MS = 2 * MINUTE;
 
 // `heimdall-hub silence [system]`: with a System and `--for`, holds delivery
 // for it until then; with `--clear`, ends its silence; with no System, lists
-// the silences holding delivery. A silence never hides a Condition.
+// the silences holding delivery. A silence never hides a Condition. It records
+// each change as the operator API does, made by the local CLI.
 export const silenceAction: ActionHandler<typeof silence> = async ({
   args,
   options,
@@ -51,22 +61,29 @@ export const silenceAction: ActionHandler<typeof silence> = async ({
     }
   } else if (clear) {
     const cleared = await withDatabase(options.database, context, (sql) =>
-      clearSilence(sql, system, now),
+      sql.begin(async (tx) => {
+        const id = await holdActiveSilence(tx, system, now);
+        return id === undefined ? undefined : clearSilence(tx, { actor: CLI_ACTOR, id, now });
+      }),
     );
-    if (!cleared) {
+    if (cleared === undefined) {
       out.fatal(`${system} has no active silence.`);
     }
     await out.print(`Ended the silence on ${system}. Delivery resumes.`);
   } else if (forMs !== undefined) {
-    const until = await withDatabase(options.database, context, (sql) =>
-      setSilence(sql, { forMs, now, system }),
+    const result = await withDatabase(options.database, context, (sql) =>
+      sql.begin(async (tx) => {
+        await lockDelivery(tx, DELIVERY_WAIT_MS);
+        return setSilence(tx, { actor: CLI_ACTOR, now, system, until: now + forMs });
+      }),
     );
-    if (until === undefined) {
-      out.fatal(`${system} is not paired.`);
-    } else {
+    if (result.kind === 'set') {
       await out.print(
-        `Silenced ${system} until ${until.toISOString()}. Its Conditions stay on the dashboard; delivery holds until then.`,
+        `Silenced ${system} until ${result.silence.until}. Its Conditions stay on the dashboard; delivery holds until then.`,
       );
+    } else {
+      // The option's own check leaves no end out of range.
+      out.fatal(`${system} is not paired.`);
     }
   }
 };

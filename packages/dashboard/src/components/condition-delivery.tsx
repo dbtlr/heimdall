@@ -20,9 +20,9 @@ export function ConditionDeliveryBody({
   system: string;
   timeZone: string;
 }) {
-  const { alerts, silencedUntil } = delivery;
+  const { alerts, silence } = delivery;
   const failingSince = deliveryFailingShown({ deliveryFailingSince: delivery.failingSince, now });
-  if (alerts.length === 0 && silencedUntil === undefined && failingSince === undefined) {
+  if (alerts.length === 0 && silence === undefined && failingSince === undefined) {
     return null;
   }
   const when = (at: number) => formatDated(at, now, timeZone);
@@ -38,9 +38,9 @@ export function ConditionDeliveryBody({
             {recoveredAt === undefined ? 'no recovery sent' : `recovery sent ${when(recoveredAt)}`}
           </li>
         ))}
-        {silencedUntil !== undefined && (
+        {silence !== undefined && (
           <li>
-            Silenced until {when(silencedUntil)}. The silence holds delivery for {system}. The
+            Silenced until {when(silence.until)}. The silence holds delivery for {system}. The
             Condition stays visible.
           </li>
         )}

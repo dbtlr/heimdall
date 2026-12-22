@@ -9,7 +9,7 @@ const NOW = Date.UTC(2026, 11, 18, 14, 20);
 const detail = (kind: ConditionDetail['kind'], subject: string): ConditionDetail => ({
   attention: undefined,
   clearedAt: NOW,
-  delivery: { alerts: [], failingSince: undefined, silencedUntil: undefined },
+  delivery: { alerts: [], failingSince: undefined, silence: undefined },
   from: NOW - 86_400_000,
   id: '1',
   kind,

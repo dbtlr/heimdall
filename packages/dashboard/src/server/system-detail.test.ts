@@ -250,7 +250,7 @@ describe('readSystemDetail', () => {
         uptimeSeconds: 86_400,
       },
       platform: { arch: 'arm64', os: 'darwin' },
-      silencedUntil: undefined,
+      silence: undefined,
       status: 'up',
     });
     expect((await detail(h, 'laptop-1')).harnesses).toEqual([]);
@@ -259,9 +259,9 @@ describe('readSystemDetail', () => {
       INSERT INTO silences (system, until, created_at)
       VALUES ('server-1', ${new Date(NOW + 2 * HOUR)}, ${new Date(NOW - HOUR)})
     `;
-    const { silencedUntil, ...afterSilence } = await detail(h, 'server-1');
-    const { silencedUntil: _none, ...withoutSilence } = beforeSilence;
-    expect(silencedUntil).toBe(NOW + 2 * HOUR);
+    const { silence, ...afterSilence } = await detail(h, 'server-1');
+    const { silence: _none, ...withoutSilence } = beforeSilence;
+    expect(silence?.until).toBe(NOW + 2 * HOUR);
     expect(afterSilence).toEqual(withoutSilence);
   });
 

@@ -12,7 +12,7 @@ Systems sleep, lose connectivity and upgrade separately. Extend Reports additive
 
 The Hub owns persistent fleet history and assigns each Condition its level. A System’s most urgent open Condition determines whether it needs action. Missing evidence alone cannot lower that level or establish recovery. A silence pauses delivery while the Condition remains visible. Trouble with the Hub’s own processing or delivery belongs to the Hub.
 
-The dashboard’s pages, APIs and agent tools share definitions. Each MCP tool and statistics API read uses one database snapshot. Agent tools limit results and count omissions.
+The dashboard’s pages, APIs and agent tools share definitions. Each MCP read tool and statistics API read uses one database snapshot. Agent tools limit results and count omissions.
 
 ## Who may change Hub state
 

@@ -150,15 +150,13 @@ const asleepWords = (asleep: readonly { name: string }[], systems: number): stri
 };
 
 const silenceWords = (lanes: VerdictInput['lanes'], now: number): string | undefined => {
-  const silenced = lanes.filter(
-    (lane) => lane.silencedUntil !== undefined && lane.silencedUntil > now,
-  );
+  const silenced = lanes.filter((lane) => lane.silence !== undefined && lane.silence.until > now);
   const [only] = silenced;
-  if (only?.silencedUntil === undefined) {
+  if (only?.silence === undefined) {
     return undefined;
   }
   return silenced.length === 1
-    ? `Alerts on ${only.name} are silenced for ${silenceLeft(now, only.silencedUntil)}.`
+    ? `Alerts on ${only.name} are silenced for ${silenceLeft(now, only.silence.until)}.`
     : `Alerts on ${String(silenced.length)} Systems are silenced.`;
 };
 

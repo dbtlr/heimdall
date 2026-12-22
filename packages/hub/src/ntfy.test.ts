@@ -3,8 +3,18 @@ import { expect, test } from 'bun:test';
 import { clear, raise } from './conditions.ts';
 import { parseDeliveryChannel } from './delivery-config.ts';
 import { deliverAlerts } from './delivery.ts';
+import { createHub } from './hub.ts';
 import { ntfySender } from './ntfy.ts';
-import { failure, NOW, storeToken } from './testing/hub.ts';
+import {
+  answerOf,
+  approveDevice,
+  createClient,
+  failure,
+  NOW,
+  operate,
+  startHub,
+  storeToken,
+} from './testing/hub.ts';
 import { migratedDatabase } from './testing/postgres.ts';
 
 type Received = { authorization: string | null; body: unknown; path: string };
@@ -129,4 +139,73 @@ test('a Condition at alert reaches ntfy as one push, then one recovered message 
       { priority: 2, title: 'Recovered: Service down on server-1: nginx' },
     ].map((expected) => expect.objectContaining(expected)),
   );
+});
+
+const at = (minutes: number) => NOW + minutes * 60_000;
+
+const service = (subject: string) =>
+  ({ kind: 'service_down', subject, system: 'server-1' }) as const;
+
+test('a client’s silence holds a push and a recovery through a Hub restart, and clearing it sends what is true then', async () => {
+  using ntfy = stubNtfy();
+  await using h = await startHub();
+  const desk = await approveDevice(h, 'Desk Firefox');
+  const { id, token } = await createClient(h, desk, 'deploy-agent');
+  await operate(h.hub, ['PUT', `/clients/${id}/grants`], {
+    body: { grants: ['silence'] },
+    token: desk.token,
+  });
+  await h.db.sql`INSERT INTO systems (name, last_seen_at) VALUES ('server-1', now())`;
+  const send = ntfySender(channel(ntfy.server));
+  const pass = (minutes: number) =>
+    deliverAlerts(h.db.sql, {
+      dashboard: new URL('https://dashboard.example/'),
+      now: at(minutes),
+      send,
+    });
+  const down = (minutes: number, subject: string) =>
+    h.db.sql.begin((tx) =>
+      raise(tx, { ...service(subject), now: new Date(at(minutes)), reason: 'inactive (dead).' }),
+    );
+  const up = (minutes: number, subject: string) =>
+    h.db.sql.begin((tx) => clear(tx, { ...service(subject), now: new Date(at(minutes)) }));
+  const titles = () => ntfy.received.map((r) => (r.body as { title: string }).title);
+
+  await down(0, 'nginx');
+  await pass(0.5);
+  const { body } = await answerOf(
+    operate(h.hub, ['PUT', '/systems/server-1/silence'], {
+      body: { until: new Date(at(120)).toISOString() },
+      token,
+    }),
+  );
+  await up(1, 'nginx');
+  await down(1, 'postgres');
+  await down(1, 'cron');
+  await up(5, 'cron');
+  await pass(30);
+  expect(titles()).toEqual(['Service down on server-1: nginx']);
+  // The Condition stays open at alert, which is what health counts.
+  expect(await h.db.sql`SELECT subject, level FROM conditions WHERE cleared_at IS NULL`).toEqual([
+    { level: 'alert', subject: 'postgres' },
+  ]);
+
+  // A Hub that starts now finds the silence, holds delivery, and can clear it.
+  const restarted = createHub({
+    now: () => at(31),
+    onError: (error) => h.errors.push(error),
+    onWarn: () => undefined,
+    sql: h.db.sql,
+  });
+  await pass(31);
+  expect(titles()).toHaveLength(1);
+  const silence = body.silence as { id: string };
+  const cleared = await operate(restarted, ['DELETE', `/silences/${silence.id}`], { token });
+  expect(cleared.status).toBe(200);
+  await pass(32);
+  await pass(33);
+  expect(titles().slice(1)).toEqual([
+    'Recovered: Service down on server-1: nginx',
+    'Service down on server-1: postgres',
+  ]);
 });

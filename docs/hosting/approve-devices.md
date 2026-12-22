@@ -2,7 +2,7 @@
 
 Anyone on your private network can read the dashboard. Only an **approved device**, which is one browser that you approved, can change what the Hub holds. Issue an approval code, check which devices are approved, and revoke one you lost.
 
-**The dashboard has no page for this yet.** The Hub accepts the code through its [operator API](../reference/http.md#approval-endpoints). An approved device can manage other devices and [clients](../integrations/clients.md) there, and no other change is available yet.
+**The dashboard has no page for this yet.** The Hub accepts the code through its [operator API](../reference/http.md#approval-endpoints). There, an approved device can manage other devices and [clients](../integrations/clients.md), and [silence a System’s alerts](../hub/alerts.md#pause-delivery-during-maintenance). No other change is available yet.
 
 ## Before you start
 

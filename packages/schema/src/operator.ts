@@ -1,9 +1,15 @@
 import { z } from 'zod';
 
+import { DURATION_HELP, parseDuration } from './duration.ts';
+import { SYSTEM_NAME } from './report.ts';
+
 // The operator API's wire contract, which the Hub serves and the dashboard
 // forwards (docs/reference/http.md#operator-api).
 
 export const OPERATOR_PATH = '/api/v1/operator';
+
+// An identifier the Hub gives. One past the database's range names nothing.
+export const OPERATOR_ID = /^[1-9]\d{0,17}$/u;
 
 // The largest request body either side reads.
 export const MAX_OPERATOR_BYTES = 16 * 1024;
@@ -78,3 +84,53 @@ export const ChangeRecordSchema = z.object({
     .nullable(),
 });
 export type ChangeRecord = z.infer<typeof ChangeRecordSchema>;
+
+// Who set a silence, by the name it has now or had last. A silence older than
+// the Hub's record of setters has an `unknown` one. Only a client and a device
+// have an id and a name.
+export const SilenceSetterSchema = z.object({
+  id: z.string().nullable(),
+  kind: z.enum(['cli', 'client', 'device', 'unknown']),
+  name: z.string().nullable(),
+});
+export type SilenceSetter = z.infer<typeof SilenceSetterSchema>;
+
+// A silence as the operator API answers it.
+export const OperatorSilenceSchema = z.object({
+  id: z.string(),
+  setAt: z.iso.datetime(),
+  setBy: SilenceSetterSchema,
+  system: z.string(),
+  until: z.iso.datetime(),
+});
+export type OperatorSilence = z.infer<typeof OperatorSilenceSchema>;
+
+// The answers to setting and to clearing a silence. A null `change` changed nothing.
+export const SilenceSetSchema = z.object({
+  change: ChangeRecordSchema.nullable(),
+  silence: OperatorSilenceSchema,
+});
+export const SilenceClearedSchema = z.object({ change: ChangeRecordSchema.nullable() });
+
+// The inputs of the MCP tools that change a silence. An agent gives a time from
+// now, as the CLI takes it, which is read as milliseconds.
+export const SetSilenceInputSchema = z.strictObject({
+  for: z
+    .string()
+    .transform((typed, context) => {
+      const ms = parseDuration(typed);
+      if (ms === undefined) {
+        context.addIssue({ code: 'custom', message: DURATION_HELP });
+        return z.NEVER;
+      }
+      return ms;
+    })
+    .describe('How long from now: days, hours, and minutes, such as 30m, 2h, or 1d12h.'),
+  system: z.string().regex(SYSTEM_NAME).describe('A paired System by its exact name.'),
+});
+export const ClearSilenceInputSchema = z.strictObject({
+  id: z
+    .string()
+    .regex(OPERATOR_ID)
+    .describe("The silence's id, from fleet_health or from set_silence."),
+});

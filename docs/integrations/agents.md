@@ -1,10 +1,10 @@
 ---
-description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs."
+description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, and to silence a System's alerts."
 ---
 
 # Let an agent read fleet health and Session costs
 
-Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each tool reads one snapshot. The agent needs no database role and no push to parse.
+Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each read uses one snapshot. An agent that you [grant it](#give-the-agent-its-own-identity) can also silence a System’s alerts. The agent needs no database role and no push to parse.
 
 The dashboard serves a Model Context Protocol (MCP) server at `/mcp`. The agent's Harness starts each request, and the dashboard reads the Hub's database to answer.
 
@@ -14,14 +14,15 @@ flowchart TD
     C[Collector] -->|POST /api/v1/reports| H[Hub]
     H -->|Writes Conditions| P[(PostgreSQL)]
     D -->|Reads one snapshot| P
+    D -->|Forwards a silence| H
 ```
 
-The server is read-only. It keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
+Every tool only reads, except `set_silence` and `clear_silence`. The Hub decides whether the agent may use those two. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
 
 ## Before you start
 
 - Make sure the dashboard is running. These examples run on the dashboard's System with the default address and port.
-- Keep the dashboard on your private network. The MCP server has no login, like the pages. Anyone who can open the dashboard can call it.
+- Keep the dashboard on your private network. Reading through the MCP server needs no login, like the pages. Anyone who can open the dashboard can read through it.
 - For an agent on another System, use an address that System can reach in place of `127.0.0.1:3000`. See [private access](../hosting/README.md#open-the-dashboard-from-another-device).
 
 ## Check the endpoint
@@ -51,7 +52,9 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
       { "name": "hub_statistics_daily" },
       { "name": "hub_refresh_passes" },
       { "name": "hub_settings" },
-      { "name": "session_costs" }
+      { "name": "session_costs" },
+      { "name": "set_silence" },
+      { "name": "clear_silence" }
     ]
   },
   "jsonrpc": "2.0",
@@ -99,9 +102,9 @@ Another Harness takes the same address in its own MCP configuration. Choose the 
 
 ## Give the agent its own identity
 
-Reading needs no token, so skip this section unless the agent should make changes. **No tool makes a change yet.** The read tools ignore the token.
+Reading needs no token, so skip this section unless the agent should silence alerts. The read tools ignore the token. Creating a client needs the dashboard’s **Access** page, which ships in the same release as these tools.
 
-1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone.
+1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it `silence`.
 2. **On the agent’s System**, put the token in the `HEIMDALL_CLIENT_TOKEN` environment variable of the account that runs the Harness.
 3. If you already added the server, remove it.
 
@@ -168,6 +171,29 @@ Check these fields before you act on an answer.
 An answer holds at most 100 Systems, 200 Conditions, and 200 evidence gaps. `omitted` counts what the answer left out. To give one System the whole limit, pass `system`. The limit still applies, so check `omitted` in that answer too.
 
 An unknown System name or a database the dashboard cannot read returns a tool error with a one-sentence reason. Neither returns an empty fleet.
+
+## Silence alerts during maintenance
+
+A silence holds alert messages for one paired System. Its Conditions stay visible and still count toward its health. First [give the agent its own identity](#give-the-agent-its-own-identity) with the `silence` grant.
+
+| Ask the agent | Tool | Example arguments |
+| --- | --- | --- |
+| Hold alerts for `server-1` while you upgrade it | `set_silence` | `{"system":"server-1","for":"2h"}` |
+| Is `server-1` silenced, until when, and by whom? | `fleet_health` | `{"system":"server-1"}` |
+| End that silence now | `clear_silence` | `{"id":"7"}` |
+
+`set_silence` replaces any silence the System has, including one that somebody else set. Ask the agent to check `silence` in `fleet_health` first. Calling it again counts the time from the new call.
+
+`clear_silence` takes the `id` of one silence, so it cannot end a newer one. If `change` is null, that silence had already ended or was replaced. Read `fleet_health` again to see whether another one holds.
+
+A failed change returns a tool error with a `code`.
+
+| `code` | What to do |
+| --- | --- |
+| `unauthorized` | [Check the token](clients.md#check-the-token) and the header in the Harness’s configuration. |
+| `forbidden` | Grant `silence` to this client on the **Access** page. |
+| `not_found`, `conflict` | Use the exact name of a paired System. |
+| `hub_unreachable`, `unavailable` | The change may or may not have happened. Read `fleet_health` before you try again. If the dashboard does not know the Hub’s address, [set it](../reference/configuration.md#hub-address-for-changes). |
 
 ## Investigate one System
 

@@ -244,15 +244,15 @@ describe('readFleetGlance', () => {
     await silence(h, 'laptop-1', NOW);
     const silenced = await overview(h);
     expect(silenced.lanes.find((l) => l.name === 'server-1')).toMatchObject({
-      silencedUntil: NOW + 2 * HOUR,
+      silence: { until: NOW + 2 * HOUR },
       status: 'needs_you',
     });
-    expect(silenced.lanes.find((l) => l.name === 'laptop-1')?.silencedUntil).toBeUndefined();
-    expect((await lane(h, 'laptop-1', NOW - MINUTE)).silencedUntil).toBe(NOW);
+    expect(silenced.lanes.find((l) => l.name === 'laptop-1')?.silence).toBeUndefined();
+    expect((await lane(h, 'laptop-1', NOW - MINUTE)).silence?.until).toBe(NOW);
     expect(silenced.attention).toEqual(before.attention);
 
     await unpair(h.db.sql, 'server-1');
-    expect((await overview(h, NOW, true)).unpairedLanes[0]?.silencedUntil).toBeUndefined();
+    expect((await overview(h, NOW, true)).unpairedLanes[0]?.silence).toBeUndefined();
   });
 
   test('inSnapshot executes read-only with JIT disabled', async () => {

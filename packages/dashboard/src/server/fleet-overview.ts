@@ -15,7 +15,8 @@ import type {
   SystemGlance,
 } from './fleet-overview-types.ts';
 import { bySystem, conditionKind, field } from './hub-rows.ts';
-import { readSilencedUntil } from './silences.ts';
+import type { Silence } from './silences-types.ts';
+import { readSilences } from './silences.ts';
 import { readSnapshot } from './snapshot.ts';
 
 // What a glance request asks for: whether it wants the unpaired Systems too.
@@ -289,7 +290,7 @@ export const readGlanceSnapshot = async (
       unpairedLanes: [],
     };
   }
-  const [latest, attention, silenced]: [LatestRow[], Attention[], Map<string, number>] =
+  const [latest, attention, silences]: [LatestRow[], Attention[], Map<string, Silence>] =
     await Promise.all([
       // One newest sample per System, read through the (system, t) key.
       sql`
@@ -306,7 +307,7 @@ export const readGlanceSnapshot = async (
         WHERE s.name IN ${sql(names)}
       `,
       readAttention(sql, { now, systems }),
-      readSilencedUntil(sql, { now, systems: names }),
+      readSilences(sql, { now, systems: names }),
     ]);
   const latestOf = bySystem(latest);
   // Notes remain visible without making the System need action. Evidence
@@ -332,7 +333,7 @@ export const readGlanceSnapshot = async (
               t: newest.t.getTime(),
             },
       name: system.name,
-      silencedUntil: silenced.get(system.name),
+      silence: silences.get(system.name),
       sleeps,
       status: laneStatus({
         hasOpenCondition: withOpenCondition.has(system.name),

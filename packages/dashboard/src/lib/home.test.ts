@@ -39,7 +39,7 @@ const lane = (
         countsAsUp({ asleep, current, down, held }),
       ).length,
     },
-    silencedUntil: undefined,
+    silence: undefined,
     sleeps,
     status: asleep ? 'asleep' : 'up',
   };

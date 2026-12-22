@@ -1,9 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router';
 
 import { database } from '../server/database.ts';
+import { callHub } from '../server/hub-call.ts';
 import { mcpHandler } from '../server/mcp.ts';
 
 const handler = mcpHandler({
+  callHub,
   database,
   now: Date.now,
   // To stderr, which the Service appends to its log.

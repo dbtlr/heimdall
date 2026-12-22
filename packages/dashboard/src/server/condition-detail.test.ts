@@ -588,7 +588,12 @@ describe('delivery context', () => {
     expect(detail?.delivery).toEqual({
       alerts: [{ pushedAt: at(-3 * HOUR + MINUTE), recoveredAt: at(-HOUR) }],
       failingSince: at(-30 * MINUTE),
-      silencedUntil: at(2 * HOUR),
+      silence: {
+        id: expect.any(String),
+        setAt: at(-2 * HOUR),
+        setBy: { id: null, kind: 'unknown', name: null },
+        until: at(2 * HOUR),
+      },
     });
   });
 });

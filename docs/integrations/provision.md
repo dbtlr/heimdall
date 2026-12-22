@@ -98,7 +98,7 @@ If the record is already absent, the command succeeds and prints `No service web
 
 ## Let a provisioner change the Hub
 
-Recording needs no token of its own, because the local Collector sends the records. To let a provisioner change what the Hub holds, [set up a client](clients.md) for it. The provisioner calls the Hub’s [operator API](../reference/http.md#operator-api) directly with that client’s token. **No change that a client can make is available yet.**
+Recording needs no token of its own, because the local Collector sends the records. To let a provisioner change what the Hub holds, [set up a client](clients.md) for it. The provisioner calls the Hub’s [operator API](../reference/http.md#operator-api) directly with that client’s token. Today it can [silence a System’s alerts](clients.md#silence-a-system-during-maintenance) during maintenance.
 
 Store the token with your provisioner’s other secrets, never in its declarations. A Collector’s token does not work here, and a client’s token cannot send Reports.
 

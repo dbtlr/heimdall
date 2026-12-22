@@ -1,0 +1,213 @@
+import { expect, test } from 'bun:test';
+
+import { approveDevice, createClient, NOW, operate, startHub, unpair } from '@heimdall/hub/testing';
+import type { Hub } from '@heimdall/hub/testing';
+import {
+  FleetHealthReadSchema,
+  OPERATOR_PATH,
+  SilenceClearedSchema,
+  SilenceSetSchema,
+} from '@heimdall/schema';
+import type { Client } from '@modelcontextprotocol/client';
+
+import { connect, textOf } from './mcp-testing.ts';
+
+const HOUR = 3_600_000;
+
+const iso = (ms: number) => new Date(ms).toISOString();
+
+// Serves `answer` as a Hub's address, with every request it got.
+const serveHub = (answer: (request: Request) => Promise<Response> | Response) => {
+  const reached: { authorization: string | null; method: string; path: string }[] = [];
+  const server = Bun.serve({
+    fetch: (request) => {
+      reached.push({
+        authorization: request.headers.get('authorization'),
+        method: request.method,
+        path: new URL(request.url).pathname.slice(OPERATOR_PATH.length),
+      });
+      return answer(request);
+    },
+    hostname: '127.0.0.1',
+    port: 0,
+  });
+  return { reached, url: server.url, [Symbol.asyncDispose]: () => server.stop(true) };
+};
+
+// An MCP client that sends `token` with every request, connected over loopback
+// to the dashboard's MCP server in front of `hub`.
+const connectAs = (h: Hub, hub: URL | undefined, token?: string, timeoutMs?: number) =>
+  connect(() => Promise.resolve(h.db.sql), NOW, {
+    ...(hub === undefined ? {} : { hub }),
+    ...(token === undefined ? {} : { headers: { authorization: `Bearer ${token}` } }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+  });
+
+const call = (client: Client, name: string, input: Record<string, unknown>) =>
+  client.callTool({ arguments: input, name });
+
+const setFor = (client: Client, duration: string, system = 'laptop-1') =>
+  call(client, 'set_silence', { for: duration, system });
+
+const failureOf = async (called: ReturnType<typeof call>) => {
+  const result = await called;
+  expect(result.isError).toBe(true);
+  expect(result.structuredContent).toBeUndefined();
+  return JSON.parse(textOf(result)) as { code: string; error: string };
+};
+
+const createAgent = async (h: Hub, name: string, grants: string[]) => {
+  const desk = await approveDevice(h, `Desk of ${name}`);
+  const client = await createClient(h, desk, name);
+  await operate(h.hub, ['PUT', `/clients/${client.id}/grants`], {
+    body: { grants },
+    token: desk.token,
+  });
+  return client;
+};
+
+test('a client with the silence grant sets a silence for a duration, reads it back, and clears it by id', async () => {
+  await using h = await startHub();
+  await using hub = serveHub((request) => h.hub.fetch(request));
+  const agent = await createAgent(h, 'agent', ['silence']);
+  await using mcp = await connectAs(h, hub.url, agent.token);
+
+  const result = await setFor(mcp.client, '1d12h');
+
+  const { change, silence } = SilenceSetSchema.parse(result.structuredContent);
+  const setBy = { id: agent.id, kind: 'client' as const, name: 'agent' };
+  expect(JSON.parse(textOf(result))).toEqual({ change, silence });
+  expect(change).toMatchObject({ actor: setBy, operation: 'set_silence' });
+  expect(silence).toEqual({
+    id: silence.id,
+    setAt: iso(NOW),
+    setBy,
+    system: 'laptop-1',
+    until: iso(NOW + 36 * HOUR),
+  });
+
+  const health = await call(mcp.client, 'fleet_health', { system: 'laptop-1' });
+  const { system: _system, ...held } = silence;
+  expect(FleetHealthReadSchema.parse(health.structuredContent).systems[0]?.silence).toEqual(held);
+
+  const clear = async () =>
+    SilenceClearedSchema.parse(
+      (await call(mcp.client, 'clear_silence', { id: silence.id })).structuredContent,
+    ).change;
+  expect(await clear()).toMatchObject({ actor: setBy, operation: 'clear_silence' });
+  expect(await clear()).toBeNull();
+  // Reading reached the database, not the Hub.
+  const authorization = `Bearer ${agent.token}`;
+  expect(hub.reached).toEqual([
+    { authorization, method: 'PUT', path: '/systems/laptop-1/silence' },
+    { authorization, method: 'DELETE', path: `/silences/${silence.id}` },
+    { authorization, method: 'DELETE', path: `/silences/${silence.id}` },
+  ]);
+});
+
+test("a request on the 2026-07-28 revision carries the client's token to the Hub too", async () => {
+  await using h = await startHub();
+  await using hub = serveHub((request) => h.hub.fetch(request));
+  const agent = await createAgent(h, 'agent', ['silence']);
+  await using mcp = await connectAs(h, hub.url);
+
+  const response = await fetch(mcp.url, {
+    body: JSON.stringify({
+      id: 1,
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: {
+        _meta: {
+          'io.modelcontextprotocol/clientCapabilities': {},
+          'io.modelcontextprotocol/clientInfo': { name: 'heimdall-test', version: '0.0.0' },
+          'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+        },
+        arguments: { for: '2h', system: 'laptop-1' },
+        name: 'set_silence',
+      },
+    }),
+    headers: {
+      accept: 'application/json, text/event-stream',
+      authorization: `Bearer ${agent.token}`,
+      'content-type': 'application/json',
+      'mcp-method': 'tools/call',
+      'mcp-name': 'set_silence',
+      'mcp-protocol-version': '2026-07-28',
+    },
+    method: 'POST',
+  });
+
+  const { result } = (await response.json()) as { result: { structuredContent: unknown } };
+  expect(SilenceSetSchema.parse(result.structuredContent).silence.setBy.name).toBe('agent');
+});
+
+test('each refusal of the Hub is a tool error with its code and sentence', async () => {
+  await using h = await startHub();
+  await using hub = serveHub((request) => h.hub.fetch(request));
+  const reader = await createAgent(h, 'reader', []);
+  const agent = await createAgent(h, 'agent', ['silence']);
+  await using asReader = await connectAs(h, hub.url, reader.token);
+  await using anonymous = await connectAs(h, hub.url);
+  await using asAgent = await connectAs(h, hub.url, agent.token);
+
+  expect(await failureOf(setFor(asReader.client, '2h'))).toEqual({
+    code: 'forbidden',
+    error: 'This caller cannot make that change.',
+  });
+  expect(await failureOf(setFor(anonymous.client, '2h'))).toMatchObject({ code: 'unauthorized' });
+  expect(await failureOf(call(anonymous.client, 'clear_silence', { id: '1' }))).toMatchObject({
+    code: 'unauthorized',
+  });
+  expect(await failureOf(setFor(asAgent.client, '2h', 'desktop-1'))).toMatchObject({
+    code: 'not_found',
+  });
+  await h.db.sql`INSERT INTO systems (name) VALUES ('server-1')`;
+  await unpair(h.db.sql, 'server-1');
+  expect(await failureOf(setFor(asAgent.client, '2h', 'server-1'))).toMatchObject({
+    code: 'conflict',
+  });
+  expect(await h.db.sql`SELECT id FROM silences`).toHaveLength(0);
+});
+
+test('a duration the CLI refuses, or a target of another shape, never reaches the Hub', async () => {
+  await using h = await startHub();
+  await using hub = serveHub((request) => h.hub.fetch(request));
+  await using mcp = await connectAs(h, hub.url, 'token');
+
+  for (const duration of ['soon', '0m', '366d', '30m1h']) {
+    // oxlint-disable-next-line no-await-in-loop -- one call at a time.
+    const result = await setFor(mcp.client, duration);
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('Use a duration of up to 365 days, such as 30m, 2h, 1d');
+  }
+  for (const called of [
+    setFor(mcp.client, '2h', '../silences'),
+    call(mcp.client, 'clear_silence', { id: '1/..' }),
+    call(mcp.client, 'clear_silence', { system: 'laptop-1' }),
+  ]) {
+    // oxlint-disable-next-line no-await-in-loop -- one call at a time.
+    expect((await called).isError).toBe(true);
+  }
+  expect(hub.reached).toEqual([]);
+});
+
+test('a Hub that is missing, stopped, silent, or answers nonsense is a tool error, and the token is told to nobody', async () => {
+  await using h = await startHub();
+  await using silent = serveHub(async () => {
+    await Bun.sleep(1000);
+    return new Response();
+  });
+  await using other = serveHub(() => new Response('<html>', { status: 200 }));
+  await using odd = serveHub(() => Response.json({ change: 'yes' }));
+  const said: string[] = [];
+  for (const hub of [undefined, new URL('http://127.0.0.1:1/'), silent.url, other.url, odd.url]) {
+    // oxlint-disable-next-line no-await-in-loop -- one Hub at a time.
+    await using mcp = await connectAs(h, hub, 'secret-token', 200);
+    // oxlint-disable-next-line no-await-in-loop -- one Hub at a time.
+    const failure = await failureOf(setFor(mcp.client, '2h'));
+    expect(failure.code).toBe('hub_unreachable');
+    said.push(failure.error, ...mcp.errors.map(String));
+  }
+  expect(said.filter((text) => text.includes('read the current state'))).toHaveLength(4);
+  expect(said.join('\n')).not.toContain('secret-token');
+});

@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test';
 
-import { approveDevice, issueApproval, startHub } from '@heimdall/hub/testing';
+import { approveDevice, issueApproval, NOW, startHub } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 
+import { hubCaller } from './hub-call.ts';
 import { operatorHandler } from './operator.ts';
 
 const PAGE = 'https://heimdall.example';
@@ -10,6 +11,9 @@ const SECURE = '__Secure-heimdall-device';
 const PLAIN = 'heimdall-device';
 
 type Upstream = (request: Request) => Promise<Response> | Response;
+
+const handlerFor = (input: Parameters<typeof hubCaller>[0]) =>
+  operatorHandler({ callHub: hubCaller(input), onError: input.onError });
 
 // The dashboard's handler in front of `upstream` over loopback. `reached`
 // holds each request the upstream got, and `errors` what the handler reported.
@@ -24,7 +28,7 @@ const dashboardTo = (upstream: Upstream, { timeoutMs = 5000 }: { timeoutMs?: num
     hostname: '127.0.0.1',
     port: 0,
   });
-  const handler = operatorHandler({
+  const handler = handlerFor({
     hub: () => Promise.resolve(server.url),
     onError: (message) => errors.push(message),
     timeoutMs,
@@ -245,7 +249,7 @@ test('a Hub that predates the operator API is told apart from one that cannot be
   }
 
   const said: string[] = [];
-  const stopped = operatorHandler({
+  const stopped = handlerFor({
     hub: () => Promise.resolve(new URL('http://127.0.0.1:1/')),
     onError: (message) => said.push(message),
   });
@@ -254,7 +258,7 @@ test('a Hub that predates the operator API is told apart from one that cannot be
   );
   expect(said).toEqual(['The Hub did not answer: ECONNREFUSED.']);
 
-  const nowhere = operatorHandler({ hub: () => Promise.resolve(undefined), onError: () => {} });
+  const nowhere = handlerFor({ hub: () => Promise.resolve(undefined), onError: () => {} });
   const response = await nowhere(new Request('http://127.0.0.1:3000/api/v1/operator/self'));
   expect([response.status, ((await response.json()) as { code: string }).code]).toEqual([
     502,
@@ -276,4 +280,20 @@ test('the Hub’s pause reaches the browser with its wait', async () => {
     'too_many_failed_codes',
     '60',
   ]);
+});
+
+test('an approved browser sets a silence and clears it, and one that is not approved changes nothing', async () => {
+  await using h = await startHub();
+  await using d = inFrontOf(h);
+  const { id, token } = await approveDevice(h, 'iPhone');
+  const cookie = `${SECURE}=${token}`;
+  const until = new Date(NOW + 3_600_000).toISOString();
+  const path = ['PUT', '/systems/laptop-1/silence'] as const;
+
+  expect((await d.send(path, { body: { until } })).body.code).toBe('unauthorized');
+  const { body } = await d.send(path, { body: { until }, cookie });
+  expect(body.silence).toMatchObject({ setBy: { id, kind: 'device', name: 'iPhone' }, until });
+  const silence = body.silence as { id: string };
+  const cleared = await d.send(['DELETE', `/silences/${silence.id}`], { cookie });
+  expect(cleared.body.change).toMatchObject({ operation: 'clear_silence' });
 });

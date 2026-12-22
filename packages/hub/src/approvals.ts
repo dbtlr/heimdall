@@ -235,8 +235,9 @@ export const renameDevice = async (
   return { change, device, kind: 'renamed' };
 };
 
-// Revokes device `id` and the code it has waiting. The devices it approved and
-// the clients it created stay, and keep the name it had last. Undefined when no approved device has that id.
+// Revokes device `id` and the code it has waiting. The devices it approved, the
+// clients it created, and the silences it set stay, and keep the name it had
+// last. Undefined when no approved device has that id.
 export const revokeDevice = async (
   tx: SQL,
   { actor, id, now }: { actor: Actor; id: string; now: number },
@@ -252,14 +253,21 @@ export const revokeDevice = async (
   const [revoked]: { name: string }[] = await tx`
     DELETE FROM approved_devices WHERE id = ${id}::bigint RETURNING name
   `;
-  return revoked === undefined
-    ? undefined
-    : recordChange(tx, {
-        actor,
-        now,
-        operation: 'revoke_device',
-        target: { id, kind: 'device', name: revoked.name },
-      });
+  if (revoked === undefined) {
+    return undefined;
+  }
+  // After the delete, which waits for a silence the device is setting. Before
+  // it, the two could wait for each other (silences.ts gives the lock order).
+  await tx`
+    UPDATE silences SET setter_name = ${revoked.name}
+    WHERE setter_kind = 'device' AND setter_id = ${id}::bigint
+  `;
+  return recordChange(tx, {
+    actor,
+    now,
+    operation: 'revoke_device',
+    target: { id, kind: 'device', name: revoked.name },
+  });
 };
 
 export type ApprovedDevice = {

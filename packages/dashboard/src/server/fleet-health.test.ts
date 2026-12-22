@@ -15,7 +15,7 @@ const lane = (name: string): SystemGlance => ({
   lastSeenAt: NOW,
   latest: undefined,
   name,
-  silencedUntil: undefined,
+  silence: undefined,
   sleeps: false,
   status: 'up',
 });
