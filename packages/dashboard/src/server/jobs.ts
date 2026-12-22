@@ -30,6 +30,7 @@ type JobRow = {
   latest_run: RunRow['latest_run'] | null;
   name: string;
   record: unknown;
+  sends_history: boolean | null;
   system: string;
   time_zone: string | null;
 };
@@ -54,8 +55,26 @@ type StoredRunRow = {
 const keyOf = (system: string, job: string) => JSON.stringify([system, job]);
 
 // The page covers paired Systems. A named System keeps its jobs after unpairing.
+//
+// sends_history is true when the Hub's run history holds any run of the
+// System, of a job it still records or not. It is probed once per System: the
+// materialized CTE runs the probe before the join with the jobs, whatever the
+// planner knows of the tables, and the ORDER BY holds it to the primary key,
+// since a bare EXISTS or LIMIT 1 may scan all of job_runs.
 const readJobRows = (sql: SQL, system?: string): Promise<JobRow[]> => sql`
-  SELECT r.system, r.name, r.record, u.latest_run, s.time_zone, f.first_mirrored_at,
+  WITH s AS MATERIALIZED (
+    SELECT y.name, y.time_zone, h.sends_history
+    FROM systems y
+    LEFT JOIN LATERAL (
+      SELECT true AS sends_history FROM job_runs
+      WHERE system = y.name
+      ORDER BY system, job, started_at
+      LIMIT 1
+    ) h ON true
+    WHERE y.name = coalesce(${system ?? null}::text, y.name)
+  )
+  SELECT r.system, r.name, r.record, u.latest_run, s.time_zone, s.sends_history,
+    f.first_mirrored_at,
     (
       SELECT min(j.started_at) FILTER (WHERE j.received_at >= f.first_mirrored_at)
       FROM job_runs j
@@ -64,7 +83,7 @@ const readJobRows = (sql: SQL, system?: string): Promise<JobRow[]> => sql`
   FROM mirrored_records r
   LEFT JOIN paired_systems p ON p.system = r.system
   LEFT JOIN mirrored_runs u ON u.system = r.system AND u.job = r.name
-  LEFT JOIN systems s ON s.name = r.system
+  LEFT JOIN s ON s.name = r.system
   LEFT JOIN records_first_mirrored f
     ON f.system = r.system AND f.kind = 'job' AND f.name = r.name
   WHERE r.kind = 'job'
@@ -157,7 +176,7 @@ const jobState = (row: JobRow, opened: ReadonlyMap<string, OpenRow>) => {
 // The job as the page lists it. Its latest run and state come from the latest
 // run the Hub mirrors and the job Conditions, as on Home and in the Hub's
 // judgment; the history lists the earlier runs, with the latest run added when
-// the history does not hold it yet. A System whose Collector has sent no
+// the history does not hold it yet. A System with no run in the Hub's run
 // history has no strip, since its earlier runs are unknown, not missed.
 const jobRow = (
   { latestRun, overdueSince, row, ...home }: ReturnType<typeof jobState>,
@@ -238,8 +257,7 @@ const jobRow = (
   };
 };
 
-// Selection and the MCP answer use the same history as the strip. A named
-// job still needs to know whether any recorded job on its System sent history.
+// Selection and the MCP answer use the same history as the strip.
 export const readJobEvidence = async (
   sql: SQL,
   now: number,
@@ -256,9 +274,12 @@ export const readJobEvidence = async (
     const key = keyOf(row.system, row.job);
     historyOf.set(key, [...(historyOf.get(key) ?? []), toStoredRun(row)]);
   }
-  // A Collector sends every run it keeps, so a System with a stored run of any
-  // job it records sends the history, and its other jobs have none to send.
-  const sendingHistory = new Set(stored.map(({ system }) => system));
+  // A Collector sends every run it keeps, so a System with any run in the
+  // Hub's run history sends the history, and its jobs without one have none to
+  // send. Forgetting the job that ran does not take that back.
+  const sendingHistory = new Set(
+    rows.filter((row) => row.sends_history === true).map(({ system }) => system),
+  );
   const historyFor = (row: Pick<JobRow, 'system' | 'name'>) =>
     (historyOf.get(keyOf(row.system, row.name)) ?? []).toSorted((a, b) => b.started - a.started);
   const ordered = orderJobs(

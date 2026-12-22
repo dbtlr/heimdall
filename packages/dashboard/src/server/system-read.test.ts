@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 
-import { NOW, startHub, timeline, unpair } from '@heimdall/hub/testing';
+import { NOW, push, report, startHub, timeline, unpair } from '@heimdall/hub/testing';
 import {
   SystemJobsReadSchema,
   SystemServicesReadSchema,
@@ -354,6 +354,77 @@ test('an overdue job before its first run shows the Jobs page’s missed times e
       stateSince: iso(-28800),
       wasDueAt: iso(-32400),
     },
+  ]);
+});
+
+// A job's record, due at 10:30.
+const dailyJob = (name: string) => ({
+  kind: 'job',
+  name,
+  record: { label: name, name, schedule: [{ hour: 10, minute: 30 }], scheduler: 'launchd' },
+});
+
+// A records section listing only the named jobs.
+const dailyJobs = (...names: string[]) => ({
+  records: { records: names.map(dailyJob), unreadable: [] },
+});
+
+test('forgetting the only job with stored runs leaves the other job’s missed times', async () => {
+  await using h = await startHub();
+  // 10:00, half an hour before `backup` is due.
+  const start = -7200;
+  const send = async (from: string, seconds: number, sections: Record<string, unknown>) => {
+    h.clock.now = at(seconds).getTime();
+    const response = await push(
+      h.hub,
+      {
+        ...report(from, [h.clock.now]),
+        runs: { jobs: [], unreadable: [] },
+        sentAt: h.clock.now,
+        timeZone: 'UTC',
+        ...sections,
+      },
+      { token: from === system ? 'laptop-token' : 'server-token' },
+    );
+    expect(response.status).toBe(200);
+  };
+  await send(system, start, dailyJobs('backup', 'rotate'));
+  await send('server-1', start, dailyJobs('sync'));
+  await send(system, -600, {
+    jobRuns: {
+      runs: [
+        {
+          exitStatus: 0,
+          finished: iso(-599).replace('.000Z', 'Z'),
+          job: 'rotate',
+          started: iso(-600).replace('.000Z', 'Z'),
+        },
+      ],
+    },
+  });
+  await send(system, -60, dailyJobs('backup'));
+  await addCondition(h.db.sql, { kind: 'job_overdue', raisedAt: -1, subject: 'backup', system });
+
+  const page = await readJobs(h.db.sql, { now: NOW });
+  expect(page.jobs.map(({ name, strip }) => [name, strip?.map((cell) => cell.kind)])).toEqual([
+    ['backup', ['missed']],
+    ['sync', undefined],
+  ]);
+  await using mcp = await connectTo(h);
+  const named = await jobs(mcp.client, { job: 'backup' });
+  expect(named.jobs).toMatchObject([
+    {
+      job: 'backup',
+      missed: [iso(-5400)],
+      omittedRuns: 0,
+      runs: [],
+      state: 'overdue',
+      wasDueAt: iso(-5400),
+    },
+  ]);
+  expect((await jobs(mcp.client)).jobs).toEqual(named.jobs);
+  expect((await jobs(mcp.client, { system: 'server-1' })).jobs).toMatchObject([
+    { job: 'sync', missed: null, omittedRuns: null, runs: null },
   ]);
 });
 
