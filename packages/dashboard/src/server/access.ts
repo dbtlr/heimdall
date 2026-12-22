@@ -1,7 +1,9 @@
+import type { ClientGrant } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
 import type {
   AccessChange,
+  AccessClient,
   AccessDevice,
   AccessRead,
   ChangeCursor,
@@ -11,6 +13,7 @@ import type {
 import { readSnapshot } from './snapshot.ts';
 
 export const ACCESS_MAX_DEVICES = 100;
+export const ACCESS_MAX_CLIENTS = 100;
 export const ACCESS_MAX_CHANGES = 50;
 
 type IssuerRow = { issuer_device: string | null; issuer_name: string | null };
@@ -40,6 +43,33 @@ const readDevices = async (tx: SQL) => {
       approvedAt: row.approved_at.getTime(),
       id: row.id,
       issuer: issuerOf(row),
+      lastUsedAt: row.last_used_at?.getTime(),
+      name: row.name,
+    })),
+    omitted: omittedOf(rows),
+  };
+};
+
+const readClients = async (tx: SQL) => {
+  const rows: (IssuerRow & {
+    created_at: Date;
+    grants: ClientGrant[];
+    id: string;
+    last_used_at: Date | null;
+    name: string;
+    total: number;
+  })[] = await tx`
+    SELECT c.id::text, c.name, c.grants, c.created_at, c.last_used_at,
+      c.creator_device::text AS issuer_device, coalesce(d.name, c.creator_name) AS issuer_name,
+      count(*) OVER ()::int AS total
+    FROM clients c LEFT JOIN approved_devices d ON d.id = c.creator_device
+    ORDER BY c.created_at DESC, c.id DESC LIMIT ${ACCESS_MAX_CLIENTS}`;
+  return {
+    items: rows.map((row): AccessClient => ({
+      createdAt: row.created_at.getTime(),
+      creator: issuerOf(row),
+      grants: row.grants,
+      id: row.id,
       lastUsedAt: row.last_used_at?.getTime(),
       name: row.name,
     })),
@@ -119,30 +149,33 @@ const readChanges = async (tx: SQL, after: ChangeCursor | undefined) => {
   };
 };
 
-// Every approved device, newest first, the approval codes waiting at `now`
-// (epoch milliseconds), and one page of change records after `after`, in one
-// snapshot. Undefined when the Hub predates them, which is not the same as
-// having none.
+// Every approved device and client, newest first, the approval codes waiting at
+// `now` (epoch milliseconds), and one page of change records after `after`, in
+// one snapshot. Undefined when the Hub predates them, which is not the same as
+// having none. Clients came last, so their table stands for all of them.
 export const readAccess = (
   sql: SQL,
   { after, now }: { after?: ChangeCursor | undefined; now: number },
 ): Promise<AccessRead | undefined> =>
   readSnapshot(sql, async (tx) => {
     const [held]: { present: boolean }[] =
-      await tx`SELECT to_regclass('change_records') IS NOT NULL AS present`;
+      await tx`SELECT to_regclass('clients') IS NOT NULL AS present`;
     if (held?.present !== true) {
       return undefined;
     }
     const devices = await readDevices(tx);
+    const clients = await readClients(tx);
     const waiting = await readWaiting(tx, now);
     const changes = await readChanges(tx, after);
     return {
       changes: changes.items,
+      clients: clients.items,
       devices: devices.items,
       next: changes.next,
       now,
       omitted: {
         changes: changes.omitted,
+        clients: clients.omitted,
         devices: devices.omitted,
         waiting: waiting.omitted,
       },

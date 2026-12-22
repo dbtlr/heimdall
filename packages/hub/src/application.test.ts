@@ -14,7 +14,7 @@ import { app } from './application.ts';
 import { raise } from './conditions.ts';
 import { storeReport } from './store.ts';
 import { configArgs, configFile, hubConfig, invoke } from './testing/cli.ts';
-import { gzip } from './testing/hub.ts';
+import { approveDevice, createClient, gzip, NOW, operate, startHub } from './testing/hub.ts';
 import { migratedDatabase, testDatabase } from './testing/postgres.ts';
 import { storeToken } from './tokens.ts';
 import { appendChunk, openGeneration } from './transcripts.ts';
@@ -310,6 +310,45 @@ test('access approve, devices and revoke work with no Hub running, and a lost de
     'cli issue_approval_code',
     'device approve_device',
   ]);
+});
+
+test('access clients and revoke-client work with no Hub running, and never take a device for a client', async () => {
+  await using h = await startHub();
+  await using config = await hubConfig(h.db);
+  const access = (...argv: string[]) => invoke(['access', ...argv, ...configArgs(config)]);
+  expect((await access('clients')).stdout).toBe('No clients.\n');
+  const desk = await approveDevice(h, 'Desk Firefox');
+  const agent = await createClient(h, desk, 'agent');
+  await createClient(h, desk, 'provisioner');
+  await operate(h.hub, ['PUT', `/clients/${agent.id}/grants`], {
+    body: { grants: ['unpair', 'silence'] },
+    token: desk.token,
+  });
+  expect(agent.id).toBe(desk.id);
+
+  const at = new Date(NOW).toISOString();
+  expect((await access('clients')).stdout).toBe(
+    [
+      `1  agent, granted silence unpair, created ${at} by Desk Firefox, never used\n`,
+      `2  provisioner, read-only, created ${at} by Desk Firefox, never used\n`,
+    ].join(''),
+  );
+  const revoked = await access('revoke-client', agent.id);
+  expect(revoked.stdout).toBe('Revoked agent. The Hub refuses its next request.\n');
+  const again = await access('revoke-client', agent.id);
+  expect(again.stderr).toContain(`No client has the id ${agent.id}.`);
+  expect(again.code).toBe(1);
+
+  expect((await operate(h.hub, ['GET', '/self'], { token: agent.token })).status).toBe(401);
+  expect((await operate(h.hub, ['GET', '/self'], { token: desk.token })).status).toBe(200);
+  const [last]: Record<string, unknown>[] = await h.db.sql`
+    SELECT actor_kind, operation, target_kind, target_name FROM change_records ORDER BY id DESC`;
+  expect(last).toEqual({
+    actor_kind: 'cli',
+    operation: 'revoke_client',
+    target_kind: 'client',
+    target_name: 'agent',
+  });
 });
 
 test('serve lets a connection sit silent longer than the 30 seconds the dashboard waits', async () => {

@@ -96,6 +96,12 @@ Forgot service webapp.
 
 If the record is already absent, the command succeeds and prints `No service webapp is recorded.` The Application and files records remain separate. After removing those items, use `forget application webapp` and `forget files webapp-config` with the same binary.
 
+## Let a provisioner change the Hub
+
+Recording needs no token of its own, because the local Collector sends the records. To let a provisioner change what the Hub holds, [set up a client](clients.md) for it. The provisioner calls the Hub’s [operator API](../reference/http.md#operator-api) directly with that client’s token. **No change that a client can make is available yet.**
+
+Store the token with your provisioner’s other secrets, never in its declarations. A Collector’s token does not work here, and a client’s token cannot send Reports.
+
 ## If a record is missing
 
 - If the Collector refuses the input, check the error message. Each command accepts one JSON object of up to 1 MiB. Check the [allowed fields](../reference/records.md#fields). The Collector rejects unknown fields and leaves the old record in place.

@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 
 import {
+  approveDevice,
+  createClient,
   issueCode,
   NOW,
   push,
@@ -278,6 +280,35 @@ test.each([
     });
   },
 );
+
+test('a read answers a client’s token, a revoked one, and none alike, and is no use of the operator API', async () => {
+  await using h = await startHub();
+  const { token } = await createClient(h, await approveDevice(h, 'Desk Firefox'), 'agent');
+  await using c = await connectTo(h);
+  const readWith = async (headers: Record<string, string>) => {
+    const response = await fetch(c.url, {
+      body: JSON.stringify({
+        id: 1,
+        jsonrpc: '2.0',
+        method: 'tools/call',
+        params: { arguments: {}, name: 'fleet_health' },
+      }),
+      headers: {
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+        ...headers,
+      },
+      method: 'POST',
+    });
+    expect(response.status).toBe(200);
+    return response.text();
+  };
+  const anonymous = await readWith({});
+  expect(anonymous).toContain('laptop-1');
+  expect(await readWith({ authorization: `Bearer ${token}` })).toBe(anonymous);
+  expect(await readWith({ authorization: 'Bearer revoked' })).toBe(anonymous);
+  expect(await h.db.sql`SELECT last_used_at FROM clients`).toEqual([{ last_used_at: null }]);
+});
 
 test('a notification gets 202 with no body', async () => {
   await using h = await startHub();

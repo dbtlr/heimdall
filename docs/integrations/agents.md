@@ -97,6 +97,29 @@ Another Harness takes the same address in its own MCP configuration. Choose the 
 { "mcpServers": { "heimdall": { "type": "http", "url": "http://127.0.0.1:3000/mcp" } } }
 ```
 
+## Give the agent its own identity
+
+Reading needs no token, so skip this section unless the agent should make changes. **No tool makes a change yet.** The read tools ignore the token.
+
+1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone.
+2. **On the agent’s System**, put the token in the `HEIMDALL_CLIENT_TOKEN` environment variable of the account that runs the Harness.
+3. If you already added the server, remove it.
+
+   ```sh
+   claude mcp remove heimdall
+   ```
+
+4. Add the server with the header. Keep the single quotes. They store the variable’s name, not the token.
+
+   ```sh
+   claude mcp add --transport http heimdall http://127.0.0.1:3000/mcp \
+     --header 'Authorization: Bearer ${HEIMDALL_CLIENT_TOKEN}'
+   ```
+
+5. [Check the token](clients.md#check-the-token). A working read tool does not prove that the token is valid.
+
+For another Harness, set the `Authorization` header in its MCP configuration. Do not commit a file that contains the token.
+
 ## Read the answer
 
 `fleet_health` returns one entry per System. With no input, it covers every paired System.

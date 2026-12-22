@@ -1,6 +1,7 @@
-import { MAX_OPERATOR_BYTES, OPERATOR_PATH } from '@heimdall/schema';
+import { ClientGrantSchema, MAX_OPERATOR_BYTES, OPERATOR_PATH } from '@heimdall/schema';
 import type {
   ChangeRecord,
+  ClientGrant,
   OperatorCaller,
   OperatorErrorCode,
   OperatorSelf,
@@ -20,8 +21,19 @@ import {
   revokeDevice,
   withdrawApprovalCode,
 } from './approvals.ts';
+import { mayPerform } from './authority.ts';
+import type { Caller } from './authority.ts';
 import { recordRefusal } from './change-records.ts';
 import type { OperationName } from './change-records.ts';
+import {
+  clientForToken,
+  createClient,
+  holdClientForToken,
+  noteClientUse,
+  replaceClientToken,
+  revokeClient,
+  setClientGrants,
+} from './clients.ts';
 import { failureCap } from './failure-cap.ts';
 import { showCode } from './pairing.ts';
 import { bearerToken, parseJson } from './request.ts';
@@ -53,6 +65,7 @@ const INVALID_REQUEST: Refusal = {
   code: 'invalid_request',
   error: 'The request is not one this operation takes.',
 };
+const NO_CLIENT: Refusal = { code: 'not_found', error: 'No client has that id.' };
 const NO_DEVICE: Refusal = { code: 'not_found', error: 'No approved device has that id.' };
 const PAUSED: Refusal = {
   code: 'too_many_failed_codes',
@@ -81,6 +94,10 @@ const NAME_REFUSALS: Record<'invalid_name' | 'name_taken', Refusal> = {
   },
   name_taken: { code: 'name_taken', error: 'Another approved device holds that name.' },
 };
+const CLIENT_NAME_REFUSALS: typeof NAME_REFUSALS = {
+  invalid_name: NAME_REFUSALS.invalid_name,
+  name_taken: { code: 'name_taken', error: 'Another client holds that name.' },
+};
 
 const NO_STORE = { 'cache-control': 'no-store' };
 
@@ -100,6 +117,9 @@ type Run = (
 ) => Promise<Outcome>;
 
 type Operation = {
+  // The one grant that lets a client make this change, or null for a change
+  // only an approved device makes.
+  grant: ClientGrant | null;
   // Taken in the change's transaction before the caller is held, so a wait
   // for it never keeps a revocation of the caller waiting.
   lock: (tx: SQL) => Promise<void>;
@@ -145,10 +165,15 @@ const takingNothing =
 // The identifiers the database gives: one past its range names nothing.
 const ROW_ID = /^[1-9]\d{0,17}$/u;
 
+// `id` as the database can look it up. Nothing has id 0, so one it cannot hold
+// finds nothing.
+const rowId = (id: string) => (ROW_ID.test(id) ? id : '0');
+
 // Every operation a caller's credential can authorize. An operation belongs
 // here once: its route, its authority, and its place in `GET /self` follow.
 const OPERATIONS: readonly Operation[] = [
   {
+    grant: null,
     lock: lockApprovals,
     method: 'POST',
     name: 'issue_approval_code',
@@ -165,6 +190,7 @@ const OPERATIONS: readonly Operation[] = [
     }),
   },
   {
+    grant: null,
     lock: lockApprovals,
     method: 'DELETE',
     name: 'withdraw_approval_code',
@@ -181,14 +207,13 @@ const OPERATIONS: readonly Operation[] = [
     }),
   },
   {
+    grant: null,
     lock: lockApprovals,
     method: 'PUT',
     name: 'rename_device',
     path: /^\/devices\/(?<id>[^/]+)\/name$/u,
     read: taking(z.strictObject({ name: z.string() }), ({ name }) => async (tx, context) => {
-      // No device has id 0, so an id the database cannot hold finds none.
-      const id = ROW_ID.test(context.id) ? context.id : '0';
-      const result = await renameDevice(tx, { ...context, id, name });
+      const result = await renameDevice(tx, { ...context, id: rowId(context.id), name });
       switch (result.kind) {
         case 'renamed': {
           return done(result.change, { device: result.device });
@@ -203,6 +228,7 @@ const OPERATIONS: readonly Operation[] = [
     }),
   },
   {
+    grant: null,
     lock: lockApprovals,
     method: 'DELETE',
     name: 'revoke_device',
@@ -211,22 +237,72 @@ const OPERATIONS: readonly Operation[] = [
       done((ROW_ID.test(id) ? await revokeDevice(tx, { actor, id, now }) : undefined) ?? null),
     ),
   },
+  {
+    grant: null,
+    lock: lockApprovals,
+    method: 'POST',
+    name: 'create_client',
+    path: /^\/clients$/u,
+    read: taking(z.strictObject({ name: z.string() }), ({ name }) => async (tx, { actor, now }) => {
+      const result = await createClient(tx, { actor, name, now });
+      return result.kind === 'created'
+        ? done(result.change, { client: result.client, token: result.token })
+        : refused(CLIENT_NAME_REFUSALS[result.kind]);
+    }),
+  },
+  {
+    grant: null,
+    lock: lockApprovals,
+    method: 'PUT',
+    name: 'set_client_grants',
+    path: /^\/clients\/(?<id>[^/]+)\/grants$/u,
+    read: taking(
+      z.strictObject({ grants: z.array(ClientGrantSchema) }),
+      ({ grants }) =>
+        async (tx, context) => {
+          const set = await setClientGrants(tx, { ...context, grants, id: rowId(context.id) });
+          return set === undefined ? refused(NO_CLIENT) : done(set.change, { client: set.client });
+        },
+    ),
+  },
+  {
+    grant: null,
+    lock: lockApprovals,
+    method: 'POST',
+    name: 'replace_client_token',
+    path: /^\/clients\/(?<id>[^/]+)\/token$/u,
+    read: taking(z.strictObject({}), () => async (tx, context) => {
+      const replaced = await replaceClientToken(tx, { ...context, id: rowId(context.id) });
+      return replaced === undefined
+        ? refused(NO_CLIENT)
+        : done(replaced.change, { client: replaced.client, token: replaced.token });
+    }),
+  },
+  {
+    grant: null,
+    lock: lockApprovals,
+    method: 'DELETE',
+    name: 'revoke_client',
+    path: /^\/clients\/(?<id>[^/]+)$/u,
+    read: takingNothing(async (tx, context) =>
+      done((await revokeClient(tx, { ...context, id: rowId(context.id) })) ?? null),
+    ),
+  },
 ];
 
-// Whether `caller` may make a change: an approved device, every one there is;
-// a client, none.
-const mayPerform = (caller: OperatorCaller, _operation: OperationName): boolean =>
-  caller.kind === 'device';
-
 // Why `caller` may not make a change, or undefined when it may.
-const denial = (
-  caller: OperatorCaller | undefined,
-  operation: OperationName,
-): Refusal | undefined => {
+const denial = (caller: Caller | undefined, { grant }: Operation): Refusal | undefined => {
   if (caller === undefined) {
     return UNAUTHORIZED;
   }
-  return mayPerform(caller, operation) ? undefined : FORBIDDEN;
+  return mayPerform(caller, grant) ? undefined : FORBIDDEN;
+};
+
+// The caller `token` names, held until `tx` ends: an approved device or a
+// client, never a Collector.
+const holdCaller = async (tx: SQL, token: string): Promise<Caller | undefined> => {
+  const device = await holdDeviceForToken(tx, token);
+  return device === undefined ? holdClientForToken(tx, token) : { actor: device, grants: [] };
 };
 
 // Failed redemptions the Hub allows in any rolling minute, across every
@@ -259,12 +335,21 @@ export const createOperator = ({ elapsed, now, onError, onWarn, sql }: OperatorD
   let pauseLogged = false;
 
   // The caller a request's credential names, noting that it used the API.
-  const callerOf = async (token: string | undefined) => {
-    const caller = token === undefined ? undefined : await deviceForToken(sql, token);
-    if (caller !== undefined) {
-      await noteDeviceUse(sql, { id: caller.id, now: now() });
+  // Devices and clients have ids of their own, so each notes its use apart.
+  const callerOf = async (token: string | undefined): Promise<Caller | undefined> => {
+    if (token === undefined) {
+      return undefined;
     }
-    return caller;
+    const device = await deviceForToken(sql, token);
+    if (device !== undefined) {
+      await noteDeviceUse(sql, { id: device.id, now: now() });
+      return { actor: device, grants: [] };
+    }
+    const client = await clientForToken(sql, token);
+    if (client !== undefined) {
+      await noteClientUse(sql, { id: client.actor.id, now: now() });
+    }
+    return client;
   };
 
   // `GET /self`: who the request's credential names and what it may do. No
@@ -276,24 +361,24 @@ export const createOperator = ({ elapsed, now, onError, onWarn, sql }: OperatorD
       return refuse(UNAUTHORIZED);
     }
     const answer: OperatorSelf = {
-      caller: caller ?? null,
+      caller: caller?.actor ?? null,
       operations:
         caller === undefined
           ? []
-          : OPERATIONS.map(({ name }) => name).filter((name) => mayPerform(caller, name)),
+          : OPERATIONS.filter(({ grant }) => mayPerform(caller, grant)).map(({ name }) => name),
     };
     return ok(answer);
   };
 
   // Makes the change `operation` asks for. The caller is checked once before
   // the body is read, and again in the change's own transaction, which holds
-  // it: a caller revoked in between changes nothing.
+  // it: a caller that was revoked or lost its grant in between changes nothing.
   const change = async (request: Request, operation: Operation, id: string) => {
     const token = bearerToken(request);
     const caller = await callerOf(token);
-    const denied = denial(caller, operation.name);
+    const denied = denial(caller, operation);
     if (denied !== undefined || caller === undefined || token === undefined) {
-      return deny(caller, operation.name, denied ?? UNAUTHORIZED);
+      return deny(caller?.actor, operation.name, denied ?? UNAUTHORIZED);
     }
     const run = await operation.read(request);
     if (run === undefined) {
@@ -301,26 +386,26 @@ export const createOperator = ({ elapsed, now, onError, onWarn, sql }: OperatorD
     }
     const outcome = await sql.begin(async (tx): Promise<Outcome> => {
       await operation.lock(tx);
-      const actor = await holdDeviceForToken(tx, token);
-      const late = denial(actor, operation.name);
-      return actor === undefined || late !== undefined
+      const held = await holdCaller(tx, token);
+      const late = denial(held, operation);
+      return held === undefined || late !== undefined
         ? refused(late ?? UNAUTHORIZED)
-        : run(tx, { actor, id, now: now() });
+        : run(tx, { actor: held.actor, id, now: now() });
     });
     return outcome.kind === 'refused'
-      ? deny(caller, operation.name, outcome.refusal)
+      ? deny(caller.actor, operation.name, outcome.refusal)
       : ok({ change: outcome.change, ...outcome.fields });
   };
 
   // The answer to a refused change. Only a known caller's want of authority
   // is recorded.
   const deny = async (
-    caller: OperatorCaller | undefined,
+    actor: OperatorCaller | undefined,
     operation: OperationName,
     refusal: Refusal,
   ) => {
-    if (caller !== undefined && refusal.code === 'forbidden') {
-      await recordRefusal(sql, { actor: caller, now: now(), operation, reason: refusal.error });
+    if (actor !== undefined && refusal.code === 'forbidden') {
+      await recordRefusal(sql, { actor, now: now(), operation, reason: refusal.error });
     }
     return refuse(refusal);
   };

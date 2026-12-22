@@ -14,6 +14,7 @@ const FLEET_TABLES = new Set([
   'approval_codes',
   'approved_devices',
   'change_records',
+  'clients',
   'current_parsers',
   'delivery_status',
   'fetched_model_prices',

@@ -101,6 +101,29 @@ test('redeeming a code sets the device cookie without showing the token, and the
   expect(issued.cookies).toEqual([]);
 });
 
+test('a new client’s token is shown to the page that created it, and leaves its cookie alone', async () => {
+  await using h = await startHub();
+  await using d = inFrontOf(h);
+  const { token } = await approveDevice(h, 'iPhone');
+  const cookie = `${SECURE}=${token}`;
+  const created = await d.send(['POST', '/clients'], { body: { name: 'agent' }, cookie });
+  const client = created.body.client as { id: string };
+  const replaced = await d.send(['POST', `/clients/${client.id}/token`], { body: {}, cookie });
+  for (const { body, cookies, response, status } of [created, replaced]) {
+    expect([status, cookies]).toEqual([200, []]);
+    expect(body.token).toMatch(/^[\w-]{43}$/u);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  }
+  // As a cookie, a client's token still names the client, with none of the device's authority.
+  const posing = { cookie: `${SECURE}=${String(replaced.body.token)}` };
+  expect((await d.send(['GET', '/self'], posing)).body).toMatchObject({
+    caller: { kind: 'client', name: 'agent' },
+    operations: [],
+  });
+  const refused = await d.send(['POST', '/clients'], { ...posing, body: { name: 'other' } });
+  expect([refused.status, refused.body.code]).toEqual([403, 'forbidden']);
+});
+
 test('over plain HTTP the cookie has its other name and no Secure attribute', async () => {
   await using h = await startHub();
   await using d = inFrontOf(h);

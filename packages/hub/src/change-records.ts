@@ -11,9 +11,13 @@ export const CLI_ACTOR: Actor = { id: null, kind: 'cli', name: null };
 // Every operation a change record can name.
 export type OperationName =
   | 'approve_device'
+  | 'create_client'
   | 'issue_approval_code'
   | 'rename_device'
+  | 'replace_client_token'
+  | 'revoke_client'
   | 'revoke_device'
+  | 'set_client_grants'
   | 'withdraw_approval_code';
 
 type Change = {

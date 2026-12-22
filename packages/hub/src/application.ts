@@ -7,7 +7,13 @@ import { verbose } from '@loomcli/plugins/verbose';
 import { version } from '@loomcli/plugins/version';
 import { createValidator, date, integer, text, url } from '@loomcli/validators';
 
-import { accessApproveAction, accessDevicesAction, accessRevokeAction } from './access-commands.ts';
+import {
+  accessApproveAction,
+  accessClientsAction,
+  accessDevicesAction,
+  accessRevokeAction,
+  accessRevokeClientAction,
+} from './access-commands.ts';
 import { configPlugin, configValues, SERVE_INPUTS } from './configuration.ts';
 import { deliveryTestAction } from './delivery-commands.ts';
 import { duration } from './duration.ts';
@@ -301,12 +307,31 @@ export const accessRevoke = new Command('revoke', {
   .option('database', database)
   .action(accessRevokeAction);
 
+export const accessClients = new Command('clients', {
+  description: 'List the clients by id and name, with the changes each is granted.',
+})
+  .option('database', database)
+  .action(accessClientsAction);
+
+export const accessRevokeClient = new Command('revoke-client', {
+  description: 'Revoke a client. The Hub refuses its next request.',
+})
+  .argument('id', {
+    description: "The client's id, as access clients lists it.",
+    required: true,
+    validate: integer({ min: 1 }),
+  })
+  .option('database', database)
+  .action(accessRevokeClientAction);
+
 const access = new Command('access', {
-  description: 'Approve and revoke the browsers that can change Hub state.',
+  description: 'Approve and revoke the browsers that can change Hub state, and revoke clients.',
 })
   .command(accessApprove)
   .command(accessDevices)
-  .command(accessRevoke);
+  .command(accessRevoke)
+  .command(accessClients)
+  .command(accessRevokeClient);
 
 export const pricesUpdate = new Command('update', {
   description:
