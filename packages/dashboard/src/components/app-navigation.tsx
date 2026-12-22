@@ -53,6 +53,7 @@ export function ServicesBadge({ corner = false }: { corner?: boolean }) {
 // belongs to in the primary color. In Daylight it is the opaque page surface under a fine
 // rule, and the current tab is also bolder with a heavier icon stroke. In Dusk
 // it shares the top bar's plum ink, raised over the page with a shadow and blur.
+// It leaves while the on-screen keyboard is up under a page with a pinned foot.
 export function AppNavigation() {
   const location = useRouterState({ select: (state) => state.location });
   const active = phoneTabOf(location.pathname);
@@ -60,7 +61,7 @@ export function AppNavigation() {
     <nav
       aria-label="Main navigation"
       data-bottom-bar
-      className="tab-bar-ink fixed inset-x-0 bottom-0 z-40 flex border-t bg-background px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] dark:bg-bar/92 dark:shadow-[var(--bar-shadow)] dark:backdrop-blur-lg lg:hidden"
+      className="tab-bar-ink fixed inset-x-0 bottom-0 z-40 flex border-t bg-background px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] dark:bg-bar/92 dark:shadow-[var(--bar-shadow)] dark:backdrop-blur-lg in-data-keyboard:hidden lg:hidden"
     >
       {PHONE_TABS.map(({ key, label }) => {
         const Icon = TAB_ICONS[key];

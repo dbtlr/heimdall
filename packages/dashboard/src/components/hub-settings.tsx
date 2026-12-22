@@ -1,47 +1,25 @@
 import type { HubSettingsPass, HubSettingsRead, SettingSourceRead } from '@heimdall/schema';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link } from '@tanstack/react-router';
 import { ChevronRight } from 'lucide-react';
-import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 
-import {
-  limitChains,
-  limitsNotices,
-  sectionMarks,
-  SETTINGS_SECTIONS,
-  settingsSectionLabel,
-  SOURCE_WORDS,
-} from '../lib/hub-settings.ts';
-import type { LimitChain, SettingsSection, ValueSource } from '../lib/hub-settings.ts';
+import { sectionMarks, SETTINGS_SECTIONS, settingsSectionLabel } from '../lib/hub-settings.ts';
+import type { SettingsSection } from '../lib/hub-settings.ts';
+import { limitKindOf } from '../lib/limit-kinds.ts';
 import { sizeText } from '../lib/size.ts';
 import { formatClock, formatDate, formatSpan, formatSpanShort } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
-import type { HubSettingsPage } from '../server/hub-settings-fn.ts';
+import type { HubSettingsPage } from '../server/hub-settings-page.ts';
 import { DateTime, InZone } from './date-time.tsx';
 import { DeliveryTest } from './delivery-test.tsx';
+import { LimitsSection } from './limits-section.tsx';
+import { SourceLabel } from './patterns/source-label.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
 
 const NUMBER = new Intl.NumberFormat('en-US');
 const count = (n: number, one: string, many = `${one}s`) =>
   `${NUMBER.format(n)} ${n === 1 ? one : many}`;
 const ms = (at: string | null) => (at === null ? undefined : Date.parse(at));
-
-// Where a value came from, as a quiet label beside it. A value set by the
-// operator takes foreground ink; a built-in or unknown one stays muted.
-export function SourceLabel({ source }: { source: ValueSource }) {
-  const quiet = source === 'builtin' || source === 'unknown';
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center rounded-full border px-2 text-xs leading-5 whitespace-nowrap',
-        quiet ? 'text-muted-foreground' : 'text-foreground',
-      )}
-    >
-      <span className="sr-only">Source: </span>
-      {SOURCE_WORDS[source]}
-    </span>
-  );
-}
 
 function Literal({ children }: { children: ReactNode }) {
   return <span className="font-mono text-[13px] break-all">{children}</span>;
@@ -76,45 +54,37 @@ function Facts({ children }: { children: ReactNode }) {
   );
 }
 
-// One section as a card. On desktop it carries its own heading and the anchor
-// the navigation scrolls to; on a phone the page's title names it instead.
+// One section as a card. On desktop it carries its own heading; below 1024 px the
+// page's title names it instead.
 function SettingsCard({
   aside,
   children,
-  phone,
   section,
 }: {
   aside?: ReactNode;
   children: ReactNode;
-  phone: boolean;
   section: SettingsSection;
 }) {
-  const heading = `settings-${section}-heading`;
+  const label = settingsSectionLabel(section);
   return (
-    <section
-      aria-label={phone ? settingsSectionLabel(section) : undefined}
-      aria-labelledby={phone ? undefined : heading}
-      className="scroll-mt-4 overflow-hidden rounded-xl border card-surface"
-      id={phone ? undefined : `settings-${section}`}
-    >
-      {(!phone || aside !== undefined) && (
-        <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3">
-          {!phone && (
-            <h2 className="text-base font-semibold" id={heading}>
-              {settingsSectionLabel(section)}
-            </h2>
-          )}
-          {aside !== undefined && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">{aside}</div>
-          )}
-        </header>
-      )}
+    <section aria-label={label} className="overflow-hidden rounded-xl border card-surface">
+      <header
+        className={cn(
+          'flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3',
+          aside === undefined && 'max-lg:hidden',
+        )}
+      >
+        <h2 className="text-base font-semibold max-lg:hidden">{label}</h2>
+        {aside !== undefined && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">{aside}</div>
+        )}
+      </header>
       {children}
     </section>
   );
 }
 
-function DeliveryCard({ phone, read }: { phone: boolean; read: HubSettingsRead }) {
+function DeliveryCard({ read }: { read: HubSettingsRead }) {
   const { channel, failingSince, lastPushAt, notPushed, state, tokenSet, topicSet } = read.delivery;
   const now = Date.parse(read.now);
   const failing = ms(failingSince);
@@ -166,7 +136,7 @@ function DeliveryCard({ phone, read }: { phone: boolean; read: HubSettingsRead }
           )}
         </>
       }
-      phone={phone}
+
       section="delivery"
     >
       <Facts>
@@ -194,154 +164,7 @@ function DeliveryCard({ phone, read }: { phone: boolean; read: HubSettingsRead }
   );
 }
 
-// The Systems the limits can be narrowed to, as a native select whose choice
-// lives in the address, so Back restores it.
-function LimitsPicker({ current, systems }: { current: string | undefined; systems: string[] }) {
-  const navigate = useNavigate();
-  return (
-    <label className="flex items-center gap-2 text-[13px] text-foreground">
-      Show limits for
-      <select
-        className="min-h-11 max-w-full rounded-md border bg-secondary px-2 text-sm text-foreground"
-        onChange={(event) => {
-          const system = event.target.value === '' ? undefined : event.target.value;
-          void navigate({ resetScroll: false, search: { system }, to: '.' });
-        }}
-        value={current ?? ''}
-      >
-        <option value="">All Systems</option>
-        {systems.map((system) => (
-          <option key={system} value={system}>
-            {system}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-// One limit from built-in to each System that sets its own.
-function Chain({ chain }: { chain: LimitChain }) {
-  const { builtin, clause, fleet, systems } = chain;
-  return (
-    <>
-      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-muted-foreground">
-        {builtin !== undefined && (
-          <>
-            <span>Built-in</span>
-            {builtin.struck ? (
-              <>
-                <s>{builtin.value}</s>
-                <span className="sr-only">, replaced by</span>
-              </>
-            ) : (
-              <span className="text-foreground">{builtin.value}</span>
-            )}
-            {fleet === undefined && <SourceLabel source="builtin" />}
-          </>
-        )}
-        {fleet !== undefined && (
-          <>
-            {builtin !== undefined && <span aria-hidden="true">›</span>}
-            <span>Fleet default</span>
-            <span className="font-semibold text-foreground">{fleet.value}</span>
-            {fleet.sources.map((source) => (
-              <SourceLabel key={source} source={source} />
-            ))}
-          </>
-        )}
-        {builtin === undefined && fleet === undefined && <span>Unknown</span>}
-        {clause !== undefined && <span>· {clause}</span>}
-      </div>
-      {systems.map((s) => (
-        <div
-          className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px]"
-          key={s.system}
-        >
-          <span>{s.system}</span>
-          <span className="font-semibold">{s.value}</span>
-          {s.sources.map((source) => (
-            <SourceLabel key={source} source={source} />
-          ))}
-        </div>
-      ))}
-    </>
-  );
-}
-
-function LimitsCard({
-  phone,
-  read,
-  systems,
-}: {
-  phone: boolean;
-  read: HubSettingsRead;
-  systems: string[];
-}) {
-  const limits = read.conditionLimits;
-  const chains = limitChains(limits, read.system ?? undefined);
-  const own =
-    limits.systemsSettingOwn === 0
-      ? 'No System sets its own'
-      : `${count(limits.systemsSettingOwn, 'System')} set${limits.systemsSettingOwn === 1 ? 's' : ''} their own`;
-  const picker = <LimitsPicker current={read.system ?? undefined} systems={systems} />;
-  return (
-    <>
-      {phone && <div className="mb-3">{picker}</div>}
-      <SettingsCard
-        aside={
-          <>
-            <span className="text-muted-foreground">{own}</span>
-            {!phone && picker}
-          </>
-        }
-        phone={phone}
-        section="limits"
-      >
-        {limitsNotices(limits.version).map(({ key, text }) => (
-          <p className="border-t px-4 py-3 text-sm" key={key}>
-            <StatusLabel mark="warning">{text}</StatusLabel>
-          </p>
-        ))}
-        <table className="w-full border-t text-left text-sm">
-          <thead className="hidden text-xs text-muted-foreground lg:table-header-group">
-            <tr className="border-b">
-              <th className="px-4 py-2 font-medium" scope="col">
-                Limit
-              </th>
-              <th className="px-4 py-2 font-medium" scope="col">
-                From built-in to each System
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y">
-            {chains.map((chain) => (
-              <tr className="block px-4 py-3 lg:table-row lg:p-0" key={chain.key}>
-                <th
-                  className="block pb-1 text-left font-semibold lg:table-cell lg:w-[15rem] lg:px-4 lg:py-2.5 lg:align-top lg:font-normal"
-                  scope="row"
-                >
-                  {chain.label}
-                </th>
-                <td className="block lg:table-cell lg:px-4 lg:py-2.5">
-                  <Chain chain={chain} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {limits.omitted.systems > 0 && (
-          <p className="border-t px-4 py-3 text-xs text-muted-foreground">
-            {count(limits.omitted.systems, 'more System', 'more Systems')} set their own; pick one
-            to see its limits.
-          </p>
-        )}
-      </SettingsCard>
-    </>
-  );
-}
-
-function PricesCard({ phone, read }: { phone: boolean; read: HubSettingsRead }) {
+function PricesCard({ read }: { read: HubSettingsRead }) {
   const { lastFetchAt, models, overrides, pass, source } = read.prices;
   const now = Date.parse(read.now);
   const off = source.value?.kind === 'off';
@@ -369,7 +192,7 @@ function PricesCard({ phone, read }: { phone: boolean; read: HubSettingsRead }) 
     lastFetch = <DateTime at={fetched} format="when" now={now} />;
   }
   return (
-    <SettingsCard aside={status} phone={phone} section="prices">
+    <SettingsCard aside={status} section="prices">
       <Facts>
         <Fact label="Price source" source={source.source}>
           {sourceText}
@@ -390,7 +213,7 @@ function PricesCard({ phone, read }: { phone: boolean; read: HubSettingsRead }) 
 const days = (setting: { value: number | null }) =>
   setting.value === null ? <Unknown /> : count(setting.value, 'day');
 
-function RetentionCard({ phone, read }: { phone: boolean; read: HubSettingsRead }) {
+function RetentionCard({ read }: { read: HubSettingsRead }) {
   const r = read.retention;
   const now = Date.parse(read.now);
   const age = (at: string | null) => {
@@ -400,7 +223,7 @@ function RetentionCard({ phone, read }: { phone: boolean; read: HubSettingsRead 
   return (
     <SettingsCard
       aside={<span className="text-muted-foreground">Measured now</span>}
-      phone={phone}
+
       section="retention"
     >
       <Facts>
@@ -461,12 +284,12 @@ function PassState({ now, pass }: { now: number; pass: HubSettingsPass }) {
 
 const span = (value: number | null) => (value === null ? 'unknown' : formatSpan(value));
 
-function PassesCard({ phone, read }: { phone: boolean; read: HubSettingsRead }) {
+function PassesCard({ read }: { read: HubSettingsRead }) {
   const now = Date.parse(read.now);
   return (
     <SettingsCard
       aside={<span className="text-muted-foreground">Built-in schedules</span>}
-      phone={phone}
+
       section="passes"
     >
       {read.passes.length === 0 ? (
@@ -526,7 +349,7 @@ function PassesCard({ phone, read }: { phone: boolean; read: HubSettingsRead }) 
   );
 }
 
-function StartupCard({ phone, read }: { phone: boolean; read: HubSettingsRead }) {
+function StartupCard({ read }: { read: HubSettingsRead }) {
   const s = read.startup;
   let reader: ReactNode = <Unknown />;
   if (s.insightReader.value !== null) {
@@ -539,7 +362,7 @@ function StartupCard({ phone, read }: { phone: boolean; read: HubSettingsRead })
     file = s.configFile.valuesRead ? 'Values read, path not shown' : 'No values read from a file';
   }
   return (
-    <SettingsCard phone={phone} section="startup">
+    <SettingsCard section="startup">
       <Facts>
         <Fact label="Listening address">
           {s.listening === null ? <Unknown /> : <Literal>{s.listening}</Literal>}
@@ -562,34 +385,34 @@ function StartupCard({ phone, read }: { phone: boolean; read: HubSettingsRead })
   );
 }
 
-function SectionCard({
+function Section({
+  item,
   page,
-  phone,
   section,
 }: {
+  item: string | undefined;
   page: HubSettingsPage;
-  phone: boolean;
   section: SettingsSection;
 }) {
   const { read } = page;
   switch (section) {
     case 'delivery': {
-      return <DeliveryCard phone={phone} read={read} />;
+      return <DeliveryCard read={read} />;
     }
     case 'limits': {
-      return <LimitsCard phone={phone} read={read} systems={page.systems} />;
+      return <LimitsSection item={item} page={page} />;
     }
     case 'prices': {
-      return <PricesCard phone={phone} read={read} />;
+      return <PricesCard read={read} />;
     }
     case 'retention': {
-      return <RetentionCard phone={phone} read={read} />;
+      return <RetentionCard read={read} />;
     }
     case 'passes': {
-      return <PassesCard phone={phone} read={read} />;
+      return <PassesCard read={read} />;
     }
     case 'startup': {
-      return <StartupCard phone={phone} read={read} />;
+      return <StartupCard read={read} />;
     }
     default: {
       const _exhaustive: never = section;
@@ -608,8 +431,15 @@ function StartedOn({ at }: { at: number }) {
 }
 
 // The sentence under the title: what the running Hub applied and when, the
-// last settings a silent Hub applied, or that nothing was recorded.
-export function SettingsLede({ full, read }: { full: boolean; read: HubSettingsRead }) {
+// last settings a silent Hub applied, or that nothing was recorded. A section whose
+// settings change while the Hub runs says that instead of when it started.
+export function SettingsLede({
+  read,
+  section,
+}: {
+  read: HubSettingsRead;
+  section: SettingsSection | undefined;
+}) {
   const { hub } = read;
   const started = ms(hub.startedAt);
   const version = hub.version ?? 'of an unknown version';
@@ -637,10 +467,15 @@ export function SettingsLede({ full, read }: { full: boolean; read: HubSettingsR
       </>
     );
   }
+  if (section === 'limits' && read.conditionLimits.version.storedVersion !== null) {
+    return (
+      <>What the running Hub, {version}, judges by. A change here applies without a restart.</>
+    );
+  }
   return (
     <>
       What Hub {version} applied when it started <StartedOn at={started} />.
-      {full &&
+      {section === undefined &&
         ' Values come from hub.toml, startup flags, the environment, or built-in defaults. The Hub stores its Condition limits, which can change while it runs.'}
     </>
   );
@@ -653,6 +488,10 @@ const marksOf = (read: HubSettingsRead) =>
     passes: read.passes,
     pricesPass: read.prices.pass,
   });
+
+// Another section shows its own first row, for the same System.
+const toSection = ({ system }: { item?: string; system?: string }) =>
+  system === undefined ? {} : { system };
 
 // The desktop navigation: every section, the current one in link ink with a
 // bar, and a failing section's status word after its name.
@@ -678,7 +517,7 @@ function SectionNavigation({
                 )}
                 params={{ section: key }}
                 resetScroll={false}
-                search={(previous) => previous}
+                search={toSection}
                 to="/hub/settings/$section"
               >
                 <span>{label}</span>
@@ -709,7 +548,7 @@ function SectionList({ read }: { read: HubSettingsRead }) {
               <Link
                 className="flex min-h-13 items-center justify-between gap-3 px-4 py-2 hover:text-link"
                 params={{ section: key }}
-                search={(previous) => previous}
+                search={toSection}
                 to="/hub/settings/$section"
               >
                 <span className="font-semibold">{label}</span>
@@ -730,63 +569,66 @@ function SectionList({ read }: { read: HubSettingsRead }) {
 }
 
 const BACK = 'mt-1 flex min-h-11 w-fit items-center text-sm text-link';
+const TITLE = 'text-2xl font-semibold';
 
-// The Hub settings page. From 1024 px: the section navigation beside every
-// section in its order, scrolled to `section`. Below: the list of sections,
-// or `section` alone on its own page with a way back.
+// The Hub settings page. From 1024 px: the section navigation beside one section,
+// the first until the address names one. Below: the list of sections, or one
+// section on its own page with a way back. `item` is the row of the section's list
+// that its inspector shows, which is a page of its own there.
 export function HubSettingsContent({
+  item,
   page,
   section,
 }: {
+  item?: string | undefined;
   page: HubSettingsPage;
   section: SettingsSection | undefined;
 }) {
   const { read } = page;
-  useEffect(() => {
-    if (section !== undefined && globalThis.matchMedia?.('(min-width: 1024px)').matches) {
-      document.getElementById(`settings-${section}`)?.scrollIntoView({ block: 'start' });
-    }
-  }, [section]);
+  const shown = section ?? SETTINGS_SECTIONS[0].key;
+  // The inspector has the page's title and its way back below 1024 px.
+  const isItem = section === 'limits' && limitKindOf(item) !== undefined;
   return (
     <>
-      <div className="hidden lg:block">
-        <h1 className="pt-6 text-2xl font-semibold">Hub settings</h1>
-        <p className="mt-1 mb-5 text-sm text-muted-foreground">
-          <SettingsLede full read={read} />
-        </p>
-        <div className="grid grid-cols-[13rem_1fr] gap-5">
-          <SectionNavigation current={section} read={read} />
-          <div className="min-w-0 space-y-5">
-            {SETTINGS_SECTIONS.map(({ key }) => (
-              <SectionCard key={key} page={page} phone={false} section={key} />
-            ))}
-          </div>
-        </div>
-      </div>
-      <div className="lg:hidden">
+      <div className={cn('lg:hidden', isItem && 'sr-only')}>
         {section === undefined ? (
-          <>
-            <Link className={BACK} to="/more">
-              ‹ More
-            </Link>
-            <h1 className="pt-1 text-2xl font-semibold">Hub settings</h1>
-            <p className="mt-1 mb-5 text-sm text-muted-foreground">
-              <SettingsLede full read={read} />
-            </p>
-            <SectionList read={read} />
-          </>
+          <Link className={BACK} to="/more">
+            ‹ More
+          </Link>
         ) : (
-          <>
-            <Link className={BACK} search={(previous) => previous} to="/hub/settings">
+          !isItem && (
+            <Link className={BACK} search={toSection} to="/hub/settings">
               ‹ Hub settings
             </Link>
-            <h1 className="pt-1 text-2xl font-semibold">{settingsSectionLabel(section)}</h1>
-            <p className="mt-1 mb-4 text-sm text-muted-foreground">
-              <SettingsLede full={false} read={read} />
-            </p>
-            <SectionCard page={page} phone section={section} />
-          </>
+          )
         )}
+        <h1 className={cn(TITLE, 'pt-1')}>
+          {section === undefined ? 'Hub settings' : settingsSectionLabel(section)}
+        </h1>
+      </div>
+      <h1 className={cn(TITLE, 'pt-6 max-lg:hidden')}>Hub settings</h1>
+      <p
+        className={cn('mt-1 mb-4 text-sm text-muted-foreground lg:mb-5', isItem && 'max-lg:hidden')}
+      >
+        <SettingsLede read={read} section={section} />
+      </p>
+      {section === undefined && (
+        <div className="lg:hidden">
+          <SectionList read={read} />
+        </div>
+      )}
+      <div
+        className={cn(
+          'lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-5',
+          section === undefined && 'max-lg:hidden',
+        )}
+      >
+        <div className="max-lg:hidden">
+          <SectionNavigation current={shown} read={read} />
+        </div>
+        <div className="min-w-0">
+          <Section item={item} page={page} section={shown} />
+        </div>
       </div>
     </>
   );

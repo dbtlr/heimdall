@@ -13,15 +13,19 @@ const ALIGN = { end: '-translate-x-full', middle: '-translate-x-1/2', start: '' 
 // that holds the axis's room before the zone is known reads its height.
 const TIME_AXIS_PADDING = 2;
 const TIME_AXIS_LINE = 16;
+// The same with a line at each tick over its label.
+const TIME_AXIS_MARK = 10;
 export const TIME_AXIS_HEIGHT = TIME_AXIS_PADDING + TIME_AXIS_LINE;
 
 // The labels under the lanes at `ticks`, with any `children` over them. A
 // narrow screen drops the minor ones and any that would crowd an end's label;
-// a `compact` axis drops them at every width.
+// a `compact` axis drops them at every width. A `marked` axis draws a short line
+// at each tick, for plots whose marks are read against it.
 export function TimeAxis({
   bare = false,
   children,
   compact = false,
+  marked = false,
   ticks,
   window,
 }: {
@@ -30,6 +34,7 @@ export function TimeAxis({
   children?: ReactNode;
   // For a track in a narrow card, which stays narrow on a wide screen.
   compact?: boolean;
+  marked?: boolean;
   ticks: readonly Tick[];
   window: Window;
 }) {
@@ -38,7 +43,7 @@ export function TimeAxis({
     <div
       className={cn(!bare && LANE_GRID)}
       data-time-axis
-      style={{ paddingTop: TIME_AXIS_PADDING }}
+      style={{ paddingTop: marked ? TIME_AXIS_MARK : TIME_AXIS_PADDING }}
     >
       {!bare && <div className="hidden sm:block" />}
       <div
@@ -59,6 +64,15 @@ export function TimeAxis({
             {tick.label}
           </span>
         ))}
+        {marked &&
+          ticks.map(({ at }) => (
+            <span
+              className="absolute -top-2 h-1.5 w-px bg-plot"
+              data-axis-mark
+              key={at}
+              style={{ left: `${String(xPercent(at, window))}%` }}
+            />
+          ))}
         {children}
       </div>
     </div>

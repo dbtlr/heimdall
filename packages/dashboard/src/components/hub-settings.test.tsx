@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 
 import type { HubSettingsRead } from '@heimdall/schema';
 
-import type { HubSettingsPage } from '../server/hub-settings-fn.ts';
+import type { SettingsSection } from '../lib/hub-settings.ts';
+import type { HubSettingsPage } from '../server/hub-settings-page.ts';
 import { HubSettingsContent } from './hub-settings.tsx';
 import { HubStatusContent } from './hub-status.tsx';
 import { renderInRouter } from './router-markup.tsx';
@@ -39,6 +40,8 @@ const ACTIVE: HubSettingsRead['conditionLimits']['version'] = {
 };
 
 const settings = (change: Partial<HubSettingsRead> = {}): HubSettingsPage => ({
+  cleared: [],
+  paired: ['laptop-1', 'server-1'],
   read: {
     conditionLimits: {
       builtin: LIMITS,
@@ -127,24 +130,28 @@ const settings = (change: Partial<HubSettingsRead> = {}): HubSettingsPage => ({
 });
 
 const text = (html: string) => html.replaceAll(/<[^>]+>/gu, ' ').replaceAll(/\s+/gu, ' ');
-const desktop = (html: string) => html.slice(0, html.indexOf('lg:hidden'));
+
+const wordsOf = async (section: SettingsSection | undefined, item?: string) =>
+  text(
+    await renderInRouter(
+      <HubSettingsContent item={item} page={settings()} section={section} />,
+      '/hub/settings',
+    ),
+  );
 
 test('each value reads with its source in words, and secrets never render', async () => {
-  const html = await renderInRouter(
-    <HubSettingsContent page={settings()} section={undefined} />,
-    '/hub/settings',
+  // Desktop opens the first section until the address names one.
+  const delivery = await wordsOf(undefined);
+  expect(delivery).toContain('ntfy at ntfy.example.net Source: hub.toml');
+  expect(delivery).toContain('Set, hidden');
+  expect(await wordsOf('prices')).toContain('3 models Source: Flag');
+  const startup = await wordsOf('startup');
+  expect(startup).toContain('Connected, address hidden Source: Environment');
+  expect(startup).toContain('Values read, path not shown');
+  expect(await wordsOf('retention')).toContain('14 days Source: Built-in');
+  expect(await wordsOf('limits')).toMatch(
+    /Built-in note 70% warning 80% alert 90% , replaced by › Fleet default note 70% warning 80% alert 92% Source: Alert imported/u,
   );
-  const words = text(desktop(html));
-  expect(words).toContain('ntfy at ntfy.example.net Source: hub.toml');
-  expect(words).toContain('Set, hidden');
-  expect(words).toContain('3 models Source: Flag');
-  expect(words).toContain('Connected, address hidden Source: Environment');
-  expect(words).toContain('Values read, path not shown');
-  expect(words).toContain('14 days Source: Built-in');
-  expect(words).toMatch(
-    /Built-in 90% \/ 80% \/ 70% , replaced by › Fleet default 92% \/ 80% \/ 70% Source: Imported · every System/u,
-  );
-  expect(html).toContain('<s>90% / 80% / 70%</s>');
 });
 
 test('the navigation marks failing delivery with its word, and the current section', async () => {
@@ -172,7 +179,7 @@ test('limits the Hub does not use yet, or a hub.toml it no longer reads, say so 
     />,
     '/hub/settings/limits',
   );
-  const words = text(desktop(html));
+  const words = text(html);
   expect(words).toContain('Condition limits Needs a look');
   expect(words).toContain('A stored change is pending.');
   expect(words).toContain('The [conditions] section of hub.toml changed');
@@ -232,15 +239,20 @@ test('an older Hub says it recorded nothing, and a silent Hub keeps its last set
   );
 });
 
-test('a phone section page has a way back and the picker above the limits', async () => {
-  const html = await renderInRouter(
-    <HubSettingsContent page={settings()} section="limits" />,
+const renderLimits = (item?: string) =>
+  renderInRouter(
+    <HubSettingsContent item={item} page={settings()} section="limits" />,
     '/hub/settings/limits',
   );
-  const phone = html.slice(html.indexOf('lg:hidden'));
-  expect(phone).toMatch(/href="\/hub\/settings"[^>]*>‹ Hub settings/u);
-  expect(phone.indexOf('Show limits for')).toBeLessThan(phone.indexOf('Disk alert'));
-  expect(phone).toContain('min-h-11');
+
+test('a phone page has a way back to the page above it, and one kind has its own title', async () => {
+  const list = await renderLimits();
+  expect(list).toMatch(/href="\/hub\/settings"[^>]*>‹ Hub settings/u);
+  expect(list.indexOf('Show limits for')).toBeLessThan(list.indexOf('>Disk<'));
+  const kind = await renderLimits('memory');
+  expect(kind).not.toContain('‹ Hub settings');
+  expect(kind).toMatch(/href="\/hub\/settings\/limits#limit-memory"[^>]*>‹ Condition limits/u);
+  expect(kind).toMatch(/<h2[^>]*>Memory<\/h2>/u);
 });
 
 test('Hub status links each governed checklist row to its Hub settings section', async () => {

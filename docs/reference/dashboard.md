@@ -24,7 +24,7 @@ Paths start at the dashboard’s private address. The default is `http://127.0.0
 | Maintenance | `/maintenance` | Package updates, reboots, and Service updates |
 | Activity | `/activity` | Changes and agent work on a shared time axis |
 | Hub status | `/hub` | Current operation of the Hub |
-| Hub settings | `/hub/settings`, `/hub/settings/<section>` | What the running Hub applied, and where each value came from |
+| Hub settings | `/hub/settings`, `/hub/settings/<section>` | What the running Hub applied, and where each value came from. `item` opens one row of a section’s list, and `system` narrows Condition limits to one System. |
 | Access | `/access`, `/access/devices/<id>`, `/access/clients/<id>` | Approved devices, approval codes waiting, clients with their grants, and the recorded changes. `before` starts an older page of changes. From 1024 px, a client opens beside the list. Below that, a device or a client has its own page. |
 | Approve this device | `/access/approve` | Makes this browser an [approved device](../hosting/approve-devices.md) with a code |
 | Collectors | `/collectors` | Each pairing, its Reports, Pairing codes waiting, unpaired history, and the Collector's own CPU and memory. `system=<name>` selects a Collector, `range` sets its chart, and `zone` keeps the viewer’s time zone, which the `30d` and `1y` buckets follow |
@@ -155,7 +155,28 @@ At note level, Pending update and Reboot required appear on Maintenance. At warn
 
 Each part's state appears as a word beside its mark: **Current**, **Needs a look**, or **Unknown**. The verdict beside the title takes the same marks.
 
-**Hub settings** has six sections: **Delivery**, **Condition limits**, **Prices**, **Retention and storage**, **Timer passes**, and **Startup**. Each has its own address, `delivery`, `limits`, `prices`, `retention`, `passes`, or `startup`. Desktop shows every section and scrolls to the one in the address. A phone shows that section alone. Beside each value, a label names its source: **Built-in**, **hub.toml**, **Flag**, **Environment**, or **Unknown**. A stored Condition limit shows its [origin](../glossary.md#hub-settings) instead: **Imported**, **Set**, or **Initial value**. It shows **Stored** when a pending change has replaced that origin. **Condition limits** says **Needs a look** while a stored change is pending or `[conditions]` in `hub.toml` has values without effect. `system=<name>` narrows **Condition limits** to one System. Other Systems are counted over paired Systems. Pass states use the Hub status judgments. While the Hub is silent, delivery and each pass read **Unknown**.
+**Hub settings** has six sections: **Delivery**, **Condition limits**, **Prices**, **Retention and storage**, **Timer passes**, and **Startup**. Each has its own address, `delivery`, `limits`, `prices`, `retention`, `passes`, or `startup`. From 1024 px, the section stands beside the navigation, and an address without one shows **Delivery**. Below 1024 px, that address lists the sections, and each section is a page. Beside each value, a label names its source: **Built-in**, **hub.toml**, **Flag**, **Environment**, or **Unknown**. Pass states use the Hub status judgments. While the Hub is silent, delivery and each pass read **Unknown**.
+
+### Condition limits
+
+**Condition limits** lists six kinds. `item` opens one: `disk`, `cpu`, `memory`, `clock`, `process`, or `updates`. From 1024 px it opens beside the list, which shows **Disk** without an `item`. Below 1024 px it opens as a page. `system=<name>` shows the limits of one System beside the fleet default.
+
+A stored limit shows its [origin](../glossary.md#hub-settings) instead of a source.
+
+| Label | Meaning |
+| --- | --- |
+| **Set by** a name | A device, a client, or the local CLI set it on that date. |
+| **Initial value from** a name | A manager’s configuration document gave it, and nobody has edited it. |
+| **Imported** | It came from `hub.toml` during an upgrade. |
+| **Managed by** a name | That manager has locked it. It has no field. |
+| **Stored** | A pending change has replaced the origin of the value in use. |
+| A dashed label, **not applied** | This browser has a draft. Only this browser sees it. |
+
+The list names up to two Systems for each kind and counts the rest. Other Systems are counted over paired Systems. **Condition limits** says **Needs a look** while a stored change is pending or `[conditions]` in `hub.toml` has values without effect.
+
+On the scale for **Disk** and **Clock offset**, a bracket runs from each level back to where it recovers. A dashed mark is a draft, or a stored change that is still pending. While one shows, a line marks the value in use.
+
+A change names the version of the limits that the page shows, so the Hub refuses it if any limit changed after the page read them. Once the page shows what changed, you can apply the draft. Drafts are kept in the page’s memory until it is reloaded.
 
 **Doctor** defaults to `statistic=max_requests` and `range=30d`. Other range values are `7d` and `1y`. Capacity levels do not change System health or send alerts. **‹ All measurements** on a measurement keeps the range and returns to that measurement's row under **Other measurements**, with keyboard focus on the row.
 
@@ -228,6 +249,8 @@ The browser keeps the names of the [operations](http.md#approval-endpoints) it c
 | --- | --- |
 | **Silence alerts** | In the header of a paired System that no silence holds, on every tab |
 | **Change end**, **Clear silence** | In the banner of a silenced System |
+| **Change** and the name of a kind of limit | In that kind of [Condition limit](#condition-limits), unless no limit of that kind can be edited, for the fleet or on any paired System, or a change is still pending. With one System chosen, only its own limits count. |
+| **Release** | Beside each managed limit, for an approved device |
 | **Send test message** | On the **Delivery** card of **Hub settings**, if the Hub has a channel |
 
 Every browser sees the banner, with who set the current end and when. The end that a panel shows follows the dashboard server’s clock, not the device’s. If a silence ends, is cleared, or is replaced while the page is open, the page says so and shows what holds now. A draft in an open panel stays.

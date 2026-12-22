@@ -19,6 +19,7 @@ import { OperatorControl, OperatorProvider } from '../operator.tsx';
 import { Confirmation, useConfirmation } from '../patterns/confirmation.tsx';
 import { codeExpiry, codeLeft, ShownOnce } from '../patterns/shown-once.tsx';
 import { TextField } from '../patterns/text-field.tsx';
+import { BUTTON_LOOKS } from './button-look.ts';
 import { settle, show, useDocument } from './test-dom.ts';
 
 useDocument();
@@ -122,6 +123,38 @@ test('one confirmation is open at a time, it takes focus, and Escape or Cancel g
   await settle();
   expect(groups()).toEqual([]);
   expect(document.activeElement?.textContent).toBe('Unpair server-2');
+});
+
+function Release() {
+  const asked = useConfirmation();
+  return (
+    <>
+      <button {...asked.trigger}>Release</button>
+      <Confirmation
+        asked={asked}
+        confirm="Release the lock"
+        isDestructive={false}
+        onConfirm={() => Promise.resolve(REFUSED)}
+        title="Release it?"
+      />
+    </>
+  );
+}
+
+test('only a destructive change is confirmed with a red button', async () => {
+  show(
+    <>
+      <Release />
+      <TwoRows confirm={() => Promise.resolve(REFUSED)} />
+    </>,
+  );
+  const pointer = user();
+  await pointer.click(button('Release')!);
+  await settle();
+  expect(button('Release the lock')?.className).toContain(BUTTON_LOOKS.primary);
+  await pointer.click(button('Unpair server-1')!);
+  await settle();
+  expect(button('Confirm server-1')?.className).toContain(BUTTON_LOOKS.danger);
 });
 
 test('a confirmation sends once, holds its buttons, and keeps a refusal beside them', async () => {
@@ -313,4 +346,36 @@ test('a control asks the Hub once, is absent for a reader, and is disabled with 
   expect(await controls('reader')).toEqual([]);
   expect(await controls('approved')).toEqual([['set_silence', false, false]]);
   expect(await controls('away')).toEqual([['set_silence', true, true]]);
+});
+
+function LimitField() {
+  const [value, setValue] = useState('92');
+  const isDraft = value !== '92';
+  return (
+    <TextField
+      error={value === '88' ? 'Too close to the warning' : undefined}
+      fact={isDraft ? 'active: 92%' : undefined}
+      isDraft={isDraft}
+      label="Alert"
+      onChange={setValue}
+      unit="%"
+      value={value}
+    />
+  );
+}
+
+test('an agent sets a setting by its label, and the field then says its unit, the active value and what is wrong', async () => {
+  show(<LimitField />);
+  await settle();
+  const typed = await agent.act({ steps: [{ action: 'setValue', args: ['88'], ref: 'Alert' }] });
+  await settle();
+  expect(typed.ok, typed.error?.message).toBe(true);
+  const input = document.querySelector('input')!;
+  expect(input.value).toBe('88');
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  const described = (input.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .map((id) => document.getElementById(id)?.textContent);
+  expect(described).toEqual(expect.arrayContaining(['%', 'active: 92%']));
+  expect(described.join(' ')).toContain('Too close to the warning');
 });

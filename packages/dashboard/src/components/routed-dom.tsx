@@ -20,7 +20,7 @@ export type Asked = { body: unknown; method: string; path: string };
 
 // What the operator API answers: `self` for who the browser is, and any other
 // request by what it asks.
-export type Answer = (asked: Asked) => Response;
+export type Answer = (asked: Asked) => Promise<Response> | Response;
 
 export const reader = () => Response.json({ caller: null, operations: [] });
 
@@ -38,6 +38,8 @@ export const approvedAs =
         'set_client_grants',
         'replace_client_token',
         'revoke_client',
+        'change_condition_limits',
+        'release_setting',
       ],
     });
 

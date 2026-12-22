@@ -69,6 +69,19 @@ Keep header ink independent of page ink. Give surfaces, borders, focus, links, s
 - **Unsaved changes.** Never show a draft as saved. Count what is not saved beside the button that saves it, and offer **Discard**. A failed save keeps the draft.
 - **Outcomes.** Say what came of a change in a [line beside its button](src/components/patterns/outcome-line.tsx). When the Hub does not answer, say that the change may have been made, then show the current state.
 
+## Edit a setting beside its consequence
+
+**Open the editor where the value is read.** From 1024 px, a setting's inspector stands beside its list and stays in view while the list scrolls. Below that, it is a page of its own with a way back to the list. Never use a sheet or a dialog. The address holds which setting is open. Leave the page's introduction to the list.
+
+**Pin what decides.** Keep the title at the top of the inspector. At its foot, keep the reason for a refusal, how much is not applied, **Discard**, and the one primary button. Only the evidence and the fields scroll between them. On a phone, the foot sits above the tab bar, or on the keyboard while a person types. At rest it holds the button that opens the editor. After a change, it holds the outcome beside the way back.
+
+- **Drafts.** A dashed edge means “not applied” and nothing else: on a field, on a chart and on the list row. Keep showing the active values in the list, and name the active value under each drafted field. A muted value in an empty field is inherited. Say so, and say when it would follow a draft. Closing the editor or leaving the page keeps the draft. Say how far a change to the fleet default reaches before it is sent.
+- **Pending and active.** A stored change is pending until the running Hub records it. Give it the working mark, say what the Hub goes by until then, and give the Hub's reason if it could not load it. Only the Hub's record makes a change active. Never infer that from a successful request.
+- **Origins and locks.** Say who set each value and when. A locked setting shows its value and its manager as text, without a field, and leaves its neighbors editable. An approved device releases it in place, after a question that says what stays and what would lock it again. The button that confirms it is not red, because no value is lost.
+- **Limits on a scale.** Draw each level's mark where the level begins, a bracket back to where it recovers, and a labelled line at the active value while another one is drafted or pending. Run note, warning, alert in every list, sentence and row of fields. Show a conflict between two limits on the scale as soon as it is drafted. When limits have no shared scale, say what they mean in a sentence.
+- **Refusals.** Start with “Not applied.” Name the System and both values. Mark both fields in words, wherever each value is held, and suggest values that work. If somebody else changed the settings first, say who, when and from what, show the values as they are now, and keep the draft.
+- **Many Systems.** Open the fleet default, the System being edited, and up to three Systems in conflict. Give every other System one line with its own values and a way to open it. The line of any other System in conflict says so.
+
 ## Choose the interaction
 
 Extend the existing component for the action first. Prefer a native element when it supplies the required behavior. Use UI SDK for complex interactions.
@@ -77,6 +90,9 @@ Extend the existing component for the action first. Prefer a native element when
 | --- | --- | --- |
 | Open a Service or change a shareable view | [Services table](src/components/services-table.tsx), [view links](src/components/patterns/view-links.tsx) or [Agents breakdown](src/components/agents-breakdown.tsx) | A router link preserves the destination in the address. |
 | Change what the Hub holds | [OperatorControl](src/components/operator.tsx) around the trigger, then `send` from `useOperator`. Use [`useHubChange`](src/lib/use-hub-change.ts) instead when the task closes on its answer and the page must already show what the Hub holds. Keep `send` when the answer itself supplies what the page shows, such as a token or a silence. | The Hub decides. The session asks who this browser is, and the page is read again after a change. |
+| Read a list of settings and change one | [List with an inspector](src/components/patterns/list-inspector.tsx), as [Condition limits](src/components/limits-section.tsx) uses it | A router link per row keeps the choice in the address. The feature owns the draft in a [task store](src/lib/setting-drafts.ts), says what the change did, and sends it. |
+| Say where a setting came from, who locked it, or that it is a draft | [Source and draft labels](src/components/patterns/source-label.tsx) | The feature supplies the origin, the manager and the count. |
+| Say whether a stored setting is in use | [Setting outcomes](src/components/patterns/setting-outcome.tsx) in an outcome line | The Hub's recorded version decides between pending and active. |
 | Confirm a destructive change | [Confirmation](src/components/patterns/confirmation.tsx) | The pattern manages focus, the wait, and the refusal. The feature supplies the words and the change. |
 | Run a command or remove a filter | [Active filters](src/components/patterns/active-filters.tsx) | A named button invokes the feature's action. |
 | Choose one local view | [Exclusive choice](src/components/patterns/exclusive-choice.tsx) | The radio group manages keyboard selection. The feature owns the value. |

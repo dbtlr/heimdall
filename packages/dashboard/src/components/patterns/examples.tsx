@@ -13,8 +13,18 @@ import { ActiveFilters } from './active-filters.tsx';
 import { Confirmation, useConfirmation } from './confirmation.tsx';
 import { ExclusiveChoice } from './exclusive-choice.tsx';
 import { FilterDialog } from './filter-dialog.tsx';
+import {
+  EditBar,
+  Inspector,
+  InspectorPart,
+  InspectorRow,
+  ListInspector,
+  RestBar,
+} from './list-inspector.tsx';
 import { OutcomeLine } from './outcome-line.tsx';
+import { activeOutcome, pendingOutcome, refusedOutcome } from './setting-outcome.tsx';
 import { codeExpiry, ShownOnce } from './shown-once.tsx';
+import { DraftLabel, notApplied, SourceLabel } from './source-label.tsx';
 import { StatusLabel } from './status-label.tsx';
 import { TextField } from './text-field.tsx';
 import { TopBarPanel } from './top-bar-panel.tsx';
@@ -199,6 +209,196 @@ export function TextFieldExample() {
         Save name
       </button>
     </form>
+  );
+}
+
+// A unit, a value that is not applied, and one that was refused with what is true
+// whatever is typed.
+export function SettingFieldExample() {
+  const [value, setValue] = useState('88');
+  const isDraft = value !== '92';
+  return (
+    <div className="grid max-w-md grid-cols-2 gap-3">
+      <TextField
+        fact={isDraft ? 'active: 92%' : undefined}
+        inputMode="decimal"
+        isDraft={isDraft}
+        label="Alert"
+        onChange={setValue}
+        unit="%"
+        value={value}
+      />
+      <TextField
+        error={isDraft ? 'Too close to the alert' : undefined}
+        fact="its own"
+        inputMode="decimal"
+        label="Warning"
+        onChange={() => {}}
+        unit="%"
+        value="84"
+      />
+    </div>
+  );
+}
+
+const SET_AT = Date.UTC(2026, 0, 14);
+
+export function SourceLabelExample() {
+  return (
+    <p className="flex flex-wrap gap-2">
+      <SourceLabel source="builtin" />
+      <SourceLabel at={SET_AT} by="Office desktop" of="Alert" source="set" />
+      <SourceLabel by="provisioner" of="Percent" source="initial" />
+      <SourceLabel manager="provisioner" of="Percent" source="set" />
+      <DraftLabel>{notApplied(2)}</DraftLabel>
+    </p>
+  );
+}
+
+const ROOMS = [
+  { key: 'hall', label: 'Hall', value: 21 },
+  { key: 'attic', label: 'Attic', value: 17 },
+] as const;
+
+// A list of two settings with their inspector. The first change is refused, and the
+// next is made.
+export function ListInspectorExample({ item }: { item: string | undefined }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [isEditing, setEditing] = useState(false);
+  const [isRefused, setRefused] = useState(false);
+  const [made, setMade] = useState<string>();
+  const shown = ROOMS.find(({ key }) => key === item) ?? ROOMS[0];
+  const draft = drafts[shown.key];
+  const words = (key: string) => (drafts[key] === undefined ? undefined : notApplied(1));
+  const drop = () => {
+    setDrafts(Object.fromEntries(Object.entries(drafts).filter(([key]) => key !== shown.key)));
+    setEditing(false);
+    setRefused(false);
+  };
+  const back = (
+    <Link className="flex min-h-11 items-center text-sm text-link" to="/dev/patterns">
+      ‹ Rooms
+    </Link>
+  );
+  return (
+    <ListInspector
+      inspector={
+        <Inspector
+          action={
+            <button
+              className={BUTTON_LOOKS.quiet}
+              onClick={() => setEditing(!isEditing)}
+              type="button"
+            >
+              {isEditing ? 'Close' : 'Change temperature'}
+            </button>
+          }
+          back={back}
+          bar={
+            isEditing ? (
+              <EditBar
+                apply="Apply temperature"
+                blocked={undefined}
+                canApply={draft !== undefined}
+                draft={words(shown.key)}
+                isPending={false}
+                onApply={() => {
+                  if (isRefused) {
+                    setMade(`${shown.label} is ${draft ?? ''} °C.`);
+                    drop();
+                  } else {
+                    setRefused(true);
+                  }
+                }}
+                onClose={() => setEditing(false)}
+                onDiscard={drop}
+                outcome={isRefused ? refusedOutcome('Try once more.') : undefined}
+              />
+            ) : (
+              <RestBar
+                back={back}
+                operation="example"
+                outcome={
+                  made === undefined
+                    ? undefined
+                    : activeOutcome({ now: SET_AT, since: SET_AT, text: made })
+                }
+              />
+            )
+          }
+          heading={heading}
+          title={shown.label}
+        >
+          <InspectorPart>
+            {isEditing ? (
+              <TextField
+                className="max-w-44"
+                fact={draft === undefined ? undefined : `active: ${String(shown.value)} °C`}
+                isDraft={draft !== undefined}
+                label="Temperature"
+                onChange={(value) => {
+                  setDrafts({ ...drafts, [shown.key]: value });
+                  setMade(undefined);
+                }}
+                unit="°C"
+                value={draft ?? String(shown.value)}
+              />
+            ) : (
+              <p>
+                {shown.value} °C <SourceLabel source="builtin" />
+              </p>
+            )}
+          </InspectorPart>
+        </Inspector>
+      }
+      isOpen={ROOMS.some(({ key }) => key === item)}
+      list={
+        <ul className="card-surface overflow-hidden rounded-xl border">
+          {ROOMS.map(({ key, label, value }) => (
+            <InspectorRow
+              draft={words(key)}
+              isShowing={key === shown.key}
+              key={key}
+              link={(props) => (
+                <Link {...props} resetScroll={false} search={{ item: key }} to="/dev/patterns">
+                  {label}
+                </Link>
+              )}
+            >
+              <p>{value} °C</p>
+            </InspectorRow>
+          ))}
+        </ul>
+      }
+    />
+  );
+}
+
+export function SettingOutcomeExample() {
+  const inUse = 'the Hub judges by the active value, 92%';
+  return (
+    <div className="space-y-3">
+      <OutcomeLine
+        outcome={pendingOutcome({ inUse, now: SET_AT, problem: undefined, since: SET_AT })}
+      />
+      <OutcomeLine
+        outcome={pendingOutcome({
+          inUse,
+          now: SET_AT,
+          problem: 'disk.alert is not a limit this Hub knows.',
+          since: SET_AT,
+        })}
+      />
+      <OutcomeLine
+        outcome={activeOutcome({ now: SET_AT, since: SET_AT, text: 'Fleet disk alert is 88%.' })}
+      />
+      <OutcomeLine
+        outcome={refusedOutcome(
+          'On server-2, alert 88% is only 4 points above its warning of 84%.',
+        )}
+      />
+    </div>
   );
 }
 

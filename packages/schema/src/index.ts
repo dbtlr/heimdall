@@ -13,6 +13,8 @@ export { ConfigurationDocumentSchema } from './configuration-document.ts';
 export type { ConfigurationDocument } from './configuration-document.ts';
 export { CONDITION_KIND_NAMES, conditionSubject, updateManagerName } from './condition-names.ts';
 export type { ConditionKind } from './condition-names.ts';
+export { limitGapProblems } from './limit-rules.ts';
+export type { LimitKind } from './limit-rules.ts';
 export { DURATION_HELP, MAX_DURATION_MS, parseDuration } from './duration.ts';
 export { storableText } from './values.ts';
 export {

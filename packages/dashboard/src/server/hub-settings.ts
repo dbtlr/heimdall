@@ -195,10 +195,15 @@ const passesOf = (
 
 // The settings answer at `now`, narrowed to one System's limits when the
 // query names one. Undefined when it names a System that is neither paired
-// nor given limits of its own.
+// nor given limits of its own. `maxSystems` lists more Systems than an agent's
+// answer holds, for a page that has to judge a draft against every one.
 export const readHubSettings = async (
   sql: SQL,
-  { now, query }: { now: number; query: HubSettingsQuery },
+  {
+    maxSystems = HUB_SETTINGS_MAX_SYSTEMS,
+    now,
+    query,
+  }: { maxSystems?: number; now: number; query: HubSettingsQuery },
 ): Promise<HubSettingsRead | undefined> =>
   readSnapshot(sql, async (tx) => {
     const runtime = await readRuntime(tx);
@@ -336,9 +341,9 @@ export const readHubSettings = async (
           source: fleetSet?.length === 0 ? 'builtin' : sourceOf(fleetSet),
           stored: storedOf(''),
         },
-        omitted: { systems: Math.max(0, shown.length - HUB_SETTINGS_MAX_SYSTEMS) },
+        omitted: { systems: Math.max(0, shown.length - maxSystems) },
         pairedSystems: paired?.systems ?? 0,
-        systems: shown.slice(0, HUB_SETTINGS_MAX_SYSTEMS),
+        systems: shown.slice(0, maxSystems),
         systemsSettingOwn: settingOwn.length,
         version: versionOf(kept?.version ?? 0, running),
       },
