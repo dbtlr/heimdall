@@ -79,3 +79,16 @@ export const pruneJobRuns = async (sql: SQL, now: number): Promise<number> => {
   `;
   return deleted.count;
 };
+
+// How long the Hub keeps a change record, counted from its latest attempt.
+export const CHANGE_RECORD_RETENTION_DAYS = 365;
+
+// Deletes the change records past their retention at `now` (epoch
+// milliseconds), and the approval codes that expired before it.
+export const pruneApprovals = (sql: SQL, now: number): Promise<{ changeRecords: number }> =>
+  sql.begin(async (tx) => {
+    const cutoff = new Date(now - CHANGE_RECORD_RETENTION_DAYS * DAY_MS);
+    await tx`DELETE FROM approval_codes WHERE expires_at <= ${new Date(now)}`;
+    const records = await tx`DELETE FROM change_records WHERE last_at < ${cutoff}`;
+    return { changeRecords: records.count };
+  });

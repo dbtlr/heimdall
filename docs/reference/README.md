@@ -5,6 +5,7 @@
 | Flags, environment variables, file keys, and defaults | [Configuration](configuration.md) |
 | Service commands, log paths, and restart behavior | [Services](services.md) |
 | Pairing, health, and Report responses | [HTTP endpoints](http.md) |
+| Who may change Hub state, and approval responses | [Operator API](http.md#operator-api) |
 | MCP tool inputs and limits | [MCP server](http.md#mcp-server) |
 | Dashboard pages and behavior | [Dashboard](dashboard.md) |
 | Provisioner input and limits | [Record fields](records.md#fields) |

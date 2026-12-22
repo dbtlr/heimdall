@@ -370,4 +370,15 @@
   ::selection {
     background: color-mix(in srgb, var(--select) 35%, transparent);
   }
+
+  /* A control for a change takes no space until this browser is known to be
+     able to use it. The early script in src/lib/operator.ts shows the ones it
+     could use last with an unlayered rule, which wins over this one. */
+  [data-operation] {
+    display: none;
+  }
+
+  [data-operation][data-shown] {
+    display: contents;
+  }
 }

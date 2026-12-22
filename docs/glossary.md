@@ -8,7 +8,7 @@ Use these terms in the [user guide](README.md) and [reference](reference/README.
 
 ## Language
 
-[Fleet and communication](#fleet-and-communication) · [Installed software and jobs](#installed-software-and-jobs) · [Health and history](#health-and-history) · [Agent work](#agent-work) · [Session analysis](#session-analysis)
+[Fleet and communication](#fleet-and-communication) · [Authority to change Hub state](#authority-to-change-hub-state) · [Installed software and jobs](#installed-software-and-jobs) · [Health and history](#health-and-history) · [Agent work](#agent-work) · [Session analysis](#session-analysis)
 
 ### Fleet and communication
 
@@ -28,7 +28,7 @@ _Avoid_: agent (reserved for the AI driving a Harness), exporter, daemon
 
 _Avoid_: server, backend
 
-**dashboard**: The web application on the Hub’s System that displays fleet data and serves the read APIs. It reads the Hub’s database without writing to it.
+**dashboard**: The web application on the Hub’s System that displays fleet data and serves the read APIs. It reads the Hub’s database without writing to it, and forwards a caller’s changes to the Hub, which decides whether to allow them.
 
 _Avoid_: UI, frontend, console
 
@@ -50,7 +50,7 @@ _Avoid_: enrollment, registration, provisioning (a provisioner's install, not He
 
 **Pairing code**: A single-use code that the Hub issues for one System. The Collector exchanges it for its identity within 10 minutes. A code waits until the Collector redeems it or it expires. A **replacement code** waits for a System that is already paired, whose current token works until the code is redeemed.
 
-_Avoid_: token (the lasting credential a Collector sends with each Report), key, password
+_Avoid_: token (the lasting credential a Collector sends with each Report), approval code (it admits a browser, not a Collector), key, password
 
 **first accepted Report**: The first Report the Hub stored under a System's current pairing. Pairing again starts over. A pairing that sent an accepted Report before the Hub recorded first Reports has an unknown first accepted Report. A rejected Report or a transcript upload never counts.
 
@@ -59,6 +59,28 @@ _Avoid_: first contact, first seen (Last seen also moves on a rejected Report)
 **unpaired history**: What the Hub keeps of a System after unpairing revokes its token: its retained Vitals, records, Conditions, and Sessions. It stays, under the usual retention, until the System pairs again or a [purge](hosting/maintenance.md) deletes it.
 
 _Avoid_: deleted System (a purge deletes the history), inactive System. Retiring a System unpairs it and keeps this history.
+
+### Authority to change Hub state
+
+**approved device**: One browser that can make every change the Hub offers, until it is revoked. It takes a name when the approval code is entered, and an approved device can change that name later. An installed web app or a second browser profile that keeps its own cookies is a separate approved device.
+
+_Avoid_: user, account, login, session (a Session is agent work), paired device (Pairing is for Collectors)
+
+**approval code**: A single-use code that turns the browser where it is entered into an approved device within 10 minutes. The local CLI or an approved device issues it without naming the new device. A browser cannot ask for one.
+
+_Avoid_: Pairing code (it admits a Collector), invitation, login code, password
+
+**client**: A named program, such as an agent’s MCP connection or a provisioner, that identifies itself to the Hub with its own token. A new client can only read.
+
+_Avoid_: user, integration, API key (its token is the credential, not the client), device (a browser)
+
+**grant**: Permission for one client to make one kind of change. The four grants cover silencing Systems, testing alert delivery, issuing and withdrawing Pairing codes, and unpairing Systems.
+
+_Avoid_: role, scope, permission level
+
+**change record**: What the Hub keeps about one change to its state: who made it, what it was, its target, when, and the outcome.
+
+_Avoid_: record (what a provisioner installed), audit log, Activity (the history of the fleet)
 
 ### Installed software and jobs
 
@@ -140,7 +162,7 @@ _Avoid_: Timeline (retired), Compare (retired), event feed, event log (a Report 
 
 **Harness**: An agent program that runs Sessions and writes transcripts, such as Claude Code, Codex, or Antigravity CLI.
 
-_Avoid_: client, IDE, model
+_Avoid_: client (a named program with its own token), IDE, model
 
 **Harness install**: One copy of a Harness that the Collector identifies from its files. A System can have several copies with different or unknown versions.
 

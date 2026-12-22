@@ -3,8 +3,9 @@ import { expect, test } from 'bun:test';
 import { sample } from '@heimdall/schema/testing';
 import type { SQL } from 'bun';
 
-import { pruneServiceStops, pruneVitals } from './retention.ts';
-import { NOW, push, report, startHub } from './testing/hub.ts';
+import { recordRefusal } from './change-records.ts';
+import { pruneApprovals, pruneServiceStops, pruneVitals } from './retention.ts';
+import { approveDevice, issueApproval, NOW, push, report, startHub } from './testing/hub.ts';
 
 const DAY = 86_400_000;
 
@@ -99,4 +100,33 @@ test('pruning Service stops deletes only ended stops strictly older than 90 days
   const kept: { stopped_at: Date }[] = await h.db
     .sql`SELECT stopped_at FROM service_stops ORDER BY stopped_at`;
   expect(kept.map((row) => row.stopped_at.getTime())).toEqual([cutoff - DAY, cutoff, NOW]);
+});
+
+test('pruning deletes change records older than a year and expired approval codes, and keeps devices', async () => {
+  await using h = await startHub();
+  const cutoff = NOW - 365 * DAY;
+  h.clock.now = cutoff - 1;
+  await approveDevice(h, 'iPhone');
+  const refusal = { id: '1', kind: 'client', name: 'agent' } as const;
+  for (const now of [cutoff - 1, cutoff]) {
+    // oxlint-disable-next-line no-await-in-loop -- one after another.
+    await recordRefusal(h.db.sql, {
+      actor: refusal,
+      now,
+      operation: 'revoke_device',
+      reason: 'No.',
+    });
+  }
+  h.clock.now = NOW - 10 * 60_000;
+  await issueApproval(h);
+
+  expect(await pruneApprovals(h.db.sql, NOW)).toEqual({ changeRecords: 2 });
+
+  // The refusal's latest attempt is within the year, and so is the last code issued.
+  expect(await h.db.sql`SELECT operation FROM change_records ORDER BY id`).toEqual([
+    { operation: 'revoke_device' },
+    { operation: 'issue_approval_code' },
+  ]);
+  expect(await h.db.sql`SELECT id FROM approval_codes`).toHaveLength(0);
+  expect(await h.db.sql`SELECT name FROM approved_devices`).toEqual([{ name: 'iPhone' }]);
 });

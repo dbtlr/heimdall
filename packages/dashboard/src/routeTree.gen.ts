@@ -33,6 +33,7 @@ import { Route as ApiV1ServiceStopsRouteImport } from './routes/api.v1.service-s
 import { Route as ApiV1StatisticsRouteImport } from './routes/api.v1.statistics'
 import { Route as HubSettingsIndexRouteImport } from './routes/hub_.settings.index'
 import { Route as HubSettingsSectionRouteImport } from './routes/hub_.settings.$section'
+import { Route as ApiV1OperatorSplatRouteImport } from './routes/api.v1.operator.$'
 import { Route as ApiV1StatisticsDailyRouteImport } from './routes/api.v1.statistics_.daily'
 import { Route as ApiV1StatisticsPassesRouteImport } from './routes/api.v1.statistics_.passes'
 import { Route as SystemsNameConditionsIdRouteImport } from './routes/systems.$name_.conditions.$id'
@@ -159,6 +160,11 @@ const HubSettingsSectionRoute = HubSettingsSectionRouteImport.update({
   path: '/hub/settings/$section',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiV1OperatorSplatRoute = ApiV1OperatorSplatRouteImport.update({
+  id: '/api/v1/operator/$',
+  path: '/api/v1/operator/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiV1StatisticsDailyRoute = ApiV1StatisticsDailyRouteImport.update({
   id: '/api/v1/statistics_/daily',
   path: '/api/v1/statistics/daily',
@@ -212,6 +218,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/statistics': typeof ApiV1StatisticsRoute
   '/hub/settings/$section': typeof HubSettingsSectionRoute
   '/hub/settings/': typeof HubSettingsIndexRoute
+  '/api/v1/operator/$': typeof ApiV1OperatorSplatRoute
   '/api/v1/statistics/daily': typeof ApiV1StatisticsDailyRoute
   '/api/v1/statistics/passes': typeof ApiV1StatisticsPassesRoute
   '/systems/$name/conditions/$id': typeof SystemsNameConditionsIdRoute
@@ -243,6 +250,7 @@ export interface FileRoutesByTo {
   '/api/v1/statistics': typeof ApiV1StatisticsRoute
   '/hub/settings/$section': typeof HubSettingsSectionRoute
   '/hub/settings': typeof HubSettingsIndexRoute
+  '/api/v1/operator/$': typeof ApiV1OperatorSplatRoute
   '/api/v1/statistics/daily': typeof ApiV1StatisticsDailyRoute
   '/api/v1/statistics/passes': typeof ApiV1StatisticsPassesRoute
   '/systems/$name/conditions/$id': typeof SystemsNameConditionsIdRoute
@@ -275,6 +283,7 @@ export interface FileRoutesById {
   '/api/v1/statistics': typeof ApiV1StatisticsRoute
   '/hub_/settings/$section': typeof HubSettingsSectionRoute
   '/hub_/settings/': typeof HubSettingsIndexRoute
+  '/api/v1/operator/$': typeof ApiV1OperatorSplatRoute
   '/api/v1/statistics_/daily': typeof ApiV1StatisticsDailyRoute
   '/api/v1/statistics_/passes': typeof ApiV1StatisticsPassesRoute
   '/systems/$name_/conditions/$id': typeof SystemsNameConditionsIdRoute
@@ -308,6 +317,7 @@ export interface FileRouteTypes {
     | '/api/v1/statistics'
     | '/hub/settings/$section'
     | '/hub/settings/'
+    | '/api/v1/operator/$'
     | '/api/v1/statistics/daily'
     | '/api/v1/statistics/passes'
     | '/systems/$name/conditions/$id'
@@ -339,6 +349,7 @@ export interface FileRouteTypes {
     | '/api/v1/statistics'
     | '/hub/settings/$section'
     | '/hub/settings'
+    | '/api/v1/operator/$'
     | '/api/v1/statistics/daily'
     | '/api/v1/statistics/passes'
     | '/systems/$name/conditions/$id'
@@ -370,6 +381,7 @@ export interface FileRouteTypes {
     | '/api/v1/statistics'
     | '/hub_/settings/$section'
     | '/hub_/settings/'
+    | '/api/v1/operator/$'
     | '/api/v1/statistics_/daily'
     | '/api/v1/statistics_/passes'
     | '/systems/$name_/conditions/$id'
@@ -402,6 +414,7 @@ export interface RootRouteChildren {
   ApiV1StatisticsRoute: typeof ApiV1StatisticsRoute
   HubSettingsSectionRoute: typeof HubSettingsSectionRoute
   HubSettingsIndexRoute: typeof HubSettingsIndexRoute
+  ApiV1OperatorSplatRoute: typeof ApiV1OperatorSplatRoute
   ApiV1StatisticsDailyRoute: typeof ApiV1StatisticsDailyRoute
   ApiV1StatisticsPassesRoute: typeof ApiV1StatisticsPassesRoute
   SystemsNameConditionsIdRoute: typeof SystemsNameConditionsIdRoute
@@ -579,6 +592,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HubSettingsSectionRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1/operator/$': {
+      id: '/api/v1/operator/$'
+      path: '/api/v1/operator/$'
+      fullPath: '/api/v1/operator/$'
+      preLoaderRoute: typeof ApiV1OperatorSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/v1/statistics_/daily': {
       id: '/api/v1/statistics_/daily'
       path: '/api/v1/statistics/daily'
@@ -642,6 +662,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiV1StatisticsRoute: ApiV1StatisticsRoute,
   HubSettingsSectionRoute: HubSettingsSectionRoute,
   HubSettingsIndexRoute: HubSettingsIndexRoute,
+  ApiV1OperatorSplatRoute: ApiV1OperatorSplatRoute,
   ApiV1StatisticsDailyRoute: ApiV1StatisticsDailyRoute,
   ApiV1StatisticsPassesRoute: ApiV1StatisticsPassesRoute,
   SystemsNameConditionsIdRoute: SystemsNameConditionsIdRoute,

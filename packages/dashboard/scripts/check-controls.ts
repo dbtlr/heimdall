@@ -12,6 +12,7 @@ import { chromium } from 'playwright-core';
 import type { BrowserContextOptions, Page } from 'playwright-core';
 
 import { APPEARANCE_KEY } from '../src/lib/appearance.ts';
+import { isMissingHub } from './page-errors.ts';
 
 const origin = process.argv[2];
 assert(origin, 'Pass the URL of a seeded dashboard build.');
@@ -31,7 +32,7 @@ const open = async ({ path, theme = 'dark', width = 1024, ...options }: Visit) =
   const errors: string[] = [];
   context.on('weberror', (error) => errors.push(error.error().message));
   context.on('console', (message) => {
-    if (message.type() === 'error' || message.type() === 'warning') {
+    if ((message.type() === 'error' || message.type() === 'warning') && !isMissingHub(message)) {
       errors.push(message.text());
     }
   });

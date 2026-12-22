@@ -290,3 +290,19 @@ export type {
   SettingSource,
   SettingSourceRead,
 } from './hub-settings-read.ts';
+export {
+  ChangeRecordSchema,
+  MAX_OPERATOR_BYTES,
+  OPERATOR_PATH,
+  OperatorCallerSchema,
+  OperatorErrorCodeSchema,
+  OperatorSelfSchema,
+  readDisplayName,
+} from './operator.ts';
+export type {
+  ChangeRecord,
+  OperatorCaller,
+  OperatorError,
+  OperatorErrorCode,
+  OperatorSelf,
+} from './operator.ts';

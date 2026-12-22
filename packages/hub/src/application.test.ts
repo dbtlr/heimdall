@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -256,6 +256,72 @@ test('unpair revokes paired tokens, withdraws pending codes, and exits 1 for unp
   const missing = await invoke(['unpair', 'server-1', ...configArgs(config)]);
   expect(missing.stderr).toContain('server-1 is not paired.');
   expect(missing.code).toBe(1);
+});
+
+const APPROVAL_CODE = /^Approval code: (?<code>[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\n/u;
+
+test('access approve, devices and revoke work with no Hub running, and a lost device can be replaced', async () => {
+  await using db = await testDatabase();
+  await using config = await hubConfig(db);
+  const access = (...argv: string[]) => invoke(['access', ...argv, ...configArgs(config)]);
+  // Issues a code while no Hub runs, then starts one to redeem it.
+  const approve = async (name: string) => {
+    const issued = await access('approve');
+    expect(issued.stderr).toBe('');
+    expect(issued.code).toBe(0);
+    const code = APPROVAL_CODE.exec(issued.stdout.replace(/^Applied.*\n/u, ''))?.groups?.code;
+    let redeemed: { device?: { id: string }; token?: string } = {};
+    const served = await invoke(['serve', ...configArgs(config)], {
+      whileServing: async (hub) => {
+        const response = await fetch(new URL('api/v1/operator/devices', hub), {
+          body: JSON.stringify({ code, name }),
+          headers: { 'content-type': 'application/json' },
+          method: 'POST',
+        });
+        expect(response.status).toBe(200);
+        redeemed = (await response.json()) as typeof redeemed;
+      },
+    });
+    expect(served.stdout).not.toContain(redeemed.token ?? 'no token');
+    return redeemed.device?.id ?? '';
+  };
+
+  expect((await access('devices')).stdout).toContain('No approved devices.\n');
+  const lost = await approve('iPhone');
+  expect((await access('devices')).stdout).toMatch(
+    new RegExp(`^${lost}  iPhone, approved \\S+Z by the local CLI, never used\\n$`, 'u'),
+  );
+
+  const revoked = await access('revoke', lost);
+  expect(revoked.stdout).toBe('Revoked iPhone. The Hub refuses its next request.\n');
+  expect(revoked.code).toBe(0);
+  const again = await access('revoke', lost);
+  expect(again.stderr).toContain(`No approved device has the id ${lost}.`);
+  expect(again.code).toBe(1);
+  expect((await access('revoke', 'iPhone')).code).toBe(2);
+
+  expect(await approve('iPhone')).not.toBe(lost);
+  const made: { actor_kind: string; operation: string }[] =
+    await db.sql`SELECT actor_kind, operation FROM change_records ORDER BY id`;
+  expect(made.map((row) => `${row.actor_kind} ${row.operation}`)).toEqual([
+    'cli issue_approval_code',
+    'device approve_device',
+    'cli revoke_device',
+    'cli issue_approval_code',
+    'device approve_device',
+  ]);
+});
+
+test('serve lets a connection sit silent longer than the 30 seconds the dashboard waits', async () => {
+  await using db = await migratedDatabase();
+  await using config = await hubConfig(db);
+  const serve = spyOn(Bun, 'serve');
+  try {
+    await invoke(serveArgs(config), { whileServing: () => Promise.resolve() });
+    expect(serve).toHaveBeenCalledWith(expect.objectContaining({ idleTimeout: 60 }));
+  } finally {
+    serve.mockRestore();
+  }
 });
 
 test('transcripts delete supports --dry-run, deletes matching generations, and evaluates --before in UTC', async () => {

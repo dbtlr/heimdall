@@ -35,7 +35,7 @@ TOML places each key under the most recent table heading. Top-level settings suc
 | `--price-overrides` | `HEIMDALL_PRICE_OVERRIDES` | `[prices] overrides` | none |
 | `--price-source` | `HEIMDALL_PRICE_SOURCE` | `[prices] source` | LiteLLM's price list |
 
-`pair` and `unpair` use the database setting. They do not need the Hub’s host or port. The listening Hub must be reachable when the Collector redeems a code.
+`pair`, `unpair`, and `access` use the database setting. They do not need the Hub’s host or port. The listening Hub must be reachable when a Collector or a browser redeems a code.
 
 - [Insight reader](../insight-reader.md) describes the optional PostgreSQL role.
 - [Model prices](../sessions/prices.md) covers `[prices]`, the JSON override format, and `prices update`. A relative override path starts at the working directory.
@@ -77,6 +77,18 @@ See [worked examples](../hub/README.md) and [how the Hub evaluates load and proc
 | `--port` | `HEIMDALL_DASHBOARD_PORT` | `port`   | `3000`      |
 
 **Database lookup is separate.** On first use, the dashboard reads `HEIMDALL_DATABASE_URL`, then `[database] url` from `~/.config/heimdall/hub.toml` alone. It does not look for a URL in `dashboard.toml`, a project file, or `hub.json`. The dashboard’s `--no-config` does not disable this lookup.
+
+### Hub address for changes
+
+The dashboard forwards a browser’s changes to the Hub’s [operator API](http.md#operator-api). It finds the Hub when the first request needs it. The first row that applies wins, and reads never use the address.
+
+| Case | Hub address |
+| --- | --- |
+| `HEIMDALL_HUB_URL` is set | That URL. Use `http` or `https`, with no user name, password, query, or fragment. A path is kept as a prefix. |
+| `HEIMDALL_DATABASE_URL` is set | None. The home `hub.toml` can describe a different Hub from the one whose data the dashboard shows. |
+| Otherwise | `http://`, then `host` and `port` from `~/.config/heimdall/hub.toml`, or their [defaults](#hub). For `0.0.0.0` or `::`, the dashboard uses loopback. |
+
+Set `HEIMDALL_HUB_URL` if the Hub takes its address from a flag, a variable, or another file, or if its `port` is `0`. With no address or an invalid one, the dashboard logs a warning without the value and offers no changes. It never tries a second address. Pages and read APIs keep working. After you change `HEIMDALL_HUB_URL` or the Hub’s listener, restart the dashboard.
 
 ## Collector
 

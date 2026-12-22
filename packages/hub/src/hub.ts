@@ -10,12 +10,15 @@ import {
   TRANSCRIPT_OFFSET_HEADER,
 } from '@heimdall/schema';
 import type { ChunkAccepted, GenerationOpened } from '@heimdall/schema';
+import { readBytes, readCapped } from '@heimdall/service';
 import type { SQL } from 'bun';
 import { z } from 'zod';
 
 import { failureCap } from './failure-cap.ts';
 import type { CapSlot } from './failure-cap.ts';
+import { createOperator, isOperatorPath } from './operator.ts';
 import { readCode, redeemCode } from './pairing.ts';
+import { bearerToken, parseJson } from './request.ts';
 import { shortened } from './shortened.ts';
 import { recordRejection, seeSystem, storeReport } from './store.ts';
 import { systemForToken } from './tokens.ts';
@@ -23,7 +26,7 @@ import { appendChunk, openGeneration } from './transcripts.ts';
 import { HUB_VERSION } from './version.ts';
 
 export type HubDependencies = {
-  // A monotonic clock in milliseconds that times the Pairing failure cap's
+  // A monotonic clock in milliseconds that times the failure caps'
   // window, so a wall clock stepped back or forward cannot stretch or end a
   // lockout; defaults to performance.now.
   elapsed?: () => number;
@@ -40,9 +43,6 @@ export type HubDependencies = {
   onWarn: (message: string) => void;
   sql: SQL;
 };
-
-// RFC 9110 reads the scheme name in any case.
-const BEARER = /^Bearer +(?<token>\S+)$/iu;
 
 // The largest Pairing request body the Hub reads; `{"code":"XXXX-XXXX"}` is 20 bytes.
 const MAX_PAIR_BYTES = 1024;
@@ -72,45 +72,12 @@ type Authentication =
 
 // Who a request's bearer token says sent it, by the paired Systems' tokens.
 const authenticate = async (request: Request, sql: SQL): Promise<Authentication> => {
-  const token = BEARER.exec(request.headers.get('authorization') ?? '')?.groups?.token;
+  const token = bearerToken(request);
   if (token === undefined) {
     return { kind: 'missing' };
   }
   const system = await systemForToken(sql, token);
   return system === undefined ? { kind: 'unknown' } : { kind: 'system', system, token };
-};
-
-// The request body, or undefined when it exceeds `limit` bytes. A body is read
-// only as far as the limit, whatever its Content-Length claims.
-const readBytes = async (request: Request, limit: number) => {
-  if (request.body === null) {
-    return Buffer.alloc(0);
-  }
-  if (Number(request.headers.get('content-length') ?? 0) > limit) {
-    return undefined;
-  }
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for await (const chunk of request.body) {
-    size += chunk.byteLength;
-    if (size > limit) {
-      return undefined;
-    }
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-};
-
-// The request body as text, or undefined when it exceeds `limit` bytes.
-const readCapped = async (request: Request, limit: number) =>
-  (await readBytes(request, limit))?.toString('utf8');
-
-const parseJson = (body: string): { kind: 'json'; value: unknown } | { kind: 'invalid' } => {
-  try {
-    return { kind: 'json', value: JSON.parse(body) };
-  } catch {
-    return { kind: 'invalid' };
-  }
 };
 
 // `POST /api/v1/reports`: 401 without a token, 403 for a token the Hub does not
@@ -326,9 +293,18 @@ const health = async ({ healthTimeoutMs = HEALTH_TIMEOUT_MS, sql }: HubDependenc
 const route = async (
   request: Request,
   deps: HubDependencies,
-  pairFailures: ReturnType<typeof failureCap>,
+  {
+    operator,
+    pairFailures,
+  }: {
+    operator: ReturnType<typeof createOperator>;
+    pairFailures: ReturnType<typeof failureCap>;
+  },
 ) => {
   const { pathname } = new URL(request.url);
+  if (isOperatorPath(pathname)) {
+    return operator(request);
+  }
   if (pathname === '/api/v1/reports' && request.method === 'POST') {
     return ingest(request, deps);
   }
@@ -351,17 +327,19 @@ const route = async (
 // The Hub's HTTP surface, independent of the server that runs it. A request it
 // cannot answer, such as one during a database outage, is a 503, which leaves
 // the Collector's Report queued for retry. One Hub holds one failure
-// cap for Pairing, so a process runs one Hub.
+// cap for Pairing and one for approval, so a process runs one Hub.
 export const createHub = (deps: HubDependencies) => {
+  const elapsed = deps.elapsed ?? (() => performance.now());
+  const operator = createOperator({ ...deps, elapsed });
   const pairFailures = failureCap({
-    clock: deps.elapsed ?? (() => performance.now()),
+    clock: elapsed,
     limit: PAIR_FAILURES_PER_MINUTE,
     windowMs: 60_000,
   });
   return {
     fetch: async (request: Request): Promise<Response> => {
       try {
-        return await route(request, deps, pairFailures);
+        return await route(request, deps, { operator, pairFailures });
       } catch (error) {
         deps.onError(error);
         return answer(503, 'The Hub cannot answer right now; try again later.');

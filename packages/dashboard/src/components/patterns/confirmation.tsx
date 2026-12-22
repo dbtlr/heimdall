@@ -1,0 +1,223 @@
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import type { ReactNode, RefObject } from 'react';
+
+import type { Sent } from '../../lib/operator.ts';
+import { cn } from '../../lib/utils.ts';
+import { BUTTON_LOOKS } from '../ui/button-look.ts';
+import { OutcomeLine, outcomeOf } from './outcome-line.tsx';
+
+// The one confirmation open on the page, so opening another closes it.
+let openId: string | undefined;
+const listeners = new Set<() => void>();
+const setOpen = (id: string | undefined) => {
+  openId = id;
+  for (const listener of listeners) {
+    listener();
+  }
+};
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
+// A confirmation's state and the props of the button that opens it. The button
+// can leave the page while its confirmation is open.
+export const useConfirmation = () => {
+  const id = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  // A trigger that left the page, which takes focus once closing brings it back.
+  const next = useRef<RefObject<HTMLElement | null>>(undefined);
+  const isOpen = useSyncExternalStore(
+    subscribe,
+    () => openId === id,
+    () => false,
+  );
+  useEffect(
+    () => () => {
+      if (openId === id) {
+        setOpen(undefined);
+      }
+    },
+    [id],
+  );
+  useEffect(() => {
+    if (!isOpen) {
+      next.current?.current?.focus();
+      next.current = undefined;
+    }
+  }, [isOpen]);
+  // Closes it and moves focus to the trigger, or to `focus`. One that another
+  // has replaced is closed already, and focus stays there.
+  const close = (focus: RefObject<HTMLElement | null> = triggerRef) => {
+    if (openId === id) {
+      // At once where it can: the row this belongs to may leave with the change.
+      if (focus.current === null) {
+        next.current = focus;
+      } else {
+        focus.current.focus();
+      }
+      setOpen(undefined);
+    }
+  };
+  const open = () => setOpen(id);
+  return {
+    close,
+    id,
+    isOpen,
+    open,
+    trigger: {
+      'aria-controls': isOpen ? id : undefined,
+      'aria-expanded': isOpen,
+      onClick: () => (isOpen ? close() : open()),
+      ref: triggerRef,
+      type: 'button',
+    } as const,
+  };
+};
+
+type Asked = ReturnType<typeof useConfirmation>;
+
+function Facts({ items, title }: { items: readonly ReactNode[]; title: string }) {
+  return (
+    <div>
+      <h4 className="font-semibold">{title}</h4>
+      <ul className="mt-1 list-disc space-y-1 pl-4 marker:text-muted-foreground">
+        {items.map((item, index) => (
+          // oxlint-disable-next-line react/no-array-index-key -- a fixed list of sentences.
+          <li className="pl-0.5" key={index}>
+            {item}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// Asks once, in place, before a destructive change: the subject in the title,
+// what changes and what stays, one red button and Cancel. Opening it moves
+// focus to the title, and Escape or Cancel gives it back to the trigger. It
+// waits for the change with both buttons held, closes once it is made, and
+// otherwise stays with the reason under the buttons. `returnTo` takes focus
+// after a change that removes the trigger.
+export function Confirmation<T>({
+  asked,
+  changes,
+  children,
+  className,
+  confirm,
+  onConfirm,
+  onDone,
+  returnTo,
+  stays,
+  title,
+}: {
+  asked: Asked;
+  changes?: readonly ReactNode[];
+  children?: ReactNode;
+  className?: string;
+  confirm: ReactNode;
+  onConfirm: () => Promise<Sent<T>>;
+  onDone?: (answer: T) => void;
+  returnTo?: RefObject<HTMLElement | null>;
+  stays?: readonly ReactNode[];
+  title: ReactNode;
+}) {
+  const [isPending, setPending] = useState(false);
+  const [sent, setSent] = useState<Sent<T>>();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const { isOpen } = asked;
+  useEffect(() => {
+    if (isOpen) {
+      titleRef.current?.focus();
+    } else {
+      // Not on opening: an answer that brings a question back has set it by then.
+      setSent(undefined);
+    }
+  }, [isOpen]);
+  // One whose change is out stays, so its outcome has a place to show.
+  if (!isOpen && !isPending) {
+    return null;
+  }
+  const cancel = () => {
+    if (!isPending) {
+      asked.close();
+    }
+  };
+  const run = async () => {
+    if (isPending) {
+      return;
+    }
+    setPending(true);
+    setSent(undefined);
+    const result = await onConfirm();
+    setPending(false);
+    if (result.kind === 'done') {
+      asked.close(returnTo);
+      onDone?.(result.answer);
+    } else {
+      asked.open();
+      setSent(result);
+    }
+  };
+  return (
+    <div
+      aria-labelledby={`${asked.id}-title`}
+      className={cn('space-y-3 text-[13px]', className)}
+      id={asked.id}
+      onKeyDown={({ key }) => {
+        if (key === 'Escape') {
+          cancel();
+        }
+      }}
+      role="group"
+    >
+      <h3
+        className="rounded-sm text-base font-semibold wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-4"
+        id={`${asked.id}-title`}
+        ref={titleRef}
+        tabIndex={-1}
+      >
+        {title}
+      </h3>
+      {(changes !== undefined || stays !== undefined) && (
+        <div className="grid gap-x-4 gap-y-3 sm:auto-cols-fr sm:grid-flow-col">
+          {changes !== undefined && <Facts items={changes} title="What changes" />}
+          {stays !== undefined && <Facts items={stays} title="What stays" />}
+        </div>
+      )}
+      {children !== undefined && (
+        <div className={cn(changes !== undefined && 'text-muted-foreground')}>{children}</div>
+      )}
+      <div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            aria-disabled={isPending}
+            className={cn(BUTTON_LOOKS.danger, 'wrap-anywhere')}
+            onClick={() => {
+              void run();
+            }}
+            type="button"
+          >
+            {confirm}
+          </button>
+          <button
+            aria-disabled={isPending}
+            className={BUTTON_LOOKS.quiet}
+            onClick={cancel}
+            type="button"
+          >
+            Cancel
+          </button>
+        </div>
+        <OutcomeLine
+          className="not-empty:pt-2"
+          outcome={
+            isPending ? { kind: 'working', text: 'Waiting for the Hub…' } : sent && outcomeOf(sent)
+          }
+        />
+      </div>
+    </div>
+  );
+}
