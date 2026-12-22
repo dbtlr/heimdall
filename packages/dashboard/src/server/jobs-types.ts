@@ -21,9 +21,9 @@ export type JobsRow = HomeJob & {
   schedule: ScheduleEntry[];
   scheduler: string;
   // The last runs with the scheduled times no run answered, oldest first;
-  // undefined when the Hub holds no stored run of any job the System records,
-  // as for a Collector that sends no run history, so its runs are unknown
-  // rather than missed.
+  // undefined when the Hub's run history holds no run of the System, of a job
+  // it still records or not, as for a Collector that sends no run history, so
+  // its runs are unknown rather than missed.
   strip: StripCell[] | undefined;
   // The System's zone, which the schedule's times are in; null when unknown.
   timeZone: string | null;
