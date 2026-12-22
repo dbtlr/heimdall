@@ -384,7 +384,9 @@ test('availability strip merges 5m rollups since 91d ago, and existedSince takes
 
 test('selects the newest or requested stop with surrounding Vitals and limits, falling back when missing', async () => {
   await using h = await startHub();
-  await storeConditionLimits(h.db.sql, parseConditionLimits({ cpu: { percent: 77 }, systems: {} }));
+  await h.db.sql.begin((tx) =>
+    storeConditionLimits(tx, parseConditionLimits({ cpu: { percent: 77 }, systems: {} })),
+  );
   await hear(h, 'server-1', { records });
   expect((await read(h))?.selection).toBeUndefined();
 

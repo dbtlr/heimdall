@@ -199,6 +199,7 @@ test('a client’s silence holds a push and a recovery through a Hub restart, an
 
   // A Hub that starts now finds the silence, holds delivery, and can clear it.
   const restarted = createHub({
+    limits: h.limits,
     now: () => at(31),
     onError: (error) => h.errors.push(error),
     onWarn: () => undefined,

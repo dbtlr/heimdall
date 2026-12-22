@@ -1,9 +1,11 @@
 import {
+  ChangeConditionLimitsInputSchema,
   ClearSilenceInputSchema,
   CollectorUsageQuerySchema,
   CollectorUsageReadSchema,
   CollectorsQuerySchema,
   CollectorsReadSchema,
+  ConditionLimitsChangedSchema,
   DeliveryTestedSchema,
   FleetHealthQuerySchema,
   FleetHealthReadSchema,
@@ -139,6 +141,18 @@ const UNPAIR_SYSTEM_DESCRIPTION = [
   'unavailable the outcome is unknown: read collectors before trying again.',
 ].join(' ');
 
+const CHANGE_CONDITION_LIMITS_DESCRIPTION = [
+  'Change the limits the Hub judges Conditions by, for the fleet or for one System, all of the edits or',
+  'none. First read hub_settings: pass its conditionLimits.version.storedVersion as version. A null',
+  'value clears a limit, so a System inherits the fleet default, and the fleet default goes back to the',
+  'built-in limit. The running Hub uses the new limits for later judgments, without a restart, once',
+  'conditionLimits.active is true. The error invalid_settings changed nothing: problems names each',
+  'System and the limits that conflict. The error stale_version means that somebody changed them since:',
+  'read them again before you decide. Needs a client token with the condition_limits grant in the MCP',
+  "connection's Authorization header. An error is JSON with error and code. After hub_unreachable or",
+  'unavailable the outcome is unknown: read hub_settings before trying again.',
+].join(' ');
+
 // A tool result that refuses or fails, in one sentence.
 const refusal = (text: string): CallToolResult => ({
   content: [{ text, type: 'text' }],
@@ -151,8 +165,10 @@ const answered = (result: Record<string, unknown>): CallToolResult => ({
   structuredContent: result,
 });
 
-// The Hub's refusal of a change, or its failure, as the operator API words it.
-const changeRefusal = ({ code, error }: Body) => refusal(JSON.stringify({ code, error }));
+// The Hub's refusal of a change, or its failure, as the operator API words it,
+// with what it says of the settings in the way.
+const changeRefusal = ({ code, error, problems, storedVersion }: Body) =>
+  refusal(JSON.stringify({ code, error, problems, storedVersion }));
 
 type McpInput = {
   callHub: CallHub;
@@ -332,7 +348,7 @@ const server = (
     {
       annotations,
       description:
-        'What the running Hub applied when it started and where each value came from: builtin, file (hub.toml), flag, environment or unknown. Delivery state, Condition limits from built-in to fleet default to each System that sets its own (up to 100, omitted counted), timer passes, retention and storage. Never database URLs, topics, tokens or paths.',
+        'What the running Hub applied when it started and where each value came from: builtin, file (hub.toml), flag, environment or unknown. Delivery state, timer passes, retention and storage. Condition limits from built-in to fleet default to each System that sets its own (up to 100, omitted counted): limits holds what the Hub judges by, stored what its database holds with each origin, and version whether the stored version is active or pending. Never database URLs, topics, tokens or paths.',
       inputSchema: HubSettingsQuerySchema,
       outputSchema: HubSettingsReadSchema,
       title: 'Hub settings',
@@ -460,6 +476,29 @@ const server = (
       title: 'Unpair a System',
     },
     ({ id }) => change({ method: 'DELETE', path: `/pairings/${id}` }, SystemUnpairedSchema),
+  );
+  mcp.registerTool(
+    'change_condition_limits',
+    {
+      // It replaces limits. A repeat is refused, since the version has moved on.
+      annotations: {
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+        readOnlyHint: false,
+      },
+      description: CHANGE_CONDITION_LIMITS_DESCRIPTION,
+      inputSchema: ChangeConditionLimitsInputSchema,
+      outputSchema: ConditionLimitsChangedSchema,
+      title: 'Change Condition limits',
+    },
+    (input) => {
+      const body = { bytes: JSON.stringify(input), type: 'application/json' };
+      return change(
+        { body, method: 'PUT', path: '/condition-limits' },
+        ConditionLimitsChangedSchema,
+      );
+    },
   );
   return mcp;
 };

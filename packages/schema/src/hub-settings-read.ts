@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
-import type { ConditionLimitSet } from './conditions.ts';
+import { ConditionLimitSetSchema, LimitFieldSchema } from './conditions.ts';
 import { FleetHealthReadSchema } from './fleet-health-read.ts';
+import { SettingOriginSchema } from './setting-origin.ts';
 
 // What the Hub recorded it applied when it started, and the answer of the
 // dashboard's Hub settings read, which the Hub settings page and the
@@ -11,52 +12,17 @@ import { FleetHealthReadSchema } from './fleet-health-read.ts';
 
 // Where one applied value came from, as the Hub determined it from how it was
 // started: a built-in default, a key of hub.toml, a command-line flag, or an
-// environment variable. A reader adds `unknown` for a Hub that recorded none.
+// environment variable. A reader adds `unknown` for a Hub that recorded none,
+// and `stored` for a Hub setting, which the Hub keeps in its database.
 export const SETTING_SOURCES = ['builtin', 'file', 'flag', 'environment'] as const;
 export type SettingSource = (typeof SETTING_SOURCES)[number];
 const RecordedSourceSchema = z.enum(SETTING_SOURCES);
-export const SettingSourceReadSchema = z.enum([...SETTING_SOURCES, 'unknown']);
+export const SettingSourceReadSchema = z.enum([...SETTING_SOURCES, 'stored', 'unknown']);
 export type SettingSourceRead = z.infer<typeof SettingSourceReadSchema>;
 
 const COUNT = z.int().nonnegative();
 const BYTES = z.number().nonnegative();
 const TIME = FleetHealthReadSchema.shape.now;
-
-const bands = z.strictObject({
-  alert: z.number(),
-  hysteresis: z.number(),
-  note: z.number(),
-  warning: z.number(),
-});
-export const ConditionLimitSetSchema = z.strictObject({
-  clock: bands,
-  cpu: z.strictObject({
-    noteMinutes: z.number(),
-    noteWindowMinutes: z.number(),
-    percent: z.number(),
-    warningMinutes: z.number(),
-    warningWindowMinutes: z.number(),
-  }),
-  disk: bands,
-  memory: z.strictObject({
-    percent: z.number(),
-    warningMinutes: z.number(),
-    warningWindowMinutes: z.number(),
-  }),
-  process: z.strictObject({
-    cores: z.number(),
-    noteMinutes: z.number(),
-    noteWindowMinutes: z.number(),
-    warningMinutes: z.number(),
-    warningWindowMinutes: z.number(),
-  }),
-  updates: z.strictObject({ rebootWarningDays: z.number(), securityWarningDays: z.number() }),
-}) satisfies z.ZodType<ConditionLimitSet>;
-
-// One field of a limit set, such as `disk.alert`.
-export const LimitFieldSchema = z
-  .string()
-  .regex(/^(?:clock|cpu|disk|memory|process|updates)\.[A-Za-z]+$/u);
 
 // A price list the Hub fetches, by its address without credentials, query or
 // fragment, or `off` when it fetches none.
@@ -115,15 +81,38 @@ const setting = <T extends z.ZodType>(value: T) =>
 
 const PassStateSchema = z.enum(['ok', 'warning', 'unknown']);
 
+// One Condition limit as the newest stored version holds it, which the running
+// Hub may not use yet.
+export const StoredLimitSchema = z.strictObject({
+  field: LimitFieldSchema,
+  // Who has locked it, whatever its origin; null while nobody has.
+  manager: z.string().nullable(),
+  origin: SettingOriginSchema,
+  setAt: TIME,
+  // Who set it, or the manager an initial value came from. Null for an imported
+  // value, and the name is null for the local CLI.
+  setBy: z
+    .strictObject({
+      id: z.string().nullable(),
+      kind: z.enum(['cli', 'client', 'device']),
+      name: z.string().nullable(),
+    })
+    .nullable(),
+  value: z.number(),
+});
+export type StoredLimit = z.infer<typeof StoredLimitSchema>;
+
 export const HubSettingsSystemLimitsSchema = z.strictObject({
   // The limits the Hub judges this System by, its own fields merged over the
   // fleet default's.
   limits: ConditionLimitSetSchema,
   paired: z.boolean(),
-  // The fields this System's own `[conditions.systems.<name>]` table sets,
-  // or null when an older Hub stored its limits without saying.
+  // The fields among `limits` this System sets for itself, or null when an
+  // older Hub stored its limits without saying.
   set: z.array(LimitFieldSchema).nullable(),
   source: SettingSourceReadSchema,
+  // The fields stored for this System itself.
+  stored: z.array(StoredLimitSchema),
   system: z.string(),
 });
 
@@ -146,6 +135,23 @@ const FleetLimitsSchema = z.strictObject({
   limits: ConditionLimitSetSchema.nullable(),
   set: LimitFields,
   source: SettingSourceReadSchema,
+  // The fields stored for the fleet default.
+  stored: z.array(StoredLimitSchema),
+});
+
+// Which stored version of an area there is and which one the running Hub
+// recorded that it uses. `pending` is a stored version it has not recorded, and
+// `unknown` an area with nothing stored, as before the Hub's first start.
+const SettingsVersionSchema = z.strictObject({
+  activeSince: TIME.nullable(),
+  activeVersion: z.int().nullable(),
+  // Why the running Hub could not load a version, and which one.
+  problem: z.strictObject({ at: TIME, reason: z.string(), version: z.int() }).nullable(),
+  // Whether startup configuration has values for the area that differ from the
+  // ones imported, and so have no effect.
+  startupIgnored: z.boolean(),
+  state: z.enum(['active', 'pending', 'unknown']),
+  storedVersion: z.int().nullable(),
 });
 const ChannelSchema = z.strictObject({
   kind: z.enum(['ntfy', 'off']).nullable(),
@@ -171,6 +177,7 @@ export const HubSettingsReadSchema = z.strictObject({
     pairedSystems: COUNT,
     systems: SystemsShown,
     systemsSettingOwn: COUNT,
+    version: SettingsVersionSchema,
   }),
   delivery: z.strictObject({
     channel: ChannelSchema,

@@ -1,6 +1,13 @@
 import { expect, test } from 'bun:test';
 
-import { appliedSettings, hubStatusRecorder, NOW, startHub } from '@heimdall/hub/testing';
+import {
+  appliedSettings,
+  changeSettings,
+  hubStatusRecorder,
+  LIMITS_AREA,
+  NOW,
+  startHub,
+} from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 import { HubSettingsReadSchema } from '@heimdall/schema';
 import type { SQL } from 'bun';
@@ -99,13 +106,19 @@ test('a fleet default and a System that sets its own read apart from what is inh
   const settings = await read(h);
   const limits = settings.conditionLimits;
   expect(limits.builtin?.disk.alert).toBe(90);
-  expect(limits.fleet).toMatchObject({ set: ['disk.alert'], source: 'file' });
+  const imported = { manager: null, origin: 'imported', setBy: null };
+  expect(limits.fleet).toMatchObject({
+    set: ['disk.alert'],
+    source: 'stored',
+    stored: [{ ...imported, field: 'disk.alert', value: 92 }],
+  });
   expect(limits.fleet.limits?.disk.alert).toBe(92);
   expect(limits.systems).toHaveLength(1);
   expect(limits.systems[0]).toMatchObject({
     paired: true,
     set: ['clock.warning'],
-    source: 'file',
+    source: 'stored',
+    stored: [{ ...imported, field: 'clock.warning', value: 150 }],
     system: 'laptop-1',
   });
   expect(limits.systems[0]?.limits.clock.warning).toBe(150);
@@ -270,4 +283,69 @@ test('an older Hub started after a newer one reads as one that recorded nothing'
   const settings = await read(h);
   expect(settings.hub).toMatchObject({ settingsRecorded: false, version: '0.17.0' });
   expect(settings.startup.port).toEqual({ source: 'unknown', value: null });
+});
+
+const changeLimits = (h: Hub, edits: { field: string; system: string | null; value: number }[]) =>
+  h.db.sql.begin((tx) =>
+    changeSettings(tx, LIMITS_AREA, {
+      actor: { id: null, kind: 'cli', name: null },
+      edits,
+      now: NOW,
+      operation: 'change_condition_limits',
+      section: undefined,
+    }),
+  );
+
+test('a stored change reads as pending beside the limits still in force, then as active', async () => {
+  await using h = await startHub();
+  const limits = await started(h, { section: { disk: { alert: 92 } } });
+  await changeLimits(h, [
+    { field: 'disk.alert', system: null, value: 94 },
+    { field: 'disk.alert', system: 'server-1', value: 97 },
+  ]);
+
+  const pending = (await read(h)).conditionLimits;
+  expect(pending.version).toMatchObject({ activeVersion: 1, state: 'pending', storedVersion: 2 });
+  expect(pending.fleet.limits?.disk.alert).toBe(92);
+  expect(pending.fleet.stored).toMatchObject([
+    { origin: 'set', setBy: { id: null, kind: 'cli', name: null }, value: 94 },
+  ]);
+  expect(pending.systems).toMatchObject([
+    { paired: true, set: [], stored: [{ value: 97 }], system: 'server-1' },
+  ]);
+  expect(pending.systems[0]?.limits.disk.alert).toBe(92);
+
+  await limits.refresh();
+  const active = (await read(h)).conditionLimits;
+  expect(active.version).toMatchObject({ activeVersion: 2, state: 'active', storedVersion: 2 });
+  expect(active.fleet.limits?.disk.alert).toBe(94);
+  expect(active.systems[0]?.limits.disk.alert).toBe(97);
+});
+
+test('an older Hub running on stored limits reads as using hub.toml, and the stored version as pending', async () => {
+  await using h = await startHub();
+  await started(h, { section: { disk: { alert: 92 } } });
+  await h.db.sql`UPDATE hub_status SET version = '0.17.0', started_at = ${new Date(NOW)}`;
+  const { conditionLimits } = await read(h);
+  expect(conditionLimits.version).toMatchObject({ activeVersion: null, state: 'pending' });
+  expect(conditionLimits.fleet.source).toBe('file');
+});
+
+test('100 Systems with limits of their own read in well under a second', async () => {
+  await using h = await startHub();
+  const limits = await started(h);
+  const edits = Array.from({ length: 120 }, (_, i) =>
+    ['disk.alert', 'clock.alert', 'cpu.percent'].map((field, n) => ({
+      field,
+      system: `server-${String(i)}`,
+      value: [95, 400, 80][n] ?? 0,
+    })),
+  ).flat();
+  await changeLimits(h, edits);
+  await limits.refresh();
+  const from = performance.now();
+  const { conditionLimits } = await read(h);
+  expect(performance.now() - from).toBeLessThan(1000);
+  expect(conditionLimits.systems).toHaveLength(100);
+  expect(conditionLimits.omitted.systems).toBe(20);
 });

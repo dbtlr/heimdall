@@ -29,6 +29,15 @@ const LIMITS = {
   updates: { rebootWarningDays: 7, securityWarningDays: 3 },
 };
 
+const ACTIVE: HubSettingsRead['conditionLimits']['version'] = {
+  activeSince: NOW,
+  activeVersion: 1,
+  problem: null,
+  startupIgnored: false,
+  state: 'active',
+  storedVersion: 1,
+};
+
 const settings = (change: Partial<HubSettingsRead> = {}): HubSettingsPage => ({
   read: {
     conditionLimits: {
@@ -36,12 +45,23 @@ const settings = (change: Partial<HubSettingsRead> = {}): HubSettingsPage => ({
       fleet: {
         limits: { ...LIMITS, disk: { ...LIMITS.disk, alert: 92 } },
         set: ['disk.alert'],
-        source: 'file',
+        source: 'stored',
+        stored: [
+          {
+            field: 'disk.alert',
+            manager: null,
+            origin: 'imported',
+            setAt: NOW,
+            setBy: null,
+            value: 92,
+          },
+        ],
       },
       omitted: { systems: 0 },
       pairedSystems: 2,
       systems: [],
       systemsSettingOwn: 0,
+      version: ACTIVE,
     },
     delivery: {
       channel: { kind: 'ntfy', server: 'ntfy.example.net', source: 'file' },
@@ -122,7 +142,7 @@ test('each value reads with its source in words, and secrets never render', asyn
   expect(words).toContain('Values read, path not shown');
   expect(words).toContain('14 days Source: Built-in');
   expect(words).toMatch(
-    /Built-in 90% \/ 80% \/ 70% , replaced by › Fleet default 92% \/ 80% \/ 70% Source: hub\.toml · every System/u,
+    /Built-in 90% \/ 80% \/ 70% , replaced by › Fleet default 92% \/ 80% \/ 70% Source: Imported · every System/u,
   );
   expect(html).toContain('<s>90% / 80% / 70%</s>');
 });
@@ -136,6 +156,26 @@ test('the navigation marks failing delivery with its word, and the current secti
   expect(text(nav)).toContain('Delivery Failing');
   expect(nav).toMatch(/aria-current="page"[^>]*>[^<]*<span>Condition limits/u);
   expect(nav).toContain('href="/hub/settings/delivery"');
+});
+
+test('limits the Hub does not use yet, or a hub.toml it no longer reads, say so and mark the section', async () => {
+  const base = settings();
+  const html = await renderInRouter(
+    <HubSettingsContent
+      page={settings({
+        conditionLimits: {
+          ...base.read.conditionLimits,
+          version: { ...ACTIVE, startupIgnored: true, state: 'pending', storedVersion: 2 },
+        },
+      })}
+      section="limits"
+    />,
+    '/hub/settings/limits',
+  );
+  const words = text(desktop(html));
+  expect(words).toContain('Condition limits Needs a look');
+  expect(words).toContain('A stored change is pending.');
+  expect(words).toContain('The [conditions] section of hub.toml changed');
 });
 
 test('View delivery leads to Hub status without marking it the current page', async () => {

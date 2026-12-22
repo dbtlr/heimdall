@@ -1,12 +1,10 @@
 import {
   appliedSettings,
-  conditionOverrides,
   hubStatusRecorder,
   LITELLM_PRICE_LIST,
-  parseConditionLimits,
   PASS_SCHEDULES,
   recordListening,
-  storeConditionLimits,
+  testLimits,
 } from '@heimdall/hub/testing';
 import type { SQL } from 'bun';
 
@@ -39,7 +37,6 @@ const PASSES = [
 // heartbeat. hub.toml holds the database, delivery and limits; a flag sets
 // the port; the rest are built in. No secret reaches the record.
 export const seedHubSettings = async (sql: SQL, now: number) => {
-  await storeConditionLimits(sql, parseConditionLimits(CONDITIONS), conditionOverrides(CONDITIONS));
   const clock = { now: now - 2 * 3_600_000 };
   const status = hubStatusRecorder({ now: () => clock.now, sql, warn: console.warn });
   await status.start({
@@ -66,6 +63,8 @@ export const seedHubSettings = async (sql: SQL, now: number) => {
     passes: PASS_SCHEDULES,
     version: '0.20.0',
   });
+  const startedAt = clock.now;
+  await testLimits(sql, { now: () => clock.now, section: CONDITIONS, startedAt }).start();
   clock.now = now;
   for (const pass of PASSES) {
     // oxlint-disable-next-line no-await-in-loop -- one pass at a time, as serve records them.

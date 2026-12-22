@@ -6,10 +6,8 @@ import { escapeControlCharacters } from '@loomcli/core';
 import type { ActionHandler } from '@loomcli/core';
 
 import type { serve } from './application.ts';
-import { appliedSettings, conditionOverrides } from './applied-settings.ts';
+import { appliedSettings } from './applied-settings.ts';
 import type { StartInputs } from './applied-settings.ts';
-import { parseConditionLimits, storeConditionLimits } from './condition-limits.ts';
-import type { ConditionLimits, ConditionOverrides } from './condition-limits.ts';
 import { openDatabase, STATEMENT_TIMEOUT_MS } from './database.ts';
 import { parseDeliveryChannel } from './delivery-config.ts';
 import type { DeliveryChannel } from './delivery-config.ts';
@@ -26,6 +24,7 @@ import { hubStatusRecorder } from './hub-status.ts';
 import type { HubPass, PassSchedule } from './hub-status.ts';
 import { createHub } from './hub.ts';
 import { keepInsightReaderGranted } from './insight-reader.ts';
+import { LIMITS_AREA } from './limit-settings.ts';
 import { recordListening } from './listening.ts';
 import { describeLockWait, lockTimeoutOption, migrateWhenFree } from './migration-wait.ts';
 import { ntfySender } from './ntfy.ts';
@@ -38,6 +37,7 @@ import { projectionNotes, projectTranscripts } from './projection.ts';
 import { pruneApprovals, pruneJobRuns, pruneServiceStops, pruneVitals } from './retention.ts';
 import { collectScale, refreshWithHistory } from './scale-history.ts';
 import { REFRESH_BUDGET_MS } from './stored-insight.ts';
+import { checkStartupSection, runningSettings } from './stored-settings.ts';
 import { SYSTEM_CONDITION_THRESHOLDS } from './system-conditions.ts';
 import { pairedSystemCount } from './tokens.ts';
 import { checkUpstreams } from './upstream-checks.ts';
@@ -67,6 +67,10 @@ const UPSTREAM_PASS_INTERVAL_MS = 300_000;
 // the process has had no successful fetch in the last day, so a failed fetch
 // is tried again this much later.
 const PRICES_INTERVAL_MS = 3_600_000;
+
+// How often serve looks for a newer stored version of the Hub settings, which
+// the local CLI or another Hub can store. One look reads one row.
+const SETTINGS_INTERVAL_MS = 2000;
 
 // Each timer pass's interval and budget, which the Hub status row records so
 // the dashboard can tell a late pass from a slow one. A refresh stops taking
@@ -113,12 +117,7 @@ export const serveAction: ActionHandler<typeof serve> = async ({
     path: servicePaths('hub', host.home).log,
   });
   try {
-    // A section that does not parse is fatal; Loom does not look inside them.
-    const limits = await Promise.resolve(provided.config.conditions)
-      .then(parseConditionLimits)
-      .catch((error: unknown) =>
-        log.fatal(clean(`Invalid Hub Condition limits: ${describeError(error)}`)),
-      );
+    // A section that does not parse is fatal; Loom does not look inside it.
     const delivery = await Promise.resolve(provided.config.delivery)
       .then(parseDeliveryChannel)
       .catch((error: unknown) =>
@@ -126,14 +125,12 @@ export const serveAction: ActionHandler<typeof serve> = async ({
       );
     await serveUntilStopped({
       clean,
+      conditions: provided.config.conditions,
       delivery,
       home: host.home,
-      limits,
       lockTimeout: lockTimeoutOption(host.env),
       log,
       options,
-      // Validated with the limits above, so this parse cannot fail.
-      overrides: conditionOverrides(provided.config.conditions),
       signal,
       start: { argv: host.argv, config: provided.config, env: host.env },
     });
@@ -161,21 +158,20 @@ const loadConfiguredPrices = async (
 
 const serveUntilStopped = async ({
   clean,
+  conditions,
   delivery,
   home,
-  limits,
   lockTimeout,
   log,
   options,
-  overrides,
   signal,
   start,
 }: {
   clean: (message: string) => string;
+  // The `[conditions]` section, which only a first start imports.
+  conditions: unknown;
   delivery: DeliveryChannel | undefined;
   home: string;
-  limits: ConditionLimits;
-  overrides: ConditionOverrides;
   start: StartInputs;
   lockTimeout: { lockTimeoutMs?: number };
   log: RuntimeLog;
@@ -213,6 +209,11 @@ const serveUntilStopped = async ({
     if (signal.aborted) {
       return;
     }
+    // Before the Hub listens, so one that cannot import its limits never takes a
+    // Report.
+    await checkStartupSection(sql, LIMITS_AREA, conditions).catch((error: unknown) =>
+      log.fatal(clean(`Invalid Hub Condition limits: ${describeError(error)}`)),
+    );
     // PostgreSQL's messages name the host and role, never the password.
     await syncPrices(sql, { bundled: BUNDLED_PRICES, configured: configuredPrices }).catch(
       (error: unknown) =>
@@ -231,15 +232,26 @@ const serveUntilStopped = async ({
     if (reader !== undefined) {
       stopGranting = await keepInsightReaderGranted({ clean, log, reader, sql });
     }
+    const warn = (message: string) => {
+      void log.warn(clean(message));
+    };
+    const startedAt = Date.now();
+    const limits = runningSettings({
+      area: LIMITS_AREA,
+      now: Date.now,
+      section: conditions,
+      sql,
+      startedAt,
+      warn,
+    });
     const hub = createHub({
       delivery,
+      limits,
       now: Date.now,
       onError: (error) => {
         void log.warn(clean(`Could not answer a request: ${describeError(error)}`));
       },
-      onWarn: (message) => {
-        void log.warn(clean(message));
-      },
+      onWarn: warn,
       sql,
     });
     const server = listenOrFail({
@@ -249,9 +261,6 @@ const serveUntilStopped = async ({
       idleTimeout: IDLE_TIMEOUT_S,
       port: options.port,
     });
-    const warn = (message: string) => {
-      void log.warn(clean(message));
-    };
     // How many models the overrides file prices, none without a file.
     const overriddenModels = new Set(configuredPrices.map((entry) => entry.model));
     const priceOverrideModels =
@@ -276,6 +285,7 @@ const serveUntilStopped = async ({
     // parser left behind is logged, and the next round tries again. A failed
     // upstream check is stored with its upstream, not logged.
     let stopListening: (() => Promise<void>) | undefined;
+    let stopRefreshingSettings: (() => Promise<void>) | undefined;
     let stopPruning: (() => Promise<void>) | undefined;
     let stopJudging: (() => Promise<void>) | undefined;
     let stopDelivering: (() => Promise<void>) | undefined;
@@ -286,12 +296,9 @@ const serveUntilStopped = async ({
     let stopPricing: (() => Promise<void>) | undefined;
     const outdatedLogged = new Set<string>();
     try {
-      // Only a Hub that listens replaces the stored Condition limits and the
-      // status row, the row before any pass writes to it, since starting
+      // Only a Hub that listens replaces the status row and the limits the
+      // dashboard draws, the row before any pass writes to it, since starting
       // clears the previous process's passes.
-      await storeConditionLimits(sql, limits, overrides).catch((error: unknown) =>
-        log.fatal(clean(`Could not store the Condition limits: ${describeError(error)}`)),
-      );
       await status.start({
         applied: appliedSettings({
           ...start,
@@ -302,8 +309,24 @@ const serveUntilStopped = async ({
         }),
         deliveryConfigured: delivery !== undefined,
         passes: delivery === undefined ? otherSchedules : schedules,
+        startedAt,
         version: HUB_VERSION,
       });
+      const loaded = await limits
+        .start()
+        .catch((error: unknown) =>
+          log.fatal(clean(`Could not load the Condition limits: ${describeError(error)}`)),
+        );
+      if (loaded.imported && conditions !== undefined) {
+        await log.info(
+          'Imported the [conditions] section of hub.toml into the database. The Hub does not read that section again.',
+        );
+      }
+      if (loaded.startupIgnored) {
+        await log.warn(
+          'The [conditions] section of hub.toml has no effect, and differs from what the Hub imported. Change the stored Condition limits instead, and remove the section.',
+        );
+      }
       const paired = await pairedSystemCount(sql);
       await log.info(clean(`Listening on ${server.url.href} for ${systemCount(paired)}.`));
       stopListening = every({
@@ -314,6 +337,13 @@ const serveUntilStopped = async ({
           );
         },
         task: () => status.pass('listening', () => recordListening(sql, Date.now())),
+      });
+      stopRefreshingSettings = every({
+        intervalMs: SETTINGS_INTERVAL_MS,
+        onError: (error) => {
+          warn(`Could not check the stored settings: ${describeError(error)}`);
+        },
+        task: limits.refresh,
       });
       stopPruning = every({
         intervalMs: PASS_SCHEDULES.prune.intervalMs,
@@ -343,7 +373,12 @@ const serveUntilStopped = async ({
         task: () =>
           status.pass('conditions', async () => {
             await recordListening(sql, Date.now());
-            await evaluateConditions(sql, Date.now, { ...SYSTEM_CONDITION_THRESHOLDS, ...limits });
+            // So no pass starts on limits older than the ones stored.
+            await limits.refresh();
+            await evaluateConditions(sql, Date.now, {
+              ...SYSTEM_CONDITION_THRESHOLDS,
+              ...limits.current(),
+            });
           }),
       });
       if (delivery !== undefined) {
@@ -438,6 +473,7 @@ const serveUntilStopped = async ({
     } finally {
       // Let every active timer pass finish before closing the database.
       await stopListening?.();
+      await stopRefreshingSettings?.();
       await stopPruning?.();
       await stopJudging?.();
       await stopDelivering?.();

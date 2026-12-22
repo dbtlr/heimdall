@@ -249,10 +249,8 @@ describe('serve', () => {
     const live = { prune: { budget_ms: 1, interval_ms: 2, started_at: T0 } };
     await db.sql`INSERT INTO hub_status (version, started_at, delivery_configured, last_runs)
       VALUES ('live', ${new Date(T0)}, true, ${db.sql.json(live)}::jsonb)`;
-    await storeConditionLimits(
-      db.sql,
-      parseConditionLimits(undefined),
-      conditionOverrides(undefined),
+    await db.sql.begin((tx) =>
+      storeConditionLimits(tx, parseConditionLimits(undefined), conditionOverrides(undefined)),
     );
     const limitsOf = () => db.sql`SELECT system, limits, overrides FROM condition_limits`;
     const liveLimits = await limitsOf();

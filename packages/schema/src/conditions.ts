@@ -48,3 +48,44 @@ export type ConditionLimitSet = {
   };
   updates: { rebootWarningDays: number; securityWarningDays: number };
 };
+
+const bands = z.strictObject({
+  alert: z.number(),
+  hysteresis: z.number(),
+  note: z.number(),
+  warning: z.number(),
+});
+export const ConditionLimitSetSchema = z.strictObject({
+  clock: bands,
+  cpu: z.strictObject({
+    noteMinutes: z.number(),
+    noteWindowMinutes: z.number(),
+    percent: z.number(),
+    warningMinutes: z.number(),
+    warningWindowMinutes: z.number(),
+  }),
+  disk: bands,
+  memory: z.strictObject({
+    percent: z.number(),
+    warningMinutes: z.number(),
+    warningWindowMinutes: z.number(),
+  }),
+  process: z.strictObject({
+    cores: z.number(),
+    noteMinutes: z.number(),
+    noteWindowMinutes: z.number(),
+    warningMinutes: z.number(),
+    warningWindowMinutes: z.number(),
+  }),
+  updates: z.strictObject({ rebootWarningDays: z.number(), securityWarningDays: z.number() }),
+}) satisfies z.ZodType<ConditionLimitSet>;
+
+// Every field of a limit set, such as `disk.alert`.
+export const LIMIT_FIELDS: readonly string[] = Object.entries(
+  ConditionLimitSetSchema.shape,
+).flatMap(([kind, limits]) => Object.keys(limits.shape).map((name) => `${kind}.${name}`));
+
+// One field of a limit set, which a newer Hub can have more of.
+export const LimitFieldSchema = z
+  .string()
+  .regex(/^(?:clock|cpu|disk|memory|process|updates)\.[A-Za-z]+$/u);

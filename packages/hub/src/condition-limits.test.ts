@@ -161,10 +161,12 @@ test('refuses invalid fleet and System limits with full key paths in error messa
   );
 });
 
-test('serve refuses invalid inherited System limits before touching its database', async () => {
+test('serve refuses to import invalid inherited System limits, before it listens', async () => {
+  await using db = await migratedDatabase();
   await using config = await configFile([
+    'port = 0',
     '[database]',
-    'url = "postgres://nobody@127.0.0.1:1/never"',
+    `url = "${db.url.href}"`,
     '[conditions.systems.laptop-1.disk]',
     'warning = 88',
   ]);
@@ -173,7 +175,7 @@ test('serve refuses invalid inherited System limits before touching its database
 
   expect(result.code).toBe(1);
   expect(result.stderr).toContain('conditions.systems.laptop-1.disk');
-  expect(result.stderr).not.toContain('Could not prepare the database');
+  expect(result.stdout).not.toContain('Listening on');
 });
 
 const storedDiskLimits = (sql: SQL): Promise<{ disk: unknown; system: string }[]> =>
@@ -241,9 +243,11 @@ test('serve judges disk using fleet defaults and partial System overrides from h
 
 test('stored limits hold the fleet defaults and each overridden System, replaced as a whole', async () => {
   await using db = await migratedDatabase();
-  await storeConditionLimits(
-    db.sql,
-    parseConditionLimits({ systems: { 'laptop-1': { cpu: { percent: 80 } } } }),
+  await db.sql.begin((tx) =>
+    storeConditionLimits(
+      tx,
+      parseConditionLimits({ systems: { 'laptop-1': { cpu: { percent: 80 } } } }),
+    ),
   );
   const rows: { limits: unknown; system: string }[] =
     await db.sql`SELECT system, limits FROM condition_limits ORDER BY system`;
@@ -272,7 +276,9 @@ test('stored limits hold the fleet defaults and each overridden System, replaced
     { limits: { ...fleet, cpu: { ...fleet.cpu, percent: 80 } }, system: 'laptop-1' },
   ]);
 
-  await storeConditionLimits(db.sql, parseConditionLimits({ disk: { note: 65 } }));
+  await db.sql.begin((tx) =>
+    storeConditionLimits(tx, parseConditionLimits({ disk: { note: 65 } })),
+  );
   expect(await storedDiskLimits(db.sql)).toEqual([
     { disk: { alert: 90, hysteresis: 5, note: 65, warning: 80 }, system: '' },
   ]);
@@ -284,7 +290,9 @@ test('stored limits keep beside each row the fields its own table set, so inheri
     disk: { alert: 92 },
     systems: { 'laptop-1': { clock: { warning: 150 } }, 'server-1': { disk: { alert: 97 } } },
   };
-  await storeConditionLimits(db.sql, parseConditionLimits(section), conditionOverrides(section));
+  await db.sql.begin((tx) =>
+    storeConditionLimits(tx, parseConditionLimits(section), conditionOverrides(section)),
+  );
   const rows: { overrides: unknown; system: string }[] =
     await db.sql`SELECT system, overrides FROM condition_limits ORDER BY system`;
   expect(rows).toEqual([

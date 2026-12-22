@@ -4912,6 +4912,41 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 72,
   },
+  {
+    // Hub settings as written, which every reader of one goes by. An area is
+    // one kind of setting and has one version, which each accepted change
+    // advances; version 0 has not imported its startup inputs yet, and
+    // startup_digest is of the inputs it did import. A setting is a field in
+    // one scope: the fleet default, whose system is empty, or one System. A
+    // NULL value is one that was cleared, kept so that nothing brings it back.
+    // The actor is who set it, or the manager an initial value came from.
+    // manager names who has locked it, apart from its origin. hub_status.settings
+    // holds, by area, the version the running Hub uses. An older Hub leaves
+    // the column as it was, so each entry carries its Hub's start (HMD-382).
+    sql: `
+      CREATE TABLE hub_settings_areas (
+        area text PRIMARY KEY,
+        version integer NOT NULL DEFAULT 0,
+        startup_digest text
+      );
+      INSERT INTO hub_settings_areas (area) VALUES ('conditions');
+      CREATE TABLE hub_settings (
+        area text NOT NULL REFERENCES hub_settings_areas (area),
+        system text NOT NULL,
+        field text NOT NULL,
+        value jsonb,
+        origin text NOT NULL CHECK (origin IN ('imported', 'initial', 'set')),
+        actor_kind text CHECK (actor_kind IN ('cli', 'client', 'device')),
+        actor_id text,
+        actor_name text,
+        set_at timestamptz NOT NULL,
+        manager text,
+        PRIMARY KEY (area, system, field)
+      );
+      ALTER TABLE hub_status ADD COLUMN settings jsonb;
+    `,
+    version: 73,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

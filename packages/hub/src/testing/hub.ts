@@ -12,8 +12,10 @@ import { CLI_ACTOR } from '../change-records.ts';
 import { createClient as storeClient } from '../clients.ts';
 import type { DeliveryChannel } from '../delivery-config.ts';
 import { createHub } from '../hub.ts';
+import { LIMITS_AREA } from '../limit-settings.ts';
 import { issueCode as storeCode, unpairSystem } from '../pairing.ts';
 import { lockDelivery } from '../silences.ts';
+import { runningSettings } from '../stored-settings.ts';
 import { storeToken } from '../tokens.ts';
 import { migratedDatabase } from './postgres.ts';
 
@@ -34,6 +36,8 @@ export type { RequestFixture, SubagentFixture, ToolCallFixture } from './timelin
 // would: migrate it, pair Systems, store Reports, and load the price table.
 export { appliedSettings, conditionOverrides } from '../applied-settings.ts';
 export { parseConditionLimits, storeConditionLimits } from '../condition-limits.ts';
+export { LIMITS_AREA } from '../limit-settings.ts';
+export { changeSettings, runningSettings } from '../stored-settings.ts';
 export { migrate } from '../migrations.ts';
 export { BUNDLED_PRICES } from '../prices.ts';
 export { syncPrices } from '../price-table.ts';
@@ -70,6 +74,23 @@ export const gzip = promisify(gzipCallback);
 
 export const NOW = Date.UTC(2026, 9, 6, 12, 0, 0);
 
+// The Condition limits a Hub that started at `startedAt` uses, with `section` as
+// its `[conditions]`. They are not loaded until `start`.
+export const testLimits = (
+  sql: SQL,
+  {
+    now = () => NOW,
+    section,
+    startedAt = NOW,
+    warn = () => {},
+  }: {
+    now?: () => number;
+    section?: unknown;
+    startedAt?: number;
+    warn?: (message: string) => void;
+  } = {},
+) => runningSettings({ area: LIMITS_AREA, now, section, sql, startedAt, warn });
+
 // A Hub on a migrated database, holding nothing a test before it stored, where two Systems are paired, with
 // tokens a test can name. The wall clock reads `clock.now` and the monotonic
 // clock `clock.elapsed`, so a test can move either between requests. It delivers
@@ -84,9 +105,14 @@ export const startHub = async ({
   const clock = { elapsed: 0, now: NOW };
   const errors: unknown[] = [];
   const warnings: string[] = [];
+  const limits = testLimits(db.sql, {
+    now: () => clock.now,
+    warn: (message) => warnings.push(message),
+  });
   const hub = createHub({
     delivery,
     elapsed: () => clock.elapsed,
+    limits,
     now: () => clock.now,
     onError: (error) => errors.push(error),
     onWarn: (message) => warnings.push(message),
@@ -97,6 +123,7 @@ export const startHub = async ({
     db,
     errors,
     hub,
+    limits,
     warnings,
     [Symbol.asyncDispose]: () => db[Symbol.asyncDispose](),
   };

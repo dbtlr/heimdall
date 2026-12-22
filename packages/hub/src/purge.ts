@@ -3,6 +3,7 @@ import type { SQL } from 'bun';
 import { DELIVERY_LOCK } from './delivery.ts';
 import { holdProjection, holdSpawningLinks } from './projection.ts';
 import { refreshStatistics } from './statistics.ts';
+import { purgeSystemSettings } from './stored-settings.ts';
 import { retryOnDeadlock } from './transcripts.ts';
 import type { Removed } from './transcripts.ts';
 
@@ -32,7 +33,6 @@ const HISTORY = [
   'DELETE FROM load_episode_samples WHERE condition IN (SELECT id FROM conditions WHERE system = $1)',
   'DELETE FROM conditions WHERE system = $1',
   'DELETE FROM deliveries WHERE system = $1',
-  'DELETE FROM condition_limits WHERE system = $1',
   'DELETE FROM load_evaluations WHERE system = $1',
   'DELETE FROM hot_process_evaluations WHERE system = $1',
   'DELETE FROM vitals_samples WHERE system = $1',
@@ -158,6 +158,10 @@ const purgeOnce = (
       ]);
       deleted += await deleteAll(tx, TRANSCRIPTS, [system]);
     }
+    // Last, so a long purge never keeps a change to a Hub setting waiting. The
+    // settings come before the Hub's copy of them, as the Hub takes them.
+    deleted += await purgeSystemSettings(tx, system);
+    deleted += await deleteAll(tx, ['DELETE FROM condition_limits WHERE system = $1'], [system]);
     if (deleted === 0) {
       const kept = generations.length > 0 || harnesses.length > 0;
       return { kind: kept && !transcripts ? 'transcripts_only' : 'nothing' };

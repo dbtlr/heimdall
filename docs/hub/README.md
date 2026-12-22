@@ -4,33 +4,52 @@ The Hub decides when a System needs attention. A **note** gives you information.
 
 The Hub keeps raw Vitals for 14 days and five-minute summaries for a year. It prunes expired samples about once an hour. These limits are separate from [transcript retention](../sessions/archive.md).
 
-Start with [the default installation](../getting-started/README.md). Change limits in `~/.config/heimdall/hub.toml` on the Hub’s System. Collectors continue to report the same measurements.
+The Hub stores these limits in its database and applies a change while it runs. Collectors continue to report the same measurements. Start with [the default installation](../getting-started/README.md).
+
+| From | How |
+| --- | --- |
+| The Hub’s System | `heimdall-hub settings set`, as below |
+| A coding agent | [Grant it `condition_limits`](../integrations/agents.md#change-condition-limits) and ask it |
+| A provisioner | Call the [Condition limits endpoint](../reference/http.md#condition-limits-endpoint) |
+
+**Editing `[conditions]` in `hub.toml` has no effect** once the Hub has [imported it](../reference/configuration.md#where-conditions-in-hubtoml-applies).
 
 ## Change one System’s disk limits
 
-Suppose you want an alert at 90% disk use across the fleet. One laptop routinely uses 90%, so you want an alert at 95% there.
+Suppose you want an alert at 90% disk use across the fleet, which is the default. One laptop routinely uses 90%, so you want an alert at 95% there. Run these commands on the Hub’s System, as the account that runs the Hub.
 
-1. Add the following tables to `hub.toml`. If a table already exists, edit its keys in place. Replace `laptop-1` with the paired System name.
+1. Raise the laptop’s alert first. Replace `laptop-1` with the paired System name.
 
-   ```toml
-   [conditions.disk]
-   note = 70
-   warning = 80
-   alert = 90
-   hysteresis = 5
-
-   [conditions.systems.laptop-1.disk]
-   warning = 85
-   alert = 95
+   ```sh
+   heimdall-hub settings set disk.alert 95 --system laptop-1
    ```
 
-2. Run `heimdall-hub service restart`.
-3. Check `heimdall-hub service status`. If the Hub stops, [check the log](../troubleshooting/README.md#the-hub-does-not-start) for a rejected combination.
-4. Open the System’s disk readings in the dashboard. The marks on the usage bar follow the limits the Hub stored at startup.
+   **Expected output**, where the version varies
+
+   ```text
+   Stored version 2 of the Condition limits. A running Hub uses it within seconds.
+   ```
+
+2. Raise its warning.
+
+   ```sh
+   heimdall-hub settings set disk.warning 85 --system laptop-1
+   ```
+
+3. Check that the Hub uses both.
+
+   ```sh
+   heimdall-hub settings show
+   ```
+
+   The first line says that the version is stored, and that the Hub that started last recorded that it uses it. That Hub may have stopped since. If the line says **pending**, wait a few seconds and run the command again. A pending version stays pending while the Hub is stopped.
+4. Open the System’s disk readings in the dashboard. The marks on the usage bar follow the limits the Hub uses.
 
 The laptop inherits the fleet’s note level and recovery margin. At 95% used, the Hub raises an alert. At 90% the alert stays open. Usage must fall **below 90%** to leave alert. This margin prevents repeated changes near the limit.
 
-The gap between adjacent levels must exceed `hysteresis`. Changing only the warning to 85 while keeping an alert of 90 and a margin of 5 would prevent startup.
+The gap between adjacent levels must exceed `hysteresis`, the recovery margin. That is why the alert goes up first. A warning of 85 beside an alert of 90 and a margin of 5 is refused, and nothing changes. The Hub checks a new fleet default against every System’s own limits too, and the refusal names the System in conflict. To change several limits in one step, use the operator API or an agent.
+
+To let the laptop inherit a limit again, clear it with `heimdall-hub settings set disk.alert --clear --system laptop-1`.
 
 ## Choose the right measurement
 
@@ -50,14 +69,11 @@ To change how much CPU counts as busy, change the percentage. To tolerate a long
 
 This example raises the CPU and single-process limits on one System. Other settings keep their fleet values.
 
-```toml
-[conditions.systems.build-1.cpu]
-percent = 95
-
-[conditions.systems.build-1.process]
-cores = 0.75
+```sh
+heimdall-hub settings set cpu.percent 95 --system build-1
+heimdall-hub settings set process.cores 0.75 --system build-1
 ```
 
-Restart the Hub after editing. Changes affect future judgments. Historical transitions remain in **Activity**.
+Changes affect future judgments. Historical transitions remain in **Activity**.
 
-[All limit keys](../reference/configuration.md#condition-settings) · [Alert delivery](alerts.md) · [User guide](../README.md)
+[All limits](../reference/configuration.md#condition-settings) · [Alert delivery](alerts.md) · [User guide](../README.md)

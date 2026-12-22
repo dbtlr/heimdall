@@ -2,7 +2,10 @@ export {
   CLOCK_OFFSET_FRESH_MS,
   CLOCK_SKEW_SUBJECTS,
   ConditionLevelSchema,
+  ConditionLimitSetSchema,
   FUTURE_SAMPLE_TOLERANCE_MS,
+  LIMIT_FIELDS,
+  LimitFieldSchema,
   OLD_EVIDENCE_MS,
 } from './conditions.ts';
 export type { ConditionLevel, ConditionLimitSet, ConditionTransition } from './conditions.ts';
@@ -270,17 +273,16 @@ export {
 } from './session-costs-read.ts';
 export type { SessionCostsQuery, SessionCostsRead } from './session-costs-read.ts';
 export {
-  ConditionLimitSetSchema,
   HUB_SETTINGS_MAX_SYSTEMS,
   HubAppliedSchema,
   HubSettingsPassSchema,
   HubSettingsQuerySchema,
   HubSettingsReadSchema,
   HubSettingsSystemLimitsSchema,
-  LimitFieldSchema,
   PriceSourceValueSchema,
   SETTING_SOURCES,
   SettingSourceReadSchema,
+  StoredLimitSchema,
 } from './hub-settings-read.ts';
 export type {
   HubApplied,
@@ -290,14 +292,21 @@ export type {
   HubSettingsSystemLimits,
   SettingSource,
   SettingSourceRead,
+  StoredLimit,
 } from './hub-settings-read.ts';
+export { RunningSettingsSchema, SettingOriginSchema } from './setting-origin.ts';
+export type { RunningSettings, SettingOrigin } from './setting-origin.ts';
 export {
+  ChangeConditionLimitsInputSchema,
   ChangeRecordSchema,
   CLIENT_GRANTS,
   ClearSilenceInputSchema,
   ClientGrantSchema,
+  ConditionLimitsChangedSchema,
   DeliveryTestedSchema,
+  InvalidSettingsSchema,
   IssuePairingCodeInputSchema,
+  LimitProblemSchema,
   MAX_OPERATOR_BYTES,
   OPERATOR_ID,
   OPERATOR_PATH,
@@ -317,14 +326,18 @@ export {
   SilenceClearedSchema,
   SilenceSetSchema,
   SilenceSetterSchema,
+  StaleVersionSchema,
   SystemUnpairedSchema,
   TestDeliveryInputSchema,
   UnpairSystemInputSchema,
   WithdrawPairingCodeInputSchema,
 } from './operator.ts';
 export type {
+  ChangeConditionLimitsInput,
   ChangeRecord,
   ClientGrant,
+  ConditionLimitsChanged,
+  LimitProblem,
   OperatorCaller,
   OperatorError,
   OperatorErrorCode,

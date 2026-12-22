@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { LIMIT_FIELDS } from './conditions.ts';
 import { DURATION_HELP, parseDuration } from './duration.ts';
 import { SYSTEM_NAME } from './report.ts';
 
@@ -23,8 +24,10 @@ export const OperatorErrorCodeSchema = z.enum([
   'invalid_code',
   'invalid_name',
   'invalid_request',
+  'invalid_settings',
   'name_taken',
   'not_found',
+  'stale_version',
   'too_many_failed_codes',
   'unauthorized',
   'unavailable',
@@ -32,6 +35,7 @@ export const OperatorErrorCodeSchema = z.enum([
 ]);
 export type OperatorErrorCode = z.infer<typeof OperatorErrorCodeSchema>;
 
+// An operation can add fields of its own, such as which settings conflict.
 export type OperatorError = { error: string; code: OperatorErrorCode };
 
 // Who sent a request, by its credential.
@@ -51,7 +55,13 @@ export const OperatorSelfSchema = z.object({
 export type OperatorSelf = z.infer<typeof OperatorSelfSchema>;
 
 // What a client can be allowed to do, one kind of change each.
-export const CLIENT_GRANTS = ['silence', 'delivery_test', 'pairing_codes', 'unpair'] as const;
+export const CLIENT_GRANTS = [
+  'silence',
+  'delivery_test',
+  'pairing_codes',
+  'unpair',
+  'condition_limits',
+] as const;
 export const ClientGrantSchema = z.enum(CLIENT_GRANTS);
 export type ClientGrant = z.infer<typeof ClientGrantSchema>;
 
@@ -206,3 +216,75 @@ export const ClearSilenceInputSchema = z.strictObject({
 // the message.
 export const DeliveryTestedSchema = z.object({ change: ChangeRecordSchema });
 export const TestDeliveryInputSchema = z.strictObject({});
+
+// What changing Condition limits takes, over the API and MCP alike: every edit
+// or none, against the version they were read at.
+const LimitEditSchema = z.strictObject({
+  field: z.enum(LIMIT_FIELDS).describe('The limit, such as disk.alert.'),
+  system: z
+    .string()
+    .regex(SYSTEM_NAME)
+    .nullable()
+    .describe('The System whose own limit this is, by its exact name, or null for the fleet.'),
+  value: z
+    .number()
+    .nullable()
+    .describe(
+      'The new limit. Null clears it, so a System inherits the fleet default and the fleet default is the built-in limit.',
+    ),
+});
+const namesEachOnce = (edits: readonly z.infer<typeof LimitEditSchema>[]) =>
+  new Set(edits.map(({ field, system }) => `${system ?? ''} ${field}`)).size === edits.length;
+export const ChangeConditionLimitsInputSchema = z.strictObject({
+  edits: z
+    .array(LimitEditSchema)
+    .min(1)
+    .refine(namesEachOnce, { message: 'Give each limit of the fleet or a System once.' }),
+  version: z
+    .int()
+    .nonnegative()
+    .describe('conditionLimits.version.storedVersion of the hub_settings read these edits follow.'),
+});
+export type ChangeConditionLimitsInput = z.infer<typeof ChangeConditionLimitsInputSchema>;
+
+// The answer to changing Condition limits. `active` is whether the running Hub
+// uses that version, and `problem` why it does not.
+export const ConditionLimitsChangedSchema = z.object({
+  change: ChangeRecordSchema.nullable(),
+  conditionLimits: z.object({
+    active: z.boolean(),
+    problem: z.string().nullable(),
+    version: z.int(),
+  }),
+});
+export type ConditionLimitsChanged = z.infer<typeof ConditionLimitsChangedSchema>;
+
+// Why the limits a change would leave are not valid, one entry for each invalid
+// value or conflicting pair, so one System can have several. `system` is null for
+// the fleet default. Either a value is out of its own range, or two limits are too
+// close: `gap`, which is `upper` less `lower`, must be
+// more than `margin`, or may equal it when `inclusive`.
+const LimitValueSchema = z.object({ field: z.string(), value: z.number() });
+export const LimitProblemSchema = z.discriminatedUnion('kind', [
+  z.object({
+    field: z.string(),
+    kind: z.literal('value'),
+    message: z.string(),
+    system: z.string().nullable(),
+  }),
+  z.object({
+    gap: z.number(),
+    inclusive: z.boolean(),
+    kind: z.literal('gap'),
+    lower: LimitValueSchema,
+    margin: z.number(),
+    system: z.string().nullable(),
+    upper: LimitValueSchema,
+  }),
+]);
+export type LimitProblem = z.infer<typeof LimitProblemSchema>;
+
+// The fields those refusals add: `problems` with `invalid_settings`, and the
+// version now stored with `stale_version`.
+export const InvalidSettingsSchema = z.object({ problems: z.array(LimitProblemSchema) });
+export const StaleVersionSchema = z.object({ storedVersion: z.int() });

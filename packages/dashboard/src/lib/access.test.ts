@@ -74,6 +74,11 @@ test.each([
     { pairingCode: code, silence: { id: '1', until } },
     'server-1 unpaired, which ended its silence and waiting Pairing code',
   ],
+  [
+    'change_condition_limits',
+    { edits: [{ field: 'disk.alert', previous: 90, system: null, value: 92 }], version: 2 },
+    '1 Condition limit changed',
+  ],
   ['paint_system', null, 'paint system: server-1'],
 ] as const)('%s with %j reads "%s"', (operation, detail, text) => {
   expect(changeWords(change({ detail: detail as AccessChange['detail'], operation }))).toEqual({
@@ -115,6 +120,20 @@ test('a refusal says what was tried and how often, and a test that did not go th
     text: 'Delivery test not sent',
   });
   expect(tested('unknown').text).toBe('Delivery test may have been sent');
+});
+
+test('a change refused for what it would leave says why', () => {
+  const invalid = change({
+    detail: { edits: [], problems: [] },
+    operation: 'change_condition_limits',
+    outcome: 'refused',
+    reason: 'disk.alert for server-2 must be above disk.warning.',
+    target: null,
+  });
+  expect(changeWords(invalid)).toMatchObject({
+    reason: 'disk.alert for server-2 must be above disk.warning.',
+    text: 'Could not change Condition limits, tried once that day',
+  });
 });
 
 test('a last use within the hour the Hub stores by says only that', () => {

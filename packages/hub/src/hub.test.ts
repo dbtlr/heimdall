@@ -253,6 +253,7 @@ test('the health check gives up with 503 on a database that hangs', async () => 
   const sql = new SQL(`postgres://heimdall@localhost:${String(silent.port)}/heimdall`);
   const hub = createHub({
     healthTimeoutMs: 50,
+    limits: h.limits,
     now: () => NOW,
     onError: (error) => h.errors.push(error),
     onWarn: (message) => h.warnings.push(message),

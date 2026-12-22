@@ -98,6 +98,8 @@ export const appliedSettings = ({
   const source = (input: ServeInput) => sourceOf(input, start);
   const section = (key: string) => (fileHas(config, key) ? 'file' : 'builtin');
   return {
+    // Whether hub.toml has the section. The limits themselves are Hub settings,
+    // which only a first start imports from it, and each has its own origin.
     conditions: { builtin: BUILTIN_LIMITS, source: section('conditions') },
     configFile: {
       valuesRead: typeof config === 'object' && config !== null && Object.keys(config).length > 0,

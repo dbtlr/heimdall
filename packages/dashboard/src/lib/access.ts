@@ -47,6 +47,11 @@ export const formatSince = (t: number, now: number, timeZone: string): string =>
 
 // Each grant by name, what it lets a client do after "may", and what that means.
 export const GRANT_WORDS: Record<ClientGrant, { does: string; hint: string; label: string }> = {
+  condition_limits: {
+    does: 'change Condition limits',
+    hint: 'For the fleet and for each System.',
+    label: 'Change Condition limits',
+  },
   delivery_test: {
     does: 'test alert delivery',
     hint: 'Send a low-priority test message to the active channel.',
@@ -122,6 +127,10 @@ const textIn = (value: unknown, key: string): string | undefined => {
 // What each operation did, by the names the Hub recorded.
 const DID: Record<string, (name: string, change: AccessChange) => string> = {
   approve_device: (name) => `Device ${name} approved`,
+  change_condition_limits: (_, { detail }) => {
+    const edits = Array.isArray(detail?.edits) ? detail.edits.length : 0;
+    return `${edits === 1 ? '1 Condition limit' : `${String(edits)} Condition limits`} changed`;
+  },
   clear_silence: (name) => `Silence on ${name} cleared`,
   create_client: (name) => `Client ${name} added`,
   issue_approval_code: () => 'Approval code issued',
@@ -158,6 +167,7 @@ const DID: Record<string, (name: string, change: AccessChange) => string> = {
 
 // The same operations as something a caller tried, after "tried to".
 const TRIED: Record<string, string> = {
+  change_condition_limits: 'change Condition limits',
   clear_silence: 'clear a silence',
   create_client: 'add a client',
   issue_approval_code: 'issue an approval code',
@@ -180,8 +190,12 @@ const spelled = (operation: string) => operation.replaceAll('_', ' ');
 const times = (count: number) => (count === 1 ? 'once' : `${String(count)} times`);
 
 const whatHappened = (change: AccessChange): string => {
-  const { count, operation, outcome, target } = change;
+  const { count, detail, operation, outcome, target } = change;
   if (outcome === 'refused') {
+    // Only a change that would not be valid says what it was.
+    if (detail !== null) {
+      return `Could not ${TRIED[operation] ?? spelled(operation)}, tried ${times(count)} that day`;
+    }
     return `Not allowed to ${TRIED[operation] ?? spelled(operation)}, tried ${times(count)} that day`;
   }
   const did = DID[operation]?.(target?.name ?? 'unknown', change);
@@ -210,8 +224,8 @@ export const changeWords = (
       : `by ${actor.name ?? `the ${HUB_COMMAND_LINE}`}`;
   return {
     by,
-    // A refusal's own words already say why.
-    reason: outcome === 'refused' ? undefined : (reason ?? undefined),
+    // The words of a refusal for want of authority already say why.
+    reason: outcome === 'refused' && detail === null ? undefined : (reason ?? undefined),
     text: whatHappened(change),
   };
 };

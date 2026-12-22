@@ -100,7 +100,7 @@ For either paged route, repeat the filters and set `after` to the previous respo
 
 ## Operator API
 
-The Hub serves the [approval endpoints](#approval-endpoints), the [client endpoints](#client-endpoints), the [silence endpoints](#silence-endpoints), the [delivery test](#delivery-test), the [Pairing code endpoints](#pairing-code-endpoints), and the [unpairing endpoint](#unpairing-endpoint). The dashboard forwards a browser’s requests to them, and its MCP tools can [change a silence](#change-a-silence), [test alert delivery](#test-alert-delivery), [issue or withdraw a Pairing code](#issue-or-withdraw-a-pairing-code), and [unpair a System](#unpair-a-system). An approved browser makes the same changes on the dashboard’s [**Access**](dashboard.md#what-this-browser-can-change), System, **Collectors**, and **Hub settings** pages. [Who may change Hub state](../architecture.md#who-may-change-hub-state) states the rules behind it.
+The Hub serves the [approval endpoints](#approval-endpoints), the [client endpoints](#client-endpoints), the [silence endpoints](#silence-endpoints), the [delivery test](#delivery-test), the [Pairing code endpoints](#pairing-code-endpoints), the [unpairing endpoint](#unpairing-endpoint), and the [Condition limits endpoint](#condition-limits-endpoint). The dashboard forwards a browser’s requests to them, and its MCP tools can [change a silence](#change-a-silence), [test alert delivery](#test-alert-delivery), [issue or withdraw a Pairing code](#issue-or-withdraw-a-pairing-code), [unpair a System](#unpair-a-system), and [change Condition limits](#change-condition-limits). Except for Condition limits, an approved browser makes the same changes on the dashboard’s [**Access**](dashboard.md#what-this-browser-can-change), System, **Collectors**, and **Hub settings** pages. [Who may change Hub state](../architecture.md#who-may-change-hub-state) states the rules behind it.
 
 The base path is `/api/v1/operator` on the Hub. Bodies are JSON with `Content-Type: application/json`, up to 16 KiB. Every answer has `Cache-Control: no-store`. The Hub sends no cross-origin (CORS) headers.
 
@@ -278,6 +278,52 @@ The [`collectors`](#mcp-server) read gives the `id` of each System’s pairing a
 
 **Delivery.** Unpairing waits for alert messages that the Hub is already sending, so none about that System leaves after the answer. If that takes more than 20 seconds, the answer is 503 `unavailable` and nothing changed.
 
+### Condition limits endpoint
+
+An approved device or a client with the `condition_limits` [grant](#grants) can use this endpoint. The local CLI changes one limit at a time with [`heimdall-hub settings set`](configuration.md#commands).
+
+| Request | Result |
+| --- | --- |
+| `PUT /condition-limits` with `version` and `edits` | Stores every edit as one new version, or none. Answers `conditionLimits`. |
+
+```json
+{
+  "version": 3,
+  "edits": [
+    { "system": null, "field": "disk.alert", "value": 88 },
+    { "system": "server-2", "field": "disk.warning", "value": 82 }
+  ]
+}
+```
+
+**Version.** Read [`hub_settings`](#hub-settings) first and send its `conditionLimits.version.storedVersion`. If a newer version is stored by then, the answer is 409 `stale_version` with that `storedVersion`, and nothing changed. Read the limits again before you decide.
+
+**Edits.** `field` is a [limit](configuration.md#limits-and-their-defaults) such as `disk.alert`. A null `system` means the fleet default. A null `value` clears the limit. A System then inherits the fleet default, and the fleet default is the built-in limit. Name each limit once. The Hub does not need to know the System, so you can set its limits before you pair it.
+
+**Answer.** `conditionLimits` holds the stored `version`, whether it is `active` in the running Hub, and otherwise the `problem`. A stored change that is not active yet stays stored, and the Hub tries again. Edits that change no value answer `change` null and keep the version.
+
+**Conflicts.** The Hub checks the limits that would result for the fleet and every System. If any do not hold together, the answer is 400 `invalid_settings` and nothing changed. This excerpt shows an alert of 88 against a warning of 84 that `server-2` sets for itself.
+
+```json
+{
+  "code": "invalid_settings",
+  "error": "disk.alert for server-2 must be above disk.warning by more than the recovery margin.",
+  "problems": [
+    {
+      "kind": "gap",
+      "system": "server-2",
+      "lower": { "field": "disk.warning", "value": 84 },
+      "upper": { "field": "disk.alert", "value": 88 },
+      "gap": 4,
+      "margin": 5,
+      "inclusive": false
+    }
+  ]
+}
+```
+
+`gap` is `upper` less `lower`. It must exceed `margin`, or may equal it if `inclusive` is true. A value outside its own range has the `kind` `value`, with its `field` and a `message`. A null `system` means the fleet default.
+
 ### Grants
 
 A client starts with no grants. Each grant allows one kind of change.
@@ -288,12 +334,13 @@ A client starts with no grants. Each grant allows one kind of change.
 | `delivery_test` | Send a test message |
 | `pairing_codes` | Issue and withdraw Pairing codes |
 | `unpair` | Unpair a System |
+| `condition_limits` | Change Condition limits, for the fleet and for any System |
 
 No grant covers approval codes, devices, clients, or grants. The Hub reads the grants again in the transaction that makes a change, so a grant you remove applies to the client’s next change. A change already in that transaction finishes first.
 
 ### Answers and errors
 
-A change answers 200 with `change`, its [change record](#change-records), beside any fields of its own. `change` is null if nothing needed to change. An operation that acts outside the database also answers 200 when it failed or its result is unknown, so read `outcome`. An error holds one sentence and a stable code. It never repeats a submitted value.
+A change answers 200 with `change`, its [change record](#change-records), beside any fields of its own. `change` is null if nothing needed to change. An operation that acts outside the database also answers 200 when it failed or its result is unknown, so read `outcome`. An error holds one sentence and a stable code. The sentence never repeats a submitted value. Two codes add fields that say [which limits conflict or which version is stored](#condition-limits-endpoint).
 
 ```json
 { "error": "This caller cannot make that change.", "code": "forbidden" }
@@ -302,6 +349,7 @@ A change answers 200 with `change`, its [change record](#change-records), beside
 | Status | `code` | Meaning |
 | --- | --- | --- |
 | 400 | `invalid_request` | The body is malformed, too large, not sent as `application/json`, or has a field this Hub does not know. A silence’s end is out of range. It never counts as a failed code. |
+| 400 | `invalid_settings` | The settings that would result do not hold together. `problems` says which. |
 | 400 | `invalid_code` | The approval code is unknown, malformed, expired, replaced, withdrawn, or used. The answer does not say which. |
 | 400 | `invalid_name` | The name breaks the rule for a device or client name. |
 | 401 | `unauthorized` | The credential is missing, unknown, or revoked. |
@@ -311,6 +359,7 @@ A change answers 200 with `change`, its [change record](#change-records), beside
 | 404 | `unknown_operation` | This Hub version has no such operation. |
 | 409 | `name_taken` | Another approved device already holds the name, or another client does for a client name. |
 | 409 | `conflict` | The current state rules the change out. The sentence says how. |
+| 409 | `stale_version` | The settings changed since the caller read them. `storedVersion` is the version stored now. |
 | 429 | `too_many_failed_codes` | `Retry-After` gives the wait in seconds. |
 | 502 | `hub_unreachable` | The dashboard has no Hub address, or got no usable answer. |
 | 503 | `unavailable` | The Hub could not complete the request. |
@@ -322,6 +371,7 @@ The Hub checks the credential, then the authority, then the body and target. A c
 After 502, 503, or a lost connection, the outcome is unknown. Read the current state, then send the same change again if it is still needed. No idempotency key exists. Every operation follows these rules instead.
 
 - **Setting a state**, such as a device’s name, uses `PUT` with the complete wanted state. An end time is an instant, not a duration. Repeating it changes nothing.
+- **Changing Condition limits** names the version it was read at. If the first request went through, a repeat answers `stale_version`. Read the limits to see whether they are the ones you sent.
 - **Removing something** uses `DELETE` and names one instance by `id`, never by a name that can be reused. If it is already gone, the answer is 200 with `change` null. A code that was already used is different: withdrawing it answers 409 `conflict` and says so, because a device or Collector now holds a token. Revoke the device or unpair the System instead. After that, nothing holds the code’s token and withdrawing it answers `change` null. Unpairing also names the pairing it ends, so a late repeat cannot end a newer one.
 - **Issuing a code** uses `POST`. A repeat issues a new code, and the lost one never works. A new approval code replaces the one its issuer has waiting. A new Pairing code replaces the one its System has waiting, whoever issued it.
 - **Redeeming a code** happens once. If the answer is lost, repeating it answers `invalid_code`. If the device then appears in the list as never used, its browser never received the token. Revoke that device, then issue and redeem a new code. Until it is revoked, it holds its name.
@@ -335,16 +385,16 @@ After 502, 503, or a lost connection, the outcome is unknown. Read the current s
 | --- | --- |
 | `id`, `at` | Record identifier, and time by the Hub System’s clock |
 | `actor` | `kind` (`cli`, `device`, or `client`), with the `id` and `name` it had then. Both are null for `cli`. |
-| `operation` | `issue_approval_code`, `withdraw_approval_code`, `approve_device`, `rename_device`, `revoke_device`, `create_client`, `set_client_grants`, `replace_client_token`, `revoke_client`, `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, or `unpair_system`. Later operations add names. |
-| `target` | `kind`, `id`, and `name` of what changed. An approval code has no name, so its `name` is null. The `name` of a silence, a Pairing code, or a pairing is its System’s. A delivery test has the kind `delivery_channel`, without an `id` or a `name`. The whole field is null for `refused`. |
+| `operation` | `issue_approval_code`, `withdraw_approval_code`, `approve_device`, `rename_device`, `revoke_device`, `create_client`, `set_client_grants`, `replace_client_token`, `revoke_client`, `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, `unpair_system`, or `change_condition_limits`. Later operations add names. |
+| `target` | `kind`, `id`, and `name` of what changed. An approval code has no name, so its `name` is null. The `name` of a silence, a Pairing code, or a pairing is its System’s. A delivery test has the kind `delivery_channel`, without an `id` or a `name`. A change to Condition limits has the kind `hub_settings` and the name `Condition limits`, without an `id`. The whole field is null for `refused`. |
 | `detail` | The operation’s own settings, such as an expiry. Never a credential. |
 | `outcome` | `applied`, `refused`, `failed`, or `unknown` |
 | `reason` | One sentence for `refused`, `failed`, or `unknown`. Null for `applied`. |
 | `count`, `lastAt` | Number of attempts and time of the latest. `count` is 1 except for `refused`. |
 
-The Hub writes the record in the same transaction as the change. An operation that acts outside the database, such as a test message, first records `unknown`. It then records `applied` if the other side accepted, or `failed` if it refused or was never reached. If the Hub cannot tell, for example after a timeout, the outcome stays `unknown`. The new device is both the actor and the target of `approve_device`, and `detail.issuedBy` names who issued the code. For `rename_device`, `target` has the new name and `detail.previousName` has the old one. For `issue_approval_code`, `detail.expiresAt` has the expiry. For `set_client_grants`, `detail.added` and `detail.removed` list the grants that changed. For `set_silence`, `detail.until` has the end, and `detail.replaced` has the `id` and `until` of the silence it replaced, or null. For `clear_silence`, `detail.until` has the end it would have had. A silence that ends by itself, or with its System’s pairing, leaves no `clear_silence` record. For `issue_pairing_code`, `detail.expiresAt` has the expiry, and `detail.replaced` has the `id` and `expiresAt` of the waiting code it replaced, or null. For `withdraw_pairing_code`, `detail.expiresAt` has the expiry it would have had. For `unpair_system`, `detail.pairingCode` has the `id` and `expiresAt` of the waiting code that ended with the pairing, and `detail.silence` has the `id` and `until` of the silence. Each is null if there was none, and neither leaves a record of its own. If `heimdall-hub unpair` finds only a waiting code, it records `withdraw_pairing_code`. Redeeming a Pairing code is the Collector’s act and leaves no record.
+The Hub writes the record in the same transaction as the change. An operation that acts outside the database, such as a test message, first records `unknown`. It then records `applied` if the other side accepted, or `failed` if it refused or was never reached. If the Hub cannot tell, for example after a timeout, the outcome stays `unknown`. The new device is both the actor and the target of `approve_device`, and `detail.issuedBy` names who issued the code. For `rename_device`, `target` has the new name and `detail.previousName` has the old one. For `issue_approval_code`, `detail.expiresAt` has the expiry. For `set_client_grants`, `detail.added` and `detail.removed` list the grants that changed. For `set_silence`, `detail.until` has the end, and `detail.replaced` has the `id` and `until` of the silence it replaced, or null. For `clear_silence`, `detail.until` has the end it would have had. A silence that ends by itself, or with its System’s pairing, leaves no `clear_silence` record. For `issue_pairing_code`, `detail.expiresAt` has the expiry, and `detail.replaced` has the `id` and `expiresAt` of the waiting code it replaced, or null. For `withdraw_pairing_code`, `detail.expiresAt` has the expiry it would have had. For `unpair_system`, `detail.pairingCode` has the `id` and `expiresAt` of the waiting code that ended with the pairing, and `detail.silence` has the `id` and `until` of the silence. Each is null if there was none, and neither leaves a record of its own. If `heimdall-hub unpair` finds only a waiting code, it records `withdraw_pairing_code`. For `change_condition_limits`, `detail.edits` has each limit that changed with its `previous` value, where null means that it was not set, and `detail.version` has the version it became. Redeeming a Pairing code is the Collector’s act and leaves no record.
 
-The Hub records a `forbidden` attempt as `refused`. One record per caller, operation, and UTC day counts them all. Its `target` and `detail` are null, because the Hub refuses before it checks what the caller sent. No other [error](#answers-and-errors) leaves a record, and neither does a request that changes nothing. When failed codes pause redemption, the Hub logs one line without the codes.
+The Hub records a `forbidden` attempt as `refused`. Its `target` and `detail` are null, because the Hub refuses before it checks what the caller sent. An `invalid_settings` attempt is also `refused`, with its `edits` and `problems` in `detail`. A device’s or client’s refusals share one record for each operation and UTC day. That record counts them and has the `reason` and `detail` of the latest attempt. Each refusal of the local CLI has its own record. No other [error](#answers-and-errors) leaves a record, and neither does a request that changes nothing. When failed codes pause redemption, the Hub logs one line without the codes.
 
 The Hub keeps change records for 365 days. The local CLI records the same operations. Its purge, transcript, and price commands are not operator operations and leave no change record. `heimdall-hub delivery test` still sends its message when the database is unavailable, and says that the test was not recorded.
 
@@ -361,7 +411,7 @@ Within `v1`, operations and fields are only added. The Hub refuses an unknown re
 
 ## MCP server
 
-`POST /mcp` on the dashboard answers Model Context Protocol clients over Streamable HTTP. Reading needs no login. The tools that [change a silence](#change-a-silence), [test alert delivery](#test-alert-delivery), [issue and withdraw Pairing codes](#issue-or-withdraw-a-pairing-code), or [unpair a System](#unpair-a-system) need a client’s token. Send `Content-Type: application/json` and an `Accept` header that names both `application/json` and `text/event-stream`.
+`POST /mcp` on the dashboard answers Model Context Protocol clients over Streamable HTTP. Reading needs no login. The tools that [change a silence](#change-a-silence), [test alert delivery](#test-alert-delivery), [issue and withdraw Pairing codes](#issue-or-withdraw-a-pairing-code), [unpair a System](#unpair-a-system), or [change Condition limits](#change-condition-limits) need a client’s token. Send `Content-Type: application/json` and an `Accept` header that names both `application/json` and `text/event-stream`.
 
 | Request | Response |
 | --- | --- |
@@ -430,6 +480,10 @@ The Hub decides who may call these tools and answers refusals as for a [silence]
 
 A null `change` means that the pairing had already ended or was replaced. After `hub_unreachable` or `unavailable`, read `collectors` before you repeat the call. Reads that name the System still answer from its history.
 
+### Change Condition limits
+
+[`change_condition_limits`](../../packages/schema/src/operator.ts) takes the `version` and `edits` of the [Condition limits endpoint](#condition-limits-endpoint) and gives its answer. The Hub decides who may call it and answers refusals as for a [silence](#change-a-silence). The error text also holds `problems` or `storedVersion`. After `hub_unreachable` or `unavailable`, read `hub_settings` before you repeat the call.
+
 ### Hub statistics
 
 | Tool | Inputs | Maximum per answer |
@@ -446,7 +500,18 @@ Gaps and pass summaries cover the whole selection. The Hub retains daily reading
 
 [`hub_settings`](../../packages/schema/src/hub-settings-read.ts) takes an optional `system`, which narrows the Condition limits to that System. A name the Hub neither pairs nor gives limits of its own is refused.
 
-The answer holds what **Hub settings** shows. Each applied value carries a `source` of `builtin`, `file` (hub.toml), `flag`, `environment`, or `unknown`. `unknown` comes from a Hub that recorded no sources. The answer also holds delivery state, timer pass schedules and freshness, retention, and storage. `conditionLimits` holds the built-in set, the fleet default with the fields `[conditions]` sets, and up to 100 Systems that set their own, each with its `set` fields. `set` is null when an older Hub did not record them. `omitted.systems` counts Systems past the cap. Naming a System does not lift it.
+The answer holds what **Hub settings** shows. Each applied value carries a `source` of `builtin`, `file` (hub.toml), `flag`, `environment`, or `unknown`. `unknown` comes from a Hub that recorded no sources. The answer also holds delivery state, timer pass schedules and freshness, retention, and storage.
+
+`conditionLimits` holds the `builtin` set, the `fleet` default, and up to 100 `systems` that set their own. `omitted.systems` counts Systems past the cap. Naming a System does not lift it.
+
+| Field of the fleet default or a System | Meaning |
+| --- | --- |
+| `limits` | Every limit the Hub judges by, with inherited ones filled in |
+| `set` | The fields among them that this level sets. Null when an older Hub did not record them. |
+| `source` | `stored` for limits from the Hub’s database. `file` for an older Hub that takes them from `hub.toml`. `builtin` for a fleet default that sets nothing. `unknown` when `set` is null. |
+| `stored` | What the database holds for this level now, which can be newer than `limits`. Each has its `field`, `value`, `origin` (`imported`, `set`, or `initial`), `setBy`, `setAt`, and `manager`. |
+
+`conditionLimits.version` compares the `storedVersion` with the `activeVersion` that the running Hub recorded. Its `state` is `active` when they match and `pending` when they do not. It is `unknown` before the Hub has stored anything. `problem` says which version the Hub could not load and why. `startupIgnored` is true if `[conditions]` in `hub.toml` [has values with no effect](configuration.md#where-conditions-in-hubtoml-applies).
 
 The answer never holds a database URL, an ntfy topic or token, or a file path. A failed read answers with the same refusal as every tool and names nothing it could not reach.
 

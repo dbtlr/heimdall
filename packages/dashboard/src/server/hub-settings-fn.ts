@@ -28,7 +28,9 @@ export const getHubSettings = createServerFn({ method: 'GET' })
     }
     const rows: { system: string }[] = await sql`
       SELECT system FROM paired_systems
-      UNION SELECT system FROM condition_limits WHERE system <> ''
-      ORDER BY system`;
-    return { read, systems: rows.map((row) => row.system) };
+      UNION SELECT system FROM condition_limits WHERE system <> ''`;
+    // Including any whose stored limits the Hub does not use yet.
+    const waiting = read.conditionLimits.systems.map((each) => each.system);
+    const systems = new Set([...rows.map((row) => row.system), ...waiting]);
+    return { read, systems: [...systems].toSorted() };
   });

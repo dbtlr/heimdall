@@ -1,4 +1,5 @@
 import {
+  ChangeConditionLimitsInputSchema,
   ClientGrantSchema,
   IssuePairingCodeInputSchema,
   MAX_OPERATOR_BYTES,
@@ -8,6 +9,7 @@ import {
 import type {
   ChangeRecord,
   ClientGrant,
+  ConditionLimitsChanged,
   OperatorCaller,
   OperatorErrorCode,
   OperatorSelf,
@@ -41,6 +43,7 @@ import {
   revokeClient,
   setClientGrants,
 } from './clients.ts';
+import type { ConditionLimits } from './condition-limits.ts';
 import type { DeliveryChannel } from './delivery-config.ts';
 import {
   finishDeliveryTest,
@@ -53,11 +56,14 @@ import { endPairing, issueCode, showCode, withdrawCode } from './pairing.ts';
 import { bearerToken, parseJson } from './request.ts';
 import { clearSilence, lockDelivery, setSilence } from './silences.ts';
 import type { SetSilence } from './silences.ts';
+import { changeSettings } from './stored-settings.ts';
+import type { RunningSettingsOf } from './stored-settings.ts';
 
 // The operator API: who may change Hub state, decided here alone
 // (docs/reference/http.md#operator-api).
 
-type Refusal = { code: OperatorErrorCode; error: string };
+// `fields` go into the answer beside the code and the sentence.
+type Refusal = { code: OperatorErrorCode; error: string; fields?: Record<string, unknown> };
 
 const STATUS: Record<OperatorErrorCode, number> = {
   conflict: 409,
@@ -67,8 +73,10 @@ const STATUS: Record<OperatorErrorCode, number> = {
   invalid_code: 400,
   invalid_name: 400,
   invalid_request: 400,
+  invalid_settings: 400,
   name_taken: 409,
   not_found: 404,
+  stale_version: 409,
   too_many_failed_codes: 429,
   unauthorized: 401,
   unavailable: 503,
@@ -89,6 +97,10 @@ const NO_CHANNEL: Refusal = {
 const TEST_IN_PROGRESS: Refusal = {
   code: 'conflict',
   error: 'Another test message is being sent; try again when it has finished.',
+};
+const STALE: Refusal = {
+  code: 'stale_version',
+  error: 'These settings changed since you read them, so nothing changed. Read them again.',
 };
 const NO_CLIENT: Refusal = { code: 'not_found', error: 'No client has that id.' };
 const NO_SYSTEM: Refusal = { code: 'not_found', error: 'The Hub knows no System by that name.' };
@@ -147,15 +159,21 @@ const NO_STORE = { 'cache-control': 'no-store' };
 
 const ok = (body: Record<string, unknown>) => Response.json(body, { headers: NO_STORE });
 
-const refuse = ({ code, error }: Refusal, headers: Record<string, string> = {}) =>
-  Response.json({ code, error }, { headers: { ...NO_STORE, ...headers }, status: STATUS[code] });
+const refuse = ({ code, error, fields }: Refusal, headers: Record<string, string> = {}) =>
+  Response.json(
+    { code, error, ...fields },
+    { headers: { ...NO_STORE, ...headers }, status: STATUS[code] },
+  );
+
+type Done = { change: ChangeRecord | null; fields?: Record<string, unknown> };
 
 // What a change came to: its record and its own fields, or why the Hub made
-// none. A change made outside the database is only recorded as an attempt, and
-// `finish` makes it once that record is committed and no lock is held.
+// none. `finish` is what is left once the transaction is committed and no lock
+// is held: a change made outside the database, which is only recorded as an
+// attempt until then, or taking up a stored setting.
 type Outcome =
-  | { finish: (sql: SQL) => Promise<ChangeRecord>; kind: 'attempted' }
-  | { change: ChangeRecord | null; fields?: Record<string, unknown>; kind: 'done' }
+  | { finish: (sql: SQL) => Promise<Done>; kind: 'unfinished' }
+  | (Done & { kind: 'done' })
   | { kind: 'refused'; refusal: Refusal };
 
 type Run = (
@@ -164,6 +182,7 @@ type Run = (
     actor: OperatorCaller;
     delivery: DeliveryChannel | undefined;
     id: string;
+    limits: RunningSettingsOf<ConditionLimits>;
     now: number;
   },
 ) => Promise<Outcome>;
@@ -402,9 +421,10 @@ const OPERATIONS: readonly Operation[] = [
       return started.kind === 'busy'
         ? refused(TEST_IN_PROGRESS)
         : {
-            finish: async (sql) =>
-              finishDeliveryTest(sql, started.change, await sendTest(delivery)),
-            kind: 'attempted',
+            finish: async (sql) => ({
+              change: await finishDeliveryTest(sql, started.change, await sendTest(delivery)),
+            }),
+            kind: 'unfinished',
           };
     }),
   },
@@ -450,6 +470,46 @@ const OPERATIONS: readonly Operation[] = [
       done((await endPairing(tx, { ...context, id: rowId(context.id) })) ?? null),
     ),
   },
+  {
+    grant: 'condition_limits',
+    lock: limitRowWaits,
+    method: 'PUT',
+    name: 'change_condition_limits',
+    path: /^\/condition-limits$/u,
+    read: taking(
+      ChangeConditionLimitsInputSchema,
+      ({ edits, version: readVersion }) =>
+        async (tx, { actor, limits, now }) => {
+          const result = await changeSettings(tx, limits.area, {
+            actor,
+            edits,
+            now,
+            operation: 'change_condition_limits',
+            readVersion,
+            section: limits.section,
+          });
+          if (result.kind === 'stale') {
+            return refused({ ...STALE, fields: { storedVersion: result.version } });
+          }
+          if (result.kind === 'invalid') {
+            const { problems, reason } = result;
+            return refused({ code: 'invalid_settings', error: reason, fields: { problems } });
+          }
+          return {
+            finish: async () => {
+              await limits.refresh();
+              const { change, version } = result;
+              const conditionLimits: ConditionLimitsChanged['conditionLimits'] = {
+                ...limits.stateOf(version),
+                version,
+              };
+              return { change, fields: { conditionLimits } };
+            },
+            kind: 'unfinished',
+          };
+        },
+    ),
+  },
 ];
 
 // Why `caller` may not make a change, or undefined when it may.
@@ -482,6 +542,8 @@ export type OperatorDependencies = {
   delivery?: DeliveryChannel | undefined;
   // A monotonic clock in milliseconds, for the failure cap.
   elapsed: () => number;
+  // The Condition limits the running Hub uses.
+  limits: RunningSettingsOf<ConditionLimits>;
   // The Hub's clock in epoch milliseconds.
   now: () => number;
   onError: (error: unknown) => void;
@@ -492,6 +554,7 @@ export type OperatorDependencies = {
 export const createOperator = ({
   delivery,
   elapsed,
+  limits,
   now,
   onError,
   onWarn,
@@ -561,14 +624,14 @@ export const createOperator = ({
       const late = denial(held, operation);
       return held === undefined || late !== undefined
         ? refused(late ?? UNAUTHORIZED)
-        : run(tx, { actor: held.actor, delivery, id, now: now() });
+        : run(tx, { actor: held.actor, delivery, id, limits, now: now() });
     });
     if (outcome.kind === 'refused') {
       return deny(caller.actor, operation.name, outcome.refusal);
     }
-    return outcome.kind === 'attempted'
-      ? ok({ change: await outcome.finish(sql) })
-      : ok({ change: outcome.change, ...outcome.fields });
+    const { change: made, fields } =
+      outcome.kind === 'unfinished' ? await outcome.finish(sql) : outcome;
+    return ok({ change: made, ...fields });
   };
 
   // The answer to a refused change. Only a known caller's want of authority

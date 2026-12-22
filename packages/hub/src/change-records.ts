@@ -11,6 +11,7 @@ export const CLI_ACTOR: Actor = { id: null, kind: 'cli', name: null };
 // Every operation a change record can name.
 export type OperationName =
   | 'approve_device'
+  | 'change_condition_limits'
   | 'clear_silence'
   | 'create_client'
   | 'issue_approval_code'
@@ -95,26 +96,37 @@ export const settleAttempt = async (
   return { ...attempt, outcome, reason };
 };
 
-// Counts a refusal of `actor` for want of authority at `now`: one record for
-// each caller, operation, and UTC day, so a caller that keeps trying cannot
-// fill the table. It says nothing of the target, which the Hub never checked.
+// Counts a refusal of `actor` at `now`, for want of authority or, with
+// `detail`, of a change that would not be valid: one record for each caller,
+// operation, and UTC day, so a caller that keeps trying cannot fill the table.
+// The record gives the reason and detail of the latest. Without authority it
+// says nothing of the target, which the Hub never checked. The local CLI has no
+// identifier, so each of its refusals has its own record.
 export const recordRefusal = async (
   sql: SQL,
   {
     actor,
+    detail,
     now,
     operation,
     reason,
-  }: { actor: OperatorCaller; now: number; operation: OperationName; reason: string },
+  }: {
+    actor: Actor;
+    detail?: Record<string, unknown>;
+    now: number;
+    operation: OperationName;
+    reason: string;
+  },
 ): Promise<void> => {
   const at = new Date(now);
   await sql`
     INSERT INTO change_records (at, last_at, actor_kind, actor_id, actor_name, operation,
-      outcome, reason, refused_on)
+      detail, outcome, reason, refused_on)
     VALUES (${at}, ${at}, ${actor.kind}, ${actor.id}, ${actor.name}, ${operation},
+      ${detail === undefined ? null : storableJson(detail)}::text::jsonb,
       'refused', ${reason}, ${at.toISOString().slice(0, 10)}::date)
     ON CONFLICT (actor_kind, actor_id, operation, refused_on) WHERE refused_on IS NOT NULL
-    DO UPDATE SET count = change_records.count + 1,
-      last_at = greatest(change_records.last_at, excluded.last_at)
+    DO UPDATE SET count = change_records.count + 1, detail = excluded.detail,
+      last_at = greatest(change_records.last_at, excluded.last_at), reason = excluded.reason
   `;
 };
