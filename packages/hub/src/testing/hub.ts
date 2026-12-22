@@ -12,14 +12,19 @@ import { CLI_ACTOR } from '../change-records.ts';
 import { createClient as storeClient } from '../clients.ts';
 import type { DeliveryChannel } from '../delivery-config.ts';
 import { createHub } from '../hub.ts';
-import { issueCode as storeCode } from '../pairing.ts';
+import { issueCode as storeCode, unpairSystem } from '../pairing.ts';
+import { lockDelivery } from '../silences.ts';
 import { storeToken } from '../tokens.ts';
 import { migratedDatabase } from './postgres.ts';
 
 export { startTestServer, stopTestServer } from './postgres.ts';
 
-// Revokes a System's token, as `heimdall-hub unpair` does.
-export { unpair } from '../pairing.ts';
+// Ends a System's pairing or withdraws its waiting code, as `heimdall-hub unpair` does.
+export const unpair = (sql: SQL, system: string, now = NOW) =>
+  sql.begin(async (tx: SQL) => {
+    await lockDelivery(tx, 10_000);
+    return unpairSystem(tx, { actor: CLI_ACTOR, now, system });
+  });
 
 // Seeds Sessions, Harness processes, Vitals, and Conditions at times on a timeline.
 export { CWD, timeline } from './timeline.ts';

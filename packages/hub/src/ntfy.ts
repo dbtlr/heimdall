@@ -13,8 +13,8 @@ const TAGS = { high: ['rotating_light'], low: ['white_check_mark'] } as const;
 // (`failed`) or may have (`unknown`), with what to check in one sentence.
 type Verdict = { outcome: 'failed' | 'unknown'; reason: string };
 
-// A send ntfy did not accept. Its message and its reason never name the topic,
-// the token, or the server's address.
+// A send ntfy did not accept. Neither its message nor its reason names the topic
+// or the token. The message can name the server's host, and the reason never does.
 export class SendError extends Error {
   readonly outcome: Verdict['outcome'];
   readonly reason: string;

@@ -100,7 +100,7 @@ For either paged route, repeat the filters and set `after` to the previous respo
 
 ## Operator API
 
-The Hub serves the [approval endpoints](#approval-endpoints), the [client endpoints](#client-endpoints), the [silence endpoints](#silence-endpoints), the [delivery test](#delivery-test), and the [Pairing code endpoints](#pairing-code-endpoints). The dashboard forwards a browser’s requests to them, and its MCP tools can [change a silence](#change-a-silence), [test alert delivery](#test-alert-delivery), and [issue or withdraw a Pairing code](#issue-or-withdraw-a-pairing-code). **Not available yet:** the dashboard’s **Access** page, and the operation that the `unpair` [grant](#grants) allows. Where this section describes those, it is the contract for them. [Who may change Hub state](../architecture.md#who-may-change-hub-state) states the rules behind it.
+The Hub serves the [approval endpoints](#approval-endpoints), the [client endpoints](#client-endpoints), the [silence endpoints](#silence-endpoints), the [delivery test](#delivery-test), the [Pairing code endpoints](#pairing-code-endpoints), and the [unpairing endpoint](#unpairing-endpoint). The dashboard forwards a browser’s requests to them, and its MCP tools can [change a silence](#change-a-silence), [test alert delivery](#test-alert-delivery), [issue or withdraw a Pairing code](#issue-or-withdraw-a-pairing-code), and [unpair a System](#unpair-a-system). An approved browser makes the same changes on the dashboard’s [**Access**](dashboard.md#what-this-browser-can-change), System, **Collectors**, and **Hub settings** pages. [Who may change Hub state](../architecture.md#who-may-change-hub-state) states the rules behind it.
 
 The base path is `/api/v1/operator` on the Hub. Bodies are JSON with `Content-Type: application/json`, up to 16 KiB. Every answer has `Cache-Control: no-store`. The Hub sends no cross-origin (CORS) headers.
 
@@ -146,7 +146,7 @@ The dashboard applies these rules to every request here except GET. A failure an
 2. If `Sec-Fetch-Site` is present, it must be `same-origin`. The browser sets this header, and page scripts cannot change it. It holds behind a proxy that rewrites `Host`.
 3. If `Sec-Fetch-Site` is absent, the host and port in `Origin` must match `Host`. Browsers omit the header on plain HTTP outside loopback. There, a proxy must preserve `Host`.
 
-The dashboard reads no `Forwarded` or `X-Forwarded-*` header and needs no public address setting. A program outside a browser can forge all three headers, but it does not hold the cookie.
+The dashboard reads no `Forwarded` or `X-Forwarded-*` header and needs no public address setting. Every page it serves also refuses to be shown in a frame, so a page of another site cannot place its own content over the dashboard’s controls. A program outside a browser can forge all three headers, but it does not hold the cookie.
 
 ### Approval endpoints
 
@@ -213,7 +213,7 @@ An approved device or a client with the `silence` [grant](#grants) can use these
 
 `silence` holds `id`, `system`, `until`, `setAt`, and `setBy`. `setBy` has the `kind` of who set it (`cli`, `device`, or `client`), with an `id` and the name it has now or had last. Both are null for `cli`. A silence set before the Hub recorded this has the kind `unknown`.
 
-**End.** Give `until` as an ISO 8601 date and time with `Z` or an offset. It must be in the future and at most 365 days away by the Hub’s clock. Any other end answers 400 `invalid_request`.
+**End.** Give `until` as an ISO 8601 date and time with seconds, and with `Z` or an offset such as `+02:00`. It must be in the future and at most 365 days away by the Hub’s clock. Any other end answers 400 `invalid_request`.
 
 **Replacement.** A new end makes a new silence with its own `id`. The end that the System’s silence already has changes nothing, and the answer holds that silence. Clearing a silence that ended, was cleared, or was replaced answers `change` null and leaves the System’s current silence in place.
 
@@ -258,7 +258,25 @@ An approved device or a client with the `pairing_codes` [grant](#grants) can use
 
 **Replacement.** A System has at most one waiting code. A new one gets its own `id` and replaces the one that is waiting, whoever issued it. If `paired` is true, the System’s Collector keeps reporting with its current token. Redeeming the code ends that token and starts a new pairing, which waits for its own first accepted Report.
 
-**Withdrawal.** Withdrawing a code never touches a token or a newer code. A code that expired, was withdrawn, or was replaced answers `change` null. A code that was used answers 409 `conflict` while the System holds the token that it gave. To end that token, unpair the System.
+**Withdrawal.** Withdrawing a code never touches a token or a newer code. A code that expired, was withdrawn, or was replaced answers `change` null. A code that was used answers 409 `conflict` while the System holds the token that it gave. To end that token, [unpair the System](#unpairing-endpoint).
+
+### Unpairing endpoint
+
+An approved device or a client with the `unpair` [grant](#grants) can use this endpoint. The local CLI does the same by System name with [`heimdall-hub unpair`](../hosting/maintenance.md#retire-a-system).
+
+| Request | Result |
+| --- | --- |
+| `DELETE /pairings/<id>` | Ends that one pairing and answers `change` |
+
+The [`collectors`](#mcp-server) read gives the `id` of each System’s pairing as `pairingId`. Redeeming a Pairing code always starts a pairing with a new `id`. If the pairing already ended or was replaced, the answer is `change` null and the System’s current pairing stays.
+
+**What ends.** The System’s token, its waiting Pairing code, its silence, and its open alert deliveries end in one transaction. The deliveries close without a message. `change.detail` names the code and the silence that ended.
+
+**What stays.** The Hub keeps the System’s Vitals, records, Conditions, and Sessions under the usual retention. The normal overview leaves the System out. Its [history](../hosting/maintenance.md#retire-a-system) stays readable, and pairing the same name again continues it.
+
+**The Collector.** Unpairing sends the System nothing and uninstalls nothing. The Collector runs until someone stops it there, and each of its requests gets 403. To report again, it needs a new Pairing code. A Report that the Hub was already storing can finish. It joins the history and pairs nothing.
+
+**Delivery.** Unpairing waits for alert messages that the Hub is already sending, so none about that System leaves after the answer. If that takes more than 20 seconds, the answer is 503 `unavailable` and nothing changed.
 
 ### Grants
 
@@ -278,7 +296,7 @@ No grant covers approval codes, devices, clients, or grants. The Hub reads the g
 A change answers 200 with `change`, its [change record](#change-records), beside any fields of its own. `change` is null if nothing needed to change. An operation that acts outside the database also answers 200 when it failed or its result is unknown, so read `outcome`. An error holds one sentence and a stable code. It never repeats a submitted value.
 
 ```json
-{ "error": "This client has no grant for that change.", "code": "forbidden" }
+{ "error": "This caller cannot make that change.", "code": "forbidden" }
 ```
 
 | Status | `code` | Meaning |
@@ -317,14 +335,14 @@ After 502, 503, or a lost connection, the outcome is unknown. Read the current s
 | --- | --- |
 | `id`, `at` | Record identifier, and time by the Hub System’s clock |
 | `actor` | `kind` (`cli`, `device`, or `client`), with the `id` and `name` it had then. Both are null for `cli`. |
-| `operation` | `issue_approval_code`, `withdraw_approval_code`, `approve_device`, `rename_device`, `revoke_device`, `create_client`, `set_client_grants`, `replace_client_token`, `revoke_client`, `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, or `withdraw_pairing_code`. Later operations add names. |
-| `target` | `kind`, `id`, and `name` of what changed. An approval code has no name, so its `name` is null. The `name` of a silence or a Pairing code is its System’s. A delivery test has the kind `delivery_channel`, without an `id` or a `name`. The whole field is null for `refused`. |
+| `operation` | `issue_approval_code`, `withdraw_approval_code`, `approve_device`, `rename_device`, `revoke_device`, `create_client`, `set_client_grants`, `replace_client_token`, `revoke_client`, `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, or `unpair_system`. Later operations add names. |
+| `target` | `kind`, `id`, and `name` of what changed. An approval code has no name, so its `name` is null. The `name` of a silence, a Pairing code, or a pairing is its System’s. A delivery test has the kind `delivery_channel`, without an `id` or a `name`. The whole field is null for `refused`. |
 | `detail` | The operation’s own settings, such as an expiry. Never a credential. |
 | `outcome` | `applied`, `refused`, `failed`, or `unknown` |
 | `reason` | One sentence for `refused`, `failed`, or `unknown`. Null for `applied`. |
 | `count`, `lastAt` | Number of attempts and time of the latest. `count` is 1 except for `refused`. |
 
-The Hub writes the record in the same transaction as the change. An operation that acts outside the database, such as a test message, first records `unknown`. It then records `applied` if the other side accepted, or `failed` if it refused or was never reached. If the Hub cannot tell, for example after a timeout, the outcome stays `unknown`. The new device is both the actor and the target of `approve_device`, and `detail.issuedBy` names who issued the code. For `rename_device`, `target` has the new name and `detail.previousName` has the old one. For `issue_approval_code`, `detail.expiresAt` has the expiry. For `set_client_grants`, `detail.added` and `detail.removed` list the grants that changed. For `set_silence`, `detail.until` has the end, and `detail.replaced` has the `id` and `until` of the silence it replaced, or null. For `clear_silence`, `detail.until` has the end it would have had. A silence that ends by itself, or with its System’s pairing, leaves no `clear_silence` record. For `issue_pairing_code`, `detail.expiresAt` has the expiry, and `detail.replaced` has the `id` and `expiresAt` of the waiting code it replaced, or null. For `withdraw_pairing_code`, `detail.expiresAt` has the expiry it would have had. Redeeming a Pairing code is the Collector’s act and leaves no record.
+The Hub writes the record in the same transaction as the change. An operation that acts outside the database, such as a test message, first records `unknown`. It then records `applied` if the other side accepted, or `failed` if it refused or was never reached. If the Hub cannot tell, for example after a timeout, the outcome stays `unknown`. The new device is both the actor and the target of `approve_device`, and `detail.issuedBy` names who issued the code. For `rename_device`, `target` has the new name and `detail.previousName` has the old one. For `issue_approval_code`, `detail.expiresAt` has the expiry. For `set_client_grants`, `detail.added` and `detail.removed` list the grants that changed. For `set_silence`, `detail.until` has the end, and `detail.replaced` has the `id` and `until` of the silence it replaced, or null. For `clear_silence`, `detail.until` has the end it would have had. A silence that ends by itself, or with its System’s pairing, leaves no `clear_silence` record. For `issue_pairing_code`, `detail.expiresAt` has the expiry, and `detail.replaced` has the `id` and `expiresAt` of the waiting code it replaced, or null. For `withdraw_pairing_code`, `detail.expiresAt` has the expiry it would have had. For `unpair_system`, `detail.pairingCode` has the `id` and `expiresAt` of the waiting code that ended with the pairing, and `detail.silence` has the `id` and `until` of the silence. Each is null if there was none, and neither leaves a record of its own. If `heimdall-hub unpair` finds only a waiting code, it records `withdraw_pairing_code`. Redeeming a Pairing code is the Collector’s act and leaves no record.
 
 The Hub records a `forbidden` attempt as `refused`. One record per caller, operation, and UTC day counts them all. Its `target` and `detail` are null, because the Hub refuses before it checks what the caller sent. No other [error](#answers-and-errors) leaves a record, and neither does a request that changes nothing. When failed codes pause redemption, the Hub logs one line without the codes.
 
@@ -343,7 +361,7 @@ Within `v1`, operations and fields are only added. The Hub refuses an unknown re
 
 ## MCP server
 
-`POST /mcp` on the dashboard answers Model Context Protocol clients over Streamable HTTP. Reading needs no login. The tools that [change a silence](#change-a-silence), [test alert delivery](#test-alert-delivery), or [issue and withdraw Pairing codes](#issue-or-withdraw-a-pairing-code) need a client’s token. Send `Content-Type: application/json` and an `Accept` header that names both `application/json` and `text/event-stream`.
+`POST /mcp` on the dashboard answers Model Context Protocol clients over Streamable HTTP. Reading needs no login. The tools that [change a silence](#change-a-silence), [test alert delivery](#test-alert-delivery), [issue and withdraw Pairing codes](#issue-or-withdraw-a-pairing-code), or [unpair a System](#unpair-a-system) need a client’s token. Send `Content-Type: application/json` and an `Accept` header that names both `application/json` and `text/event-stream`.
 
 | Request | Response |
 | --- | --- |
@@ -368,7 +386,7 @@ Names match exactly. A named System can be unpaired. `range` accepts `6h`, `12h`
 
 The Service window ends at `now` and includes ongoing stops however old. The Hub keeps completed stops for 90 days.
 
-`collectors` gives each System what **Collectors** shows: its `state`, pairing, first and last accepted Report, Last seen, Collector version and platform, clock offset, transcripts waiting, the Hub's Stale System and Reports rejected Conditions, `asleepInferred`, and any replacement code's expiry and `id`. `firstAcceptedReport` is `unknown` for a pairing that sent an accepted Report before the Hub recorded first Reports. A code appears by its System, expiry, and `id` only. Unpaired Systems with history follow the paired ones. A named System can also be one that is only waiting on a code.
+`collectors` gives each System what **Collectors** shows: its `state`, pairing with the `pairingId` that unpairs it, first and last accepted Report, Last seen, Collector version and platform, clock offset, transcripts waiting, the Hub's Stale System and Reports rejected Conditions, `asleepInferred`, and any replacement code's expiry and `id`. `firstAcceptedReport` is `unknown` for a pairing that sent an accepted Report before the Hub recorded first Reports. A code appears by its System, expiry, and `id` only. Unpaired Systems with history follow the paired ones. A named System can also be one that is only waiting on a code.
 
 `fleet_health` gives each System its `silence`, or null when none holds its alerts. It has `id`, `until`, `setAt`, and `setBy`, as the [silence endpoints](#silence-endpoints) describe. `id` is null while the Hub is too old to give one.
 
@@ -405,6 +423,12 @@ The Hub decides who may call these tools and answers refusals as for a [silence]
 | [`withdraw_pairing_code`](../../packages/schema/src/operator.ts) | Required `id`, from `collectors` or `issue_pairing_code` | `change` |
 
 **The answer of `issue_pairing_code` holds the code, and no other answer does.** The Hub and the dashboard do not log it, but the agent’s Harness can keep it in a transcript. If the answer is lost, issue another code. The lost one then never works. After an unknown outcome, read `collectors`.
+
+### Unpair a System
+
+[`unpair_system`](../../packages/schema/src/operator.ts) takes the required `id` of one pairing, which is `pairingId` in `collectors`, and answers `change`. It calls the [unpairing endpoint](#unpairing-endpoint). The Hub decides who may call it and answers refusals as for a [silence](#change-a-silence).
+
+A null `change` means that the pairing had already ended or was replaced. After `hub_unreachable` or `unavailable`, read `collectors` before you repeat the call. Reads that name the System still answer from its history.
 
 ### Hub statistics
 

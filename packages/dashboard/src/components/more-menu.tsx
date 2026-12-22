@@ -3,9 +3,11 @@ import { ChevronRight, Ellipsis } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
+import type { Access } from '../lib/operator.ts';
 import { isMorePage } from '../lib/sections.ts';
 import { cn } from '../lib/utils.ts';
 import { AppearanceSetting } from './appearance.tsx';
+import { useOperator } from './operator.tsx';
 import { TopBarPanel } from './patterns/top-bar-panel.tsx';
 import { DashboardVersion } from './update-notice.tsx';
 
@@ -22,13 +24,13 @@ export function MoreLink({
   children?: ReactNode;
   label: string;
   onNavigate?: (() => void) | undefined;
-  to: '/collectors' | '/doctor' | '/hub' | '/hub/settings' | '/jobs' | '/maintenance';
+  to: '/access' | '/collectors' | '/doctor' | '/hub' | '/hub/settings' | '/jobs' | '/maintenance';
 }) {
   return (
     <Link
       // Doctor and Collectors keep a view in the address; the page is still
-      // current. Hub settings is current on each section's address, under
-      // /hub/settings; Hub status only on /hub itself.
+      // current. Hub settings and Access are current on each address under
+      // theirs; Hub status only on /hub itself.
       activeOptions={{ exact: to === '/hub', includeSearch: false }}
       className={cn(ROW, 'hover:text-link aria-[current=page]:bg-secondary')}
       onClick={onNavigate}
@@ -43,9 +45,61 @@ export function MoreLink({
   );
 }
 
-// What this browser holds: its appearance, and the dashboard build it runs
-// with a way to load a newer one. `onReload` stands in for the page's reload.
-export function DeviceRows({ onReload }: { onReload?: () => void }) {
+// What this browser may do, in one line of the same height whatever the Hub
+// answers. `revoked` was approved once.
+const mayChange = (access: Access): string => {
+  switch (access.kind) {
+    case 'approved': {
+      return 'Allowed on this device';
+    }
+    case 'asking': {
+      return 'Asking the Hub…';
+    }
+    case 'unreachable': {
+      return 'Can’t reach the Hub right now';
+    }
+    case 'unsupported': {
+      return 'Needs a newer Hub';
+    }
+    default: {
+      return access.revoked ? 'No longer approved: read only' : 'Read only on this device';
+    }
+  }
+};
+
+// Whether this browser can change what the Hub holds. Only one that cannot is
+// offered Approve.
+function ChangesRow({ onNavigate }: { onNavigate?: (() => void) | undefined }) {
+  const { access } = useOperator();
+  const text = (
+    <span className="flex flex-col">
+      <span className="font-semibold">Changes</span>
+      <span className="text-sm text-muted-foreground">{mayChange(access)}</span>
+    </span>
+  );
+  return access.kind === 'reader' ? (
+    <Link className={cn(ROW, 'hover:text-link')} onClick={onNavigate} to="/access/approve">
+      {text}
+      <span className="flex items-center gap-1 text-sm text-link">
+        Approve
+        <ChevronRight aria-hidden="true" className="size-4 flex-none" />
+      </span>
+    </Link>
+  ) : (
+    <div className={ROW}>{text}</div>
+  );
+}
+
+// What this browser holds: its appearance, the dashboard build it runs with a
+// way to load a newer one, and whether it can make changes. `onReload` stands
+// in for the page's reload.
+export function DeviceRows({
+  onNavigate,
+  onReload,
+}: {
+  onNavigate?: (() => void) | undefined;
+  onReload?: () => void;
+}) {
   return (
     <ul className="divide-y">
       <li>
@@ -53,6 +107,9 @@ export function DeviceRows({ onReload }: { onReload?: () => void }) {
       </li>
       <li>
         <DashboardVersion {...(onReload === undefined ? {} : { onReload })} />
+      </li>
+      <li>
+        <ChangesRow onNavigate={onNavigate} />
       </li>
     </ul>
   );
@@ -76,6 +133,11 @@ export function MonitoringLinks({
       <li>
         <MoreLink label="Hub settings" onNavigate={onNavigate} to="/hub/settings">
           What the Hub applied
+        </MoreLink>
+      </li>
+      <li>
+        <MoreLink label="Access" onNavigate={onNavigate} to="/access">
+          Devices and clients
         </MoreLink>
       </li>
       <li>
@@ -117,7 +179,7 @@ export function DesktopMore({ hubVersion }: { hubVersion: string | undefined }) 
         <h2 className={GROUP_HEADING} id="more-device">
           This device
         </h2>
-        <DeviceRows />
+        <DeviceRows onNavigate={close} />
       </section>
       <section aria-labelledby="more-monitoring" className="border-t">
         <h2 className={GROUP_HEADING} id="more-monitoring">

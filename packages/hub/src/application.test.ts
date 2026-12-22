@@ -14,9 +14,18 @@ import { app } from './application.ts';
 import { CLI_ACTOR } from './change-records.ts';
 import { raise } from './conditions.ts';
 import { startDeliveryTest } from './delivery-test.ts';
+import { DELIVERY_LOCK } from './delivery.ts';
 import { storeReport } from './store.ts';
 import { configArgs, configFile, hubConfig, invoke } from './testing/cli.ts';
-import { approveDevice, createClient, gzip, NOW, operate, startHub } from './testing/hub.ts';
+import {
+  approveDevice,
+  createClient,
+  gzip,
+  lockWaits,
+  NOW,
+  operate,
+  startHub,
+} from './testing/hub.ts';
 import { migratedDatabase, testDatabase } from './testing/postgres.ts';
 import { storeToken } from './tokens.ts';
 import { appendChunk, openGeneration } from './transcripts.ts';
@@ -263,6 +272,13 @@ test('unpair revokes paired tokens, withdraws pending codes, and exits 1 for unp
   const missing = await invoke(['unpair', 'server-1', ...configArgs(config)]);
   expect(missing.stderr).toContain('server-1 is not paired.');
   expect(missing.code).toBe(1);
+  expect(
+    await db.sql`SELECT actor_kind, operation, target_name FROM change_records ORDER BY id`,
+  ).toEqual([
+    { actor_kind: 'cli', operation: 'unpair_system', target_name: 'laptop-1' },
+    { actor_kind: 'cli', operation: 'issue_pairing_code', target_name: 'server-1' },
+    { actor_kind: 'cli', operation: 'withdraw_pairing_code', target_name: 'server-1' },
+  ]);
 });
 
 test('pair --withdraw ends only the waiting code, records both changes, and exits 1 when none waits', async () => {
@@ -866,6 +882,25 @@ test('delivery test publishes to ntfy without leaking secrets, clears stored fai
   expect(fromHome.code).toBe(0);
 });
 
+test('an unpair interrupted while it waits for a delivery pass leaves the System paired', async () => {
+  await using db = await migratedDatabase();
+  await storeToken(db.sql, { pairedAt: Date.now(), system: 'laptop-1', token: 'laptop-token' });
+  await using config = await hubConfig(db);
+  const pass = await db.sql.reserve();
+  const stop = new AbortController();
+  await pass`SELECT pg_advisory_lock(hashtext(${DELIVERY_LOCK}))`;
+
+  const unpairing = invoke(['unpair', 'laptop-1', ...configArgs(config)], { stop: stop.signal });
+  await lockWaits(db.sql, 1);
+  stop.abort();
+  await pass`SELECT pg_advisory_unlock(hashtext(${DELIVERY_LOCK}))`;
+  await pass.release();
+
+  expect((await unpairing).stdout).toBe('');
+  expect(await db.sql`SELECT system FROM paired_systems`).toHaveLength(1);
+  expect(await db.sql`SELECT id FROM change_records`).toHaveLength(0);
+});
+
 test('delivery test reports unreachable DB after sending, and handles 403 or unreachable ntfy without clearing failing runs', async () => {
   // Reachable ntfy + unreachable DB still reports sent and exits 1 naming DB.
   using okNtfy = stubNtfy();
@@ -873,7 +908,7 @@ test('delivery test reports unreachable DB after sending, and handles 403 or unr
   const dbFail = await invoke(['delivery', 'test', ...configArgs(okCfg)]);
   expect(okNtfy.received).toHaveLength(1);
   expect(dbFail.stdout).toContain(`Sent a test message through ${okNtfy.server.url.host}.\n`);
-  expect(dbFail.stderr).toContain('Could not reach the database:');
+  expect(dbFail.stderr).toContain('Could not record the test. Could not reach the database:');
   expect(dbFail.code).toBe(1);
 
   // 403 from ntfy preserves stored failing_since and redacts secrets.

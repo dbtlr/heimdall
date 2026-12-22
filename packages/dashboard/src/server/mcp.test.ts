@@ -52,6 +52,7 @@ const CHANGE_TOOLS = [
   'test_delivery',
   'issue_pairing_code',
   'withdraw_pairing_code',
+  'unpair_system',
 ];
 const TOOL_NAMES = [...READ_TOOLS, ...CHANGE_TOOLS];
 const MINUTE = 60_000;

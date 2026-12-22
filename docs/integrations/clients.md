@@ -6,28 +6,31 @@ description: "Give an agent or provisioner its own token, grant it specific chan
 
 A **client** is one program that identifies itself to the Hub with its own token, such as a coding agent or a provisioner. A new client can only read. You grant it each kind of change separately, and you can revoke it without affecting any other client.
 
-Reading needs no client. **The `unpair` grant has no effect today.** You can already set it, and it takes effect when a Hub version adds that change. The other three work now.
+Reading needs no client.
 
 ## Before you start
 
 - Use a browser that is an [approved device](../hosting/approve-devices.md). A client cannot create clients or change grants, including its own.
-- Creating a client, setting its grants, and replacing its token need the dashboard’s **Access** page. That page ships in the same release as clients. The local CLI can only list and revoke clients.
+- The dashboard manages clients under **More › Access**. The local CLI can only list and revoke them.
 - Decide where the program keeps secrets. The token is shown once.
 
 ## Create a client
 
-1. On the **Access** page, create a client. Name it after the program that will use it, such as `deploy-agent`. A client cannot be renamed.
-2. Copy the token into the program’s secret storage. **Anyone who holds the token can make every change you grant to this client.**
-3. Grant only the changes the program needs.
+1. Open **More › Access**. Under **Clients**, select **Add client**.
+2. Name it after the program that will use it, such as `deploy-agent`, then select **Add client** under the name. A client cannot be renamed.
+3. Copy the token into the program’s secret storage before you leave **Access**. **Anyone who holds the token can make every change you grant to this client.**
+4. Under **Changes this client may make**, check only the changes the program needs. The Hub and its API use the names in the second column.
 
-   | Grant | Allows |
-   | --- | --- |
-   | `silence` | Set and clear silences |
-   | `delivery_test` | Send a test message |
-   | `pairing_codes` | Issue and withdraw Pairing codes for any System. Whoever holds a code can report as its System. |
-   | `unpair` | Unpair a System |
+   | On the page | Grant | Allows |
+   | --- | --- | --- |
+   | **Silence Systems** | `silence` | Set and clear silences |
+   | **Test alert delivery** | `delivery_test` | Send a test message |
+   | **Issue and withdraw Pairing codes** | `pairing_codes` | Issue and withdraw Pairing codes for any System. Whoever holds a code can report as its System. |
+   | **Unpair Systems** | `unpair` | Unpair any System, which cuts its Collector off and keeps its history |
 
-If the token never appeared, revoke the client and create it again. Until you revoke it, it holds its name.
+5. Select **Save grants**. Nothing changes until **Grants saved** shows. A save changes only the boxes you changed, so it keeps what another device set meanwhile.
+
+To change the grants later, select the client in the list and repeat steps 4 and 5. If the token never appeared, revoke the client and create it again. Until you revoke it, it holds its name.
 
 To connect a coding agent, continue with [its MCP configuration](agents.md#give-the-agent-its-own-identity). A provisioner sends the token to the Hub itself.
 
@@ -56,7 +59,7 @@ Reading works without a token, so a successful read proves nothing about it. Ask
    }
    ```
 
-3. Delete `client.header`.
+3. Delete `client.header` after the last request that needs it. The sections below use it too.
 
 `operations` lists the changes this client can make on this Hub version. It does not list the grants, and it is empty for a client that can only read. If the answer has the code `unauthorized`, the token was replaced or revoked, or was copied incompletely.
 
@@ -117,7 +120,7 @@ A provisioner with the `pairing_codes` grant can issue the code that its new Sys
    ```
 
 2. Keep `pairingCode.id` from the answer. Keep `pairingCode.code` out of logs. **The Hub shows the code once.**
-3. **On the new System**, run `heimdall-collector pair` with the code within 10 minutes. If `paired` was true, the System’s old token stops working now.
+3. **On the new System**, run `heimdall-collector pair` with the code within 10 minutes. If `paired` was true, the System’s old token stops working now. Then [install or restart its Service](../collectors/pair.md#pair-the-collector), because a running Collector keeps using the old token.
 4. If you no longer need the code, withdraw it instead. Replace `12` with the `id`.
 
    ```sh
@@ -126,12 +129,51 @@ A provisioner with the `pairing_codes` grant can issue the code that its new Sys
 
 Withdrawing never ends a working token. The code `conflict` means that a Collector already used the Pairing code. See the [Pairing code endpoints](../reference/http.md#pairing-code-endpoints).
 
+## Unpair a System you retire
+
+A provisioner with the `unpair` grant can cut a retired System off from the Hub. **Its Collector cannot report again without a new Pairing code.** The Hub keeps the System’s history. Use the `client.header` file from [Check the token](#check-the-token).
+
+1. If the provisioner can still reach the retiring System, run `heimdall-collector service uninstall` there. Unpairing does not stop the Collector.
+2. **On the program’s System**, find the pairing. Replace the System and the address with your dashboard’s.
+
+   ```sh
+   curl -fsS http://127.0.0.1:3000/mcp \
+     -H 'content-type: application/json' \
+     -H 'accept: application/json, text/event-stream' \
+     -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"collectors","arguments":{"system":"laptop-1"}}}'
+   ```
+
+   Keep `pairingId` from `result.structuredContent.systems`. It is null for a System that is not paired.
+
+3. End that pairing on the Hub. Replace `9` with the `pairingId`.
+
+   ```sh
+   curl -sS -X DELETE -H @client.header http://127.0.0.1:8080/api/v1/operator/pairings/9
+   ```
+
+This excerpt from an HTTP 200 response shows that a waiting code ended too. It omits the other fields.
+
+```json
+{
+  "change": {
+    "operation": "unpair_system",
+    "target": { "id": "9", "kind": "pairing", "name": "laptop-1" },
+    "detail": {
+      "pairingCode": { "id": "12", "expiresAt": "2026-12-22T14:00:00.000Z" },
+      "silence": null
+    }
+  }
+}
+```
+
+If `change` is null, that pairing had already ended or was replaced, so read it again before you retry. A client cannot [delete the history](../hosting/maintenance.md#delete-a-retired-systems-history). See the [unpairing endpoint](../reference/http.md#unpairing-endpoint).
+
 ## Replace a token
 
 Replace a token that may have leaked, or on your own schedule. The client keeps its name and grants. **The old token stops working at once**, so the program cannot make changes until it has the new one. Its reads continue.
 
 1. If the program must not fail partway through its work, stop it first. If the token leaked, do not wait.
-2. On the **Access** page, replace the client’s token. Copy the new token into the program’s secret storage.
+2. Under **More › Access**, select the client, then **Replace token**. Confirm with **Replace token**, and copy the new token into the program’s secret storage.
 3. Restart the program if it reads its secrets only when it starts.
 4. [Check the new token](#check-the-token).
 
@@ -141,12 +183,12 @@ To change tokens without a gap, create a second client under another name with t
 
 ## See what a client did
 
-The Hub [records each change](../reference/http.md#change-records) with the name of the client that made it. It also records a change that the client was not allowed to make, once for each kind of change and UTC day with a count. If you see refusals you did not expect, check the program before you grant more.
+**Recent changes** under **More › Access** names the client that made each change. The Hub [records them](../reference/http.md#change-records) for a year. It also records a change that the client was not allowed to make, once for each kind of change and UTC day with a count. If you see refusals you did not expect, check the program before you grant more.
 
 ## Revoke a client
 
-Revoking ends the token at once and frees the name. **It cannot be undone.** On the **Access** page, revoke the client. If you cannot use an approved device, [revoke it on the Hub’s System](../hosting/approve-devices.md#revoke-a-client).
+Revoking ends the token at once and frees the name. **It cannot be undone.** Under **More › Access**, select the client, then **Revoke client**. Check the name and confirm with **Revoke client**. If you cannot use an approved device, [revoke it on the Hub’s System](../hosting/approve-devices.md#revoke-a-client).
 
-A change that the Hub was already making finishes first. The Hub refuses the client’s next one.
+A change that the Hub was already making finishes first. The Hub refuses the client’s next one. A Pairing code it issued still works until it is used or expires. Withdraw any that waits under **Collectors**. Then check **Recent changes** for each System it issued a code for, and unpair any you did not pair yourself.
 
 [Integrations](README.md) · [Operator API](../reference/http.md#operator-api) · [User guide](../README.md)

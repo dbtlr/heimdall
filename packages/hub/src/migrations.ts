@@ -4904,6 +4904,14 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 71,
   },
+  {
+    // Which pairing it is, so that a late request to end one finds nothing once
+    // the System paired again. Each redemption takes a new id.
+    sql: `
+      ALTER TABLE paired_systems ADD COLUMN id bigint GENERATED ALWAYS AS IDENTITY UNIQUE;
+    `,
+    version: 72,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

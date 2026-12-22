@@ -30,7 +30,7 @@ For a remote Hub, replace `hub.example` with its private network name. The Hub l
    heimdall-hub pair laptop-1
    ```
 
-   The Hub prints an expiry time and a command that starts with `heimdall-collector pair`. Other ways to [issue a code](#issue-a-code-without-the-hubs-command-line) give you the code without the command.
+   The Hub prints an expiry time and a command that starts with `heimdall-collector pair`. You can also [issue the code from an approved browser](#issue-a-code-without-the-hubs-command-line).
 
 2. **On the new System**, run the command that the Hub printed. The code works once and expires after 10 minutes.
 
@@ -59,19 +59,31 @@ For a remote Hub, replace `hub.example` with its private network name. The Hub l
 
 The code is a credential. **Whoever redeems it reports as that System.** The Hub shows it once, so hand it over directly and do not store it.
 
+**In an [approved browser](../hosting/approve-devices.md):**
+
+1. Open **More**, then **Collectors**. Select **Issue code for a new System**.
+2. Enter the System’s name and select **Issue code**. If the name is already paired, the button reads **Issue replacement code** and the current Collector keeps reporting until the code is redeemed.
+3. Select **Copy command**. **After you leave the page, nothing can show the code again.**
+4. Run the command on the new System, then [start the Collector there](#pair-the-collector). If the page is still open, the code disappears within about 15 seconds of its use, and the page says that the System is paired.
+
+For a System that is already on the page, select it and then **Issue replacement code**, or **Issue Pairing code** if it is unpaired.
+
+**From a program:**
+
 | From | How |
 | --- | --- |
-| An [approved browser](../hosting/approve-devices.md) | On **Collectors**. These controls ship in the same release as the endpoints below. |
 | A coding agent | [Grant it `pairing_codes`](../integrations/agents.md#issue-a-pairing-code) and ask it for a code |
 | A provisioner | Call the [Pairing code endpoints](../reference/http.md#pairing-code-endpoints) |
 
-On the new System, run `heimdall-collector pair` with the code.
+With either, run `heimdall-collector pair` with the code on the new System. Then [install or restart its Service](#pair-the-collector), because a running Collector keeps using the old token.
 
 A System has one waiting code at most. A new code replaces the one that is waiting, whoever issued it.
 
 ## Withdraw a code
 
 If you issued a code by mistake or it reached the wrong person, withdraw it before it is redeemed. A System that is already paired keeps its token and keeps reporting.
+
+**In an approved browser**, select the System on **Collectors**, then **Withdraw code**, and confirm. If the code was used, replaced, or withdrawn meanwhile, or it expired, the page says which.
 
 **On the Hub’s System**, name the System.
 
@@ -86,13 +98,16 @@ Withdrew the Pairing code for laptop-1.
 laptop-1 stays paired. Its token still works.
 ```
 
-If the output says that `laptop-1 has no Pairing code waiting`, the code expired, was withdrawn, or was already used. Check **Paired** for the System on **Collectors**. If the wrong Collector used the code, [unpair the System](../hosting/maintenance.md#retire-a-system) and pair it again. Unpairing also ends the System’s silence and keeps its history.
+If the output says that `laptop-1 has no Pairing code waiting`, the code expired, was withdrawn, or was already used. Check **Paired** for the System on **Collectors**. If the wrong Collector used the code, [unpair the System](../hosting/maintenance.md#retire-a-system) and pair it again.
+
+Withdrawing a code is not unpairing. Unpairing ends the token too, along with any waiting code and the System’s silence. It keeps the history and leaves the Collector running until you [uninstall it there](../hosting/maintenance.md#retire-a-system).
 
 ## Troubleshoot pairing and missing readings
 
 - **The Hub refused the code.** Repeat steps 1 and 2. A new code replaces the previous code for the same System.
 - **The Collector could not reach the Hub.** Check the address in `collector.toml`. On a different System, `127.0.0.1` points to the Collector’s own machine.
 - **Pairing succeeded, but no samples appear.** On the new System, run `heimdall-collector service status`. Check the Service state, the System name, and the Hub address. If the output says `not paired`, check that the Service uses the same account and state directory you used in step 2.
+- **Reports stopped, and the Collector’s log says `Hub answered 403`.** Check **Collectors**. Someone may have unpaired the System, or paired another Collector under its name. To connect this one again, repeat the procedure with a new code. The System’s history continues.
 
 If the Collector can no longer save its identity after the Hub accepts a code, fix the state directory permissions. Issue another code and repeat the procedure. The Hub has already spent the previous code.
 

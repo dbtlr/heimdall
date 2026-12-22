@@ -81,7 +81,7 @@ After correcting the URL, restart the dashboard. Check its health again before o
 ## An alert did not arrive
 
 1. Check the Condition’s level in the dashboard. Only alerts send pushes.
-2. On the Hub’s System, run `heimdall-hub silence`. Check whether a silence covers the affected System.
+2. Open the affected System’s page. Check whether it says **Alerts silenced until**.
 3. Check **Hub status** for delivery failures. Verify the [ntfy configuration](../hub/alerts.md), then [send a test message](../hub/alerts.md#test-delivery-again).
 4. If the Hub was offline, check **Activity** for a Condition that cleared before delivery resumed. The Hub cannot send an alert about its own outage while it is down.
 

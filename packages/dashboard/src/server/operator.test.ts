@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 
 import { approveDevice, issueApproval, NOW, startHub } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
-import { PairingCodeIssuedSchema } from '@heimdall/schema';
+import { PairingCodeIssuedSchema, SystemUnpairedSchema } from '@heimdall/schema';
 
 import { hubCaller } from './hub-call.ts';
 import { operatorHandler } from './operator.ts';
@@ -313,5 +313,22 @@ test('an approved browser issues a Pairing code and withdraws it, and one that i
   const path = `/pairing-codes/${pairingCode.id}`;
   const withdrawn = await d.send(['DELETE', path], { cookie });
   expect(withdrawn.body.change).toMatchObject({ operation: 'withdraw_pairing_code' });
+  expect(d.errors).toEqual([]);
+});
+
+test('an approved browser unpairs a System by its pairing, and one that is not approved ends nothing', async () => {
+  await using h = await startHub();
+  await using d = inFrontOf(h);
+  const { token } = await approveDevice(h, 'iPhone');
+  const [pairing] = await h.db.sql`
+    SELECT id::text FROM paired_systems WHERE system = 'laptop-1'`;
+  const route = ['DELETE', `/pairings/${pairing.id}`] as const;
+
+  expect((await d.send(route)).body.code).toBe('unauthorized');
+  const { body } = await d.send(route, { cookie: `${SECURE}=${token}` });
+  expect(SystemUnpairedSchema.parse(body).change).toMatchObject({
+    actor: { name: 'iPhone' },
+    operation: 'unpair_system',
+  });
   expect(d.errors).toEqual([]);
 });

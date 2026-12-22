@@ -25,6 +25,8 @@ export type CollectorRow = {
   name: string;
   // When the current pairing began; undefined once unpaired.
   pairedAt: number | undefined;
+  // The id that unpairs this one pairing; undefined once unpaired.
+  pairingId: string | undefined;
   // Undefined once unpaired: the first Report belongs to a pairing.
   firstReport: FirstReport | undefined;
   // When the Hub last accepted a Report from the System, under any pairing.
@@ -47,6 +49,8 @@ export type CollectorRow = {
   // id that withdraws it. Both or neither.
   replacementExpiresAt: number | undefined;
   replacementId: string | undefined;
+  // When the silence that holds its alerts now ends, which unpairing ends too.
+  silencedUntil: number | undefined;
 };
 
 // A Pairing code waiting for a System that holds no token: its name and expiry,

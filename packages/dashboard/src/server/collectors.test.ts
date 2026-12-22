@@ -58,6 +58,9 @@ test('every Pairing code is listed by System, expiry and id, a replacement stays
     ['media-2', 'server-3', 'laptop-2', 'nas-1'].map((system) => ids.get(system) ?? ''),
   );
   expect(server?.firstReport).toEqual({ at: NOW + MINUTE, kind: 'at' });
+  const [pairing] = await h.db.sql`
+    SELECT id::text FROM paired_systems WHERE system = 'server-1'`;
+  expect(server?.pairingId).toBe(pairing.id);
   expect(collectorState(server!, NOW + 2 * MINUTE)).toBe('reporting');
 
   const payload = JSON.stringify(read);
@@ -65,6 +68,17 @@ test('every Pairing code is listed by System, expiry and id, a replacement stays
     expect(payload).not.toContain(secret);
   }
   expect(payload).not.toMatch(/hash/iu);
+});
+
+test('the silence that holds a paired System’s alerts is read with its end, and one that ended is not', async () => {
+  await using h = await startHub();
+  await h.db.sql`INSERT INTO silences (system, until, created_at) VALUES
+    ('server-1', ${new Date(NOW + MINUTE)}, now()), ('laptop-1', ${new Date(NOW)}, now())`;
+  const read = await readCollectors(h.db.sql, NOW);
+  expect(read.collectors.map(({ name, silencedUntil }) => [name, silencedUntil])).toEqual([
+    ['laptop-1', undefined],
+    ['server-1', NOW + MINUTE],
+  ]);
 });
 
 test('a new pairing with only a rejected Report or a transcript upload awaits its first Report, and unpaired history is apart', async () => {
@@ -104,6 +118,7 @@ test('a new pairing with only a rejected Report or a transcript upload awaits it
     firstReport: undefined,
     lastReportAt: NOW - 80 * MINUTE,
     pairedAt: undefined,
+    pairingId: undefined,
   });
   expect(
     collectorGroups(read).map((g) => ({

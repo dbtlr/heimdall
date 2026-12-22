@@ -18,6 +18,9 @@ export type BuiltServer = { fetch: (request: Request) => Promise<Response> | Res
 
 const describeError = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+const isPage = ({ headers }: Response) =>
+  (headers.get('content-type') ?? '').toLowerCase().startsWith('text/html');
+
 // The caching the dashboard's answers need for a page to always load the
 // build the server runs. A page answer goes out no-cache, so a browser asks
 // again on every load. A failed answer goes out no-store whatever it says, so
@@ -28,19 +31,26 @@ const cachingFor = (response: Response): string | undefined => {
   if (response.status >= 400) {
     return 'no-store';
   }
-  const type = response.headers.get('content-type') ?? '';
-  return type.toLowerCase().startsWith('text/html') && !response.headers.has('cache-control')
-    ? 'no-cache'
-    : undefined;
+  return isPage(response) && !response.headers.has('cache-control') ? 'no-cache' : undefined;
 };
 
-const withCaching = (response: Response): Response => {
+// No page of any origin may show the dashboard in a frame. A frame on another
+// host of the same domain would hold an approved browser's cookie, and could
+// place the dashboard's own controls under a press meant for something else.
+const UNFRAMED = "frame-ancestors 'none'";
+
+const withPageHeaders = (response: Response): Response => {
   const caching = cachingFor(response);
-  if (caching === undefined || response.headers.get('cache-control') === caching) {
+  if (caching === undefined && !isPage(response)) {
     return response;
   }
   const headers = new Headers(response.headers);
-  headers.set('cache-control', caching);
+  if (caching !== undefined) {
+    headers.set('cache-control', caching);
+  }
+  if (isPage(response)) {
+    headers.append('content-security-policy', UNFRAMED);
+  }
   return new Response(response.body, {
     headers,
     status: response.status,
@@ -52,7 +62,7 @@ const withCaching = (response: Response): Response => {
 // with a server error, so a failing page leaves a line in the log. The page
 // itself shows the cause. A failed health check is left out, as the Hub leaves
 // it out, so an outage does not log on every poll. Pages go out no-cache and
-// failed answers no-store.
+// refuse to be framed, and failed answers go out no-store.
 const answeringWith =
   (app: BuiltServer, log: RuntimeLog, clean: (message: string) => string) =>
   async (request: Request): Promise<Response> => {
@@ -61,7 +71,7 @@ const answeringWith =
     if (response.status >= 500 && pathname !== '/api/health') {
       await log.warn(clean(`${request.method} ${pathname} answered ${String(response.status)}.`));
     }
-    return withCaching(response);
+    return withPageHeaders(response);
   };
 
 // `heimdall-dashboard serve`: serves the built app until systemd or a terminal

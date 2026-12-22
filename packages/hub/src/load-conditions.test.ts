@@ -11,9 +11,8 @@ import { evaluateConditions } from './evaluate-conditions.ts';
 import { evaluateLoadConditions, judgeLoadConditions } from './load-conditions.ts';
 import type { LoadConditionFacts } from './load-conditions.ts';
 import { holdersAt, holdersText } from './memory-holders.ts';
-import { unpair } from './pairing.ts';
 import { SYSTEM_CONDITION_THRESHOLDS } from './system-conditions.ts';
-import { NOW, push, report, startHub, storeToken } from './testing/hub.ts';
+import { NOW, push, report, startHub, storeToken, unpair } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 import { startTestServer } from './testing/postgres.ts';
 

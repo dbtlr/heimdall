@@ -84,7 +84,7 @@ export type Change<T> = {
   answers: z.ZodType<T>;
   body?: object;
   method: 'DELETE' | 'POST' | 'PUT';
-  // Below the operator API's base path, such as `/silences/laptop-1`.
+  // Below the operator API's base path, such as `/silences/7`.
   path: string;
 };
 

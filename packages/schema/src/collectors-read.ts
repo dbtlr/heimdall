@@ -56,6 +56,8 @@ export const CollectorsSystemSchema = z.strictObject({
   lastSeenAt: TIME.nullable(),
   paired: z.boolean(),
   pairedAt: TIME.nullable(),
+  // The current pairing's id, which unpairing takes. Null once unpaired.
+  pairingId: z.string().nullable(),
   // A Pairing code waiting to replace the current pairing, by its expiry and
   // the id that withdraws it.
   replacementCodeExpiresAt: TIME.nullable(),

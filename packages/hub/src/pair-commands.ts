@@ -2,15 +2,10 @@ import type { ActionHandler } from '@loomcli/core';
 
 import type { pair, unpair } from './application.ts';
 import { CLI_ACTOR } from './change-records.ts';
-import { withDatabase } from './commands.ts';
+import { CLI_DELIVERY_WAIT_MS, withDatabase } from './commands.ts';
 import { lockTimeoutOption } from './migration-wait.ts';
-import {
-  holdWaitingCode,
-  issueCode,
-  showCode,
-  unpair as unpairSystem,
-  withdrawCode,
-} from './pairing.ts';
+import { holdWaitingCode, issueCode, showCode, unpairSystem, withdrawCode } from './pairing.ts';
+import { lockDelivery } from './silences.ts';
 import { whenPaired } from './tokens.ts';
 
 // `heimdall-hub pair <system>`: issues a Pairing code for the System, replacing
@@ -62,9 +57,10 @@ export const pairAction: ActionHandler<typeof pair> = async ({
   await out.print(`On ${system}, run: heimdall-collector pair ${shown}`);
 };
 
-// `heimdall-hub unpair <system>`: revokes the System's token and withdraws its
-// pending code. Its history stays. A System with neither is an error, so a
-// mistyped name does not pass for a revocation.
+// `heimdall-hub unpair <system>`: ends the System's token, waiting code,
+// silence, and open deliveries. Its history stays. A System with neither a token
+// nor a code is an error, so a mistyped name does not pass for a revocation. It
+// records the change as the operator API does, made by the local CLI.
 export const unpairAction: ActionHandler<typeof unpair> = async ({
   args,
   options,
@@ -73,16 +69,19 @@ export const unpairAction: ActionHandler<typeof unpair> = async ({
   style,
 }) => {
   const { system } = args;
-  const { revoked, withdrawn } = await withDatabase(
-    options.database,
-    { out, signal, style },
-    (sql) => unpairSystem(sql, system),
+  const { kind } = await withDatabase(options.database, { out, signal, style }, (sql) =>
+    sql.begin(async (tx) => {
+      await lockDelivery(tx, CLI_DELIVERY_WAIT_MS);
+      // A stop during that wait ends the command before it unpairs anything.
+      signal.throwIfAborted();
+      return unpairSystem(tx, { actor: CLI_ACTOR, now: Date.now(), system });
+    }),
   );
-  if (revoked) {
+  if (kind === 'unpaired') {
     await out.print(
       `Unpaired ${system}. Its token no longer authenticates Reports; its history stays.`,
     );
-  } else if (withdrawn) {
+  } else if (kind === 'withdrawn') {
     await out.print(`${system} was not paired. Withdrew its pending Pairing code.`);
   } else {
     out.fatal(`${system} is not paired.`);

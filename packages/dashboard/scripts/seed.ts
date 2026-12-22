@@ -1586,7 +1586,7 @@ const fill = async (sql: SQL) => {
   await seedRecentSessions(sql, now);
   await seedRoleSplit(sql, now);
   await seedLaunchTree(sql, now);
-  await unpair(sql, UNPAIRED_SYSTEM);
+  await unpair(sql, UNPAIRED_SYSTEM, now);
   await seedCollectors(sql, now);
   // Stores the seeded Sessions' stretches and totals, as a running Hub would.
   await refreshSessionInsight(sql, { budgetMs: Number.POSITIVE_INFINITY });

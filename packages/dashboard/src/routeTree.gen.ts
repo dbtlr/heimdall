@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AccessRouteImport } from './routes/access'
 import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as AgentsRouteImport } from './routes/agents'
 import { Route as CollectorsRouteImport } from './routes/collectors'
@@ -22,12 +23,16 @@ import { Route as McpRouteImport } from './routes/mcp'
 import { Route as MoreRouteImport } from './routes/more'
 import { Route as ServicesRouteImport } from './routes/services'
 import { Route as TimelineRouteImport } from './routes/timeline'
+import { Route as AccessIndexRouteImport } from './routes/access.index'
+import { Route as AccessApproveRouteImport } from './routes/access_.approve'
 import { Route as ApiHealthRouteImport } from './routes/api.health'
 import { Route as ApiVersionRouteImport } from './routes/api.version'
 import { Route as DevPatternsRouteImport } from './routes/dev.patterns'
 import { Route as ProjectsNameRouteImport } from './routes/projects.$name'
 import { Route as SystemsIndexRouteImport } from './routes/systems.index'
 import { Route as SystemsNameRouteImport } from './routes/systems.$name'
+import { Route as AccessClientsClientIdRouteImport } from './routes/access.clients.$clientId'
+import { Route as AccessDevicesDeviceIdRouteImport } from './routes/access.devices.$deviceId'
 import { Route as ApiV1RecordsRouteImport } from './routes/api.v1.records'
 import { Route as ApiV1ServiceStopsRouteImport } from './routes/api.v1.service-stops'
 import { Route as ApiV1StatisticsRouteImport } from './routes/api.v1.statistics'
@@ -43,6 +48,11 @@ import { Route as SystemsNameSessionsHarnessSourceSessionIdRouteImport } from '.
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccessRoute = AccessRouteImport.update({
+  id: '/access',
+  path: '/access',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ActivityRoute = ActivityRouteImport.update({
@@ -105,6 +115,16 @@ const TimelineRoute = TimelineRouteImport.update({
   path: '/timeline',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AccessIndexRoute = AccessIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AccessRoute,
+} as any)
+const AccessApproveRoute = AccessApproveRouteImport.update({
+  id: '/access_/approve',
+  path: '/access/approve',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiHealthRoute = ApiHealthRouteImport.update({
   id: '/api/health',
   path: '/api/health',
@@ -134,6 +154,16 @@ const SystemsNameRoute = SystemsNameRouteImport.update({
   id: '/systems/$name',
   path: '/systems/$name',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AccessClientsClientIdRoute = AccessClientsClientIdRouteImport.update({
+  id: '/clients/$clientId',
+  path: '/clients/$clientId',
+  getParentRoute: () => AccessRoute,
+} as any)
+const AccessDevicesDeviceIdRoute = AccessDevicesDeviceIdRouteImport.update({
+  id: '/devices/$deviceId',
+  path: '/devices/$deviceId',
+  getParentRoute: () => AccessRoute,
 } as any)
 const ApiV1RecordsRoute = ApiV1RecordsRouteImport.update({
   id: '/api/v1/records',
@@ -195,6 +225,7 @@ const SystemsNameSessionsHarnessSourceSessionIdRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/access': typeof AccessRouteWithChildren
   '/activity': typeof ActivityRoute
   '/agents': typeof AgentsRoute
   '/collectors': typeof CollectorsRoute
@@ -207,12 +238,16 @@ export interface FileRoutesByFullPath {
   '/more': typeof MoreRoute
   '/services': typeof ServicesRoute
   '/timeline': typeof TimelineRoute
+  '/access/approve': typeof AccessApproveRoute
   '/api/health': typeof ApiHealthRoute
   '/api/version': typeof ApiVersionRoute
   '/dev/patterns': typeof DevPatternsRoute
   '/projects/$name': typeof ProjectsNameRoute
   '/systems/$name': typeof SystemsNameRoute
+  '/access/': typeof AccessIndexRoute
   '/systems/': typeof SystemsIndexRoute
+  '/access/clients/$clientId': typeof AccessClientsClientIdRoute
+  '/access/devices/$deviceId': typeof AccessDevicesDeviceIdRoute
   '/api/v1/records': typeof ApiV1RecordsRoute
   '/api/v1/service-stops': typeof ApiV1ServiceStopsRoute
   '/api/v1/statistics': typeof ApiV1StatisticsRoute
@@ -239,12 +274,16 @@ export interface FileRoutesByTo {
   '/more': typeof MoreRoute
   '/services': typeof ServicesRoute
   '/timeline': typeof TimelineRoute
+  '/access/approve': typeof AccessApproveRoute
   '/api/health': typeof ApiHealthRoute
   '/api/version': typeof ApiVersionRoute
   '/dev/patterns': typeof DevPatternsRoute
   '/projects/$name': typeof ProjectsNameRoute
   '/systems/$name': typeof SystemsNameRoute
+  '/access': typeof AccessIndexRoute
   '/systems': typeof SystemsIndexRoute
+  '/access/clients/$clientId': typeof AccessClientsClientIdRoute
+  '/access/devices/$deviceId': typeof AccessDevicesDeviceIdRoute
   '/api/v1/records': typeof ApiV1RecordsRoute
   '/api/v1/service-stops': typeof ApiV1ServiceStopsRoute
   '/api/v1/statistics': typeof ApiV1StatisticsRoute
@@ -260,6 +299,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/access': typeof AccessRouteWithChildren
   '/activity': typeof ActivityRoute
   '/agents': typeof AgentsRoute
   '/collectors': typeof CollectorsRoute
@@ -272,12 +312,16 @@ export interface FileRoutesById {
   '/more': typeof MoreRoute
   '/services': typeof ServicesRoute
   '/timeline': typeof TimelineRoute
+  '/access_/approve': typeof AccessApproveRoute
   '/api/health': typeof ApiHealthRoute
   '/api/version': typeof ApiVersionRoute
   '/dev/patterns': typeof DevPatternsRoute
   '/projects/$name': typeof ProjectsNameRoute
   '/systems/$name': typeof SystemsNameRoute
+  '/access/': typeof AccessIndexRoute
   '/systems/': typeof SystemsIndexRoute
+  '/access/clients/$clientId': typeof AccessClientsClientIdRoute
+  '/access/devices/$deviceId': typeof AccessDevicesDeviceIdRoute
   '/api/v1/records': typeof ApiV1RecordsRoute
   '/api/v1/service-stops': typeof ApiV1ServiceStopsRoute
   '/api/v1/statistics': typeof ApiV1StatisticsRoute
@@ -294,6 +338,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/access'
     | '/activity'
     | '/agents'
     | '/collectors'
@@ -306,12 +351,16 @@ export interface FileRouteTypes {
     | '/more'
     | '/services'
     | '/timeline'
+    | '/access/approve'
     | '/api/health'
     | '/api/version'
     | '/dev/patterns'
     | '/projects/$name'
     | '/systems/$name'
+    | '/access/'
     | '/systems/'
+    | '/access/clients/$clientId'
+    | '/access/devices/$deviceId'
     | '/api/v1/records'
     | '/api/v1/service-stops'
     | '/api/v1/statistics'
@@ -338,12 +387,16 @@ export interface FileRouteTypes {
     | '/more'
     | '/services'
     | '/timeline'
+    | '/access/approve'
     | '/api/health'
     | '/api/version'
     | '/dev/patterns'
     | '/projects/$name'
     | '/systems/$name'
+    | '/access'
     | '/systems'
+    | '/access/clients/$clientId'
+    | '/access/devices/$deviceId'
     | '/api/v1/records'
     | '/api/v1/service-stops'
     | '/api/v1/statistics'
@@ -358,6 +411,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/access'
     | '/activity'
     | '/agents'
     | '/collectors'
@@ -370,12 +424,16 @@ export interface FileRouteTypes {
     | '/more'
     | '/services'
     | '/timeline'
+    | '/access_/approve'
     | '/api/health'
     | '/api/version'
     | '/dev/patterns'
     | '/projects/$name'
     | '/systems/$name'
+    | '/access/'
     | '/systems/'
+    | '/access/clients/$clientId'
+    | '/access/devices/$deviceId'
     | '/api/v1/records'
     | '/api/v1/service-stops'
     | '/api/v1/statistics'
@@ -391,6 +449,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AccessRoute: typeof AccessRouteWithChildren
   ActivityRoute: typeof ActivityRoute
   AgentsRoute: typeof AgentsRoute
   CollectorsRoute: typeof CollectorsRoute
@@ -403,6 +462,7 @@ export interface RootRouteChildren {
   MoreRoute: typeof MoreRoute
   ServicesRoute: typeof ServicesRoute
   TimelineRoute: typeof TimelineRoute
+  AccessApproveRoute: typeof AccessApproveRoute
   ApiHealthRoute: typeof ApiHealthRoute
   ApiVersionRoute: typeof ApiVersionRoute
   DevPatternsRoute: typeof DevPatternsRoute
@@ -429,6 +489,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/access': {
+      id: '/access'
+      path: '/access'
+      fullPath: '/access'
+      preLoaderRoute: typeof AccessRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/activity': {
@@ -515,6 +582,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TimelineRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/access/': {
+      id: '/access/'
+      path: '/'
+      fullPath: '/access/'
+      preLoaderRoute: typeof AccessIndexRouteImport
+      parentRoute: typeof AccessRoute
+    }
+    '/access_/approve': {
+      id: '/access_/approve'
+      path: '/access/approve'
+      fullPath: '/access/approve'
+      preLoaderRoute: typeof AccessApproveRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/health': {
       id: '/api/health'
       path: '/api/health'
@@ -556,6 +637,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/systems/$name'
       preLoaderRoute: typeof SystemsNameRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/access/clients/$clientId': {
+      id: '/access/clients/$clientId'
+      path: '/clients/$clientId'
+      fullPath: '/access/clients/$clientId'
+      preLoaderRoute: typeof AccessClientsClientIdRouteImport
+      parentRoute: typeof AccessRoute
+    }
+    '/access/devices/$deviceId': {
+      id: '/access/devices/$deviceId'
+      path: '/devices/$deviceId'
+      fullPath: '/access/devices/$deviceId'
+      preLoaderRoute: typeof AccessDevicesDeviceIdRouteImport
+      parentRoute: typeof AccessRoute
     }
     '/api/v1/records': {
       id: '/api/v1/records'
@@ -637,8 +732,24 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AccessRouteChildren {
+  AccessIndexRoute: typeof AccessIndexRoute
+  AccessClientsClientIdRoute: typeof AccessClientsClientIdRoute
+  AccessDevicesDeviceIdRoute: typeof AccessDevicesDeviceIdRoute
+}
+
+const AccessRouteChildren: AccessRouteChildren = {
+  AccessIndexRoute: AccessIndexRoute,
+  AccessClientsClientIdRoute: AccessClientsClientIdRoute,
+  AccessDevicesDeviceIdRoute: AccessDevicesDeviceIdRoute,
+}
+
+const AccessRouteWithChildren =
+  AccessRoute._addFileChildren(AccessRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AccessRoute: AccessRouteWithChildren,
   ActivityRoute: ActivityRoute,
   AgentsRoute: AgentsRoute,
   CollectorsRoute: CollectorsRoute,
@@ -651,6 +762,7 @@ const rootRouteChildren: RootRouteChildren = {
   MoreRoute: MoreRoute,
   ServicesRoute: ServicesRoute,
   TimelineRoute: TimelineRoute,
+  AccessApproveRoute: AccessApproveRoute,
   ApiHealthRoute: ApiHealthRoute,
   ApiVersionRoute: ApiVersionRoute,
   DevPatternsRoute: DevPatternsRoute,

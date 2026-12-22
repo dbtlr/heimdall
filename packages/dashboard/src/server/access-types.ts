@@ -8,6 +8,8 @@ import type { ChangeRecord, ClientGrant } from '@heimdall/schema';
 export type Issuer = { kind: 'cli' } | { id: string; kind: 'device'; name: string };
 
 export type AccessDevice = {
+  // The id of the code it was approved with, never the code.
+  approvalCode: string;
   approvedAt: number;
   id: string;
   issuer: Issuer;

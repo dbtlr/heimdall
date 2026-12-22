@@ -2,7 +2,7 @@
 
 Run the Hub and dashboard under the same account on one System. Give each monitored System its own Collector. The database can run on the Hub’s System or on a separate database machine.
 
-**The dashboard and its read APIs have no login.** Limit access to a private network that only you can reach. Changing what the Hub holds needs [an approved device](approve-devices.md), but reading does not. Keep the Hub private too. If you enable transcript capture, the database and backups can contain prompts, responses, and tool output. See the [trust model](../architecture.md#what-stays-private).
+**The dashboard and its read APIs have no login.** Limit access to a private network that only you can reach. Changing what the Hub holds needs [an approved device](approve-devices.md) or a [client granted that change](../integrations/clients.md), but reading does not. Keep the Hub private too. If you enable transcript capture, the database and backups can contain prompts, responses, and tool output. See the [trust model](../architecture.md#what-stays-private).
 
 ## Prepare PostgreSQL
 
@@ -40,7 +40,7 @@ For a direct connection, use an encrypted private network. This example uses `19
    port = 8080
    ```
 
-2. On the Hub’s System, run `heimdall-hub service restart`. When you change the listener from loopback to a private address, local Collectors also need the new address. [Pair them again](maintenance.md#move-the-hub-or-rotate-a-token) if the origin changes.
+2. On the Hub’s System, run `heimdall-hub service restart`. When you change the listener from loopback to a private address, local Collectors also need the new address. [Pair them again](maintenance.md#move-the-hub-or-rotate-a-token) if the origin changes. Then run `heimdall-dashboard service restart`, because a running dashboard keeps the Hub’s old address.
 3. From the remote System, check the address you plan to use.
 
    ```sh

@@ -45,6 +45,7 @@ const systemOf = (row: CollectorRow, now: number): CollectorsSystem => ({
   lastSeenAt: isoOrNull(row.lastSeenAt),
   paired: row.pairedAt !== undefined,
   pairedAt: isoOrNull(row.pairedAt),
+  pairingId: row.pairingId ?? null,
   replacementCodeExpiresAt: isoOrNull(row.replacementExpiresAt),
   replacementCodeId: row.replacementId ?? null,
   reportsRejected: conditionOf(row.rejected),

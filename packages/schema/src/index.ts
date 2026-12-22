@@ -303,6 +303,11 @@ export {
   OPERATOR_PATH,
   OperatorCallerSchema,
   OperatorErrorCodeSchema,
+  ApprovalCodeIssuedSchema,
+  ClientChangedSchema,
+  ClientTokenSchema,
+  DeviceChangedSchema,
+  RemovedSchema,
   OperatorSelfSchema,
   OperatorSilenceSchema,
   PairingCodeIssuedSchema,
@@ -312,7 +317,9 @@ export {
   SilenceClearedSchema,
   SilenceSetSchema,
   SilenceSetterSchema,
+  SystemUnpairedSchema,
   TestDeliveryInputSchema,
+  UnpairSystemInputSchema,
   WithdrawPairingCodeInputSchema,
 } from './operator.ts';
 export type {

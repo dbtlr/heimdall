@@ -3,8 +3,7 @@ import { expect, test } from 'bun:test';
 import type { ApplicationRecord, ChecksSection, ServiceRecord } from '@heimdall/schema';
 
 import { parseConditionLimits } from './condition-limits.ts';
-import { unpair } from './pairing.ts';
-import { NOW, push, report, startHub } from './testing/hub.ts';
+import { NOW, push, report, startHub, unpair } from './testing/hub.ts';
 import { plainRows } from './testing/postgres.ts';
 import { storeToken } from './tokens.ts';
 import { evaluateUpdateConditions } from './update-conditions.ts';

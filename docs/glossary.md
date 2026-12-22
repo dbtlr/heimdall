@@ -44,7 +44,7 @@ _Avoid_: metrics (too broad), telemetry
 
 _Avoid_: config (too broad), source alone (a transcript source), current setting (the file can change after the Hub starts)
 
-**Pairing**: The exchange that gives a Collector its System name and token for a Hub. [Pairing again](hosting/maintenance.md#move-the-hub-or-rotate-a-token) for the same System replaces the token when the Collector redeems the new code.
+**Pairing**: The exchange that gives a Collector its System name and token for a Hub. [Pairing again](hosting/maintenance.md#move-the-hub-or-rotate-a-token) for the same System replaces the token when the Collector redeems the new code. The System’s current pairing lasts until then, or until an operator [unpairs](hosting/maintenance.md#retire-a-system) it.
 
 _Avoid_: enrollment, registration, provisioning (a provisioner's install, not Heimdall's identity)
 

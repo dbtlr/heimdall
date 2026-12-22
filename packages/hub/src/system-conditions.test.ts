@@ -3,7 +3,6 @@ import { describe, expect, test } from 'bun:test';
 import { sample } from '@heimdall/schema/testing';
 
 import { recordListening } from './listening.ts';
-import { unpair } from './pairing.ts';
 import {
   evaluateSystem,
   evaluateSystemConditions,
@@ -11,7 +10,7 @@ import {
   SYSTEM_CONDITION_THRESHOLDS,
 } from './system-conditions.ts';
 import type { SystemConditionFacts, SystemConditionThresholds } from './system-conditions.ts';
-import { listSystems, NOW, openGeneration, push, report, startHub } from './testing/hub.ts';
+import { listSystems, NOW, openGeneration, push, report, startHub, unpair } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 import { storeToken } from './tokens.ts';
 

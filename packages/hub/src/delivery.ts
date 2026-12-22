@@ -264,6 +264,16 @@ const sendAndRecord = async (
   }
 };
 
+// Closes the open deliveries of a System whose pairing is ending, without a
+// message, so pairing it again starts fresh even before the next pass. `tx`
+// holds the delivery lock, so no pass adds one meanwhile.
+export const closeDeliveries = async (tx: SQL, system: string, now: number): Promise<void> => {
+  await tx`
+    UPDATE deliveries SET closed_at = ${new Date(now)}
+    WHERE system = ${system} AND closed_at IS NULL
+  `;
+};
+
 // One delivery pass: compares the Conditions stored now with the
 // deliveries recorded, sends what has come due, and records it once sent. A
 // send that fails records nothing, so the next pass sends what is true then:
@@ -271,8 +281,8 @@ const sendAndRecord = async (
 // alert is pushed with how long it has been there. Recovered messages go first,
 // so a delivery that closed while delivery was held closes before its
 // identity's next one opens. A silenced System sends nothing until its silence
-// ends. Only paired Systems are delivered; unpairing a System closes its open
-// deliveries without a message. Each send keeps the delivery status, when the
+// ends. Only paired Systems are delivered; any delivery still open for another
+// closes without a message. Each send keeps the delivery status, when the
 // current run of failed sends began. Throws when a send fails, after trying
 // both priorities.
 const deliverPass = async (

@@ -17,6 +17,7 @@ import { formatClock, formatDate, formatSpan, formatSpanShort } from '../lib/tim
 import { cn } from '../lib/utils.ts';
 import type { HubSettingsPage } from '../server/hub-settings-fn.ts';
 import { DateTime, InZone } from './date-time.tsx';
+import { DeliveryTest } from './delivery-test.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
 
 const NUMBER = new Intl.NumberFormat('en-US');
@@ -187,6 +188,7 @@ function DeliveryCard({ phone, read }: { phone: boolean; read: HubSettingsRead }
           </>
         )}
       </Facts>
+      <DeliveryTest channel={channel} />
     </SettingsCard>
   );
 }

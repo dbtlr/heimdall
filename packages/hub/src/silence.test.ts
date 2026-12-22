@@ -4,9 +4,9 @@ import { SQL } from 'bun';
 
 import { DELIVERY_LOCK } from './delivery.ts';
 import { MIGRATIONS, migrate } from './migrations.ts';
-import { unpair } from './pairing.ts';
 import { lockDelivery } from './silences.ts';
 import { configArgs, hubConfig, invoke } from './testing/cli.ts';
+import { unpair } from './testing/hub.ts';
 import { migratedDatabase, testDatabase } from './testing/postgres.ts';
 import { storeToken } from './tokens.ts';
 

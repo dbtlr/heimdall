@@ -22,6 +22,7 @@ export type OperationName =
   | 'set_client_grants'
   | 'set_silence'
   | 'test_delivery'
+  | 'unpair_system'
   | 'withdraw_approval_code'
   | 'withdraw_pairing_code';
 

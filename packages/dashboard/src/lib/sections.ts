@@ -49,14 +49,16 @@ export const sectionOf = (path: string): Section | undefined => {
 };
 
 // The pages desktop More holds, Hub status, Hub settings with its sections,
-// Collectors and Doctor, and the phone's More page, so both widths mark More
+// Access with its devices and clients, Collectors and Doctor, and the phone's More page, so both widths mark More
 // while one is open.
 export const isMorePage = (path: string): boolean =>
-  /^\/(?:hub(?:\/settings(?:\/[a-z]+)?)?|collectors|doctor|more)\/?$/u.test(path);
+  /^\/(?:hub(?:\/settings(?:\/[a-z]+)?)?|access(?:\/[a-z]+(?:\/\d+)?)?|collectors|doctor|more)\/?$/u.test(
+    path,
+  );
 
 // The bottom-bar tab a page belongs to: Home for what Fleet holds on desktop,
 // its section's own tab, else More, which holds Jobs, Maintenance, Hub status,
-// Hub settings, Collectors, Doctor, and the More page itself.
+// Hub settings, Access, Collectors, Doctor, and the More page itself.
 export const phoneTabOf = (path: string): PhoneTab | undefined => {
   const section = sectionOf(path);
   if (section === 'jobs' || section === 'maintenance' || isMorePage(path)) {
