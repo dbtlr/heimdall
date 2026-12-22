@@ -92,6 +92,10 @@ Use [Doctor](../dashboard/check-the-hub.md#check-capacity-in-doctor) to interpre
 | `/daily` | Optional `statistic`, `from` and `to`. Both UTC dates (`YYYY-MM-DD`) are inclusive. Up to 500 readings, oldest day first. |
 | `/passes` | Required `from` inclusive and `to` exclusive. Give ISO 8601 timestamps with offsets or `Z`, at most 14 days apart. Up to 1,000 passes in execution order. |
 
+`/passes` and [`hub_refresh_passes`](#mcp-server) select passes that finished at or after `from` and before `to`. They honor every fractional digit you write. The tool’s `from` and `to` state the window applied. A bound finer than a microsecond is rounded up to the next one. The applied bound shows three fractional digits when it falls on a whole millisecond, and six otherwise.
+
+The tool’s `summary.skippedOrdinals` counts missing observations. Within each Hub run, it counts the ordinals between the window’s lowest and highest that no stored pass has. A stored pass that finished outside the window, as can happen after a clock step, does not count.
+
 For either paged route, repeat the filters and set `after` to the previous response’s `next` until it is null. Invalid filters or cursors return 400. An absent day is a gap in observations.
 
 ## MCP server

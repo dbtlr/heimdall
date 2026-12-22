@@ -17,7 +17,17 @@ import type {
 } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
-import { instantOf, plain, singleParamError, singleParams, UNAVAILABLE } from './read-answer.ts';
+import {
+  boundOf,
+  boundText,
+  compareSpan,
+  microsecondsUp,
+  plain,
+  singleParamError,
+  singleParams,
+  UNAVAILABLE,
+} from './read-answer.ts';
+import type { Bound } from './read-answer.ts';
 import { DAY_MS, STATISTICS } from './scale-types.ts';
 import type { ScaleReading, Statistic } from './scale-types.ts';
 import {
@@ -281,12 +291,12 @@ const passFilter = (params: Partial<HubRefreshPassesQuery>) => {
   if (params.from === undefined || params.to === undefined) {
     return 'Give both from and to, such as from=2026-12-12T00:00Z&to=2026-12-13T00:00Z.';
   }
-  const from = instantOf(params.from);
-  const to = instantOf(params.to);
+  const from = boundOf(params.from);
+  const to = boundOf(params.to);
   if (from === undefined || to === undefined) {
     return 'Give from and to as ISO 8601 dates and times, such as 2026-12-12T14:00:00Z.';
   }
-  if (to <= from || to.getTime() - from.getTime() > PASS_SPAN_MS) {
+  if (compareSpan(from, to, 0) <= 0 || compareSpan(from, to, PASS_SPAN_MS) > 0) {
     return 'Give a to later than from and at most 14 days after it.';
   }
   const after = params.after === undefined ? undefined : passCursorOf(params.after);
@@ -298,17 +308,25 @@ const passFilter = (params: Partial<HubRefreshPassesQuery>) => {
 
 type PassFilter = Exclude<ReturnType<typeof passFilter>, string>;
 
+const boundSql = (tx: SQL, bound: Bound) =>
+  tx`(${bound.at}::timestamptz + ${microsecondsUp(bound)}::int * interval '1 microsecond')`;
+
+// The passes a window holds: `from` inclusive, `to` exclusive.
+const inWindow = (tx: SQL, { from, to }: PassFilter) =>
+  tx`finished_at >= ${boundSql(tx, from)} AND finished_at < ${boundSql(tx, to)}`;
+
 const passPage = async (
   tx: SQL,
-  { after, from, to }: PassFilter,
+  filter: PassFilter,
   limit: number,
 ): Promise<StatisticsPassesRead> => {
+  const { after } = filter;
   const rows: PassRow[] = await tx`
       SELECT id::text AS id, hub_run::text AS "hubRun", ordinal, finished_at AS "finishedAt",
         elapsed_ms AS "elapsedMs", budget_ms AS "budgetMs", outcome, eligible,
         set_aside AS "setAside", pending_ranges AS "pendingRanges"
       FROM scale_passes
-      WHERE finished_at >= ${from} AND finished_at < ${to}
+      WHERE ${inWindow(tx, filter)}
         ${after === undefined ? tx`` : tx`AND scale_passes.id > ${after}::bigint`}
       ORDER BY scale_passes.id
       LIMIT ${limit + 1}`;
@@ -345,9 +363,10 @@ export const statisticsPassesAnswer = async ({
     : answer(database, onError, (tx) => passPage(tx, filter, PASSES_PAGE));
 };
 
-// Count losses between observed passes of the same run in execution order.
-// Only the remaining count depends on the cursor.
-const passSummary = async (tx: SQL, { from, to, after }: PassFilter) => {
+// Summarize the whole window; only the remaining count depends on the cursor.
+// An ordinal is skipped when it lies between a Hub run's lowest and highest in
+// the window and no stored pass of that run has it, whenever it finished.
+const passSummary = async (tx: SQL, filter: PassFilter) => {
   type Counts = HubRefreshPassesRead['summary']['outcomes'] & {
     hubRuns: number;
     passes: number;
@@ -355,17 +374,25 @@ const passSummary = async (tx: SQL, { from, to, after }: PassFilter) => {
     skippedOrdinals: number;
   };
   const [counts]: Counts[] = await tx`
+    WITH window_passes AS (
+      SELECT id, hub_run, outcome, ordinal FROM scale_passes WHERE ${inWindow(tx, filter)}
+    ), runs AS (
+      SELECT hub_run, min(ordinal) AS lowest, max(ordinal) AS highest
+      FROM window_passes GROUP BY hub_run
+    ), skipped AS (
+      SELECT runs.highest::bigint - runs.lowest + 1 - count(DISTINCT stored.ordinal) AS ordinals
+      FROM runs JOIN scale_passes stored
+        ON stored.hub_run = runs.hub_run
+        AND stored.ordinal BETWEEN runs.lowest AND runs.highest
+      GROUP BY runs.hub_run, runs.lowest, runs.highest
+    )
     SELECT count(*)::int AS passes, count(DISTINCT hub_run)::int AS "hubRuns",
-      count(*) FILTER (WHERE id > ${after ?? '0'}::bigint)::int AS remaining,
+      count(*) FILTER (WHERE id > ${filter.after ?? '0'}::bigint)::int AS remaining,
       count(*) FILTER (WHERE outcome = 'success')::int AS success,
       count(*) FILTER (WHERE outcome = 'session_failure')::int AS session_failure,
       count(*) FILTER (WHERE outcome = 'abort')::int AS abort,
-      coalesce(sum(greatest(0, ordinal - previous - 1)),0)::float8 AS "skippedOrdinals"
-    FROM (
-      SELECT id, hub_run, outcome, ordinal,
-        lag(ordinal) OVER (PARTITION BY hub_run ORDER BY id) AS previous
-      FROM scale_passes WHERE finished_at >= ${from} AND finished_at < ${to}
-    ) window_passes`;
+      (SELECT coalesce(sum(ordinals), 0)::float8 FROM skipped) AS "skippedOrdinals"
+    FROM window_passes`;
   if (counts === undefined) {
     throw new Error('Missing refresh pass summary');
   }
@@ -388,11 +415,11 @@ export const readHubRefreshPasses = async (
     ]);
     return {
       ...page,
-      from: filter.from.toISOString(),
+      from: boundText(filter.from),
       now: new Date(now).toISOString(),
       omitted: { passes: remaining - page.passes.length },
       summary,
-      to: filter.to.toISOString(),
+      to: boundText(filter.to),
     };
   });
 };

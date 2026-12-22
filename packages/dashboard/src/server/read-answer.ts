@@ -60,3 +60,46 @@ export const instantOf = (value: string): Date | undefined => {
   const exists = calendar.getUTCMonth() === month - 1 && calendar.getUTCDate() === day && hour < 24;
   return exists ? new Date(at) : undefined;
 };
+
+// A time window's bound as written: the whole millisecond it falls in and its
+// finer digits, without trailing zeros.
+export type Bound = { at: Date; finer: string };
+
+// An ISO_TIME parameter's instant at the precision written, or undefined as
+// instantOf answers.
+export const boundOf = (value: string): Bound | undefined => {
+  if (instantOf(value) === undefined) {
+    return undefined;
+  }
+  const fraction = /\.(\d+)/.exec(value)?.[1] ?? '';
+  const second = Date.parse(value.replace(/\.\d+/, ''));
+  return {
+    at: new Date(second + Number(fraction.slice(0, 3).padEnd(3, '0'))),
+    finer: fraction.slice(3).replace(/0+$/, ''),
+  };
+};
+
+// How `to` minus `from` compares with `span` milliseconds, at full precision:
+// negative, zero or positive.
+export const compareSpan = (from: Bound, to: Bound, span: number): number => {
+  const whole = to.at.getTime() - from.at.getTime() - span;
+  if (whole !== 0 || to.finer === from.finer) {
+    return whole;
+  }
+  return to.finer > from.finer ? 1 : -1;
+};
+
+// The microseconds past `at` of the first microsecond at or after the bound,
+// from 0 to 1,000. PostgreSQL times hold microseconds, so `>=` and `<` against
+// that instant answer as they would against the bound itself. `>` and `<=` do
+// not.
+export const microsecondsUp = ({ finer }: Bound): number =>
+  Number(finer.slice(0, 3).padEnd(3, '0')) + (finer.length > 3 ? 1 : 0);
+
+// That instant in UTC, with three fractional digits, or six when finer.
+export const boundText = (bound: Bound): string => {
+  const up = microsecondsUp(bound);
+  const iso = new Date(bound.at.getTime() + Math.floor(up / 1000)).toISOString();
+  const rest = up % 1000;
+  return rest === 0 ? iso : `${iso.slice(0, -1)}${String(rest).padStart(3, '0')}Z`;
+};

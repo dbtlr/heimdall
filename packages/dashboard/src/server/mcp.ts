@@ -216,7 +216,7 @@ const server = ({ database, now, onError }: McpInput) => {
     {
       annotations,
       description:
-        'Read up to 200 Hub refresh passes in execution order. Pass next as after to continue. Outcomes, Hub runs and skipped ordinals cover the whole window. Only the last 14 days are retained.',
+        'Read up to 200 Hub refresh passes in execution order. Pass next as after to continue. Outcomes, Hub runs and skipped ordinals cover the whole window; a skipped ordinal has no stored pass. Only the last 14 days are retained.',
       inputSchema: HubRefreshPassesQuerySchema,
       outputSchema: HubRefreshPassesReadSchema,
       title: 'Hub refresh passes',

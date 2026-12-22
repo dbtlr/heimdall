@@ -28,6 +28,10 @@ export const STATISTICS = [
 ] as const;
 
 const TIME = FleetHealthReadSchema.shape.now;
+// An applied window bound: a TIME, or one with six fractional digits.
+const BOUND = z
+  .string()
+  .regex(/^(?:[+-]\d{6}|\d{4})-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.(?:\d{3}){1,2}Z$/);
 const COUNT = z.int().nonnegative();
 const StatisticSchema = z.enum(STATISTICS);
 const DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -134,7 +138,7 @@ export const HubRefreshPassesQuerySchema = z.strictObject({
 });
 
 export const HubRefreshPassesReadSchema = StatisticsPassesReadSchema.extend({
-  from: TIME,
+  from: BOUND,
   now: TIME,
   omitted: z.strictObject({ passes: COUNT }),
   passes: z.array(StatisticPassSchema).max(HUB_REFRESH_MAX_PASSES),
@@ -144,7 +148,7 @@ export const HubRefreshPassesReadSchema = StatisticsPassesReadSchema.extend({
     passes: COUNT,
     skippedOrdinals: COUNT,
   }),
-  to: TIME,
+  to: BOUND,
 });
 export type HubRefreshPassesQuery = z.infer<typeof HubRefreshPassesQuerySchema>;
 export type HubRefreshPassesRead = z.infer<typeof HubRefreshPassesReadSchema>;
