@@ -443,3 +443,195 @@ test('the statistics tools refuse invalid inputs with the API’s reason and ref
   await check('hub_refresh_passes', window, upgrade);
   expect(mcp.errors).toEqual([]);
 });
+
+// Refresh pass windows (HMD-419).
+
+const OTHER_RUN = '11111111-1111-1111-1111-111111111111';
+
+// Stores one pass per entry, in execution order.
+const storePasses = async (h: Hub, stored: [ordinal: number, at: string, run?: string][]) => {
+  const rows = stored.map(([ordinal, at, run = RUN]) => ({
+    budget_ms: 10000,
+    elapsed_ms: 100,
+    eligible: 0,
+    finished_at: at,
+    hub_run: run,
+    ordinal,
+    outcome: 'success',
+    pending_ranges: 0,
+    set_aside: 0,
+  }));
+  await h.db.sql`INSERT INTO scale_passes ${h.db.sql(rows)}`;
+};
+
+type Window = { after?: string; from: string; to: string };
+
+const callPasses = (mcp: Awaited<ReturnType<typeof connectTo>>, window: Window) =>
+  mcp.client.callTool({ arguments: window, name: 'hub_refresh_passes' });
+
+const toolPasses = async (mcp: Awaited<ReturnType<typeof connectTo>>, window: Window) =>
+  HubRefreshPassesReadSchema.parse((await callPasses(mcp, window)).structuredContent);
+
+const apiResponse = (h: Hub, window: Window) =>
+  statisticsPassesAnswer({
+    database: () => Promise.resolve(h.db.sql),
+    onError: rethrow,
+    url: new URL(`http://dashboard.test/api/v1/statistics/passes?${new URLSearchParams(window)}`),
+  });
+
+// The ordinals the API and the tool both list for a window.
+const ordinalsIn = async (h: Hub, mcp: Awaited<ReturnType<typeof connectTo>>, window: Window) => {
+  const api = await passes(h, `?${new URLSearchParams(window)}`);
+  const tool = await toolPasses(mcp, window);
+  expect(tool.passes).toEqual(api.passes);
+  return api.passes.map((pass) => pass.ordinal);
+};
+
+// 12:00:01 with the fraction given.
+const atOneSecond = (fraction: string) => `2026-12-12T12:00:01${fraction}Z`;
+
+test('a pass window compares its bounds at the precision the caller wrote', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h);
+  await storePasses(h, [[1, '2026-12-12T12:00:01.000Z']]);
+  const read = (from: string, to: string) =>
+    ordinalsIn(h, mcp, { from: atOneSecond(from), to: atOneSecond(to) });
+
+  expect(await read('.000500', '.002')).toEqual([]);
+  expect(await read('', '.000500')).toEqual([1]);
+  // Finer than PostgreSQL holds: the stored instant is still before `from`.
+  expect(await read('.0000001', '.002')).toEqual([]);
+  expect(await read('', '.0000001')).toEqual([1]);
+});
+
+test('a pass window narrower than a millisecond returns the passes inside it', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h);
+  await storePasses(h, [
+    [1, '2026-12-12T12:00:01.000Z'],
+    [2, '2026-12-12T12:00:01.000500Z'],
+  ]);
+  const window = { from: '2026-12-12T12:00:01.000100Z', to: '2026-12-12T12:00:01.000900Z' };
+
+  expect(await ordinalsIn(h, mcp, window)).toEqual([2]);
+});
+
+test('a pass window includes from and excludes to, written with an offset', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h);
+  await storePasses(h, [
+    [1, '2026-12-12T12:00:00Z'],
+    [2, '2026-12-12T12:00:01Z'],
+  ]);
+  const window = { from: '2026-12-12T13:00:00+01:00', to: '2026-12-12T13:00:01+01:00' };
+
+  expect(await ordinalsIn(h, mcp, window)).toEqual([1]);
+});
+
+test('a pass window is at most 14 days at full precision', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h);
+  const from = '2026-12-01T00:00:00.000500Z';
+  const longest = { from, to: '2026-12-15T00:00:00.000500Z' };
+  const tooLong = { from, to: '2026-12-15T00:00:00.000501Z' };
+  const reason = 'Give a to later than from and at most 14 days after it.';
+
+  expect(await ordinalsIn(h, mcp, longest)).toEqual([]);
+  const api = await apiResponse(h, tooLong);
+  expect([api.status, await api.text()]).toEqual([400, reason]);
+  const tool = await callPasses(mcp, tooLong);
+  expect([tool.isError, textOf(tool)]).toEqual([true, reason]);
+});
+
+test('hub_refresh_passes states the window it applied, to the millisecond unless finer', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h);
+
+  expect(
+    await toolPasses(mcp, { from: '2026-12-12T13:00+01:00', to: '2026-12-12T13:00:00.5Z' }),
+  ).toMatchObject({ from: '2026-12-12T12:00:00.000Z', to: '2026-12-12T13:00:00.500Z' });
+  expect(
+    await toolPasses(mcp, {
+      from: '2026-12-12T13:00:00.0005+01:00',
+      to: '2026-12-12T13:00:00.1234561Z',
+    }),
+  ).toMatchObject({ from: '2026-12-12T12:00:00.000500Z', to: '2026-12-12T13:00:00.123457Z' });
+});
+
+test('a stored pass outside the window is not counted as skipped, and an absent one is', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h);
+  // The clock stepped back before ordinal 2 and forward again after it.
+  await storePasses(h, [
+    [1, '2026-12-12T12:00:01Z'],
+    [2, '2026-12-12T11:58:00Z'],
+    [3, '2026-12-12T12:00:03Z'],
+  ]);
+  const window = { from: '2026-12-12T12:00Z', to: '2026-12-12T13:00Z' };
+
+  expect(await ordinalsIn(h, mcp, window)).toEqual([1, 3]);
+  expect((await toolPasses(mcp, window)).summary.skippedOrdinals).toBe(0);
+  await h.db.sql`DELETE FROM scale_passes WHERE ordinal = 2`;
+  expect((await toolPasses(mcp, window)).summary.skippedOrdinals).toBe(1);
+});
+
+test('skipped ordinals are counted within each Hub run and summed', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h);
+  await storePasses(h, [
+    [1, '2026-12-12T12:00:01Z'],
+    [4, '2026-12-12T12:00:02Z'],
+    [2, '2026-12-12T12:00:03Z', OTHER_RUN],
+    [5, '2026-12-12T12:00:04Z', OTHER_RUN],
+  ]);
+
+  const read = await toolPasses(mcp, { from: '2026-12-12T12:00Z', to: '2026-12-12T13:00Z' });
+  expect(read.summary).toMatchObject({ hubRuns: 2, skippedOrdinals: 4 });
+});
+
+test('paging a pass window returns each pass once with one summary', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h);
+  // 450 passes a second apart; the clock was behind the window for every 100th.
+  await h.db.sql`INSERT INTO scale_passes
+    (hub_run, ordinal, finished_at, elapsed_ms, budget_ms, outcome, eligible, set_aside, pending_ranges)
+    SELECT ${RUN}::uuid, n,
+      '2026-12-12 12:00Z'::timestamptz + n * interval '1 second'
+        - CASE WHEN n % 100 = 0 THEN interval '1 hour' ELSE interval '0' END,
+      100, 10000, 'success', 0, 0, 0
+    FROM generate_series(1, 450) n`;
+  const window = { from: '2026-12-12T12:00Z', to: '2026-12-12T13:00Z' };
+
+  const first = await toolPasses(mcp, window);
+  const second = await toolPasses(mcp, { ...window, after: first.next ?? '' });
+  const third = await toolPasses(mcp, { ...window, after: second.next ?? '' });
+
+  expect(third.next).toBeNull();
+  expect([first, second, third].flatMap((page) => page.passes.map((p) => p.ordinal))).toEqual(
+    Array.from({ length: 450 }, (_, n) => n + 1).filter((n) => n % 100 !== 0),
+  );
+  expect([first, second, third].map((page) => page.omitted.passes)).toEqual([246, 46, 0]);
+  expect(first.summary).toMatchObject({ passes: 446, skippedOrdinals: 0 });
+  expect(second.summary).toEqual(first.summary);
+  expect(third.summary).toEqual(first.summary);
+});
+
+test('a 14-day window over 50,000 passes reads in under a second', async () => {
+  await using h = await startHub();
+  await using mcp = await connectTo(h);
+  // Ten Hub runs of 5,000 passes, 24 s apart, filling the retained 14 days.
+  await h.db.sql`INSERT INTO scale_passes
+    (hub_run, ordinal, finished_at, elapsed_ms, budget_ms, outcome, eligible, set_aside, pending_ranges)
+    SELECT md5((n / 5000)::text)::uuid, n % 5000,
+      '2026-12-01Z'::timestamptz + n * interval '24 seconds', 100, 10000, 'success', 0, 0, 0
+    FROM generate_series(0, 49999) n`;
+  await h.db.sql`ANALYZE scale_passes`;
+  const window = { from: '2026-12-01T00:00Z', to: '2026-12-15T00:00Z' };
+
+  const start = performance.now();
+  const read = await toolPasses(mcp, window);
+  const elapsed = performance.now() - start;
+
+  expect(read.summary).toMatchObject({ hubRuns: 10, passes: 50_000, skippedOrdinals: 0 });
+  expect(elapsed).toBeLessThan(1000);
+}, 30_000);

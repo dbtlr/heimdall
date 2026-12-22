@@ -1,0 +1,1 @@
+- **Refresh pass windows are exact** (HMD-419). `GET /api/v1/statistics/passes` and `hub_refresh_passes` honor fractional digits in `from` and `to`, so a window never returns a pass that finished just before `from`. `skippedOrdinals` counts only ordinals that no stored pass has, so a pass that finished outside the window, as can happen after a clock step, is not counted as lost.
