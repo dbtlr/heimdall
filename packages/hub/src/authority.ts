@@ -4,8 +4,12 @@ import type { ClientGrant, OperatorCaller } from '@heimdall/schema';
 // approved device holds none, because it needs none.
 export type Caller = { actor: OperatorCaller; grants: readonly ClientGrant[] };
 
+// The one change an approved device cannot make. A configuration document's
+// manager needs a name that stays the same, and a device can be renamed.
+export const CLIENTS_ONLY: ClientGrant = 'configuration_document';
+
 // Whether `caller` may make a change that `grant` allows: an approved device,
-// every one there is; a client, only with that grant. A null grant is a change
+// every one but that; a client, only with that grant. A null grant is a change
 // no grant allows, which leaves it to approved devices.
 export const mayPerform = ({ actor, grants }: Caller, grant: ClientGrant | null): boolean =>
-  actor.kind === 'device' || (grant !== null && grants.includes(grant));
+  actor.kind === 'device' ? grant !== CLIENTS_ONLY : grant !== null && grants.includes(grant);

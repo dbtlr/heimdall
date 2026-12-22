@@ -6,13 +6,14 @@ description: "Choose an integration for recording installations, reading dashboa
 
 A provisioner can be a deployment tool, an installation script, or a person. You can monitor Vitals and capture Sessions without a provisioner. Add records when you want Heimdall to check what you installed.
 
-## Send information to a Collector
+## Provision a System or the Hub
 
 | Goal | Guide |
 | --- | --- |
 | Show an installed version and check whether its Service runs | [Record an Application and a Service](provision.md) |
 | Detect changed or missing files | [Record files for Drift checks](provision.md#check-files-for-drift) |
 | See whether a backup finished or missed its schedule | [Report job runs](jobs.md) |
+| Set starting values or lock limits on the Hub | [Apply Hub settings](provision.md#apply-hub-settings) |
 | Use Fleet to install and operate Heimdall | [Running Heimdall with Fleet](../fleet.md) |
 
 Heimdall compares a record with what the Collector observes on that System. Your provisioner can compare its own declarations with the records in the dashboard API. Heimdall never stores those declarations.

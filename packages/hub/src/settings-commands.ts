@@ -1,11 +1,29 @@
 import { escapeControlCharacters } from '@loomcli/core';
 import type { ActionHandler } from '@loomcli/core';
+import { confirm } from '@loomcli/prompts';
+import type { SQL } from 'bun';
 
-import type { settingsExport, settingsSet, settingsShow } from './application.ts';
+import type {
+  settingsApply,
+  settingsExport,
+  settingsRelease,
+  settingsSet,
+  settingsShow,
+} from './application.ts';
 import { CLI_ACTOR } from './change-records.ts';
 import { withDatabase } from './commands.ts';
-import { LIMITS_AREA, tablesOf } from './limit-settings.ts';
-import { changeSettings, readNewestSettings, readSettingsVersion } from './stored-settings.ts';
+import { readDocument } from './document-file.ts';
+import type { PlannedSetting } from './document-plan.ts';
+import { describeError } from './errors.ts';
+import { documentLimits, LIMITS_AREA, tablesOf } from './limit-settings.ts';
+import {
+  applyDocument,
+  changeSettings,
+  describeLock,
+  readNewestSettings,
+  readSettingsVersion,
+  releaseSetting,
+} from './stored-settings.ts';
 import type { SettingEdit, StoredSetting } from './stored-settings.ts';
 
 // What a command says when it was the one to import `[conditions]`.
@@ -162,32 +180,194 @@ export const settingsSetAction: ActionHandler<typeof settingsSet> = async ({
     out.fatal(`Give a value for ${limit}, or --clear to clear it.`);
   }
   const system = options.system ?? null;
-  const result = await withDatabase(options.database, { out, signal, style }, (sql) =>
-    sql.begin(async (tx) => {
-      // The first change imports the startup values, so it must know them: the
-      // Hub can have them in a file that this command did not read.
-      const { version } = await readSettingsVersion(tx, LIMITS_AREA.name);
-      if (version === 0 && provided.config.conditions === undefined) {
-        throw new Error(
-          'Nothing changed. This command found no [conditions] section, and the Hub may have one to import from another file. Start the Hub once, or name its file with --config.',
-        );
-      }
-      return changeSettings(tx, LIMITS_AREA, {
+  const { imported, result } = await withDatabase(options.database, { out, signal, style }, (sql) =>
+    sql.begin(async (tx) => ({
+      imported: await requireStartupValues(tx, provided.config),
+      result: await changeSettings(tx, LIMITS_AREA, {
         actor: CLI_ACTOR,
         edits: [{ field: limit, system, value: value ?? null }],
         now: Date.now(),
         operation: 'change_condition_limits',
         section: provided.config.conditions,
-      });
-    }),
+      }),
+    })),
   );
+  // The import stands even when the change is refused, so it is said first.
+  if (imported) {
+    await out.warn(IMPORTED);
+  }
+  const nothing = imported ? 'Nothing else changed.' : 'Nothing changed.';
   if (result.kind === 'invalid') {
-    out.fatal(`Nothing changed. ${result.reason}`);
+    out.fatal(`${nothing} ${result.reason}`);
+  } else if (result.kind === 'locked') {
+    out.fatal(
+      style.escape(
+        `${nothing} ${result.reason} Change it in that manager's configuration document, or end the lock with heimdall-hub settings release.`,
+      ),
+    );
   } else if (result.kind === 'stored' && result.change === null) {
-    await out.print(`Nothing changed. ${limit} already has that value.`);
+    await out.print(`${nothing} ${limit} already has that value.`);
   } else {
     await out.print(
       `Stored version ${String(result.version)} of the Condition limits. A running Hub uses it within seconds.`,
     );
+  }
+};
+
+const whose = ({ field, system }: { field: string; system: string | null }) =>
+  `${field} for ${system ?? 'the fleet default'}`;
+
+// What became of a setting, by why the document left it.
+const leftText = ({ left, manager }: PlannedSetting): string => {
+  if (left === null) {
+    return 'applied';
+  }
+  const words = {
+    cleared: 'left, because it was cleared',
+    edited: 'left, because it was edited',
+    equal: 'unchanged',
+    imported: 'left, because it was imported from startup configuration',
+    locked: `left, because ${manager ?? 'another manager'} manages it`,
+    other_manager: "left, because it is another manager's initial value",
+  };
+  return words[left];
+};
+
+const plannedLine = (setting: PlannedSetting): string => {
+  const { manager, origin, value } = setting;
+  const held = manager === null ? origin : `${origin}, managed by ${manager}`;
+  const now = value === null ? 'has no value' : `= ${JSON.stringify(value)}`;
+  return `  ${whose(setting)} ${now} (${held}): ${leftText(setting)}`;
+};
+
+// The first change imports the startup values, so it must know them: the Hub
+// can have them in a file that this command did not read. Answers whether this
+// change is the one that imports them, which holds even when it is then refused.
+const requireStartupValues = async (
+  tx: SQL,
+  config: { conditions?: unknown },
+): Promise<boolean> => {
+  const { version } = await readSettingsVersion(tx, LIMITS_AREA.name);
+  if (version === 0 && config.conditions === undefined) {
+    throw new Error(
+      'Nothing changed. This command found no [conditions] section, and the Hub may have one to import from another file. Start the Hub once, or name its file with --config.',
+    );
+  }
+  return version === 0;
+};
+
+// `heimdall-hub settings apply <file> --manager <name>`: applies a configuration
+// document as the operator API does for a client of that name, and says what
+// became of each setting. The running Hub picks it up.
+export const settingsApplyAction: ActionHandler<typeof settingsApply> = async ({
+  args,
+  options,
+  out,
+  provided,
+  signal,
+  style,
+}) => {
+  const clean = (message: string) => style.escape(escapeControlCharacters(message));
+  const { manager } = options;
+  // A document that cannot be read stops the command before it touches the database.
+  const document = await readDocument(args.file).catch((error: unknown) =>
+    out.fatal(clean(describeError(error))),
+  );
+  const { imported, result, state } = await withDatabase(
+    options.database,
+    { out, signal, style },
+    async (sql) => ({
+      ...(await sql.begin(async (tx) => ({
+        imported: await requireStartupValues(tx, provided.config),
+        result: await applyDocument(tx, LIMITS_AREA, {
+          actor: CLI_ACTOR,
+          document: documentLimits(document),
+          manager,
+          now: Date.now(),
+          section: provided.config.conditions,
+        }),
+      }))),
+      state: await readSettingsVersion(sql, LIMITS_AREA.name),
+    }),
+  );
+  // The import stands even when the document is refused, so it is said first.
+  if (imported) {
+    await out.warn(IMPORTED);
+  }
+  const nothing = imported ? 'Nothing else changed.' : 'Nothing changed.';
+  if (result.kind === 'invalid') {
+    const reasons = result.problems.map((problem) => LIMITS_AREA.explain([problem]));
+    out.fatal(clean(`${nothing} ${reasons.join(' ')}`));
+  } else if (result.kind === 'locked') {
+    out.fatal(clean(`${nothing} ${result.locked.map(describeLock).join(' ')}`));
+  } else {
+    const lines = [
+      result.change === null
+        ? `The configuration document of ${manager} changed nothing.`
+        : `Applied the configuration document of ${manager}.`,
+      ...result.settings.map(plannedLine),
+      ...result.released.map((setting) => `  ${whose(setting)}: released`),
+      `Condition limits. ${versionText(state)}`,
+    ];
+    for (const line of lines) {
+      // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
+      await out.print(clean(line));
+    }
+  }
+};
+
+// `heimdall-hub settings release <limit>`: ends the lock a manager holds on one
+// setting, after a confirmation. It releases only what it showed: a change made
+// meanwhile refuses it.
+export const settingsReleaseAction: ActionHandler<typeof settingsRelease> = async (context) => {
+  const { args, options, out, signal, style } = context;
+  const clean = (message: string) => style.escape(escapeControlCharacters(message));
+  const target = { field: args.limit, system: options.system ?? null };
+  const { settings, version } = await withDatabase(
+    options.database,
+    { out, signal, style },
+    // Without a section it imports nothing, and nothing is locked before the import.
+    (sql) => readNewestSettings(sql, LIMITS_AREA, { now: Date.now(), section: undefined }),
+  );
+  const held = settings.find(
+    ({ field, system }) => field === target.field && system === target.system,
+  );
+  if (held === undefined || held.manager === null) {
+    await out.print(`Nothing changed. No manager holds ${whose(target)}.`);
+    return;
+  }
+  const { manager } = held;
+  for (const line of [
+    `${whose(target)} = ${String(held.value)} is managed by ${manager}.`,
+    'Releasing it lets others change it again. It keeps its value and its origin.',
+    `If the next configuration document of ${manager} still manages it, that document locks it again.`,
+  ]) {
+    // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
+    await out.print(clean(line));
+  }
+  const isSure = await confirm(context, {
+    default: false,
+    message: 'Release this lock?',
+    option: 'yes',
+    skipIfSupplied: true,
+  });
+  if (!isSure) {
+    await out.print('Nothing changed.');
+    return;
+  }
+  const result = await withDatabase(options.database, { out, signal, style }, (sql) =>
+    sql.begin((tx) =>
+      releaseSetting(tx, LIMITS_AREA, {
+        ...target,
+        actor: CLI_ACTOR,
+        now: Date.now(),
+        readVersion: version,
+      }),
+    ),
+  );
+  if (result.kind === 'stale') {
+    out.fatal('Nothing changed. The Condition limits changed meanwhile. Run the command again.');
+  } else {
+    await out.print(clean(`Released ${whose(target)} from ${manager}.`));
   }
 };

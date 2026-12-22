@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test';
 
 import {
   appliedSettings,
+  applyDocument,
   changeSettings,
+  documentLimits,
   hubStatusRecorder,
   LIMITS_AREA,
   NOW,
@@ -134,6 +136,29 @@ test('a fleet default and a System that sets its own read apart from what is inh
   expect(
     await readHubSettings(h.db.sql, { now: NOW, query: { system: 'nowhere-1' } }),
   ).toBeUndefined();
+});
+
+test('a managed limit reads with its manager, and an initial one with the manager it came from', async () => {
+  await using h = await startHub();
+  await started(h);
+  const document = {
+    initial: { conditions: { disk: { note: 60 } } },
+    managed: { conditions: { disk: { alert: 92 } } },
+  };
+  await h.db.sql.begin((tx) =>
+    applyDocument(tx, LIMITS_AREA, {
+      actor: { id: null, kind: 'cli', name: null },
+      document: documentLimits(document),
+      manager: 'fleet-1',
+      now: NOW,
+      section: undefined,
+    }),
+  );
+  const setBy = { id: null, kind: 'cli', name: 'fleet-1' };
+  expect((await read(h)).conditionLimits.fleet.stored).toMatchObject([
+    { field: 'disk.alert', manager: 'fleet-1', origin: 'set', setBy },
+    { field: 'disk.note', manager: null, origin: 'initial', setBy },
+  ]);
 });
 
 test('an older Hub that recorded nothing it applied reads every source as Unknown', async () => {

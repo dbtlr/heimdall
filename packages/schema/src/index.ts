@@ -9,6 +9,8 @@ export {
   OLD_EVIDENCE_MS,
 } from './conditions.ts';
 export type { ConditionLevel, ConditionLimitSet, ConditionTransition } from './conditions.ts';
+export { ConfigurationDocumentSchema } from './configuration-document.ts';
+export type { ConfigurationDocument } from './configuration-document.ts';
 export { CONDITION_KIND_NAMES, conditionSubject, updateManagerName } from './condition-names.ts';
 export type { ConditionKind } from './condition-names.ts';
 export { DURATION_HELP, MAX_DURATION_MS, parseDuration } from './duration.ts';
@@ -304,9 +306,13 @@ export {
   ClientGrantSchema,
   ConditionLimitsChangedSchema,
   DeliveryTestedSchema,
+  DocumentAppliedSchema,
+  DocumentSettingSchema,
   InvalidSettingsSchema,
   IssuePairingCodeInputSchema,
   LimitProblemSchema,
+  LockedSettingSchema,
+  LockedSettingsSchema,
   MAX_OPERATOR_BYTES,
   OPERATOR_ID,
   OPERATOR_PATH,
@@ -316,6 +322,7 @@ export {
   ClientChangedSchema,
   ClientTokenSchema,
   DeviceChangedSchema,
+  ReleaseSettingInputSchema,
   RemovedSchema,
   OperatorSelfSchema,
   OperatorSilenceSchema,
@@ -323,6 +330,7 @@ export {
   PairingCodeWithdrawnSchema,
   readDisplayName,
   SetSilenceInputSchema,
+  SettingReleasedSchema,
   SilenceClearedSchema,
   SilenceSetSchema,
   SilenceSetterSchema,
@@ -337,12 +345,17 @@ export type {
   ChangeRecord,
   ClientGrant,
   ConditionLimitsChanged,
+  DocumentApplied,
+  DocumentSetting,
   LimitProblem,
+  LockedSetting,
   OperatorCaller,
   OperatorError,
   OperatorErrorCode,
   OperatorSelf,
   OperatorSilence,
   PairingCodeIssued,
+  ReleaseSettingInput,
+  SettingReleased,
   SilenceSetter,
 } from './operator.ts';

@@ -155,6 +155,7 @@ test('a client with every grant is refused each change for devices only, counted
   const routes = {
     create_client: ['POST', '/clients'],
     issue_approval_code: ['POST', '/approval-codes'],
+    release_setting: ['POST', '/setting-releases'],
     rename_device: ['PUT', `/devices/${w.desk.id}/name`],
     replace_client_token: ['POST', `/clients/${agent.id}/token`],
     revoke_client: ['DELETE', `/clients/${other.id}`],

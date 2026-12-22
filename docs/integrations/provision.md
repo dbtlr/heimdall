@@ -1,5 +1,5 @@
 ---
-description: "Record an installed Application, monitor its Service, check files for Drift, and remove obsolete records."
+description: "Record an installed Application, monitor its Service, check files for Drift, remove obsolete records, and apply Hub settings from a configuration document."
 ---
 
 # Record an Application and a Service
@@ -98,9 +98,106 @@ If the record is already absent, the command succeeds and prints `No service web
 
 ## Let a provisioner change the Hub
 
-Recording needs no token of its own, because the local Collector sends the records. To let a provisioner change what the Hub holds, [set up a client](clients.md) for it. The provisioner calls the Hub’s [operator API](../reference/http.md#operator-api) directly with that client’s token. With the matching grants, it can [silence a System’s alerts](clients.md#silence-a-system-during-maintenance), [test alert delivery](clients.md#test-alert-delivery), [issue and withdraw Pairing codes](clients.md#pair-a-system-while-you-provision-it), and [unpair a System](clients.md#unpair-a-system-you-retire).
+Recording needs no token of its own, because the local Collector sends the records. To let a provisioner change what the Hub holds, [set up a client](clients.md) for it. The provisioner calls the Hub’s [operator API](../reference/http.md#operator-api) directly with that client’s token. With the matching grants, it can [silence a System’s alerts](clients.md#silence-a-system-during-maintenance), [test alert delivery](clients.md#test-alert-delivery), [issue and withdraw Pairing codes](clients.md#pair-a-system-while-you-provision-it), [unpair a System](clients.md#unpair-a-system-you-retire), and [apply Hub settings](#apply-hub-settings).
 
 Store the token with your provisioner’s other secrets, never in its declarations. A Collector’s token does not work here, and a client’s token cannot send Reports.
+
+## Apply Hub settings
+
+A **configuration document** states the [Hub settings](../glossary.md#hub-settings) your provisioner wants. It covers Condition limits. The Hub applies the whole document or refuses it, and the running Hub needs no restart.
+
+Choose a part for each limit.
+
+| You want | Part | What happens |
+| --- | --- | --- |
+| A starting value that an operator can change | `initial` | It applies if nobody ever set the limit. It never replaces an edit. |
+| A value that only your provisioner changes | `managed` | It replaces the stored value and **locks the limit**. Every other caller is refused, and the refusal names your provisioner. |
+
+**A document states everything you manage.** If you leave out a limit that you managed before, the Hub releases it and keeps its value.
+
+These steps run on the Hub’s System, as the account that runs the Hub. Start the Hub once before the first document, so that it has [imported `[conditions]`](../reference/configuration.md#where-conditions-in-hubtoml-applies).
+
+1. Save this document as `heimdall-settings.toml`. The tables are those of `[conditions]`, below the part’s name.
+
+   ```toml
+   [initial.conditions.disk]
+   alert = 92
+
+   [managed.conditions.cpu]
+   percent = 85
+
+   [managed.conditions.systems.server-1.disk]
+   alert = 95
+   ```
+
+2. Apply it under a name for your provisioner. Use the same name every time, because that name holds the locks.
+
+   ```sh
+   heimdall-hub settings apply heimdall-settings.toml --manager deploy-agent
+   ```
+
+   **Expected output**, where the versions vary
+
+   ```text
+   Applied the configuration document of deploy-agent.
+     disk.alert for the fleet default = 92 (initial): applied
+     cpu.percent for the fleet default = 85 (set, managed by deploy-agent): applied
+     disk.alert for server-1 = 95 (set, managed by deploy-agent): applied
+   Condition limits. Version 2 is stored and pending. The Hub last recorded that it uses version 1.
+   ```
+
+3. After a few seconds, check that the Hub uses them with `heimdall-hub settings show`.
+
+Apply the document on every run of your provisioner. An unchanged document changes nothing. If an operator raised the disk alert to 94 meanwhile, the next run leaves it and says so.
+
+```text
+  disk.alert for the fleet default = 94 (set): left, because it was edited
+```
+
+If the command exits with 1, no setting changed. A command that runs before the Hub’s first start still imports `[conditions]` from the configuration file that it found, and says so.
+
+| The error says | What to do |
+| --- | --- |
+| `is managed by` another name | Leave that limit out of your document, or have an operator [release it](../hub/README.md#release-a-managed-limit). |
+| One limit `must be above` another | Two limits conflict, perhaps with one that a System sets for itself. Correct the document or that System’s limit. |
+| `not a setting` | The document has a key this Hub version does not know. Check the [format](../reference/configuration.md#configuration-document). |
+
+### Apply it from another System
+
+A client with the `configuration_document` [grant](clients.md#create-a-client) sends the same document to the Hub as JSON. The client’s name is the manager. A client named `deploy-agent` and `--manager deploy-agent` are one manager, so either can change what the other locked. Use the `client.header` file from [Check the token](clients.md#check-the-token), and replace the address with your Hub’s.
+
+```sh
+curl -sS -X PUT -H @client.header -H 'content-type: application/json' \
+  -d '{"initial":{"conditions":{"disk":{"alert":92}}},"managed":{"conditions":{"cpu":{"percent":85}}}}' \
+  http://127.0.0.1:8080/api/v1/operator/configuration-document
+```
+
+This excerpt from an HTTP 200 response omits `change` and the second setting. `active` is true once the running Hub uses the result.
+
+```json
+{
+  "manager": "deploy-agent",
+  "conditions": {
+    "version": 3,
+    "active": true,
+    "problem": null,
+    "settings": [
+      {
+        "system": null,
+        "field": "disk.alert",
+        "value": 92,
+        "origin": "initial",
+        "manager": null,
+        "changed": false,
+        "left": "equal"
+      }
+    ],
+    "released": [{ "system": "server-1", "field": "disk.alert" }]
+  }
+}
+```
+
+**This smaller document releases the limit of `server-1`**, because it no longer names it. The answer lists it under `released`. See the [configuration document endpoint](../reference/http.md#configuration-document-endpoint) for each field and refusal.
 
 ## If a record is missing
 

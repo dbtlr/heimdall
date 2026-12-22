@@ -19,6 +19,7 @@ import {
   CollectorsReadSchema,
   ConditionLimitsChangedSchema,
   DeliveryTestedSchema,
+  DocumentAppliedSchema,
   FleetHealthReadSchema,
   OPERATOR_PATH,
   PairingCodeIssuedSchema,
@@ -385,5 +386,32 @@ test('a client with the condition_limits grant changes limits, and a refusal nam
   expect(await failureOf(set(1, 95, null, 'disk.alert'))).toMatchObject({
     code: 'stale_version',
     storedVersion: 2,
+  });
+});
+
+test('a client applies a configuration document as its manager, whose lock then refuses the limits tool by name', async () => {
+  await using h = await startHub();
+  await using hub = serveHub((request) => h.hub.fetch(request));
+  await h.limits.start();
+  const fleet = await createAgent(h, 'fleet-1', ['configuration_document']);
+  const agent = await createAgent(h, 'agent', ['condition_limits']);
+  await using asFleet = await connectAs(h, hub.url, fleet.token);
+  await using asAgent = await connectAs(h, hub.url, agent.token);
+  const document = { managed: { conditions: { disk: { alert: 92 } } } };
+
+  expect(
+    await failureOf(call(asAgent.client, 'apply_configuration_document', document)),
+  ).toMatchObject({ code: 'forbidden' });
+  const result = await call(asFleet.client, 'apply_configuration_document', document);
+  expect(DocumentAppliedSchema.parse(result.structuredContent)).toMatchObject({
+    conditions: { settings: [{ changed: true, manager: 'fleet-1', value: 92 }], version: 2 },
+    manager: 'fleet-1',
+  });
+  const edits = [{ field: 'disk.alert', system: null, value: 93 }];
+  expect(
+    await failureOf(call(asAgent.client, 'change_condition_limits', { edits, version: 2 })),
+  ).toMatchObject({
+    code: 'locked',
+    locked: [{ field: 'disk.alert', manager: 'fleet-1', system: null }],
   });
 });

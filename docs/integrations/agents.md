@@ -18,7 +18,7 @@ flowchart TD
     H -->|Sends the test message| N[ntfy]
 ```
 
-Every tool only reads, except `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, `unpair_system`, and `change_condition_limits`. The Hub decides whether the agent may use those seven. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
+Every tool only reads, except `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, `unpair_system`, `change_condition_limits`, and `apply_configuration_document`. The Hub decides whether the agent may use those eight. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
 
 ## Before you start
 
@@ -60,7 +60,8 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
       { "name": "issue_pairing_code" },
       { "name": "withdraw_pairing_code" },
       { "name": "unpair_system" },
-      { "name": "change_condition_limits" }
+      { "name": "change_condition_limits" },
+      { "name": "apply_configuration_document" }
     ]
   },
   "jsonrpc": "2.0",
@@ -266,9 +267,12 @@ The Hub judges Conditions by these limits, for the whole fleet or for one System
 | --- | --- |
 | `invalid_settings` | Nothing changed. `problems` names each System and the limits that conflict. Change both in one call. |
 | `stale_version` | Nothing changed. Somebody changed a limit first. Read `hub_settings` again. |
+| `locked` | Nothing changed. `locked` names each limit and the manager that holds it. Change it through that manager, or [release it](../hub/README.md#release-a-managed-limit). |
 | `forbidden` | Grant `condition_limits` to this client on the **Access** page. |
 
 The other errors are those of a [silence](#silence-alerts-during-maintenance). Read `hub_settings` after an unknown outcome.
+
+An agent that acts as your provisioner can use `apply_configuration_document` with the `configuration_document` grant. **It locks every limit in the managed part under the client’s name**, and releases those it managed before and leaves out. See [what a document does](provision.md#apply-hub-settings).
 
 ## Investigate one System
 

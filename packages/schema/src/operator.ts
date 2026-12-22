@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { LIMIT_FIELDS } from './conditions.ts';
 import { DURATION_HELP, parseDuration } from './duration.ts';
 import { SYSTEM_NAME } from './report.ts';
+import { SettingOriginSchema } from './setting-origin.ts';
 
 // The operator API's wire contract, which the Hub serves and the dashboard
 // forwards (docs/reference/http.md#operator-api).
@@ -25,6 +26,7 @@ export const OperatorErrorCodeSchema = z.enum([
   'invalid_name',
   'invalid_request',
   'invalid_settings',
+  'locked',
   'name_taken',
   'not_found',
   'stale_version',
@@ -61,6 +63,7 @@ export const CLIENT_GRANTS = [
   'pairing_codes',
   'unpair',
   'condition_limits',
+  'configuration_document',
 ] as const;
 export const ClientGrantSchema = z.enum(CLIENT_GRANTS);
 export type ClientGrant = z.infer<typeof ClientGrantSchema>;
@@ -284,7 +287,68 @@ export const LimitProblemSchema = z.discriminatedUnion('kind', [
 ]);
 export type LimitProblem = z.infer<typeof LimitProblemSchema>;
 
-// The fields those refusals add: `problems` with `invalid_settings`, and the
-// version now stored with `stale_version`.
+// One setting that a manager holds, so the caller cannot change it. The manager
+// can be the caller's own name. A null system is the fleet default.
+export const LockedSettingSchema = z.object({
+  field: z.string(),
+  manager: z.string(),
+  system: z.string().nullable(),
+});
+export type LockedSetting = z.infer<typeof LockedSettingSchema>;
+
+// The fields those refusals add: `problems` with `invalid_settings`, the settings
+// in the way with `locked`, and the version now stored with `stale_version`.
 export const InvalidSettingsSchema = z.object({ problems: z.array(LimitProblemSchema) });
+export const LockedSettingsSchema = z.object({ locked: z.array(LockedSettingSchema) });
 export const StaleVersionSchema = z.object({ storedVersion: z.int() });
+
+// What became of one setting that a configuration document names, as it is
+// stored after it. `changed` is whether the document set or locked it, and `left`
+// why it did neither:
+// - cleared: somebody cleared it.
+// - edited: somebody set it.
+// - equal: it already had the value, and the lock if the document manages it.
+// - imported: it came from startup configuration.
+// - locked: another manager holds it.
+// - other_manager: it is another manager's initial value.
+export const DocumentSettingSchema = z.object({
+  changed: z.boolean(),
+  field: z.string(),
+  left: z.enum(['cleared', 'edited', 'equal', 'imported', 'locked', 'other_manager']).nullable(),
+  // Who has locked it, whatever its origin.
+  manager: z.string().nullable(),
+  origin: SettingOriginSchema,
+  system: z.string().nullable(),
+  value: z.number().nullable(),
+});
+export type DocumentSetting = z.infer<typeof DocumentSettingSchema>;
+
+const SettingNameSchema = DocumentSettingSchema.pick({ field: true, system: true });
+
+// The answer to applying a configuration document, with a section for each area
+// of Hub settings, as the document has. `released` is what `manager` held before
+// and the document leaves out.
+export const DocumentAppliedSchema = z.object({
+  change: ChangeRecordSchema.nullable(),
+  conditions: ConditionLimitsChangedSchema.shape.conditionLimits.extend({
+    released: z.array(SettingNameSchema),
+    settings: z.array(DocumentSettingSchema),
+  }),
+  manager: z.string(),
+});
+export type DocumentApplied = z.infer<typeof DocumentAppliedSchema>;
+
+// What releasing one lock takes, and its answer. It names the version it was read
+// at, so a late repeat never ends a lock that was taken since.
+export const ReleaseSettingInputSchema = z.strictObject({
+  area: z.literal('conditions'),
+  field: z.enum(LIMIT_FIELDS),
+  system: z.string().regex(SYSTEM_NAME).nullable(),
+  version: z.int().nonnegative(),
+});
+export type ReleaseSettingInput = z.infer<typeof ReleaseSettingInputSchema>;
+export const SettingReleasedSchema = z.object({
+  change: ChangeRecordSchema.nullable(),
+  conditions: ConditionLimitsChangedSchema.shape.conditionLimits,
+});
+export type SettingReleased = z.infer<typeof SettingReleasedSchema>;
