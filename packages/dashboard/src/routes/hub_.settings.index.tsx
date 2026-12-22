@@ -8,7 +8,7 @@ import { settingsSearch } from '../server/hub-settings-search.ts';
 
 export const Route = createFileRoute('/hub_/settings/')({
   component: HubSettings,
-  loader: keepReadings(async ({ deps }: { deps: ReturnType<typeof settingsSearch> }) => {
+  loader: keepReadings(async ({ deps }: { deps: { system?: string } }) => {
     const page = await getHubSettings({ data: deps });
     if (page === undefined) {
       // oxlint-disable-next-line typescript/only-throw-error -- the router's notFound is thrown by design.
@@ -16,11 +16,12 @@ export const Route = createFileRoute('/hub_/settings/')({
     }
     return page;
   }),
-  loaderDeps: ({ search }) => search,
+  // Which row is open changes nothing that is read.
+  loaderDeps: ({ search: { system } }) => (system === undefined ? {} : { system }),
   validateSearch: settingsSearch,
 });
 
-// Hub settings with no section chosen: every section on desktop, the list of
+// Hub settings with no section chosen: the first section on desktop, the list of
 // sections on a phone.
 function HubSettings() {
   return (

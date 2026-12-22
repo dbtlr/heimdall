@@ -97,6 +97,7 @@ export type Sent<T> =
   | { answer: T; kind: 'done' }
   | {
       code: OperatorErrorCode | 'other';
+      details?: Readonly<Record<string, unknown>>;
       error: string;
       kind: 'refused';
       retryAfterS: number | undefined;
@@ -174,8 +175,12 @@ const sentFrom = <T>(answer: Answer | undefined, answers: z.ZodType<T>): Sent<T>
   }
   const code = OperatorErrorCodeSchema.safeParse(field(body, 'code')).data ?? 'other';
   const retryAfter = response.headers.get('retry-after');
+  const details = Object.fromEntries(
+    Object.entries(Object(body)).filter(([key]) => key !== 'code' && key !== 'error'),
+  );
   return {
     code,
+    ...(Object.keys(details).length > 0 && { details }),
     error: (code === 'other' ? undefined : WORDS[code]) ?? error,
     kind: 'refused',
     retryAfterS: retryAfter === null ? undefined : Number(retryAfter),

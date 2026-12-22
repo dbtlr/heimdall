@@ -412,6 +412,15 @@ test('a client applies a configuration document as its manager, whose lock then 
     await failureOf(call(asAgent.client, 'change_condition_limits', { edits, version: 2 })),
   ).toMatchObject({
     code: 'locked',
+    error: 'disk.alert for the fleet default is managed by fleet-1.',
     locked: [{ field: 'disk.alert', manager: 'fleet-1', system: null }],
   });
+  const beside = [{ field: 'disk.note', system: null, value: 60 }];
+  const changed = await call(asAgent.client, 'change_condition_limits', {
+    edits: beside,
+    version: 2,
+  });
+  expect(
+    ConditionLimitsChangedSchema.parse(changed.structuredContent).conditionLimits,
+  ).toMatchObject({ version: 3 });
 });

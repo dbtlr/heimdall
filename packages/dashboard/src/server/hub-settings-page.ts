@@ -1,0 +1,85 @@
+import { StoredLimitSchema } from '@heimdall/schema';
+import type { HubSettingsRead, StoredLimit } from '@heimdall/schema';
+import type { SQL } from 'bun';
+
+import { readHubSettings } from './hub-settings.ts';
+
+// A limit somebody cleared: who and when. The settings answer leaves it out, since
+// a cleared limit holds nothing.
+export type ClearedLimit = Pick<StoredLimit, 'field' | 'setAt' | 'setBy'> & {
+  system: string | null;
+};
+
+export type HubSettingsPage = {
+  cleared: ClearedLimit[];
+  paired: string[];
+  // Every System that sets limits of its own is in it, past the cap of an agent's
+  // answer: a draft of the fleet default is judged against each. `system` only
+  // narrows what the page shows.
+  read: HubSettingsRead;
+  // Every System the limits picker offers: each paired System and each that
+  // has limits of its own.
+  systems: string[];
+};
+
+const SettersSchema = StoredLimitSchema.pick({ field: true, setAt: true, setBy: true });
+
+const readCleared = async (sql: SQL): Promise<ClearedLimit[]> => {
+  const [held]: { present: boolean }[] =
+    await sql`SELECT to_regclass('hub_settings') IS NOT NULL AS present`;
+  if (held?.present !== true) {
+    return [];
+  }
+  const rows: {
+    actor_id: string | null;
+    actor_kind: string | null;
+    actor_name: string | null;
+    field: string;
+    set_at: Date;
+    system: string;
+  }[] = await sql`
+    SELECT s.system, s.field, s.set_at, s.actor_kind, s.actor_id,
+      coalesce(d.name, s.actor_name) AS actor_name
+    FROM hub_settings s
+    LEFT JOIN approved_devices d ON s.actor_kind = 'device' AND d.id::text = s.actor_id
+    WHERE s.area = 'conditions' AND s.value IS NULL ORDER BY s.system, s.field`;
+  return rows.flatMap((row) => {
+    const { data } = SettersSchema.safeParse({
+      field: row.field,
+      setAt: row.set_at.toISOString(),
+      setBy:
+        row.actor_kind === null
+          ? null
+          : { id: row.actor_id, kind: row.actor_kind, name: row.actor_name },
+    });
+    return data === undefined ? [] : [{ ...data, system: row.system === '' ? null : row.system }];
+  });
+};
+
+// What the Hub settings page shows at `now`. Undefined when `system` names one
+// that is neither paired nor given limits of its own.
+export const readHubSettingsPage = async (
+  sql: SQL,
+  { now, system }: { now: number; system: string | undefined },
+): Promise<HubSettingsPage | undefined> => {
+  const read = await readHubSettings(sql, {
+    maxSystems: Number.POSITIVE_INFINITY,
+    now,
+    query: {},
+  });
+  if (read === undefined) {
+    return undefined;
+  }
+  const rows: { system: string }[] = await sql`SELECT system FROM paired_systems ORDER BY system`;
+  const paired = rows.map((row) => row.system);
+  const own = read.conditionLimits.systems.map((each) => each.system);
+  const systems = [...new Set([...paired, ...own])].toSorted();
+  return system !== undefined && !systems.includes(system)
+    ? undefined
+    : {
+        cleared: await readCleared(sql),
+        paired,
+        read: { ...read, system: system ?? null },
+        systems,
+      };
+};

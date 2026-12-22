@@ -9,6 +9,7 @@ The Hub stores these limits in its database and applies a change while it runs. 
 | From | How |
 | --- | --- |
 | The Hub’s System | `heimdall-hub settings set`, as below |
+| An approved browser | [Change it on **Hub settings**](../dashboard/change-a-limit.md) |
 | A coding agent | [Grant it `condition_limits`](../integrations/agents.md#change-condition-limits) and ask it |
 | A provisioner | [Apply a configuration document](../integrations/provision.md#apply-hub-settings) |
 

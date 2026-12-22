@@ -8,6 +8,7 @@ import type {
 } from '@heimdall/schema';
 
 import { limitChains, sectionMarks, SOURCE_WORDS } from './hub-settings.ts';
+import { limitKindOf } from './limit-kinds.ts';
 
 const BUILTIN: ConditionLimitSet = {
   clock: { alert: 300, hysteresis: 5, note: 30, warning: 120 },
@@ -76,47 +77,47 @@ const limits = (
   ...change,
 });
 
-const row = (chains: ReturnType<typeof limitChains>, key: string) =>
-  chains.find((chain) => chain.key === key);
+const lineOf = (from: ReturnType<typeof limits>, kind: string, key: string) =>
+  limitChains(from, limitKindOf(kind)!).find((chain) => chain.key === key);
+const texts = (level: { values: { text: string }[] } | undefined) =>
+  level?.values.map(({ text }) => text);
 
 describe('limitChains', () => {
-  test('strikes a built-in the fleet default replaces, which every System then inherits', () => {
-    const disk = row(limitChains(limits(), undefined), 'disk');
+  test('replaces a built-in the fleet default sets, and marks the one value it sets', () => {
+    const disk = lineOf(limits(), 'disk', 'levels');
     expect(disk).toMatchObject({
-      builtin: { struck: true, value: '90% / 80% / 70%' },
-      clause: 'every System',
-      fleet: { sources: ['imported'], value: '92% / 80% / 70%' },
-      label: 'Disk alert / warning / note',
+      builtin: { isReplaced: true },
+      fleet: {
+        origins: [{ of: 'Alert', source: 'imported' }],
+        values: [
+          { isOwn: false, level: 'note', text: '70%' },
+          { isOwn: false, level: 'warning', text: '80%' },
+          { isOwn: true, level: 'alert', text: '92%' },
+        ],
+      },
+      inheriting: 6,
       systems: [],
     });
+    expect(texts(disk?.builtin)).toEqual(['70%', '80%', '90%']);
   });
 
   test('a limit nobody sets reads as the built-in for every System', () => {
-    expect(row(limitChains(limits(), undefined), 'memory')).toMatchObject({
-      builtin: { source: 'builtin', struck: false, value: '90% for 30 of 60 min' },
-      clause: 'every System',
+    const memory = lineOf(limits(), 'memory', 'warning');
+    expect(memory).toMatchObject({
+      builtin: { isReplaced: false },
       fleet: undefined,
-      systems: [],
+      inheriting: 6,
     });
+    expect(texts(memory?.builtin)).toEqual(['90%', 'for 30 of 60 min']);
   });
 
   test('a System that sets its own follows on its own line, the rest inherit', () => {
-    expect(row(limitChains(limits(), undefined), 'clock')).toMatchObject({
-      clause: '5 other Systems inherit',
-      systems: [{ sources: ['set'], system: 'laptop-1', value: '300 s / 150 s / 30 s' }],
+    const clock = lineOf(limits(), 'clock', 'levels');
+    expect(clock).toMatchObject({
+      inheriting: 5,
+      systems: [{ origins: [{ of: 'Warning', source: 'set' }], system: 'laptop-1' }],
     });
-  });
-
-  test('narrowed to one System, a limit it does not set says that it inherits', () => {
-    const narrowed = limits({ systems: [] });
-    expect(row(limitChains(narrowed, 'server-1'), 'clock')).toMatchObject({
-      clause: 'server-1 inherits',
-      systems: [],
-    });
-    expect(row(limitChains(limits(), 'laptop-1'), 'clock')).toMatchObject({
-      clause: undefined,
-      systems: [{ system: 'laptop-1' }],
-    });
+    expect(texts(clock?.systems[0])).toEqual(['30 s', '150 s', '300 s']);
   });
 
   test('an older Hub leaves the built-in unknown and every System value Unknown, never guessed', () => {
@@ -134,15 +135,14 @@ describe('limitChains', () => {
         },
       ],
     });
-    const memory = row(limitChains(older, undefined), 'memory');
-    expect(memory).toMatchObject({
+    expect(lineOf(older, 'memory', 'warning')).toMatchObject({
       builtin: undefined,
-      fleet: { sources: ['unknown'], value: '90% for 30 of 60 min' },
-      systems: [{ sources: ['unknown'], system: 'laptop-1', value: '90% for 30 of 60 min' }],
+      fleet: { origins: [{ source: 'unknown' }] },
+      systems: [{ origins: [{ source: 'unknown' }], system: 'laptop-1' }],
     });
   });
 
-  test('a row of several fields shows each origin once, and a value a pending change replaced as stored', () => {
+  test('values of one origin share a label, and one a pending change replaced reads as stored', () => {
     const fleet = { ...BUILTIN, disk: { ...BUILTIN.disk, alert: 92, note: 60, warning: 82 } };
     const mixed = limits({
       fleet: {
@@ -156,15 +156,32 @@ describe('limitChains', () => {
         ],
       },
     });
-    expect(row(limitChains(mixed, undefined), 'disk')?.fleet?.sources).toEqual([
-      'imported',
-      'stored',
+    expect(lineOf(mixed, 'disk', 'levels')?.fleet?.origins).toMatchObject([
+      { of: 'Note and alert', source: 'imported' },
+      { of: 'Warning', source: 'stored' },
     ]);
   });
 
-  test('one System reads "1 other System inherits"', () => {
-    const two = limits({ pairedSystems: 2 });
-    expect(row(limitChains(two, undefined), 'clock')?.clause).toBe('1 other System inherits');
+  test('a locked value names its manager, and an initial one where it came from', () => {
+    const by = { id: null, kind: 'client' as const, name: 'provisioner' };
+    const managed = limits({
+      fleet: {
+        limits: { ...BUILTIN, cpu: { ...BUILTIN.cpu, noteMinutes: 20, percent: 85 } },
+        set: ['cpu.noteMinutes', 'cpu.percent'],
+        source: 'stored',
+        stored: [
+          { ...stored('cpu.noteMinutes', 20, 'initial'), setBy: by },
+          { ...stored('cpu.percent', 85), manager: 'provisioner', setBy: by },
+        ],
+      },
+    });
+    expect(lineOf(managed, 'cpu', 'note')?.fleet?.origins).toMatchObject([
+      { manager: 'provisioner', of: 'Percent' },
+      { by: 'provisioner', of: 'Times', source: 'initial' },
+    ]);
+    expect(lineOf(managed, 'cpu', 'warning')?.fleet?.origins).toMatchObject([
+      { manager: 'provisioner', of: 'Percent' },
+    ]);
   });
 });
 

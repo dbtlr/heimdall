@@ -1,4 +1,5 @@
 import type {
+  ConditionLevel,
   ConditionLimitSet,
   HubSettingsPass,
   HubSettingsRead,
@@ -8,9 +9,12 @@ import type {
 } from '@heimdall/schema';
 
 import type { StatusMark } from '../components/patterns/status-label.tsx';
+import type { LimitKindSpec, LimitLine } from './limit-kinds.ts';
+import { setterName } from './limit-words.ts';
+import { listNames } from './phrase.ts';
 
 // The Hub settings page's sections, in navigation order. Each has its own
-// address, which opens it on a phone and scrolls to it on desktop.
+// address, which opens it beside the navigation on desktop and as a page on a phone.
 export const SETTINGS_SECTIONS = [
   { key: 'delivery', label: 'Delivery' },
   { key: 'limits', label: 'Condition limits' },
@@ -99,193 +103,140 @@ export const sectionMarks = ({
   };
 };
 
-const plural = (n: number, one: string, many = `${one}s`) => `${String(n)} ${n === 1 ? one : many}`;
+// One value of a line, bold where the level sets it itself.
+export type ChainValue = { isOwn: boolean; level?: ConditionLevel; text: string };
 
-const duration = (minutes: number, window: number) =>
-  `for ${String(minutes)} of ${String(window)} min`;
+// Where values of a line came from: an origin or a lock several of them share.
+// `of` names them, where the line has more than one.
+export type ChainOrigin = {
+  at?: number;
+  by?: string;
+  manager?: string;
+  of?: string;
+  source: ValueSource;
+};
 
-// One line of the Condition limits table: its name, the fields of a limit set
-// it reads, and how they are written.
-type LimitRow = {
+type ChainLevel = { origins: ChainOrigin[]; values: ChainValue[] };
+
+export type LimitChain = {
+  // The built-in values, struck through when the fleet default replaces one;
+  // undefined when the Hub did not record its built-ins.
+  builtin: { isReplaced: boolean; values: ChainValue[] } | undefined;
+  // The fleet default, when it sets one of these or does not say.
+  fleet: ChainLevel | undefined;
+  // How many paired Systems set none of these themselves.
+  inheriting: number;
   key: string;
-  label: string;
-  fields: readonly string[];
-  text: (limits: ConditionLimitSet) => string;
-};
-
-export const LIMIT_ROWS: readonly LimitRow[] = [
-  {
-    fields: ['disk.alert', 'disk.warning', 'disk.note'],
-    key: 'disk',
-    label: 'Disk alert / warning / note',
-    text: ({ disk }) => `${String(disk.alert)}% / ${String(disk.warning)}% / ${String(disk.note)}%`,
-  },
-  {
-    fields: ['disk.hysteresis'],
-    key: 'disk-recovery',
-    label: 'Disk recovery margin',
-    text: ({ disk }) => plural(disk.hysteresis, 'point'),
-  },
-  {
-    fields: ['cpu.percent', 'cpu.warningMinutes', 'cpu.warningWindowMinutes'],
-    key: 'cpu-warning',
-    label: 'CPU warning',
-    text: ({ cpu }) =>
-      `${String(cpu.percent)}% ${duration(cpu.warningMinutes, cpu.warningWindowMinutes)}`,
-  },
-  {
-    fields: ['cpu.percent', 'cpu.noteMinutes', 'cpu.noteWindowMinutes'],
-    key: 'cpu-note',
-    label: 'CPU note',
-    text: ({ cpu }) =>
-      `${String(cpu.percent)}% ${duration(cpu.noteMinutes, cpu.noteWindowMinutes)}`,
-  },
-  {
-    fields: ['memory.percent', 'memory.warningMinutes', 'memory.warningWindowMinutes'],
-    key: 'memory',
-    label: 'Memory warning',
-    text: ({ memory }) =>
-      `${String(memory.percent)}% ${duration(memory.warningMinutes, memory.warningWindowMinutes)}`,
-  },
-  {
-    fields: ['clock.alert', 'clock.warning', 'clock.note'],
-    key: 'clock',
-    label: 'Clock offset alert / warning / note',
-    text: ({ clock }) =>
-      `${String(clock.alert)} s / ${String(clock.warning)} s / ${String(clock.note)} s`,
-  },
-  {
-    fields: ['clock.hysteresis'],
-    key: 'clock-recovery',
-    label: 'Clock offset recovery margin',
-    text: ({ clock }) => `${String(clock.hysteresis)} s`,
-  },
-  {
-    fields: ['process.cores', 'process.warningMinutes', 'process.warningWindowMinutes'],
-    key: 'process-warning',
-    label: 'Hot process warning',
-    text: ({ process }) =>
-      `${plural(process.cores, 'core')} ${duration(process.warningMinutes, process.warningWindowMinutes)}`,
-  },
-  {
-    fields: ['process.cores', 'process.noteMinutes', 'process.noteWindowMinutes'],
-    key: 'process-note',
-    label: 'Hot process note',
-    text: ({ process }) =>
-      `${plural(process.cores, 'core')} ${duration(process.noteMinutes, process.noteWindowMinutes)}`,
-  },
-  {
-    fields: ['updates.rebootWarningDays'],
-    key: 'reboot',
-    label: 'Reboot pending warning',
-    text: ({ updates }) => `after ${plural(updates.rebootWarningDays, 'day')}`,
-  },
-  {
-    fields: ['updates.securityWarningDays'],
-    key: 'security',
-    label: 'Security updates warning',
-    text: ({ updates }) => `after ${plural(updates.securityWarningDays, 'day')}`,
-  },
-];
-
-// Whether a level's own table sets any field `row` reads. A level that does
-// not say (null) counts as setting it: its value is shown, labelled Unknown,
-// rather than guessed from whether it differs.
-const sets = (set: readonly string[] | null, row: LimitRow) =>
-  set === null || row.fields.some((field) => set.includes(field));
-
-const valueOf = (limits: ConditionLimitSet, field: string): unknown => {
-  const [kind, name] = field.split('.');
-  const fields = Object.entries(limits).find(([key]) => key === kind)?.[1] ?? {};
-  return Object.entries(fields).find(([key]) => key === name)?.[1];
-};
-
-// Where the values of `row` that a level sets came from, each source once. A
-// stored value has its own origin, unless a newer one the Hub does not use yet has
-// replaced it.
-const sourcesOf = (
-  { limits, set, source, stored }: Level & { limits: ConditionLimitSet },
-  row: LimitRow,
-): ValueSource[] => {
-  if (source !== 'stored' || set === null) {
-    return [source];
-  }
-  const origins = row.fields
-    .filter((field) => set.includes(field))
-    .map((field) => {
-      const newest = stored.find((each) => each.field === field);
-      return newest !== undefined && newest.value === valueOf(limits, field)
-        ? newest.origin
-        : 'stored';
-    });
-  return [...new Set(origins)];
+  label: string | undefined;
+  systems: (ChainLevel & { paired: boolean; system: string })[];
 };
 
 type Level = {
+  limits: ConditionLimitSet;
   set: readonly string[] | null;
   source: SettingSourceRead;
   stored: readonly StoredLimit[];
 };
 
-export type LimitChain = {
-  key: string;
-  label: string;
-  // The built-in value, struck through when the fleet default replaces it;
-  // undefined when the Hub did not record its built-ins.
-  builtin: { value: string; struck: boolean; source: SettingSourceRead } | undefined;
-  // The fleet default, when it sets this limit or does not say.
-  fleet: { value: string; sources: ValueSource[] } | undefined;
-  // "5 other Systems inherit", "every System", "server-1 inherits", or
-  // nothing when the System shown sets its own.
-  clause: string | undefined;
-  systems: { system: string; value: string; sources: ValueSource[] }[];
+const reader = (limits: ConditionLimitSet) => {
+  const values = new Map(
+    Object.entries(limits).flatMap(([kind, fields]) =>
+      Object.entries(fields).map(([name, value]): [string, number] => [`${kind}.${name}`, value]),
+    ),
+  );
+  return (field: string) => values.get(field) ?? Number.NaN;
 };
 
-// Each limit from built-in to each System: the built-in, the fleet default
-// when one is set, then each System that sets its own. With `system`, the
-// answer was narrowed to that System and the clause speaks of it alone.
-// Counts of other Systems are over paired Systems.
+// A level that does not say what it sets (null) counts as setting it: its value is
+// shown, labelled Unknown, rather than guessed from whether it differs.
+const sets = ({ set }: Pick<Level, 'set'>, fields: readonly string[]) =>
+  set === null || fields.some((field) => set.includes(field));
+
+const valuesOf = (line: LimitLine, limits: ConditionLimitSet, level?: Level): ChainValue[] =>
+  line.parts.map(({ fields, level: mark, text }) => ({
+    isOwn: level !== undefined && sets(level, fields),
+    ...(mark !== undefined && { level: mark }),
+    text: text(reader(limits)),
+  }));
+
+// Where one value a level sets came from. A stored value has its own origin and
+// lock, unless a newer one the Hub does not use yet has replaced it.
+const originOf = ({ limits, source, stored }: Level, field: string): Omit<ChainOrigin, 'of'> => {
+  const newest = stored.find((each) => each.field === field);
+  if (source !== 'stored' || newest === undefined || newest.value !== reader(limits)(field)) {
+    return { source };
+  }
+  const by = setterName(newest.setBy);
+  return {
+    at: Date.parse(newest.setAt),
+    ...(by !== undefined && { by }),
+    ...(newest.manager !== null && { manager: newest.manager }),
+    source: newest.origin,
+  };
+};
+
+// Each origin of the values a level sets on `line`, once, with the values it holds
+// for.
+const originsOf = (line: LimitLine, level: Level): ChainOrigin[] => {
+  if (level.source !== 'stored' || level.set === null) {
+    return [{ source: level.source }];
+  }
+  const found = new Map<string, { names: Set<string>; origin: Omit<ChainOrigin, 'of'> }>();
+  for (const { fields, name } of line.parts) {
+    for (const field of fields.filter((each) => sets(level, [each]))) {
+      const origin = originOf(level, field);
+      // One day and one name are one label, whatever the second.
+      const day = origin.at === undefined ? '' : new Date(origin.at).toDateString();
+      const key = JSON.stringify([
+        origin.source,
+        origin.by,
+        origin.manager,
+        origin.manager === undefined ? day : '',
+      ]);
+      const group = found.get(key) ?? { names: new Set(), origin };
+      group.names.add(name);
+      found.set(key, group);
+    }
+  }
+  const isOne = line.parts.length === 1;
+  return [...found.values()].map(({ names, origin }) => {
+    const [first = '', ...rest] = names;
+    const of = listNames([first, ...rest.map((name) => name.toLowerCase())]);
+    return Object.assign(origin, isOne ? {} : { of });
+  });
+};
+
+// Each line of a kind of limit, from built-in to each System that sets its own.
 export const limitChains = (
   limits: HubSettingsRead['conditionLimits'],
-  system: string | undefined,
+  { lines }: LimitKindSpec,
 ): LimitChain[] =>
-  LIMIT_ROWS.map((row) => {
-    const fleetSets = limits.fleet.limits !== null && sets(limits.fleet.set, row);
-    const own = limits.systems.filter((s) => sets(s.set, row));
-    let clause: string | undefined;
-    if (system !== undefined) {
-      clause = own.some((s) => s.system === system) ? undefined : `${system} inherits`;
-    } else {
-      const others = limits.pairedSystems - own.filter((s) => s.paired).length;
-      if (own.length === 0) {
-        clause = 'every System';
-      } else {
-        clause = `${plural(others, 'other System')} ${others === 1 ? 'inherits' : 'inherit'}`;
-      }
-    }
+  lines.map((line) => {
+    const fields = line.parts.flatMap((part) => part.fields);
+    const { builtin, fleet } = limits;
+    const fleetLevel =
+      fleet.limits !== null && sets(fleet, fields) ? { ...fleet, limits: fleet.limits } : undefined;
+    const own = limits.systems.filter((level) => sets(level, fields));
     return {
       builtin:
-        limits.builtin === null
+        builtin === null
           ? undefined
           : {
-              source: 'builtin',
-              struck: fleetSets && limits.fleet.set !== null,
-              value: row.text(limits.builtin),
+              isReplaced: fleetLevel !== undefined && fleetLevel.set !== null,
+              values: valuesOf(line, builtin),
             },
-      clause,
-      fleet:
-        fleetSets && limits.fleet.limits !== null
-          ? {
-              sources: sourcesOf({ ...limits.fleet, limits: limits.fleet.limits }, row),
-              value: row.text(limits.fleet.limits),
-            }
-          : undefined,
-      key: row.key,
-      label: row.label,
-      systems: own.map((s) => ({
-        sources: sourcesOf(s, row),
-        system: s.system,
-        value: row.text(s.limits),
+      fleet: fleetLevel && {
+        origins: originsOf(line, fleetLevel),
+        values: valuesOf(line, fleetLevel.limits, fleetLevel),
+      },
+      inheriting: limits.pairedSystems - own.filter(({ paired }) => paired).length,
+      key: line.key,
+      label: line.label,
+      systems: own.map((level) => ({
+        origins: originsOf(line, level),
+        paired: level.paired,
+        system: level.system,
+        values: valuesOf(line, level.limits, level),
       })),
     };
   });

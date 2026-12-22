@@ -1,5 +1,5 @@
-import { SYSTEM_NAME } from '@heimdall/schema';
-import type { ConditionLevel, ConditionLimitSet, LimitProblem } from '@heimdall/schema';
+import { limitGapProblems, SYSTEM_NAME } from '@heimdall/schema';
+import type { ConditionLevel, ConditionLimitSet, LimitKind, LimitProblem } from '@heimdall/schema';
 import type { SQL } from 'bun';
 import { z } from 'zod';
 
@@ -110,75 +110,38 @@ export const gradedLevel = (
   );
 };
 
-// Two limits of one kind whose order matters: `upper` exceeds `lower` by more
-// than the kind's recovery margin or by more than nothing, or may equal it.
-type Gap = { lower: string; more: 'equal' | 'hysteresis' | 'nothing'; upper: string };
-
-// Non-overlapping recovery bands make a lower level's meaning independent
-// of which higher level preceded it. A note must always be able to clear.
-const BAND_GAPS: readonly Gap[] = [
-  { lower: 'hysteresis', more: 'nothing', upper: 'note' },
-  { lower: 'note', more: 'hysteresis', upper: 'warning' },
-  { lower: 'warning', more: 'hysteresis', upper: 'alert' },
-];
-const WARNING_FITS: Gap = {
-  lower: 'warningMinutes',
-  more: 'equal',
-  upper: 'warningWindowMinutes',
-};
-const DURATION_GAPS: readonly Gap[] = [
-  { lower: 'noteMinutes', more: 'equal', upper: 'noteWindowMinutes' },
-  WARNING_FITS,
-  { lower: 'noteMinutes', more: 'nothing', upper: 'warningMinutes' },
-  { lower: 'noteWindowMinutes', more: 'equal', upper: 'warningWindowMinutes' },
-];
-
 const bandsRule = (top: string) =>
   `require 0 < hysteresis < note < warning < ${top}, with each level gap greater than hysteresis.`;
 const DURATIONS_RULE = 'durations must fit their windows and note must precede warning.';
 
-// What the limits of each kind must hold together, and the sentence that says it.
-const KIND_RULES: Record<keyof ConditionLimitSet, { gaps: readonly Gap[]; rule: string }> = {
-  clock: { gaps: BAND_GAPS, rule: bandsRule('alert') },
-  cpu: { gaps: DURATION_GAPS, rule: DURATIONS_RULE },
-  disk: { gaps: BAND_GAPS, rule: bandsRule('alert <= 100') },
-  memory: { gaps: [WARNING_FITS], rule: 'warningMinutes must fit warningWindowMinutes.' },
-  process: { gaps: DURATION_GAPS, rule: DURATIONS_RULE },
-  updates: { gaps: [], rule: '' },
+// The sentence for what the limits of each kind must hold together.
+const KIND_RULES: Record<LimitKind, string> = {
+  clock: bandsRule('alert'),
+  cpu: DURATIONS_RULE,
+  disk: bandsRule('alert <= 100'),
+  memory: 'warningMinutes must fit warningWindowMinutes.',
+  process: DURATIONS_RULE,
+  updates: '',
 };
+const KINDS = ['clock', 'cpu', 'disk', 'memory', 'process', 'updates'] as const;
 
 type Invalid = { message: string; problems: LimitProblem[] };
 
 // Every pair of `limits` that breaks its kind's rule, with a sentence for each
 // kind that has one. `name` is the table the limits came from.
-const problemsIn = (limits: ConditionLimitSet, system: string | null, name: string): Invalid[] =>
-  Object.entries(KIND_RULES).flatMap(([kind, { gaps, rule }]) => {
-    const values = new Map(
-      Object.entries(limits).flatMap(([each, fields]) =>
-        each === kind ? Object.entries(fields) : [],
-      ),
-    );
-    const valueOf = (field: string) => values.get(field) ?? Number.NaN;
-    const problems = gaps.flatMap(({ lower, more, upper }): LimitProblem[] => {
-      const gap = valueOf(upper) - valueOf(lower);
-      const margin = more === 'hysteresis' ? valueOf('hysteresis') : 0;
-      const inclusive = more === 'equal';
-      return gap > margin || (inclusive && gap === margin)
-        ? []
-        : [
-            {
-              gap,
-              inclusive,
-              kind: 'gap',
-              lower: { field: `${kind}.${lower}`, value: valueOf(lower) },
-              margin,
-              system,
-              upper: { field: `${kind}.${upper}`, value: valueOf(upper) },
-            },
-          ];
-    });
-    return problems.length === 0 ? [] : [{ message: `${name}.${kind}: ${rule}`, problems }];
+const problemsIn = (limits: ConditionLimitSet, system: string | null, name: string): Invalid[] => {
+  const values = new Map(
+    Object.entries(limits).flatMap(([kind, fields]) =>
+      Object.entries(fields).map(([field, value]): [string, number] => [`${kind}.${field}`, value]),
+    ),
+  );
+  return KINDS.flatMap((kind) => {
+    const problems = limitGapProblems(kind, (field) => values.get(field) ?? Number.NaN, system);
+    return problems.length === 0
+      ? []
+      : [{ message: `${name}.${kind}: ${KIND_RULES[kind]}`, problems }];
   });
+};
 
 const refuseInvalid = (invalid: readonly Invalid[]) => {
   if (invalid.length > 0) {

@@ -6,12 +6,15 @@ import { cn } from '../lib/utils.ts';
 // diamond for note, a green ring for one that cleared, and a hollow grey
 // ring for evidence that does not confirm a failure. `up` is the green dot of
 // something healthy on fresh evidence, and `unpaired` a dashed grey ring for
-// a System kept only as history.
+// a System kept only as history. A level's mark is hollow with a dashed edge for a
+// limit that is a draft (`isDraft`).
 export function ConditionGlyph({
   className,
+  isDraft = false,
   kind,
 }: {
   className?: string;
+  isDraft?: boolean;
   kind: ConditionLevel | 'cleared' | 'unknown' | 'unpaired' | 'up';
 }) {
   return (
@@ -26,6 +29,10 @@ export function ConditionGlyph({
         (kind === 'unknown' || kind === 'unpaired') &&
           'fill-none stroke-muted-foreground stroke-[1.6]',
         kind === 'up' && 'fill-status-good',
+        isDraft && 'fill-card stroke-[1.6] [stroke-dasharray:2.2_1.5]',
+        isDraft && kind === 'alert' && 'stroke-status-critical',
+        isDraft && kind === 'warning' && 'stroke-status-serious',
+        isDraft && kind === 'note' && 'stroke-status-warning',
         className,
       )}
       viewBox="0 0 12 12"

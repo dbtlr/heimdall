@@ -96,7 +96,8 @@ function Facts({ items, title }: { items: readonly ReactNode[]; title: string })
 }
 
 // Asks once, in place, before a destructive change: the subject in the title,
-// what changes and what stays, one red button and Cancel. Opening it moves
+// what changes and what stays, one red button and Cancel. A change that loses
+// nothing is not `isDestructive`, and its button is not red. Opening it moves
 // focus to the title, and Escape or Cancel gives it back to the trigger. It
 // waits for the change with both buttons held, closes once it is made, and
 // otherwise stays with the reason under the buttons. `returnTo` takes focus
@@ -107,6 +108,7 @@ export function Confirmation<T>({
   children,
   className,
   confirm,
+  isDestructive = true,
   onConfirm,
   onDone,
   returnTo,
@@ -118,6 +120,7 @@ export function Confirmation<T>({
   children?: ReactNode;
   className?: string;
   confirm: ReactNode;
+  isDestructive?: boolean;
   onConfirm: () => Promise<Sent<T>>;
   onDone?: (answer: T) => void;
   returnTo?: RefObject<HTMLElement | null>;
@@ -194,7 +197,7 @@ export function Confirmation<T>({
         <div className="flex flex-wrap gap-2">
           <button
             aria-disabled={isPending}
-            className={cn(BUTTON_LOOKS.danger, 'wrap-anywhere')}
+            className={cn(BUTTON_LOOKS[isDestructive ? 'danger' : 'primary'], 'wrap-anywhere')}
             onClick={() => {
               void run();
             }}

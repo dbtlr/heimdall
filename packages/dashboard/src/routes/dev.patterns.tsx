@@ -7,9 +7,13 @@ import type {
   ConfirmationExample,
   ExclusiveChoiceExample,
   FilterPatternsExample,
+  ListInspectorExample,
   OperatorExample,
   OutcomeLineExample,
+  SettingFieldExample,
+  SettingOutcomeExample,
   ShownOnceExample,
+  SourceLabelExample,
   StatusLabelExample,
   TextFieldExample,
   TopBarPanelExample,
@@ -34,8 +38,15 @@ export const Route = createFileRoute('/dev/patterns')({
     }
   },
   component: DevPatterns,
-  validateSearch: (search: { range?: unknown }) => ({
-    range: typeof search.range === 'string' ? search.range : undefined,
+  validateSearch: ({
+    item,
+    range,
+  }: {
+    item?: unknown;
+    range?: unknown;
+  }): { item?: string; range?: string } => ({
+    ...(typeof item === 'string' && { item }),
+    ...(typeof range === 'string' && { range }),
   }),
 });
 
@@ -53,9 +64,13 @@ type Examples = {
   ConfirmationExample: typeof ConfirmationExample;
   ExclusiveChoiceExample: typeof ExclusiveChoiceExample;
   FilterPatternsExample: typeof FilterPatternsExample;
+  ListInspectorExample: typeof ListInspectorExample;
   OperatorExample: typeof OperatorExample;
   OutcomeLineExample: typeof OutcomeLineExample;
+  SettingFieldExample: typeof SettingFieldExample;
+  SettingOutcomeExample: typeof SettingOutcomeExample;
   ShownOnceExample: typeof ShownOnceExample;
+  SourceLabelExample: typeof SourceLabelExample;
   StatusLabelExample: typeof StatusLabelExample;
   TextFieldExample: typeof TextFieldExample;
   TopBarPanelExample: typeof TopBarPanelExample;
@@ -74,8 +89,12 @@ function Gallery({
   ShownOnceExample: Once,
   OutcomeLineExample: Outcomes,
   OperatorExample: Browser,
+  ListInspectorExample: Listed,
+  SettingFieldExample: Fields,
+  SettingOutcomeExample: Settled,
+  SourceLabelExample: Sources,
 }: Examples) {
-  const { range } = Route.useSearch();
+  const { item, range } = Route.useSearch();
   return (
     <>
       <Section title="Exclusive choice">
@@ -98,6 +117,18 @@ function Gallery({
       </Section>
       <Section title="Text field">
         <Text />
+      </Section>
+      <Section title="A setting’s field">
+        <Fields />
+      </Section>
+      <Section title="Origin, lock and draft">
+        <Sources />
+      </Section>
+      <Section title="List with an inspector">
+        <Listed item={item} />
+      </Section>
+      <Section title="What became of a setting">
+        <Settled />
       </Section>
       <Section title="Inline confirmation">
         <Confirm />

@@ -25,6 +25,14 @@ test('a narrow screen drops minor ticks and ticks that crowd an end', () => {
   expect(classOf(html, 'major')).not.toContain('hidden');
 });
 
+test('a mark is one whole pixel wide at its value, so that it is drawn at full strength', () => {
+  const html = renderToStaticMarkup(<TimeAxis bare marked ticks={ticks} window={window} />);
+  const marks = html.match(/<span[^>]*data-axis-mark[^>]*>/gu) ?? [];
+  expect(marks).toHaveLength(ticks.length);
+  expect(marks[2]).toContain('left:40%');
+  expect(marks.join('')).not.toContain('translate-x');
+});
+
 test('a compact axis, for a track in a narrow card, drops them at every width', () => {
   const html = renderToStaticMarkup(<TimeAxis bare compact ticks={ticks} window={window} />);
   expect(html).not.toContain('>minor<');
