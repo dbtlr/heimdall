@@ -2,7 +2,7 @@
 
 Anyone on your private network can read the dashboard. Only an **approved device**, which is one browser that you approved, can change what the Hub holds. Issue an approval code, check which devices are approved, and revoke one you lost.
 
-**The dashboard has no page for this yet.** The Hub accepts the code through its [operator API](../reference/http.md#approval-endpoints). An approved device can manage other devices there, and no other change is available yet.
+**The dashboard has no page for this yet.** The Hub accepts the code through its [operator API](../reference/http.md#approval-endpoints). An approved device can manage other devices and [clients](../integrations/clients.md) there, and no other change is available yet.
 
 ## Before you start
 
@@ -58,7 +58,34 @@ heimdall-hub access revoke 2
 Revoked iPhone. The Hub refuses its next request.
 ```
 
-The devices it approved stay approved. If you revoke a stolen device, check the list for devices it approved and revoke those too.
+The devices it approved and the clients it created keep working. If you revoke a stolen device, check both lists for what it added and revoke that too.
+
+## Revoke a client
+
+A [client](../integrations/clients.md) is a program, such as an agent or a provisioner, with a token of its own. If you cannot use an approved device, revoke a client here. **Revoking cannot be undone.**
+
+1. On the Hub’s System, list the clients.
+
+   ```sh
+   heimdall-hub access clients
+   ```
+
+   Each line starts with the client’s `id` and name, then shows what it is granted.
+
+   ```text
+   1  deploy-agent, granted silence unpair, created 2026-12-22T12:10:00.000Z by Desk Firefox, last used 2026-12-22T18:00:00.000Z
+   2  provisioner, read-only, created 2026-12-22T12:15:00.000Z by Desk Firefox, never used
+   ```
+
+2. Revoke it by `id`. A client and a device can have the same `id`, so check that you use `revoke-client`.
+
+   ```sh
+   heimdall-hub access revoke-client 1
+   ```
+
+   ```text
+   Revoked deploy-agent. The Hub refuses its next request.
+   ```
 
 ## Recover when every device is lost
 

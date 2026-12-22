@@ -292,6 +292,8 @@ export type {
 } from './hub-settings-read.ts';
 export {
   ChangeRecordSchema,
+  CLIENT_GRANTS,
+  ClientGrantSchema,
   MAX_OPERATOR_BYTES,
   OPERATOR_PATH,
   OperatorCallerSchema,
@@ -301,6 +303,7 @@ export {
 } from './operator.ts';
 export type {
   ChangeRecord,
+  ClientGrant,
   OperatorCaller,
   OperatorError,
   OperatorErrorCode,

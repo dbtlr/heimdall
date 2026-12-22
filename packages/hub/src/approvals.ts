@@ -11,7 +11,7 @@ import { digest, newToken } from './tokens.ts';
 // the change's transaction, which already holds `lockApprovals`, and records
 // the change in it. The Hub keeps only digests of tokens and codes.
 
-// Makes changes to devices and approval codes take turns. Two redemptions of
+// Makes changes to devices, approval codes, and clients take turns. Two redemptions of
 // one code, two devices taking one name, and two devices revoking each other
 // then each see what the one before left, and none can deadlock.
 export const lockApprovals = async (tx: SQL): Promise<void> => {
@@ -235,8 +235,8 @@ export const renameDevice = async (
   return { change, device, kind: 'renamed' };
 };
 
-// Revokes device `id` and the code it has waiting. The devices it approved
-// keep the name it had last. Undefined when no approved device has that id.
+// Revokes device `id` and the code it has waiting. The devices it approved and
+// the clients it created stay, and keep the name it had last. Undefined when no approved device has that id.
 export const revokeDevice = async (
   tx: SQL,
   { actor, id, now }: { actor: Actor; id: string; now: number },
@@ -244,6 +244,10 @@ export const revokeDevice = async (
   await tx`
     UPDATE approved_devices a SET issuer_name = d.name FROM approved_devices d
     WHERE d.id = ${id}::bigint AND a.issuer_device = d.id
+  `;
+  await tx`
+    UPDATE clients c SET creator_name = d.name FROM approved_devices d
+    WHERE d.id = ${id}::bigint AND c.creator_device = d.id
   `;
   const [revoked]: { name: string }[] = await tx`
     DELETE FROM approved_devices WHERE id = ${id}::bigint RETURNING name

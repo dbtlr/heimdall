@@ -4858,6 +4858,26 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 68,
   },
+  {
+    // The clients of the operator API: programs that each hold a token and the
+    // grants an approved device gave them, none at first. Revoking one deletes
+    // the row, and its id is never given again. Only a device creates one, and
+    // creator_name is the name that device had when it was revoked.
+    sql: `
+      CREATE TABLE clients (
+        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        name text NOT NULL,
+        name_key text NOT NULL UNIQUE,
+        token_hash bytea NOT NULL UNIQUE,
+        grants text[] NOT NULL DEFAULT '{}',
+        creator_device bigint NOT NULL,
+        creator_name text NOT NULL,
+        created_at timestamptz NOT NULL,
+        last_used_at timestamptz
+      );
+    `,
+    version: 69,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

@@ -5,12 +5,14 @@ import { ChangeRecordSchema } from '@heimdall/schema';
 import { deviceForToken, holdDeviceForToken, LAST_USE_STEP_MS } from './approvals.ts';
 import { recordRefusal } from './change-records.ts';
 import {
+  answerOf,
   approveDevice,
   issue,
   issueApproval,
   NOW,
   operate,
   redeem,
+  refusalOf,
   startHub,
 } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
@@ -21,18 +23,6 @@ const REDEEM = ['POST', '/devices'] as const;
 const SELF = ['GET', '/self'] as const;
 
 type Body = Record<string, unknown>;
-
-const answerOf = async (sent: Promise<Response>) => {
-  const response = await sent;
-  return { body: (await response.json()) as Body, response, status: response.status };
-};
-
-// The status and code of a refused request.
-const refusalOf = async (sent: Promise<Response>) => {
-  const { body, status } = await answerOf(sent);
-  expect(typeof body.error).toBe('string');
-  return [status, body.code];
-};
 
 const records = async (h: Hub) => {
   const rows: Body[] = await h.db.sql`
@@ -75,7 +65,16 @@ test('an approved device issues a code that a second browser redeems, and each c
   });
   expect((await answerOf(operate(h.hub, SELF, { token: String(body.token) }))).body).toEqual({
     caller: { id: phone.id, kind: 'device', name: 'iPhone' },
-    operations: ['issue_approval_code', 'withdraw_approval_code', 'rename_device', 'revoke_device'],
+    operations: [
+      'issue_approval_code',
+      'withdraw_approval_code',
+      'rename_device',
+      'revoke_device',
+      'create_client',
+      'set_client_grants',
+      'replace_client_token',
+      'revoke_client',
+    ],
   });
   expect((await records(h)).slice(2)).toMatchObject([
     { actor_name: 'Desk Firefox', operation: 'issue_approval_code', target_name: null },

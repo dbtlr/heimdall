@@ -4,9 +4,11 @@ import { gzip as gzipCallback } from 'node:zlib';
 import { REPORT_SCHEMA_VERSION, TRANSCRIPT_OFFSET_HEADER } from '@heimdall/schema';
 import type { Report } from '@heimdall/schema';
 import { sample } from '@heimdall/schema/testing';
+import { z } from 'zod';
 
 import { issueApprovalCode, lockApprovals, redeemApprovalCode } from '../approvals.ts';
 import { CLI_ACTOR } from '../change-records.ts';
+import { createClient as storeClient } from '../clients.ts';
 import { createHub } from '../hub.ts';
 import { issueCode } from '../pairing.ts';
 import { storeToken } from '../tokens.ts';
@@ -107,6 +109,35 @@ export const approveDevice = async (h: Hub, name: string) => {
     throw new Error(`Could not approve ${name}: ${result.kind}`);
   }
   return { ...result.device, token: result.token };
+};
+
+// Creates a client named `name` as the device `by` does.
+export const createClient = async (h: Hub, by: { id: string; name: string }, name: string) => {
+  const actor = { id: by.id, kind: 'device' as const, name: by.name };
+  const result = await h.db.sql.begin(async (tx) => {
+    await lockApprovals(tx);
+    return storeClient(tx, { actor, name, now: h.clock.now });
+  });
+  if (result.kind !== 'created') {
+    throw new Error(`Could not create ${name}: ${result.kind}`);
+  }
+  return { id: result.client.id, name: result.client.name, token: result.token };
+};
+
+// An answer of the operator API, read.
+export const answerOf = async (sent: Promise<Response>) => {
+  const response = await sent;
+  const body = z.record(z.string(), z.unknown()).parse(await response.json());
+  return { body, response, status: response.status };
+};
+
+// The status and code of a refused request, which always gives its reason.
+export const refusalOf = async (sent: Promise<Response>) => {
+  const { body, status } = await answerOf(sent);
+  if (typeof body.error !== 'string') {
+    throw new Error(`An answer of ${String(status)} gave no reason.`);
+  }
+  return [status, body.code];
 };
 
 // Sends a request to the operator API with `body` as JSON, the way the

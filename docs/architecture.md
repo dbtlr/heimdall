@@ -16,7 +16,7 @@ The dashboard’s pages, APIs and agent tools share definitions. Each MCP tool a
 
 ## Who may change Hub state
 
-Reading needs no credential on the trusted network and gives no authority to make changes. The local CLI is the root of trust. It works directly on the database, so it can issue an approval code or revoke a device while the Hub and dashboard are stopped. An [approved device](glossary.md#authority-to-change-hub-state) can make every change in the [operator API](reference/http.md#operator-api). A client can make only the changes it is granted, and can never approve devices or manage clients.
+Reading needs no credential on the trusted network and gives no authority to make changes. The local CLI is the root of trust. It works directly on the database, so it can issue an approval code or revoke a device or client while the Hub and dashboard are stopped. An [approved device](glossary.md#authority-to-change-hub-state) can make every change in the [operator API](reference/http.md#operator-api). A client can make only the changes it is granted, and can never approve devices or manage clients.
 
 The Hub alone enforces permission for that API, in the transaction that makes the change. Provisioners call the Hub directly. The dashboard forwards a browser’s change or an MCP client’s call with that caller’s own credential, and never writes to the database. Hiding a control is not enforcement. Browsers send cookies unprompted, so the dashboard also checks that a browser’s change came from its own pages.
 

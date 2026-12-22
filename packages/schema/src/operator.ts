@@ -44,10 +44,15 @@ export const OperatorSelfSchema = z.object({
 });
 export type OperatorSelf = z.infer<typeof OperatorSelfSchema>;
 
+// What a client can be allowed to do, one kind of change each.
+export const CLIENT_GRANTS = ['silence', 'delivery_test', 'pairing_codes', 'unpair'] as const;
+export const ClientGrantSchema = z.enum(CLIENT_GRANTS);
+export type ClientGrant = z.infer<typeof ClientGrantSchema>;
+
 // 1 to 40 characters, none a control character or half of a broken pair.
 const DISPLAY_NAME = /^[^\p{Cc}\p{Cs}]{1,40}$/u;
 
-// A device's display name as stored, trimmed and composed, or undefined when
+// The display name of a device or a client as stored, trimmed and composed, or undefined when
 // `typed` breaks the rule.
 export const readDisplayName = (typed: string): string | undefined => {
   const name = typed.trim().normalize('NFC');

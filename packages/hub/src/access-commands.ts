@@ -2,18 +2,27 @@ import { escapeControlCharacters } from '@loomcli/core';
 import type { ActionHandler } from '@loomcli/core';
 import type { SQL } from 'bun';
 
-import type { accessApprove, accessDevices, accessRevoke } from './application.ts';
+import type {
+  accessApprove,
+  accessClients,
+  accessDevices,
+  accessRevoke,
+  accessRevokeClient,
+} from './application.ts';
 import { approvedDevices, issueApprovalCode, lockApprovals, revokeDevice } from './approvals.ts';
 import type { ApprovedDevice } from './approvals.ts';
 import { CLI_ACTOR } from './change-records.ts';
+import { listClients, revokeClient } from './clients.ts';
+import type { ListedClient } from './clients.ts';
 import { withDatabase } from './commands.ts';
 import { showCode } from './pairing.ts';
 
-// `heimdall-hub access`: approves and revokes browsers straight on the
-// database, so it works while the Hub and the dashboard are stopped. It
-// records each change as the operator API does, made by the local CLI.
+// `heimdall-hub access`: approves and revokes browsers, and revokes clients,
+// straight on the database, so it works while the Hub and the dashboard are
+// stopped. It records each change as the operator API does, made by the local
+// CLI. Creating a client and setting its grants is left to approved devices.
 
-// Runs `work` in a change's transaction, holding devices and codes.
+// Runs `work` in a change's transaction, holding devices, codes, and clients.
 const changing = <T>(sql: SQL, work: (tx: SQL) => Promise<T>): Promise<T> =>
   sql.begin(async (tx) => {
     await lockApprovals(tx);
@@ -36,11 +45,13 @@ export const accessApproveAction: ActionHandler<typeof accessApprove> = async ({
   await out.print('Enter it on the dashboard, in the browser to approve.');
 };
 
+const lastUse = (at: Date | null) => (at === null ? 'never used' : `last used ${at.toISOString()}`);
+
 const deviceLine = ({ approvedAt, id, issuer, lastUsedAt, name }: ApprovedDevice) =>
   [
     `${id}  ${name}`,
     `approved ${approvedAt.toISOString()} by ${issuer ?? 'the local CLI'}`,
-    lastUsedAt === null ? 'never used' : `last used ${lastUsedAt.toISOString()}`,
+    lastUse(lastUsedAt),
   ].join(', ');
 
 // `heimdall-hub access devices`: every approved device by id and name.
@@ -77,6 +88,53 @@ export const accessRevokeAction: ActionHandler<typeof accessRevoke> = async ({
   );
   if (change === undefined) {
     out.fatal(`No approved device has the id ${id}. List them: heimdall-hub access devices.`);
+  } else {
+    const name = style.escape(escapeControlCharacters(change.target?.name ?? ''));
+    await out.print(`Revoked ${name}. The Hub refuses its next request.`);
+  }
+};
+
+const clientLine = ({ createdAt, creator, grants, id, lastUsedAt, name }: ListedClient) =>
+  [
+    `${id}  ${name}`,
+    grants.length === 0 ? 'read-only' : `granted ${grants.join(' ')}`,
+    `created ${createdAt.toISOString()} by ${creator}`,
+    lastUse(lastUsedAt),
+  ].join(', ');
+
+// `heimdall-hub access clients`: every client by id and name.
+export const accessClientsAction: ActionHandler<typeof accessClients> = async ({
+  options,
+  out,
+  signal,
+  style,
+}) => {
+  const clients = await withDatabase(options.database, { out, signal, style }, listClients);
+  const clean = (text: string) => style.escape(escapeControlCharacters(text));
+  if (clients.length === 0) {
+    await out.print('No clients.');
+  }
+  for (const client of clients) {
+    // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
+    await out.print(clean(clientLine(client)));
+  }
+};
+
+// `heimdall-hub access revoke-client <id>`: revokes the client. It has a
+// command of its own because a device can have the same id.
+export const accessRevokeClientAction: ActionHandler<typeof accessRevokeClient> = async ({
+  args,
+  options,
+  out,
+  signal,
+  style,
+}) => {
+  const id = String(args.id);
+  const change = await withDatabase(options.database, { out, signal, style }, (sql) =>
+    changing(sql, (tx) => revokeClient(tx, { actor: CLI_ACTOR, id, now: Date.now() })),
+  );
+  if (change === undefined) {
+    out.fatal(`No client has the id ${id}. List them: heimdall-hub access clients.`);
   } else {
     const name = style.escape(escapeControlCharacters(change.target?.name ?? ''));
     await out.print(`Revoked ${name}. The Hub refuses its next request.`);

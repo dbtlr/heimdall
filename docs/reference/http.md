@@ -100,7 +100,7 @@ For either paged route, repeat the filters and set `after` to the previous respo
 
 ## Operator API
 
-The Hub serves the [approval endpoints](#approval-endpoints), and the dashboard forwards a browser’s requests to them. **Not available yet:** a dashboard page for approving devices, clients and their grants, MCP tools that make a change, and every operation outside the approval endpoints. Where this section describes those, it is the contract for them. [Who may change Hub state](../architecture.md#who-may-change-hub-state) states the rules behind it.
+The Hub serves the [approval endpoints](#approval-endpoints) and the [client endpoints](#client-endpoints), and the dashboard forwards a browser’s requests to them. **Not available yet:** the dashboard’s **Access** page, MCP tools that make a change, and every operation that a [grant](#grants) allows. Where this section describes those, it is the contract for them. [Who may change Hub state](../architecture.md#who-may-change-hub-state) states the rules behind it.
 
 The base path is `/api/v1/operator` on the Hub. Bodies are JSON with `Content-Type: application/json`, up to 16 KiB. Every answer has `Cache-Control: no-store`. The Hub sends no cross-origin (CORS) headers.
 
@@ -115,7 +115,7 @@ The Hub accepts one credential, `Authorization: Bearer <token>`. It identifies a
 | Provisioner | Calls the Hub directly with its client token. |
 | Local CLI | Works on the database without this API, under the same recording rules. |
 
-The dashboard waits up to 30 seconds and follows no redirect. It returns the Hub’s status, body, and `Retry-After` to a browser, except for the token in a redemption. An MCP tool that makes a change instead answers as [every MCP tool does](#mcp-server): a refusal or failure is a tool result with `isError`, holding the Hub’s `error` and `code`.
+The dashboard waits up to 30 seconds and follows no redirect. It returns the Hub’s status, body, and `Retry-After` to a browser, except for the token in a redemption. A client’s new token does reach the browser, because the operator has to copy it. An MCP tool that makes a change instead answers as [every MCP tool does](#mcp-server): a refusal or failure is a tool result with `isError`, holding the Hub’s `error` and `code`.
 
 Devices, clients, grants, waiting codes, and change records are ordinary dashboard reads. They never include a token, a code, or a hash.
 
@@ -171,7 +171,7 @@ Paths are relative to the base path. `<id>` is the identifier of one device or o
 
 **Failed codes.** After 10 failed redemptions in a rolling minute, across all browsers, the Hub pauses redemption. Successes do not count. This limit is separate from the Pairing limit. Reaching one never pauses the other.
 
-**Inspection and revocation.** Each device shows who issued its code and when it last used this API, or that it never has. The Hub stores a first use at once and later ones at most once an hour, so the time can trail by an hour. Redeeming the code is not a use. Revoking a device leaves the devices it approved in place.
+**Inspection and revocation.** Each device shows who issued its code and when it last used this API, or that it never has. The Hub stores a first use at once and later ones at most once an hour, so the time can trail by an hour. Redeeming the code is not a use. Revoking a device leaves the devices it approved and the clients it created in place.
 
 **Recovery.** If every approved device is lost, use the local CLI on the Hub’s System. These commands work while the Hub and the dashboard are stopped. Redeeming the code needs both running.
 
@@ -180,8 +180,27 @@ Paths are relative to the base path. `<id>` is the identifier of one device or o
 | `heimdall-hub access approve` | Prints an approval code and its expiry |
 | `heimdall-hub access devices` | Lists the approved devices with their `id` and name |
 | `heimdall-hub access revoke <id>` | Revokes the device with that `id`. It takes no name, because any approved device can change a name. |
+| `heimdall-hub access clients` | Lists the clients with their `id`, name, and grants |
+| `heimdall-hub access revoke-client <id>` | Revokes the client with that `id`. A device can have the same `id`, so the commands are separate. |
 
 A lost device keeps its name until it is revoked. Revoke it before you give a new device the same name.
+
+### Client endpoints
+
+Only an approved device can use these endpoints, whichever device created the client. The local CLI can [list and revoke clients](#approval-endpoints), but it cannot create one or set grants.
+
+| Request | Result |
+| --- | --- |
+| `POST /clients` with `{"name":"deploy-agent"}` | Creates a client without grants. Answers `client` and its `token`. |
+| `PUT /clients/<id>/grants` with `{"grants":["silence"]}` | Makes the list everything the client is granted. An empty list makes it read-only. Answers `client`. |
+| `POST /clients/<id>/token` with `{}` | Issues a new token and ends the old one at once. The `id`, name, and grants stay. Answers `client` and the new `token`. |
+| `DELETE /clients/<id>` | Revokes the client |
+
+`client` holds `id`, `name`, and `grants`. No other answer or read ever shows a client’s token.
+
+**Client names.** A client name follows the rule for a device name. Two clients cannot hold the same name, compared without case. A client can share its name with a device. Revoking a client frees its name. A client cannot be renamed.
+
+**Inspection.** Each client shows its grants, the device that created it, when, and its last use, which the Hub stores as it does for a device. Reading over MCP is not a use.
 
 ### Grants
 
@@ -194,7 +213,7 @@ A client starts with no grants. Each grant allows one kind of change.
 | `pairing_codes` | Issue and withdraw Pairing codes |
 | `unpair` | Unpair a System |
 
-No grant covers approval codes, devices, clients, or grants. The Hub reads the grants for each request, so a change to them applies to the next one.
+No grant covers approval codes, devices, clients, or grants. The Hub reads the grants again in the transaction that makes a change, so a grant you remove applies to the client’s next change. A change already in that transaction finishes first.
 
 ### Answers and errors
 
@@ -230,7 +249,8 @@ After 502, 503, or a lost connection, the outcome is unknown. Read the current s
 - **Removing something** uses `DELETE` and names one instance by `id`, never by a name that can be reused. If it is already gone, the answer is 200 with `change` null. A code that was already used is different: withdrawing it answers 409 `conflict` and says so, because a device or Collector now holds a token. Revoke the device or unpair the System instead. After that, nothing holds the code’s token and withdrawing it answers `change` null. Unpairing also names the pairing it ends, so a late repeat cannot end a newer one.
 - **Issuing a code** uses `POST`. A repeat issues a new code, and the lost one never works. A new approval code replaces the one its issuer has waiting. A new Pairing code replaces the one its System has waiting, whoever issued it.
 - **Redeeming a code** happens once. If the answer is lost, repeating it answers `invalid_code`. If the device then appears in the list as never used, its browser never received the token. Revoke that device, then issue and redeem a new code. Until it is revoked, it holds its name.
-- **Creating a client** shows its token once. If the answer is lost, revoke that client and create it again.
+- **Creating a client** shows its token once. If the answer is lost, revoke that client and create it again. Until it is revoked, it holds its name.
+- **Replacing a client’s token** uses `POST` and shows the new token once. If the answer is lost, replace it again. The client keeps its grants, and the lost token ends. Assume that the old token ended with the first request.
 - **Sending a test message** can send a second one.
 
 ### Change records
@@ -239,14 +259,14 @@ After 502, 503, or a lost connection, the outcome is unknown. Read the current s
 | --- | --- |
 | `id`, `at` | Record identifier, and time by the Hub System’s clock |
 | `actor` | `kind` (`cli`, `device`, or `client`), with the `id` and `name` it had then. Both are null for `cli`. |
-| `operation` | `issue_approval_code`, `withdraw_approval_code`, `approve_device`, `rename_device`, or `revoke_device`. Later operations add names. |
+| `operation` | `issue_approval_code`, `withdraw_approval_code`, `approve_device`, `rename_device`, `revoke_device`, `create_client`, `set_client_grants`, `replace_client_token`, or `revoke_client`. Later operations add names. |
 | `target` | `kind`, `id`, and `name` of what changed. An approval code has no name, so its `name` is null. The whole field is null for `refused`. |
 | `detail` | The operation’s own settings, such as an expiry. Never a credential. |
 | `outcome` | `applied`, `refused`, `failed`, or `unknown` |
 | `reason` | One sentence for `refused`, `failed`, or `unknown`. Null for `applied`. |
 | `count`, `lastAt` | Number of attempts and time of the latest. `count` is 1 except for `refused`. |
 
-The Hub writes the record in the same transaction as the change. An operation that acts outside the database, such as a test message, first records `unknown`. It then records `applied` if the other side accepted, or `failed` if it refused or was never reached. If the Hub cannot tell, for example after a timeout, the outcome stays `unknown`. The new device is both the actor and the target of `approve_device`, and `detail.issuedBy` names who issued the code. For `rename_device`, `target` has the new name and `detail.previousName` has the old one. For `issue_approval_code`, `detail.expiresAt` has the expiry.
+The Hub writes the record in the same transaction as the change. An operation that acts outside the database, such as a test message, first records `unknown`. It then records `applied` if the other side accepted, or `failed` if it refused or was never reached. If the Hub cannot tell, for example after a timeout, the outcome stays `unknown`. The new device is both the actor and the target of `approve_device`, and `detail.issuedBy` names who issued the code. For `rename_device`, `target` has the new name and `detail.previousName` has the old one. For `issue_approval_code`, `detail.expiresAt` has the expiry. For `set_client_grants`, `detail.added` and `detail.removed` list the grants that changed.
 
 The Hub records a `forbidden` attempt as `refused`. One record per caller, operation, and UTC day counts them all. Its `target` and `detail` are null, because the Hub refuses before it checks what the caller sent. No other [error](#answers-and-errors) leaves a record, and neither does a request that changes nothing. When failed codes pause redemption, the Hub logs one line without the codes.
 
@@ -275,7 +295,7 @@ Within `v1`, operations and fields are only added. The Hub refuses an unknown re
 | An `Accept` header without both types, on a 2025 protocol revision | 406 |
 | Any method but POST | 405 |
 
-The server keeps no session. Each read-only tool returns the same JSON as `structuredContent` and as text. A refused input or a failed read returns a tool result with `isError` set inside a 200 response.
+The server keeps no session. Each read-only tool ignores any `Authorization` header and returns the same JSON as `structuredContent` and as text. A refused input or a failed read returns a tool result with `isError` set inside a 200 response.
 
 | Tool | Inputs | Maximum per answer |
 | --- | --- | --- |
