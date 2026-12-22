@@ -256,11 +256,16 @@ export const revokeDevice = async (
   if (revoked === undefined) {
     return undefined;
   }
-  // After the delete, which waits for a silence the device is setting. Before
+  // After the delete, which waits for a change the device is making. Before
   // it, the two could wait for each other (silences.ts gives the lock order).
   await tx`
     UPDATE silences SET setter_name = ${revoked.name}
     WHERE setter_kind = 'device' AND setter_id = ${id}::bigint
+  `;
+  await tx`SELECT 1 FROM hub_settings_areas ORDER BY area FOR UPDATE`;
+  await tx`
+    UPDATE hub_settings SET actor_name = ${revoked.name}
+    WHERE actor_kind = 'device' AND actor_id = ${id}
   `;
   return recordChange(tx, {
     actor,

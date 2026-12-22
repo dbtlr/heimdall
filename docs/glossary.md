@@ -8,7 +8,7 @@ Use these terms in the [user guide](README.md) and [reference](reference/README.
 
 ## Language
 
-[Fleet and communication](#fleet-and-communication) · [Authority to change Hub state](#authority-to-change-hub-state) · [Installed software and jobs](#installed-software-and-jobs) · [Health and history](#health-and-history) · [Agent work](#agent-work) · [Session analysis](#session-analysis)
+[Fleet and communication](#fleet-and-communication) · [Authority to change Hub state](#authority-to-change-hub-state) · [Hub settings](#hub-settings) · [Installed software and jobs](#installed-software-and-jobs) · [Health and history](#health-and-history) · [Agent work](#agent-work) · [Session analysis](#session-analysis)
 
 ### Fleet and communication
 
@@ -40,10 +40,6 @@ _Avoid_: event, metric, ping
 
 _Avoid_: metrics (too broad), telemetry
 
-**applied setting**: A value the running Hub took when it started, recorded with where it came from: a built-in default, `hub.toml`, a command-line flag, or an environment variable. A Hub that recorded none leaves the source unknown.
-
-_Avoid_: config (too broad), source alone (a transcript source), current setting (the file can change after the Hub starts)
-
 **Pairing**: The exchange that gives a Collector its System name and token for a Hub. [Pairing again](hosting/maintenance.md#move-the-hub-or-rotate-a-token) for the same System replaces the token when the Collector redeems the new code. The System’s current pairing lasts until then, or until an operator [unpairs](hosting/maintenance.md#retire-a-system) it.
 
 _Avoid_: enrollment, registration, provisioning (a provisioner's install, not Heimdall's identity)
@@ -62,7 +58,7 @@ _Avoid_: deleted System (a purge deletes the history), inactive System. Retiring
 
 ### Authority to change Hub state
 
-**approved device**: One browser that can make every change the Hub offers, until it is revoked. It takes a name when the approval code is entered, and an approved device can change that name later. An installed web app or a second browser profile that keeps its own cookies is a separate approved device.
+**approved device**: One browser that can make every change the Hub offers except applying a configuration document, until it is revoked. It takes a name when the approval code is entered, and an approved device can change that name later. An installed web app or a second browser profile that keeps its own cookies is a separate approved device.
 
 _Avoid_: user, account, login, session (a Session is agent work), paired device (Pairing is for Collectors)
 
@@ -74,7 +70,7 @@ _Avoid_: Pairing code (it admits a Collector), invitation, login code, password
 
 _Avoid_: user, integration, API key (its token is the credential, not the client), device (a browser)
 
-**grant**: Permission for one client to make one kind of change. The four grants cover silencing Systems, testing alert delivery, issuing and withdrawing Pairing codes, and unpairing Systems.
+**grant**: Permission for one client to make one kind of change. The eight grants cover silencing Systems, testing alert delivery, issuing and withdrawing Pairing codes, unpairing Systems, applying a configuration document, changing Condition limits, changing the delivery channel, and changing prices.
 
 _Avoid_: role, scope, permission level
 
@@ -82,11 +78,57 @@ _Avoid_: role, scope, permission level
 
 _Avoid_: record (what a provisioner installed), audit log, Activity (the history of the fleet)
 
+### Hub settings
+
+**Hub setting**: One everyday choice that the Hub keeps in its database and can change while it runs, such as a Condition limit, the delivery channel, or a price override. A limit for the fleet and the same limit for one System are separate settings. Where the Hub is clear from the context, **setting** is enough.
+
+_Avoid_: startup configuration (it needs a restart), config, preference, option
+
+**startup configuration**: What the Hub reads on its own System when it starts, such as its database URL and port. The Hub records which values it applied and whether each came from a built-in default, `hub.toml`, a command-line flag, or an environment variable. A Hub that recorded nothing leaves that unknown.
+
+_Avoid_: Hub setting (it changes without a restart), applied setting (retired), current configuration (the file can change after the Hub starts)
+
+**origin**: How a Hub setting got its value. A **built-in** value is the default when nothing is stored. An **imported** value was copied from startup configuration once, during an upgrade. A **set** value came from a named device or client, or the local CLI, whether or not a lock now holds it. An **initial** value came from a manager’s configuration document and nobody has edited it since. The Hub keeps that manager’s name with it, so the same manager’s next document can change it. A lock is not an origin.
+
+_Avoid_: source alone (a transcript source), upstream (where software publishes releases), manager (who holds the lock). The origin of a URL is unrelated.
+
+**delivery channel**: The ntfy server, topic, and optional access token that the Hub sends its messages through. Whether delivery is on, and the dashboard address in a message’s links, are separate settings.
+
+_Avoid_: channel alone (a version’s release channel), destination, webhook
+
+**configuration document**: The Hub settings that a provisioner wants, written in one document that the Hub applies whole or refuses whole. Its initial part gives starting values, and its managed part gives values to lock.
+
+_Avoid_: `hub.toml` (startup configuration), manifest, declaration (the provisioner’s own statement, which Heimdall does not store), record
+
+**manager**: The name under which a configuration document is applied: the client’s name, or the name given to the local CLI. The same name is one manager through either route. It holds the locks on the settings that its document manages, and its unedited initial values follow its later documents.
+
+_Avoid_: provisioner (the tool, which can act as a manager), owner, package manager
+
+**managed setting**: A Hub setting that a manager has locked to the value in its configuration document. An initial value is not managed.
+
+_Avoid_: read-only setting, enforced setting
+
+**lock**: What stops anyone but the manager from changing a managed setting. It covers one field in one scope, which is the fleet default or one System. A managed delivery channel has one lock for its server, topic, and access token.
+
+_Avoid_: grant (it permits a kind of change and never overrides a lock), silence
+
+**release**: Ending a lock while the setting keeps its value. The manager releases a setting by leaving it out of its next configuration document. An approved device or the local CLI can also release one.
+
+_Avoid_: unlock, reset (it changes the value). A software release is unrelated.
+
+**pending**: Said of a stored change to Hub settings that the running Hub has not confirmed it uses.
+
+_Avoid_: saved, applied (a change record’s outcome, which does not say that the Hub runs the value), draft (not stored yet), pending update (an operating-system package update)
+
+**active**: Said of the Hub settings that the running Hub has loaded and recorded as the version it runs. A command from the local CLI reads the newest stored version, which may still be pending.
+
+_Avoid_: current, live, effective, open (a Condition)
+
 ### Installed software and jobs
 
 **provisioner**: A tool or person that installs software or files and records them with the System’s Collector. The provisioner owns its declarations and checks them against the records.
 
-_Avoid_: installer, manager, Fleet (one provisioner, not the role)
+_Avoid_: installer, manager (the holder of a lock on a Hub setting), Fleet (one provisioner, not the role)
 
 **record**: An Application, Service, job, or set of files that a provisioner tells the Collector it installed. The Hub mirrors these optional records.
 

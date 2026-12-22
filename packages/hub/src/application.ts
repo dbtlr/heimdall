@@ -1,4 +1,4 @@
-import { RECORD_NAME, SOURCE_NAME, SYSTEM_NAME } from '@heimdall/schema';
+import { LIMIT_FIELDS, RECORD_NAME, SOURCE_NAME, SYSTEM_NAME } from '@heimdall/schema';
 import { listenHostCheck, listenPortCheck, serviceCommand } from '@heimdall/service';
 import { Application, Command } from '@loomcli/core';
 import { configInput } from '@loomcli/plugins/config/extension';
@@ -23,6 +23,11 @@ import { pricesUpdateAction } from './price-commands.ts';
 import { LITELLM_PRICE_LIST, parsePriceSource } from './price-list.ts';
 import { purgeServiceAction, purgeSystemAction } from './purge-commands.ts';
 import { serveAction } from './serve.ts';
+import {
+  settingsExportAction,
+  settingsSetAction,
+  settingsShowAction,
+} from './settings-commands.ts';
 import { silenceAction } from './silence-commands.ts';
 import { deleteTranscriptsAction, showTranscriptAction } from './transcript-commands.ts';
 import { HUB_VERSION, versionPostfix } from './version.ts';
@@ -351,6 +356,69 @@ const prices = new Command('prices', {
   description: 'Keep the list prices Session insight costs requests at.',
 }).command(pricesUpdate);
 
+export const settingsShow = new Command('show', {
+  description:
+    'Show the stored Condition limits, where each came from, and whether the Hub that started last recorded that it uses them.',
+  uses: [configValues],
+})
+  .option('database', database)
+  .action(settingsShowAction);
+
+export const settingsExport = new Command('export', {
+  description:
+    'Print the stored Condition limits as the [conditions] tables of hub.toml, which an older Hub reads.',
+  uses: [configValues],
+})
+  .option('database', database)
+  .action(settingsExportAction);
+
+export const settingsSet = new Command('set', {
+  description:
+    'Store one Condition limit, such as disk.alert 92, for the fleet or with --system for one System. The running Hub uses it within seconds.',
+  uses: [configValues],
+})
+  .argument('limit', {
+    description: 'The limit, as its kind and field, such as disk.alert.',
+    required: true,
+    validate: createValidator({
+      parse: (raw) =>
+        LIMIT_FIELDS.includes(raw)
+          ? { value: raw }
+          : { issues: [{ message: `Use one of ${LIMIT_FIELDS.join(', ')}.` }] },
+    }),
+  })
+  .argument('value', {
+    description: 'The new value, in the unit of the limit.',
+    required: false,
+    validate: createValidator({
+      parse: (raw) => {
+        const value = raw.trim() === '' ? Number.NaN : Number(raw);
+        return Number.isFinite(value)
+          ? { value }
+          : { issues: [{ message: 'Use a number, such as 92 or 0.75.' }] };
+      },
+    }),
+  })
+  .option('system', {
+    description: "Set this System's own limit instead of the fleet default.",
+    type: 'string',
+    validate: text({ message: 'Use a Fleet System name, such as laptop-1.', pattern: SYSTEM_NAME }),
+  })
+  .option('clear', {
+    description:
+      'Clear the limit, so a System inherits the fleet default and the fleet default is the built-in limit.',
+    type: 'boolean',
+  })
+  .option('database', database)
+  .action(settingsSetAction);
+
+const settings = new Command('settings', {
+  description: 'Show, export, and change the settings the Hub keeps in its database.',
+})
+  .command(settingsShow)
+  .command(settingsExport)
+  .command(settingsSet);
+
 // The `heimdall-hub` command line. `main.ts` runs it against the process.
 export const app = new Application('heimdall-hub', {
   description: 'Store Reports from every System and serve the dashboard.',
@@ -368,4 +436,5 @@ export const app = new Application('heimdall-hub', {
   .command(transcripts)
   .command(delivery)
   .command(prices)
+  .command(settings)
   .command(serviceCommand({ binary: 'hub', version: HUB_VERSION }));

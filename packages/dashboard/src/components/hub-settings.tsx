@@ -6,12 +6,13 @@ import type { ReactNode } from 'react';
 
 import {
   limitChains,
+  limitsNotices,
   sectionMarks,
   SETTINGS_SECTIONS,
   settingsSectionLabel,
   SOURCE_WORDS,
 } from '../lib/hub-settings.ts';
-import type { LimitChain, SettingsSection } from '../lib/hub-settings.ts';
+import type { LimitChain, SettingsSection, ValueSource } from '../lib/hub-settings.ts';
 import { sizeText } from '../lib/size.ts';
 import { formatClock, formatDate, formatSpan, formatSpanShort } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
@@ -27,7 +28,7 @@ const ms = (at: string | null) => (at === null ? undefined : Date.parse(at));
 
 // Where a value came from, as a quiet label beside it. A value set by the
 // operator takes foreground ink; a built-in or unknown one stays muted.
-export function SourceLabel({ source }: { source: SettingSourceRead }) {
+export function SourceLabel({ source }: { source: ValueSource }) {
   const quiet = source === 'builtin' || source === 'unknown';
   return (
     <span
@@ -244,7 +245,9 @@ function Chain({ chain }: { chain: LimitChain }) {
             {builtin !== undefined && <span aria-hidden="true">›</span>}
             <span>Fleet default</span>
             <span className="font-semibold text-foreground">{fleet.value}</span>
-            <SourceLabel source={fleet.source} />
+            {fleet.sources.map((source) => (
+              <SourceLabel key={source} source={source} />
+            ))}
           </>
         )}
         {builtin === undefined && fleet === undefined && <span>Unknown</span>}
@@ -257,7 +260,9 @@ function Chain({ chain }: { chain: LimitChain }) {
         >
           <span>{s.system}</span>
           <span className="font-semibold">{s.value}</span>
-          <SourceLabel source={s.source} />
+          {s.sources.map((source) => (
+            <SourceLabel key={source} source={source} />
+          ))}
         </div>
       ))}
     </>
@@ -293,6 +298,11 @@ function LimitsCard({
         phone={phone}
         section="limits"
       >
+        {limitsNotices(limits.version).map(({ key, text }) => (
+          <p className="border-t px-4 py-3 text-sm" key={key}>
+            <StatusLabel mark="warning">{text}</StatusLabel>
+          </p>
+        ))}
         <table className="w-full border-t text-left text-sm">
           <thead className="hidden text-xs text-muted-foreground lg:table-header-group">
             <tr className="border-b">
@@ -630,7 +640,8 @@ export function SettingsLede({ full, read }: { full: boolean; read: HubSettingsR
   return (
     <>
       What Hub {version} applied when it started <StartedOn at={started} />.
-      {full && ' Values come from hub.toml, startup flags, the environment, or built-in defaults.'}
+      {full &&
+        ' Values come from hub.toml, startup flags, the environment, or built-in defaults. The Hub stores its Condition limits, which can change while it runs.'}
     </>
   );
 }
@@ -638,6 +649,7 @@ export function SettingsLede({ full, read }: { full: boolean; read: HubSettingsR
 const marksOf = (read: HubSettingsRead) =>
   sectionMarks({
     deliveryState: read.delivery.state,
+    limits: read.conditionLimits.version,
     passes: read.passes,
     pricesPass: read.prices.pass,
   });

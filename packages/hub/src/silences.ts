@@ -10,7 +10,8 @@ import { DELIVERY_LOCK } from './delivery.ts';
 // the operator API share these functions. Each that changes one takes the
 // change's transaction and records the change in it.
 
-// Every transaction that changes who may change what, a pairing, or a silence
+// Every transaction that changes who may change what, a pairing, a silence, or a
+// Hub setting
 // takes its locks in this order and skips those it does not need, so a
 // silence, an unpairing, a delivery pass, and a revocation never wait for each
 // other in a ring:
@@ -22,6 +23,7 @@ import { DELIVERY_LOCK } from './delivery.ts';
 //    away other Systems' expired codes comes last and waits for none of them.
 // 5. The System's row in `silences`.
 // 6. The System's open rows in `deliveries`.
+// 7. The area's row in `hub_settings_areas`, then its rows in `hub_settings`.
 
 // Waits up to `waitMs` for a delivery pass in progress, then keeps new ones
 // from starting until `tx` ends. The wait can outlast the pool's statement

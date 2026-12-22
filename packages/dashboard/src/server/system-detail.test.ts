@@ -284,20 +284,22 @@ describe('readSystemDetail', () => {
     expect(beforeLimits.cpu[0]?.average).toBeCloseTo(23.4, 9);
     expect(beforeLimits.gaps).toContainEqual({ from: NOW - 30 * MINUTE, to: NOW - 20 * MINUTE });
 
-    await storeConditionLimits(
-      h.db.sql,
-      parseConditionLimits({
-        cpu: { percent: 75 },
-        disk: { alert: 95, note: 75, warning: 85 },
-        memory: { percent: 80 },
-        systems: {
-          'server-1': {
-            cpu: { percent: 60 },
-            disk: { alert: 90, note: 60, warning: 80 },
-            memory: { percent: 70 },
+    await h.db.sql.begin((tx) =>
+      storeConditionLimits(
+        tx,
+        parseConditionLimits({
+          cpu: { percent: 75 },
+          disk: { alert: 95, note: 75, warning: 85 },
+          memory: { percent: 80 },
+          systems: {
+            'server-1': {
+              cpu: { percent: 60 },
+              disk: { alert: 90, note: 60, warning: 80 },
+              memory: { percent: 70 },
+            },
           },
-        },
-      }),
+        }),
+      ),
     );
 
     expect((await detail(h, 'server-1')).limitPercent).toEqual({

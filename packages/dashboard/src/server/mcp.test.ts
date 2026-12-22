@@ -53,6 +53,7 @@ const CHANGE_TOOLS = [
   'issue_pairing_code',
   'withdraw_pairing_code',
   'unpair_system',
+  'change_condition_limits',
 ];
 const TOOL_NAMES = [...READ_TOOLS, ...CHANGE_TOOLS];
 const MINUTE = 60_000;

@@ -24,6 +24,7 @@ const FLEET_TABLES = new Set([
   'model_prices',
   'scale_daily',
   'scale_passes',
+  'hub_settings_areas',
   'schema_migrations',
   'upstream_checks',
   'upstream_releases',
@@ -142,6 +143,10 @@ const seedSystem = async (sql: SQL, system: string, generation: number) => {
     VALUES (${note?.id}, 'raised', 'note', ${AT}, 'Stopped cleanly.')
   `;
   await sql`INSERT INTO condition_limits (system, limits) VALUES (${system}, '{}')`;
+  await sql`
+    INSERT INTO hub_settings (area, system, field, value, origin, set_at)
+    VALUES ('conditions', ${system}, 'disk.alert', '95', 'imported', ${AT})
+  `;
   await sql`INSERT INTO load_evaluations (system, through) VALUES (${system}, ${AT})`;
   await sql`INSERT INTO hot_process_evaluations (system, through) VALUES (${system}, ${AT})`;
   await sql`INSERT INTO record_sets (system, sent_at, received_at) VALUES (${system}, ${AT}, ${AT})`;

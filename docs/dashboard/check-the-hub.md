@@ -21,11 +21,11 @@ If the Collector has a backlog, [check transcript capture](../sessions/capture.m
 Open **More** and select **Hub settings**. On desktop, the sections sit in one column beside their navigation. On a phone, each section opens its own page, and **‹ Hub settings** returns to the list. On **Hub status**, **View settings** under **Alert delivery**, **Conditions**, **Price table**, and **Retention** opens the matching section.
 
 1. Read the line under the title. It names the Hub version and when that Hub started. If the Hub is silent, the page shows the last settings it applied and how long it has recorded nothing.
-2. Check the label beside each value. **hub.toml**, **Flag**, and **Environment** mark a value an operator set. **Built-in** marks a default. **Unknown** means the Hub recorded no source, as a Hub older than this page does.
+2. Check the label beside each value. **hub.toml**, **Flag**, and **Environment** mark a value an operator set. **Built-in** marks a default. **Unknown** means the Hub recorded no source, as a Hub older than this page does. A Condition limit has its own labels: **Imported** came from `hub.toml` during an upgrade, and **Set** came from a person, an agent, or a command.
 3. A navigation entry with a status word, such as **Delivery** with **Failing**, needs a look. **View delivery** opens **Hub status**.
-4. Under **Condition limits**, read each row from left to right. A struck built-in value is one that the fleet default in `hub.toml` replaces. Each System that sets its own value follows on its own line. **Show limits for** narrows the rows to one System and keeps the choice in the address.
+4. Under **Condition limits**, read each row from left to right. A struck built-in value is one that the fleet default replaces. Each System that sets its own value follows on its own line. **Show limits for** narrows the rows to one System and keeps the choice in the address. A line above the rows says if a stored change is still pending, or if `[conditions]` in `hub.toml` [no longer applies](../troubleshooting/README.md#a-condition-limit-in-hubtoml-does-not-apply).
 
-The page shows the delivery server’s host, never the ntfy topic or token. It shows the database by its source, never its URL. It shows no file path. Values come from what the Hub recorded in its database, not from any file the dashboard can read. To change a value, edit the Hub’s [configuration](../reference/configuration.md) and restart the Hub.
+The page shows the delivery server’s host, never the ntfy topic or token. It shows the database by its source, never its URL. It shows no file path. Values come from what the Hub recorded in its database, not from any file the dashboard can read. To change a Condition limit, [set it on the Hub](../hub/README.md) without a restart. To change any other value, edit the Hub’s [configuration](../reference/configuration.md) and restart the Hub.
 
 ## Check a Collector's pairing
 

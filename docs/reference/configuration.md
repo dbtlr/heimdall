@@ -2,7 +2,7 @@
 
 For a setting with several sources, the first available value wins. The order is command flag, environment variable, configuration file, then default.
 
-The Hub records what `serve` applied and where each value came from as it starts listening. **Hub settings** on the dashboard and the [`hub_settings`](http.md#hub-settings) MCP tool show that record. The Hub decides each source from how it was started: a flag on its command line, a non-empty variable, or a key present in the file. It never infers a source from the value. Values in `[conditions]` and `[delivery]` come only from the file or a built-in default. The record holds no database URL, ntfy topic or token, or file path. A price list address keeps only its scheme, host, and path.
+The Hub records what `serve` applied and where each value came from as it starts listening. **Hub settings** on the dashboard and the [`hub_settings`](http.md#hub-settings) MCP tool show that record. The Hub decides each source from how it was started: a flag on its command line, a non-empty variable, or a key present in the file. It never infers a source from the value. Values in `[delivery]` come only from the file or a built-in default. [Condition limits](#condition-settings) are not among them, because the Hub stores those in its database. The record holds no database URL, ntfy topic or token, or file path. A price list address keeps only its scheme, host, and path.
 
 ## File lookup
 
@@ -35,7 +35,7 @@ TOML places each key under the most recent table heading. Top-level settings suc
 | `--price-overrides` | `HEIMDALL_PRICE_OVERRIDES` | `[prices] overrides` | none |
 | `--price-source` | `HEIMDALL_PRICE_SOURCE` | `[prices] source` | LiteLLM's price list |
 
-`pair`, `unpair`, and `access` use the database setting. They do not need the Hub’s host or port. The listening Hub must be reachable when a Collector or a browser redeems a code.
+`pair`, `unpair`, `access`, and `settings` use the database setting. They do not need the Hub’s host or port. The listening Hub must be reachable when a Collector or a browser redeems a code.
 
 - [Insight reader](../insight-reader.md) describes the optional PostgreSQL role.
 - [Model prices](../sessions/prices.md) covers `[prices]`, the JSON override format, and `prices update`. A relative override path starts at the working directory.
@@ -43,16 +43,58 @@ TOML places each key under the most recent table heading. Top-level settings suc
 
 ## Condition settings
 
-The tables below use the defaults in `hub.toml`. Each field is optional. A table under `[conditions.systems.<name>.<kind>]` overrides only the specified fields. The Hub validates the resulting combination before it opens the database.
+Condition limits are [Hub settings](../glossary.md#hub-settings). The Hub keeps them in its database and applies a change while it runs. [Change them](../hub/README.md) with `heimdall-hub settings set`, the [operator API](http.md#condition-limits-endpoint), or an agent.
 
-| Table | Unit | `note` | `warning` | `alert` | `hysteresis` |
+A limit is named by its kind and field, such as `disk.alert`. The fleet default applies to every System. A System can set any field for itself and inherits the others. A field that nobody set has its built-in default from the tables below. The Hub validates the whole result, for the fleet and every System, before it stores a change.
+
+### Where `[conditions]` in hub.toml applies
+
+The Hub reads the values of `[conditions]` once. It imports them at its first start on a version that stores limits, so an upgrade changes no limit. If a `settings` command runs before that start and finds the section, the command imports them instead. After the import, the section has no effect.
+
+The Hub can have the section in a file that a command did not read. Before the import, a command that finds no section therefore leaves the import to the Hub. `settings show` and `settings export` say that nothing is stored yet, and `settings set` refuses. Start the Hub once, or name its file with `--config`.
+
+| In `hub.toml` after the import | What the Hub does |
+| --- | --- |
+| The section is unchanged or removed | Uses its stored limits |
+| The section has other values, or invalid ones | Uses its stored limits, logs a warning that names the section, and shows a notice on **Hub settings** |
+| An unknown key outside the section | [Refuses the file](../troubleshooting/README.md#a-setting-is-invalid), as before |
+
+An invalid section stops only the start that would import it. Its tables are `[conditions.<kind>]` for the fleet and `[conditions.systems.<name>.<kind>]` for one System.
+
+### When a change applies
+
+| Changed through | In use |
+| --- | --- |
+| The operator API or its MCP tool | Before the answer returns. The answer says so in `conditionLimits.active`. |
+| The local CLI | Within seconds, or when the Hub next starts |
+
+A stored change that the running Hub has not taken up is **pending**. If the Hub cannot load a version, it keeps the limits it used last, logs a warning, and gives the reason on **Hub settings** and in `heimdall-hub settings show`. New limits govern later judgments only.
+
+### Commands
+
+These commands use the database setting and work while the Hub is stopped.
+
+| Command | Result |
+| --- | --- |
+| `heimdall-hub settings show` | Lists each stored limit with its origin, and says whether the Hub that started last recorded that it uses the stored version |
+| `heimdall-hub settings export` | Prints the stored limits as `[conditions]` tables on standard output |
+| `heimdall-hub settings set <limit> <value>` | Stores one limit for the fleet, or for one System with `--system <name>` |
+| `heimdall-hub settings set <limit> --clear` | Clears it, so a System inherits again and the fleet default is the built-in one |
+
+### Run an older Hub again
+
+An older Hub ignores the stored limits and reads `[conditions]` as before. To keep your current limits, replace that section of `hub.toml` with the output of `heimdall-hub settings export` before you downgrade. The stored limits stay in the database and apply again after the next upgrade.
+
+### Limits and their defaults
+
+| Kind | Unit | `note` | `warning` | `alert` | `hysteresis` |
 | --- | --- | --- | --- | --- | --- |
-| `[conditions.disk]` | Percent used | 70 | 80 | 90 | 5 percentage points |
-| `[conditions.clock]` | Seconds of skew | 30 | 120 | 300 | 5 seconds |
+| `disk` | Percent used | 70 | 80 | 90 | 5 percentage points |
+| `clock` | Seconds of skew | 30 | 120 | 300 | 5 seconds |
 
 The recovery margin must be positive and smaller than the note level and each gap between adjacent levels. Disk limits cannot exceed 100. See [disk and clock](conditions.md#disk-and-clock) for the exact boundaries.
 
-| Field | `[conditions.cpu]` | `[conditions.memory]` | `[conditions.process]` |
+| Field | `cpu` | `memory` | `process` |
 | --- | --- | --- | --- |
 | `percent` | 90 | 90 (Linux only) | — |
 | `cores` | — | — | 0.5 |
@@ -61,9 +103,9 @@ The recovery margin must be positive and smaller than the note level and each ga
 | `warningMinutes` | 120 | 30 | 120 |
 | `warningWindowMinutes` | 240 | 60 | 240 |
 
-A dash means the key does not apply. A duration must fit its window. Durations and windows range from 0.25 through 18,720 minutes. The note duration must be shorter than the warning duration. Its window cannot exceed the warning window.
+A dash means the field does not apply. A duration must fit its window. Durations and windows range from 0.25 through 18,720 minutes. The note duration must be shorter than the warning duration. Its window cannot exceed the warning window.
 
-The Hub’s `[conditions.updates]` table sets `securityWarningDays` (default 3) and `rebootWarningDays` (default 7). Both accept positive values up to 3,650 days. These [age thresholds](conditions.md#updates) are separate from the Collector’s check interval.
+The `updates` kind has `securityWarningDays` (default 3) and `rebootWarningDays` (default 7). Both accept positive values up to 3,650 days. These [age thresholds](conditions.md#updates) are separate from the Collector’s check interval.
 
 See [worked examples](../hub/README.md) and [how the Hub evaluates load and processes](conditions.md#load-and-processes).
 

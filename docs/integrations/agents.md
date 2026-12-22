@@ -1,10 +1,10 @@
 ---
-description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, to silence a System's alerts, to test alert delivery, to issue Pairing codes, and to unpair a System."
+description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, to silence a System's alerts, to test alert delivery, to issue Pairing codes, to unpair a System, and to change Condition limits."
 ---
 
 # Let an agent read fleet health and Session costs
 
-Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each read uses one snapshot. An agent that you [grant it](#give-the-agent-its-own-identity) can also silence a System’s alerts, test alert delivery, issue a Pairing code, or unpair a System. The agent needs no database role and no push to parse.
+Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each read uses one snapshot. An agent that you [grant it](#give-the-agent-its-own-identity) can also silence a System’s alerts, test alert delivery, issue a Pairing code, unpair a System, or change Condition limits. The agent needs no database role and no push to parse.
 
 The dashboard serves a Model Context Protocol (MCP) server at `/mcp`. The agent's Harness starts each request, and the dashboard reads the Hub's database to answer.
 
@@ -18,7 +18,7 @@ flowchart TD
     H -->|Sends the test message| N[ntfy]
 ```
 
-Every tool only reads, except `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, and `unpair_system`. The Hub decides whether the agent may use those six. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
+Every tool only reads, except `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, `unpair_system`, and `change_condition_limits`. The Hub decides whether the agent may use those seven. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
 
 ## Before you start
 
@@ -59,7 +59,8 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
       { "name": "test_delivery" },
       { "name": "issue_pairing_code" },
       { "name": "withdraw_pairing_code" },
-      { "name": "unpair_system" }
+      { "name": "unpair_system" },
+      { "name": "change_condition_limits" }
     ]
   },
   "jsonrpc": "2.0",
@@ -107,9 +108,9 @@ Another Harness takes the same address in its own MCP configuration. Choose the 
 
 ## Give the agent its own identity
 
-Reading needs no token, so skip this section unless the agent should silence alerts, test their delivery, issue Pairing codes, or unpair Systems. The read tools ignore the token. Creating a client needs a browser that is an [approved device](../hosting/approve-devices.md).
+Reading needs no token, so skip this section unless the agent should silence alerts, test their delivery, issue Pairing codes, unpair Systems, or change Condition limits. The read tools ignore the token. Creating a client needs a browser that is an [approved device](../hosting/approve-devices.md).
 
-1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it only what it needs from `silence`, `delivery_test`, `pairing_codes`, and `unpair`.
+1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it only what it needs from `silence`, `delivery_test`, `pairing_codes`, `unpair`, and `condition_limits`.
 2. **On the agent’s System**, put the token in the `HEIMDALL_CLIENT_TOKEN` environment variable of the account that runs the Harness.
 3. If you already added the server, remove it.
 
@@ -249,6 +250,26 @@ Two things need a person or another tool. The Collector keeps running until some
 
 For `forbidden`, grant `unpair` to this client. The other errors are those of a [silence](#silence-alerts-during-maintenance). Read `collectors` after an unknown outcome.
 
+## Change Condition limits
+
+The Hub judges Conditions by these limits, for the whole fleet or for one System. First [give the agent its own identity](#give-the-agent-its-own-identity) with the `condition_limits` grant. **Raising a limit can keep an alert from reaching you.**
+
+| Ask the agent | Tool | Example arguments |
+| --- | --- | --- |
+| Which disk limits does `laptop-1` have? | `hub_settings` | `{"system":"laptop-1"}` |
+| Alert at 95% disk use on `laptop-1` | `change_condition_limits` | `{"version":3,"edits":[{"system":"laptop-1","field":"disk.alert","value":95}]}` |
+| Let `laptop-1` inherit that limit again | `change_condition_limits` | `{"version":4,"edits":[{"system":"laptop-1","field":"disk.alert","value":null}]}` |
+
+`version` is `conditionLimits.version.storedVersion` from `hub_settings`. A null `system` changes the fleet default. All edits of one call apply together, or none do. If `conditionLimits.active` is true in the answer, the Hub already uses the new limits.
+
+| `code` | What to do |
+| --- | --- |
+| `invalid_settings` | Nothing changed. `problems` names each System and the limits that conflict. Change both in one call. |
+| `stale_version` | Nothing changed. Somebody changed a limit first. Read `hub_settings` again. |
+| `forbidden` | Grant `condition_limits` to this client on the **Access** page. |
+
+The other errors are those of a [silence](#silence-alerts-during-maintenance). Read `hub_settings` after an unknown outcome.
+
 ## Investigate one System
 
 Use the exact `system` from `fleet_health`, even for an unpaired System. Each call reads a new snapshot. Compare `now` and `lastSeenAt` before you treat an observation as current.
@@ -287,7 +308,7 @@ Look for consecutive passes where `elapsedMs` reached `budgetMs` and `eligible` 
 
 Ask the agent to call `hub_settings` with no arguments. Check `hub.settingsRecorded` and `hub.silent` first. A Hub that recorded nothing reports each `source` as `unknown`. A silent Hub reports the last settings it applied.
 
-For one System's limits, pass `{"system":"laptop-1"}`. Read `conditionLimits.fleet.set` for the fields hub.toml sets fleet-wide, and the System's `set` for its own. A field in neither comes from `builtin`.
+For one System's limits, pass `{"system":"laptop-1"}`. Read `conditionLimits.fleet.set` for the limits set fleet-wide, and the System's `set` for its own. A field in neither comes from `builtin`. Each `stored` list says who set a limit. If `conditionLimits.version.state` is `pending`, the Hub does not use the newest stored limits yet.
 
 ## Estimate a project’s Session costs
 

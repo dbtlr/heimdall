@@ -5,6 +5,7 @@ Start with the symptom. Run each command as the account that runs the affected S
 | Symptom | First check |
 | --- | --- |
 | A binary refuses a setting | [Which file did it read?](#a-setting-is-invalid) |
+| A change to `hub.toml` has no effect | [Is it a Condition limit?](#a-condition-limit-in-hubtoml-does-not-apply) |
 | Port 8080 does not answer | [Did the Hub finish its migrations?](#the-hub-does-not-start) |
 | The dashboard is empty or cannot connect | [Is the dashboard using the Hub’s database?](#the-dashboard-cannot-read-the-database) |
 | A System shows old data | [Did the Hub store a new sample?](#the-dashboard-has-no-new-readings) |
@@ -42,9 +43,23 @@ heimdall-hub: Option "--port" (from port in .config/heimdall/hub.toml): Expected
 | Exit code | What to look for |
 | --- | --- |
 | 2 | Unknown key, invalid type, or parse error. These can stop every command, including status. An invalid option value stops commands that read the option. |
-| 1 at startup | The binary can parse the file but rejects a section such as `[delivery]`, `[conditions]`, `[sessions]`, or `[updates]`. Check the named setting. Other runtime failures also use 1. |
+| 1 at startup | The binary can parse the file but rejects a section such as `[delivery]`, `[sessions]`, or `[updates]`. The Hub rejects `[conditions]` only when it would import it. Check the named setting. Other runtime failures also use 1. |
 
 On Linux, a current unit stays failed after exit 2. On macOS, launchd can repeat the error every 10 seconds. If the Service never logs the file path, refresh an older unit with `service install` after correcting the file.
+
+## A Condition limit in hub.toml does not apply
+
+The Hub stores Condition limits in its database. It [imported `[conditions]` once](../reference/configuration.md#where-conditions-in-hubtoml-applies) and does not use the section again. Restarting the Hub changes nothing. If the section differs from what the Hub imported, the Hub logs this warning when it starts.
+
+```text
+The [conditions] section of hub.toml has no effect, and differs from what the Hub imported. Change the stored Condition limits instead, and remove the section.
+```
+
+1. On the Hub’s System, run `heimdall-hub settings show`. It lists each stored limit, who set it, and whether the Hub that started last recorded that it uses the stored version.
+2. [Set the limit you want](../hub/README.md#change-one-systems-disk-limits) with `heimdall-hub settings set`.
+3. Remove `[conditions]` from `hub.toml`. Removing it changes no limit, and the warning stops at the next start.
+
+If the first line of `settings show` still says **pending** after a few seconds, check that the Hub is running. If it gives a reason why the Hub could not load the version, correct that limit. If the reason says **not a setting**, a newer Hub stored the limit, so upgrade this one.
 
 ## The Hub does not start
 
@@ -60,7 +75,7 @@ tail -n 30 ~/.local/state/heimdall/hub.log
 - **Waiting for a migration lock.** Check whether a backup or another migration holds the lock. Wait for it to finish. The Hub waits up to 5 seconds per lock attempt, rolls back, then retries with delays from 1 to 30 seconds. It logs lock holders at most once a minute. The database role’s permissions determine which details appear.
 - **Another migration error.** Startup exits with code 1. Correct the reported problem before you restart.
 
-The Hub starts listening only after migrations finish. If you stop or restart it first, it asks PostgreSQL to cancel a migration that is still running, and the next start applies the migrations from the beginning. A stop that arrives as they finish can leave them applied. If the database does not answer, the migration can keep running and hold its lock after the Hub exits. `pair`, `unpair`, and `access` also apply pending migrations and wait for locks. A 404 at the Hub’s root is normal. Check [`/api/health`](../reference/http.md#health).
+The Hub starts listening only after migrations finish. If you stop or restart it first, it asks PostgreSQL to cancel a migration that is still running, and the next start applies the migrations from the beginning. A stop that arrives as they finish can leave them applied. If the database does not answer, the migration can keep running and hold its lock after the Hub exits. `pair`, `unpair`, `access`, and `settings` also apply pending migrations and wait for locks. A 404 at the Hub’s root is normal. Check [`/api/health`](../reference/http.md#health).
 
 ## The dashboard cannot read the database
 

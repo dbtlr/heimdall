@@ -27,6 +27,7 @@ Reading needs no client.
    | **Test alert delivery** | `delivery_test` | Send a test message |
    | **Issue and withdraw Pairing codes** | `pairing_codes` | Issue and withdraw Pairing codes for any System. Whoever holds a code can report as its System. |
    | **Unpair Systems** | `unpair` | Unpair any System, which cuts its Collector off and keeps its history |
+   | **Change Condition limits** | `condition_limits` | Change the limits the Hub judges Conditions by, for the fleet and for any System. Loose limits can keep an alert from being raised. |
 
 5. Select **Save grants**. Nothing changes until **Grants saved** shows. A save changes only the boxes you changed, so it keeps what another device set meanwhile.
 
@@ -167,6 +168,33 @@ This excerpt from an HTTP 200 response shows that a waiting code ended too. It o
 ```
 
 If `change` is null, that pairing had already ended or was replaced, so read it again before you retry. A client cannot [delete the history](../hosting/maintenance.md#delete-a-retired-systems-history). See the [unpairing endpoint](../reference/http.md#unpairing-endpoint).
+
+## Set Condition limits while you provision
+
+A provisioner with the `condition_limits` grant can set the limits a System is judged by. Use the `client.header` file from [Check the token](#check-the-token).
+
+1. **On the program’s System**, read the stored version. Replace the address with your dashboard’s.
+
+   ```sh
+   curl -fsS http://127.0.0.1:3000/mcp \
+     -H 'content-type: application/json' \
+     -H 'accept: application/json, text/event-stream' \
+     -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hub_settings","arguments":{"system":"laptop-1"}}}'
+   ```
+
+   Keep `result.structuredContent.conditionLimits.version.storedVersion`. The tool refuses a System that is not paired and has no limits of its own. Leave `system` out for that one.
+
+2. Send the change to the Hub. Replace `3` with the version.
+
+   ```sh
+   curl -sS -X PUT -H @client.header -H 'content-type: application/json' \
+     -d '{"version":3,"edits":[{"system":"laptop-1","field":"disk.alert","value":95}]}' \
+     http://127.0.0.1:8080/api/v1/operator/condition-limits
+   ```
+
+3. Check `conditionLimits.active` in the answer. If it is true, the Hub judges by the new limit. If it is false, the change is stored and `problem` says what it waits for.
+
+The code `stale_version` means that somebody changed a limit after step 1. Read again and check that your change still makes sense. For `invalid_settings`, `problems` names the System and the two limits that conflict. In both cases nothing changed. See the [Condition limits endpoint](../reference/http.md#condition-limits-endpoint).
 
 ## Replace a token
 

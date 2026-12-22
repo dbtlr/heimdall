@@ -2,7 +2,9 @@ import type {
   ConditionLimitSet,
   HubSettingsPass,
   HubSettingsRead,
+  SettingOrigin,
   SettingSourceRead,
+  StoredLimit,
 } from '@heimdall/schema';
 
 import type { StatusMark } from '../components/patterns/status-label.tsx';
@@ -27,32 +29,71 @@ export const settingsSectionLabel = (section: SettingsSection) =>
 export const settingsSectionOf = (value: unknown): SettingsSection | undefined =>
   SETTINGS_SECTIONS.find(({ key }) => key === value)?.key;
 
+// Where a value came from: its source, or for a stored one its origin.
+export type ValueSource = SettingOrigin | SettingSourceRead;
+
 // The word each source label shows.
-export const SOURCE_WORDS: Record<SettingSourceRead, string> = {
+export const SOURCE_WORDS: Record<ValueSource, string> = {
   builtin: 'Built-in',
   environment: 'Environment',
   file: 'hub.toml',
   flag: 'Flag',
+  imported: 'Imported',
+  initial: 'Initial value',
+  set: 'Set',
+  stored: 'Stored',
   unknown: 'Unknown',
 };
+
+// Whether the limits shown are the ones stored, and why not. Nothing to say
+// while they are, or for a Hub that stores none.
+export const limitsNotices = ({
+  startupIgnored,
+  state,
+  storedVersion,
+  problem,
+}: HubSettingsRead['conditionLimits']['version']): { key: string; text: string }[] => [
+  ...(state === 'pending'
+    ? [
+        {
+          key: 'pending',
+          text:
+            problem?.version === storedVersion && problem !== null
+              ? `A stored change is pending. The Hub could not load it and keeps the limits below: ${problem.reason}`
+              : 'A stored change is pending. The Hub has not recorded that it uses it, so the limits below can be older.',
+        },
+      ]
+    : []),
+  ...(startupIgnored
+    ? [
+        {
+          key: 'startup',
+          text: 'The [conditions] section of hub.toml changed after the Hub imported it, and the change has no effect. The limits below are the ones the Hub stores.',
+        },
+      ]
+    : []),
+];
 
 type SectionMark = { mark: StatusMark; word: string };
 
 // The status word a section carries in the navigation: Delivery's failure,
-// and Prices or Timer passes when a pass needs a look, as Hub status judges
-// them. A section that needs nothing carries none.
+// Condition limits that need a look, and Prices or Timer passes when a pass needs
+// one, as Hub status judges them. A section that needs nothing carries none.
 export const sectionMarks = ({
   deliveryState,
+  limits,
   passes,
   pricesPass,
 }: {
   deliveryState: HubSettingsRead['delivery']['state'];
+  limits: HubSettingsRead['conditionLimits']['version'];
   passes: readonly Pick<HubSettingsPass, 'state'>[];
   pricesPass: HubSettingsPass['state'];
 }): Partial<Record<SettingsSection, SectionMark>> => {
   const look = { mark: 'warning', word: 'Needs a look' } as const;
   return {
     ...(deliveryState === 'failing' ? { delivery: { mark: 'warning', word: 'Failing' } } : {}),
+    ...(limitsNotices(limits).length > 0 ? { limits: look } : {}),
     ...(pricesPass === 'warning' ? { prices: look } : {}),
     ...(passes.some((p) => p.state === 'warning') ? { passes: look } : {}),
   };
@@ -153,6 +194,39 @@ export const LIMIT_ROWS: readonly LimitRow[] = [
 const sets = (set: readonly string[] | null, row: LimitRow) =>
   set === null || row.fields.some((field) => set.includes(field));
 
+const valueOf = (limits: ConditionLimitSet, field: string): unknown => {
+  const [kind, name] = field.split('.');
+  const fields = Object.entries(limits).find(([key]) => key === kind)?.[1] ?? {};
+  return Object.entries(fields).find(([key]) => key === name)?.[1];
+};
+
+// Where the values of `row` that a level sets came from, each source once. A
+// stored value has its own origin, unless a newer one the Hub does not use yet has
+// replaced it.
+const sourcesOf = (
+  { limits, set, source, stored }: Level & { limits: ConditionLimitSet },
+  row: LimitRow,
+): ValueSource[] => {
+  if (source !== 'stored' || set === null) {
+    return [source];
+  }
+  const origins = row.fields
+    .filter((field) => set.includes(field))
+    .map((field) => {
+      const newest = stored.find((each) => each.field === field);
+      return newest !== undefined && newest.value === valueOf(limits, field)
+        ? newest.origin
+        : 'stored';
+    });
+  return [...new Set(origins)];
+};
+
+type Level = {
+  set: readonly string[] | null;
+  source: SettingSourceRead;
+  stored: readonly StoredLimit[];
+};
+
 export type LimitChain = {
   key: string;
   label: string;
@@ -160,11 +234,11 @@ export type LimitChain = {
   // undefined when the Hub did not record its built-ins.
   builtin: { value: string; struck: boolean; source: SettingSourceRead } | undefined;
   // The fleet default, when it sets this limit or does not say.
-  fleet: { value: string; source: SettingSourceRead } | undefined;
+  fleet: { value: string; sources: ValueSource[] } | undefined;
   // "5 other Systems inherit", "every System", "server-1 inherits", or
   // nothing when the System shown sets its own.
   clause: string | undefined;
-  systems: { system: string; value: string; source: SettingSourceRead }[];
+  systems: { system: string; value: string; sources: ValueSource[] }[];
 };
 
 // Each limit from built-in to each System: the built-in, the fleet default
@@ -201,10 +275,17 @@ export const limitChains = (
       clause,
       fleet:
         fleetSets && limits.fleet.limits !== null
-          ? { source: limits.fleet.source, value: row.text(limits.fleet.limits) }
+          ? {
+              sources: sourcesOf({ ...limits.fleet, limits: limits.fleet.limits }, row),
+              value: row.text(limits.fleet.limits),
+            }
           : undefined,
       key: row.key,
       label: row.label,
-      systems: own.map((s) => ({ source: s.source, system: s.system, value: row.text(s.limits) })),
+      systems: own.map((s) => ({
+        sources: sourcesOf(s, row),
+        system: s.system,
+        value: row.text(s.limits),
+      })),
     };
   });

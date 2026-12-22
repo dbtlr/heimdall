@@ -17,6 +17,7 @@ import {
 import type { Hub } from '@heimdall/hub/testing';
 import {
   CollectorsReadSchema,
+  ConditionLimitsChangedSchema,
   DeliveryTestedSchema,
   FleetHealthReadSchema,
   OPERATOR_PATH,
@@ -361,4 +362,28 @@ test('an answer holding a Pairing code that this version cannot read is told to 
   expect(failed.code).toBe('hub_unreachable');
   expect(mcp.errors).toHaveLength(1);
   expect(JSON.stringify([failed, mcp.errors.map(String)])).not.toContain('7K3M');
+});
+
+test('a client with the condition_limits grant changes limits, and a refusal names what conflicts', async () => {
+  await using h = await startHub();
+  await using hub = serveHub((request) => h.hub.fetch(request));
+  await h.limits.start();
+  const agent = await createAgent(h, 'agent', ['condition_limits']);
+  await using mcp = await connectAs(h, hub.url, agent.token);
+  const set = (version: number, value: number, system: string | null, field: string) =>
+    call(mcp.client, 'change_condition_limits', { edits: [{ field, system, value }], version });
+
+  const result = await set(1, 84, 'server-2', 'disk.warning');
+  const { change, conditionLimits } = ConditionLimitsChangedSchema.parse(result.structuredContent);
+  expect(change).toMatchObject({ actor: { name: 'agent' }, outcome: 'applied' });
+  expect(conditionLimits.version).toBe(2);
+
+  expect(await failureOf(set(2, 88, null, 'disk.alert'))).toMatchObject({
+    code: 'invalid_settings',
+    problems: [{ system: 'server-2', upper: { field: 'disk.alert', value: 88 } }],
+  });
+  expect(await failureOf(set(1, 95, null, 'disk.alert'))).toMatchObject({
+    code: 'stale_version',
+    storedVersion: 2,
+  });
 });

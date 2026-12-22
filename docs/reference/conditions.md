@@ -1,6 +1,6 @@
 # When Conditions change
 
-The Hub keeps a Condition open as its level changes. **Activity** records when it opened, changed level and cleared. A later recurrence starts a new occurrence. See [limits and examples](../hub/README.md) and [alert delivery](../hub/alerts.md).
+The Hub keeps a Condition open as its level changes. [Changing a limit](../hub/README.md) affects the next judgment, at most a minute later, and rewrites no recorded transition. **Activity** records when it opened, changed level and cleared. A later recurrence starts a new occurrence. See [limits and examples](../hub/README.md) and [alert delivery](../hub/alerts.md).
 
 ## System contact
 

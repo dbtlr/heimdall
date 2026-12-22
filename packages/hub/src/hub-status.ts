@@ -105,6 +105,7 @@ export const hubStatusRecorder = ({
       applied,
       deliveryConfigured,
       passes,
+      startedAt: startedMs = now(),
       version,
     }: {
       // What serve applied and where each value came from; none from a caller
@@ -112,6 +113,8 @@ export const hubStatusRecorder = ({
       applied?: HubApplied;
       deliveryConfigured: boolean;
       passes: Partial<Record<HubPass, PassSchedule>>;
+      // When the Hub started, by which its other records name it; now by default.
+      startedAt?: number;
       version: string;
     }) => {
       runs = Object.fromEntries(
@@ -120,7 +123,7 @@ export const hubStatusRecorder = ({
           { budget_ms: budgetMs, interval_ms: intervalMs, ...(off === undefined ? {} : { off }) },
         ]),
       );
-      const startedAt = new Date(now());
+      const startedAt = new Date(startedMs);
       // The record carries its start, so a reader can tell it from one a newer
       // Hub left behind when an older Hub's start did not replace it.
       const record = applied === undefined ? null : { ...applied, startedAt: startedAt.getTime() };

@@ -8,6 +8,7 @@ import {
   recordListening,
   report,
   storeConditionLimits,
+  testLimits,
 } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 
@@ -45,7 +46,8 @@ export const startOf = (change: Partial<Start> = {}): Start => ({
 
 // A Hub that started an hour ago with `start`, or recorded nothing of what it
 // applied when `start` is null, judging Conditions by `section`, and last
-// heard `heardAt`.
+// heard `heardAt`. The one that recorded nothing is older than stored settings.
+// Answers the limits the newer one uses.
 export const started = async (
   h: Hub,
   {
@@ -63,6 +65,14 @@ export const started = async (
     passes: PASSES,
     version: '1.2.3',
   });
-  await storeConditionLimits(h.db.sql, parseConditionLimits(section), conditionOverrides(section));
+  const limits = testLimits(h.db.sql, { section, startedAt: STARTED });
+  if (start === null) {
+    await h.db.sql.begin((tx) =>
+      storeConditionLimits(tx, parseConditionLimits(section), conditionOverrides(section)),
+    );
+  } else {
+    await limits.start();
+  }
   await recordListening(h.db.sql, heardAt);
+  return limits;
 };

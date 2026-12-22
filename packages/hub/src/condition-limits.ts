@@ -1,11 +1,12 @@
 import { SYSTEM_NAME } from '@heimdall/schema';
-import type { ConditionLevel, ConditionLimitSet } from '@heimdall/schema';
+import type { ConditionLevel, ConditionLimitSet, LimitProblem } from '@heimdall/schema';
 import type { SQL } from 'bun';
 import { z } from 'zod';
 
 import { describeIssue } from './config-issue.ts';
 import { MIGRATION_LOCK } from './migrations.ts';
 import { RAW_RETENTION_MS } from './retention.ts';
+import { InvalidSettingsError } from './stored-settings.ts';
 
 // Clock skew limits in seconds, either direction.
 export const CLOCK_LIMITS = { alert: 300, hysteresis: 5, note: 30, warning: 120 };
@@ -109,17 +110,83 @@ export const gradedLevel = (
   );
 };
 
+// Two limits of one kind whose order matters: `upper` exceeds `lower` by more
+// than the kind's recovery margin or by more than nothing, or may equal it.
+type Gap = { lower: string; more: 'equal' | 'hysteresis' | 'nothing'; upper: string };
+
 // Non-overlapping recovery bands make a lower level's meaning independent
 // of which higher level preceded it. A note must always be able to clear.
-// `top` ends the message's ordering, such as `alert <= 100`.
-const validateBands = <T extends Bands>(limits: T, name: string, top: string): T => {
-  const { note, warning, alert, hysteresis } = limits;
-  if (note <= hysteresis || warning - note <= hysteresis || alert - warning <= hysteresis) {
-    throw new Error(
-      `${name}: require 0 < hysteresis < note < warning < ${top}, with each level gap greater than hysteresis.`,
+const BAND_GAPS: readonly Gap[] = [
+  { lower: 'hysteresis', more: 'nothing', upper: 'note' },
+  { lower: 'note', more: 'hysteresis', upper: 'warning' },
+  { lower: 'warning', more: 'hysteresis', upper: 'alert' },
+];
+const WARNING_FITS: Gap = {
+  lower: 'warningMinutes',
+  more: 'equal',
+  upper: 'warningWindowMinutes',
+};
+const DURATION_GAPS: readonly Gap[] = [
+  { lower: 'noteMinutes', more: 'equal', upper: 'noteWindowMinutes' },
+  WARNING_FITS,
+  { lower: 'noteMinutes', more: 'nothing', upper: 'warningMinutes' },
+  { lower: 'noteWindowMinutes', more: 'equal', upper: 'warningWindowMinutes' },
+];
+
+const bandsRule = (top: string) =>
+  `require 0 < hysteresis < note < warning < ${top}, with each level gap greater than hysteresis.`;
+const DURATIONS_RULE = 'durations must fit their windows and note must precede warning.';
+
+// What the limits of each kind must hold together, and the sentence that says it.
+const KIND_RULES: Record<keyof ConditionLimitSet, { gaps: readonly Gap[]; rule: string }> = {
+  clock: { gaps: BAND_GAPS, rule: bandsRule('alert') },
+  cpu: { gaps: DURATION_GAPS, rule: DURATIONS_RULE },
+  disk: { gaps: BAND_GAPS, rule: bandsRule('alert <= 100') },
+  memory: { gaps: [WARNING_FITS], rule: 'warningMinutes must fit warningWindowMinutes.' },
+  process: { gaps: DURATION_GAPS, rule: DURATIONS_RULE },
+  updates: { gaps: [], rule: '' },
+};
+
+type Invalid = { message: string; problems: LimitProblem[] };
+
+// Every pair of `limits` that breaks its kind's rule, with a sentence for each
+// kind that has one. `name` is the table the limits came from.
+const problemsIn = (limits: ConditionLimitSet, system: string | null, name: string): Invalid[] =>
+  Object.entries(KIND_RULES).flatMap(([kind, { gaps, rule }]) => {
+    const values = new Map(
+      Object.entries(limits).flatMap(([each, fields]) =>
+        each === kind ? Object.entries(fields) : [],
+      ),
+    );
+    const valueOf = (field: string) => values.get(field) ?? Number.NaN;
+    const problems = gaps.flatMap(({ lower, more, upper }): LimitProblem[] => {
+      const gap = valueOf(upper) - valueOf(lower);
+      const margin = more === 'hysteresis' ? valueOf('hysteresis') : 0;
+      const inclusive = more === 'equal';
+      return gap > margin || (inclusive && gap === margin)
+        ? []
+        : [
+            {
+              gap,
+              inclusive,
+              kind: 'gap',
+              lower: { field: `${kind}.${lower}`, value: valueOf(lower) },
+              margin,
+              system,
+              upper: { field: `${kind}.${upper}`, value: valueOf(upper) },
+            },
+          ];
+    });
+    return problems.length === 0 ? [] : [{ message: `${name}.${kind}: ${rule}`, problems }];
+  });
+
+const refuseInvalid = (invalid: readonly Invalid[]) => {
+  if (invalid.length > 0) {
+    throw new InvalidSettingsError(
+      invalid.map(({ message }) => message).join(' '),
+      invalid.flatMap(({ problems }) => problems),
     );
   }
-  return limits;
 };
 
 type PartialBands = { [K in keyof Bands]?: Bands[K] | undefined };
@@ -137,10 +204,24 @@ const mergeBands = <T extends Bands>(defaults: T, override: PartialBands | undef
 export const parseConditionSection = (value: unknown) => {
   const result = section.safeParse(value === undefined ? {} : value);
   if (!result.success) {
-    throw new Error(
-      result.error.issues
+    const { issues } = result.error;
+    throw new InvalidSettingsError(
+      issues
         .map((issue) => describeIssue('conditions', issue, ({ message }) => message))
         .join('; '),
+      issues.flatMap((issue) => {
+        const { message, path } = issue;
+        const [system, field] =
+          path[0] === 'systems' ? [String(path[1] ?? ''), path.slice(2)] : [null, path];
+        const fields =
+          issue.code === 'unrecognized_keys' ? issue.keys.map((key) => [...field, key]) : [field];
+        return fields.map((keys): LimitProblem => ({
+          field: keys.map(String).join('.'),
+          kind: 'value',
+          message,
+          system,
+        }));
+      }),
     );
   }
   return result.data;
@@ -159,9 +240,8 @@ export const BUILTIN_LIMITS = {
   updates: UPDATE_LIMITS,
 } as const satisfies ConditionLimitSet;
 
-// One level's limits: `override` merged over `defaults`, each checked, with
-// errors naming `name`.
-const resolveLimits = (
+// One level's limits: `override` merged over `defaults`.
+const mergeLimits = (
   defaults: {
     clock: ClockLimits;
     cpu: typeof CPU_LIMITS;
@@ -170,8 +250,7 @@ const resolveLimits = (
     process: typeof PROCESS_LIMITS;
     updates: typeof UPDATE_LIMITS;
   },
-  override: z.infer<typeof systemOverrides>,
-  name: string,
+  override: LimitOverrides,
 ): ConditionLimitSet => {
   const cpu = {
     noteMinutes: override.cpu?.noteMinutes ?? defaults.cpu.noteMinutes,
@@ -194,31 +273,10 @@ const resolveLimits = (
     warningWindowMinutes:
       override.process?.warningWindowMinutes ?? defaults.process.warningWindowMinutes,
   };
-  if (
-    cpu.noteMinutes > cpu.noteWindowMinutes ||
-    cpu.warningMinutes > cpu.warningWindowMinutes ||
-    cpu.noteMinutes >= cpu.warningMinutes ||
-    cpu.noteWindowMinutes > cpu.warningWindowMinutes
-  ) {
-    throw new Error(`${name}.cpu: durations must fit their windows and note must precede warning.`);
-  }
-  if (memory.warningMinutes > memory.warningWindowMinutes) {
-    throw new Error(`${name}.memory: warningMinutes must fit warningWindowMinutes.`);
-  }
-  if (
-    process.noteMinutes > process.noteWindowMinutes ||
-    process.warningMinutes > process.warningWindowMinutes ||
-    process.noteMinutes >= process.warningMinutes ||
-    process.noteWindowMinutes > process.warningWindowMinutes
-  ) {
-    throw new Error(
-      `${name}.process: durations must fit their windows and note must precede warning.`,
-    );
-  }
   return {
-    clock: validateBands(mergeBands(defaults.clock, override.clock), `${name}.clock`, 'alert'),
+    clock: mergeBands(defaults.clock, override.clock),
     cpu,
-    disk: validateBands(mergeBands(defaults.disk, override.disk), `${name}.disk`, 'alert <= 100'),
+    disk: mergeBands(defaults.disk, override.disk),
     memory,
     process,
     updates: {
@@ -229,14 +287,24 @@ const resolveLimits = (
   };
 };
 
+// The limits a `[conditions]` section gives the fleet and each System with a
+// table of its own. One that does not hold together throws an error with every
+// problem. A fleet default that conflicts with itself stands alone, since each
+// System inherits the conflict.
 export const parseConditionLimits = (value: unknown) => {
   const parsed = parseConditionSection(value);
-  const defaults = resolveLimits(BUILTIN_LIMITS, parsed, 'conditions');
+  const defaults = mergeLimits(BUILTIN_LIMITS, parsed);
+  refuseInvalid(problemsIn(defaults, null, 'conditions'));
   const systems = new Map(
     Object.entries(parsed.systems ?? {}).map(([system, override]) => [
       system,
-      resolveLimits(defaults, override, `conditions.systems.${system}`),
+      mergeLimits(defaults, override),
     ]),
+  );
+  refuseInvalid(
+    [...systems].flatMap(([system, limits]) =>
+      problemsIn(limits, system, `conditions.systems.${system}`),
+    ),
   );
   return { ...defaults, systems };
 };
@@ -249,12 +317,12 @@ export type ConditionOverrides = {
   systems: ReadonlyMap<string, LimitOverrides>;
 };
 
-// Replaces the stored limits with these, so the dashboard draws the limits
-// the Hub judges by. Beside each row go the fields its own table set, so a
-// reader can tell a value a System inherits from one it sets. Takes the
-// migration lock, as loading prices does.
+// Replaces the limits other readers draw from with these, which the Hub judges
+// by. Beside each row go the fields set for that level itself, so a reader can
+// tell a value a System inherits from one it sets. Takes the migration lock in
+// `tx`, as loading prices does.
 export const storeConditionLimits = async (
-  sql: SQL,
+  tx: SQL,
   limits: ConditionLimits,
   overrides: ConditionOverrides = { fleet: {}, systems: new Map() },
 ): Promise<void> => {
@@ -264,13 +332,11 @@ export const storeConditionLimits = async (
     overrides: (system === '' ? overrides.fleet : overrides.systems.get(system)) ?? {},
     system,
   }));
-  await sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${MIGRATION_LOCK}))`;
-    await tx`DELETE FROM condition_limits`;
-    await tx`
-      INSERT INTO condition_limits (system, limits, overrides)
-      SELECT system, limits, overrides FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb)
-        AS loaded (system text, limits jsonb, overrides jsonb)
-    `;
-  });
+  await tx`SELECT pg_advisory_xact_lock(hashtext(${MIGRATION_LOCK}))`;
+  await tx`DELETE FROM condition_limits`;
+  await tx`
+    INSERT INTO condition_limits (system, limits, overrides)
+    SELECT system, limits, overrides FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb)
+      AS loaded (system text, limits jsonb, overrides jsonb)
+  `;
 };

@@ -744,7 +744,7 @@ test('service status stops with code 2 on unknown keys, invalid ports, or malfor
   }
 });
 
-test('serve refuses invalid [delivery] or [conditions] in explicit config or home hub.toml before opening DB', async () => {
+test('serve refuses invalid [delivery] in explicit config or home hub.toml before opening DB, and invalid [conditions] it would import', async () => {
   await using config = await configFile([
     'host = "127.0.0.1"',
     'port = 0',
@@ -773,9 +773,10 @@ test('serve refuses invalid [delivery] or [conditions] in explicit config or hom
   expect(fromHomeDelivery.stderr).toContain('Invalid Hub delivery settings: delivery.topic');
   expect(fromHomeDelivery.code).toBe(1);
 
+  await using db = await migratedDatabase();
   await using homeCond = await homeWithHubConfig([
     '[database]',
-    `url = "${UNREACHED_DATABASE.href}"`,
+    `url = "${db.url.href}"`,
     '[conditions.disk]',
     'note = 80',
   ]);

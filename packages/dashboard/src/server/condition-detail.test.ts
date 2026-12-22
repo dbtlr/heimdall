@@ -157,12 +157,14 @@ describe('open, cleared, and missing Conditions', () => {
       ],
     });
 
-    await storeConditionLimits(
-      h.db.sql,
-      parseConditionLimits({
-        disk: { alert: 92 },
-        systems: { 'server-1': { disk: { alert: 97 } } },
-      }),
+    await h.db.sql.begin((tx) =>
+      storeConditionLimits(
+        tx,
+        parseConditionLimits({
+          disk: { alert: 92 },
+          systems: { 'server-1': { disk: { alert: 97 } } },
+        }),
+      ),
     );
     expect((await read(h, { id, name: 'server-1' }))?.limits?.disk.alert).toBe(97);
     expect((await read(h, { id: laptopId, name: 'laptop-1' }))?.limits?.disk.alert).toBe(92);

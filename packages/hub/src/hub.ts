@@ -14,6 +14,7 @@ import { readBytes, readCapped } from '@heimdall/service';
 import type { SQL } from 'bun';
 import { z } from 'zod';
 
+import type { ConditionLimits } from './condition-limits.ts';
 import type { DeliveryChannel } from './delivery-config.ts';
 import { failureCap } from './failure-cap.ts';
 import type { CapSlot } from './failure-cap.ts';
@@ -22,6 +23,7 @@ import { readCode, redeemCode } from './pairing.ts';
 import { bearerToken, parseJson } from './request.ts';
 import { shortened } from './shortened.ts';
 import { recordRejection, seeSystem, storeReport } from './store.ts';
+import type { RunningSettingsOf } from './stored-settings.ts';
 import { systemForToken } from './tokens.ts';
 import { appendChunk, openGeneration } from './transcripts.ts';
 import { HUB_VERSION } from './version.ts';
@@ -36,6 +38,8 @@ export type HubDependencies = {
   elapsed?: () => number;
   // How long the health check waits for the database; defaults to HEALTH_TIMEOUT_MS.
   healthTimeoutMs?: number;
+  // The Condition limits this Hub uses, which a change to them takes up.
+  limits: RunningSettingsOf<ConditionLimits>;
   // The Hub's clock in epoch milliseconds: the time it receives each Report or
   // redeems a Pairing code.
   now: () => number;

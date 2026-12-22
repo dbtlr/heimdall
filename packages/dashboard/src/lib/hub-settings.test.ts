@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 
-import type { ConditionLimitSet, HubSettingsRead } from '@heimdall/schema';
+import type {
+  ConditionLimitSet,
+  HubSettingsRead,
+  SettingOrigin,
+  StoredLimit,
+} from '@heimdall/schema';
 
 import { limitChains, sectionMarks, SOURCE_WORDS } from './hub-settings.ts';
 
@@ -26,11 +31,34 @@ const BUILTIN: ConditionLimitSet = {
 };
 const FLEET = { ...BUILTIN, disk: { ...BUILTIN.disk, alert: 92 } };
 
+const stored = (field: string, value: number, origin: SettingOrigin = 'set'): StoredLimit => ({
+  field,
+  manager: null,
+  origin,
+  setAt: '2026-10-06T12:00:00.000Z',
+  setBy: null,
+  value,
+});
+
+const ACTIVE: HubSettingsRead['conditionLimits']['version'] = {
+  activeSince: null,
+  activeVersion: 1,
+  problem: null,
+  startupIgnored: false,
+  state: 'active',
+  storedVersion: 1,
+};
+
 const limits = (
   change: Partial<HubSettingsRead['conditionLimits']> = {},
 ): HubSettingsRead['conditionLimits'] => ({
   builtin: BUILTIN,
-  fleet: { limits: FLEET, set: ['disk.alert'], source: 'file' },
+  fleet: {
+    limits: FLEET,
+    set: ['disk.alert'],
+    source: 'stored',
+    stored: [stored('disk.alert', 92, 'imported')],
+  },
   omitted: { systems: 0 },
   pairedSystems: 6,
   systems: [
@@ -38,11 +66,13 @@ const limits = (
       limits: { ...FLEET, clock: { ...FLEET.clock, warning: 150 } },
       paired: true,
       set: ['clock.warning'],
-      source: 'file',
+      source: 'stored',
+      stored: [stored('clock.warning', 150)],
       system: 'laptop-1',
     },
   ],
   systemsSettingOwn: 1,
+  version: ACTIVE,
   ...change,
 });
 
@@ -55,7 +85,7 @@ describe('limitChains', () => {
     expect(disk).toMatchObject({
       builtin: { struck: true, value: '90% / 80% / 70%' },
       clause: 'every System',
-      fleet: { source: 'file', value: '92% / 80% / 70%' },
+      fleet: { sources: ['imported'], value: '92% / 80% / 70%' },
       label: 'Disk alert / warning / note',
       systems: [],
     });
@@ -73,7 +103,7 @@ describe('limitChains', () => {
   test('a System that sets its own follows on its own line, the rest inherit', () => {
     expect(row(limitChains(limits(), undefined), 'clock')).toMatchObject({
       clause: '5 other Systems inherit',
-      systems: [{ source: 'file', system: 'laptop-1', value: '300 s / 150 s / 30 s' }],
+      systems: [{ sources: ['set'], system: 'laptop-1', value: '300 s / 150 s / 30 s' }],
     });
   });
 
@@ -92,13 +122,14 @@ describe('limitChains', () => {
   test('an older Hub leaves the built-in unknown and every System value Unknown, never guessed', () => {
     const older = limits({
       builtin: null,
-      fleet: { limits: FLEET, set: null, source: 'unknown' },
+      fleet: { limits: FLEET, set: null, source: 'unknown', stored: [] },
       systems: [
         {
           limits: FLEET,
           paired: true,
           set: null,
           source: 'unknown',
+          stored: [],
           system: 'laptop-1',
         },
       ],
@@ -106,9 +137,29 @@ describe('limitChains', () => {
     const memory = row(limitChains(older, undefined), 'memory');
     expect(memory).toMatchObject({
       builtin: undefined,
-      fleet: { source: 'unknown', value: '90% for 30 of 60 min' },
-      systems: [{ source: 'unknown', system: 'laptop-1', value: '90% for 30 of 60 min' }],
+      fleet: { sources: ['unknown'], value: '90% for 30 of 60 min' },
+      systems: [{ sources: ['unknown'], system: 'laptop-1', value: '90% for 30 of 60 min' }],
     });
+  });
+
+  test('a row of several fields shows each origin once, and a value a pending change replaced as stored', () => {
+    const fleet = { ...BUILTIN, disk: { ...BUILTIN.disk, alert: 92, note: 60, warning: 82 } };
+    const mixed = limits({
+      fleet: {
+        limits: fleet,
+        set: ['disk.alert', 'disk.note', 'disk.warning'],
+        source: 'stored',
+        stored: [
+          stored('disk.alert', 92, 'imported'),
+          stored('disk.note', 60, 'imported'),
+          stored('disk.warning', 84),
+        ],
+      },
+    });
+    expect(row(limitChains(mixed, undefined), 'disk')?.fleet?.sources).toEqual([
+      'imported',
+      'stored',
+    ]);
   });
 
   test('one System reads "1 other System inherits"', () => {
@@ -121,6 +172,7 @@ describe('sectionMarks', () => {
   test('marks failing delivery and a pass that needs a look, and nothing else', () => {
     const marks = sectionMarks({
       deliveryState: 'failing',
+      limits: ACTIVE,
       passes: [{ state: 'ok' }, { state: 'warning' }],
       pricesPass: 'ok',
     });
@@ -129,7 +181,12 @@ describe('sectionMarks', () => {
       passes: { mark: 'warning', word: 'Needs a look' },
     });
     expect(
-      sectionMarks({ deliveryState: 'current', passes: [{ state: 'ok' }], pricesPass: 'warning' }),
+      sectionMarks({
+        deliveryState: 'current',
+        limits: ACTIVE,
+        passes: [{ state: 'ok' }],
+        pricesPass: 'warning',
+      }),
     ).toEqual({ prices: { mark: 'warning', word: 'Needs a look' } });
   });
 });
@@ -140,6 +197,10 @@ test('each source has its word', () => {
     environment: 'Environment',
     file: 'hub.toml',
     flag: 'Flag',
+    imported: 'Imported',
+    initial: 'Initial value',
+    set: 'Set',
+    stored: 'Stored',
     unknown: 'Unknown',
   });
 });
