@@ -18,7 +18,12 @@ test('a cleared failure keeps its alert and recovery, the silence in force, and 
           { pushedAt: NOW - 20 * MINUTE, recoveredAt: undefined },
         ],
         failingSince: NOW - 30 * MINUTE,
-        silencedUntil: NOW + 2 * HOUR,
+        silence: {
+          id: '1',
+          setAt: NOW,
+          setBy: { id: null, kind: 'cli', name: null },
+          until: NOW + 2 * HOUR,
+        },
       }}
       now={NOW}
       system="server-1"
@@ -39,7 +44,7 @@ test('a cleared failure keeps its alert and recovery, the silence in force, and 
 test('a delivery failure too new to show and no alert say nothing', async () => {
   const html = await renderInRouter(
     <ConditionDeliveryBody
-      delivery={{ alerts: [], failingSince: NOW - MINUTE, silencedUntil: undefined }}
+      delivery={{ alerts: [], failingSince: NOW - MINUTE, silence: undefined }}
       now={NOW}
       system="server-1"
       timeZone="UTC"

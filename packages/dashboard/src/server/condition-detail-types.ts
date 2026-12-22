@@ -9,6 +9,7 @@ import type {
 } from '@heimdall/schema';
 
 import type { Attention } from './attention-types.ts';
+import type { Silence } from './silences-types.ts';
 import type { DiskTrend, MemoryHolders } from './system-detail-types.ts';
 import type { VitalsWindow } from './vitals-window-types.ts';
 
@@ -47,7 +48,7 @@ export type ConditionDetail = {
   delivery: {
     alerts: { pushedAt: number; recoveredAt: number | undefined }[];
     failingSince: number | undefined;
-    silencedUntil: number | undefined;
+    silence: Silence | undefined;
   };
   // The shared SQL fit; chart buckets are only for drawing and current use.
   diskTrend?:

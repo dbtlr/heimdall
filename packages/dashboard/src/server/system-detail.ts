@@ -51,7 +51,8 @@ import type { ChecksRow, RecordRow, RunRow } from './hub-rows.ts';
 import { readMemoryHolders } from './memory-holders.ts';
 import { readRollupBuckets } from './rollup-buckets.ts';
 import { readServices } from './services.ts';
-import { readSilencedUntil } from './silences.ts';
+import type { Silence } from './silences-types.ts';
+import { readSilences } from './silences.ts';
 import { readSnapshot } from './snapshot.ts';
 import type {
   BucketInspection,
@@ -503,7 +504,7 @@ const readSystemDetailSnapshot = async (
     cores,
     stretches,
     marks,
-    silenced,
+    silences,
     changes,
     limits,
     diskTrends,
@@ -514,7 +515,7 @@ const readSystemDetailSnapshot = async (
     CoresRow[],
     StretchRow[],
     ConditionRow[],
-    Map<string, number>,
+    Map<string, Silence>,
     ServiceChange[],
     ConditionLimitSet | undefined,
     DiskTrend[],
@@ -557,7 +558,7 @@ const readSystemDetailSnapshot = async (
         AND (cleared_at IS NULL OR (raised_at <= ${toAt} AND cleared_at >= ${laneFrom}))
       ORDER BY raised_at, id
     `,
-    readSilencedUntil(sql, { now, systems: [name] }),
+    readSilences(sql, { now, systems: [name] }),
     readServiceChanges(sql, { now, since: changesFrom, system: name }),
     readConditionLimits(sql, name),
     readDiskTrends(sql, { now, system: name }).then((trends) =>
@@ -650,7 +651,7 @@ const readSystemDetailSnapshot = async (
         : foldQuietProcesses(toProcesses(cores), PROCESSES_SHOWN),
     range,
     sessions: toSessions(stretches),
-    silencedUntil: silenced.get(name),
+    silence: silences.get(name),
     sleeps,
     status: laneStatus({
       hasOpenCondition: system.needs_attention,

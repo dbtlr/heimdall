@@ -8,6 +8,7 @@ export {
 export type { ConditionLevel, ConditionLimitSet, ConditionTransition } from './conditions.ts';
 export { CONDITION_KIND_NAMES, conditionSubject, updateManagerName } from './condition-names.ts';
 export type { ConditionKind } from './condition-names.ts';
+export { DURATION_HELP, MAX_DURATION_MS, parseDuration } from './duration.ts';
 export { storableText } from './values.ts';
 export {
   MAX_PROCESS_CENSUS,
@@ -293,13 +294,20 @@ export type {
 export {
   ChangeRecordSchema,
   CLIENT_GRANTS,
+  ClearSilenceInputSchema,
   ClientGrantSchema,
   MAX_OPERATOR_BYTES,
+  OPERATOR_ID,
   OPERATOR_PATH,
   OperatorCallerSchema,
   OperatorErrorCodeSchema,
   OperatorSelfSchema,
+  OperatorSilenceSchema,
   readDisplayName,
+  SetSilenceInputSchema,
+  SilenceClearedSchema,
+  SilenceSetSchema,
+  SilenceSetterSchema,
 } from './operator.ts';
 export type {
   ChangeRecord,
@@ -308,4 +316,6 @@ export type {
   OperatorError,
   OperatorErrorCode,
   OperatorSelf,
+  OperatorSilence,
+  SilenceSetter,
 } from './operator.ts';

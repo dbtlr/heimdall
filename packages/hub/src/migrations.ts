@@ -4878,6 +4878,21 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 69,
   },
+  {
+    // Which silence it is and who set it. A replacement takes a new id, so a
+    // late request to clear the old one finds nothing. created_at is when it
+    // was set. A NULL setter_kind is a silence from before this migration,
+    // whose setter is unknown. setter_name is the name a client has, or a
+    // device had when it set the silence or was revoked.
+    sql: `
+      ALTER TABLE silences
+        ADD COLUMN id bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+        ADD COLUMN setter_kind text CHECK (setter_kind IN ('cli', 'client', 'device')),
+        ADD COLUMN setter_id bigint,
+        ADD COLUMN setter_name text;
+    `,
+    version: 70,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

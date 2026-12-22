@@ -1,4 +1,9 @@
-import { ClientGrantSchema, MAX_OPERATOR_BYTES, OPERATOR_PATH } from '@heimdall/schema';
+import {
+  ClientGrantSchema,
+  MAX_OPERATOR_BYTES,
+  OPERATOR_ID,
+  OPERATOR_PATH,
+} from '@heimdall/schema';
 import type {
   ChangeRecord,
   ClientGrant,
@@ -37,6 +42,8 @@ import {
 import { failureCap } from './failure-cap.ts';
 import { showCode } from './pairing.ts';
 import { bearerToken, parseJson } from './request.ts';
+import { clearSilence, lockDelivery, setSilence } from './silences.ts';
+import type { SetSilence } from './silences.ts';
 
 // The operator API: who may change Hub state, decided here alone
 // (docs/reference/http.md#operator-api).
@@ -66,6 +73,15 @@ const INVALID_REQUEST: Refusal = {
   error: 'The request is not one this operation takes.',
 };
 const NO_CLIENT: Refusal = { code: 'not_found', error: 'No client has that id.' };
+const NO_SYSTEM: Refusal = { code: 'not_found', error: 'The Hub knows no System by that name.' };
+const NOT_PAIRED: Refusal = {
+  code: 'conflict',
+  error: 'That System is not paired, so there is no delivery to silence.',
+};
+const SILENCE_END: Refusal = {
+  code: 'invalid_request',
+  error: 'A silence must end in the future and at most 365 days from now.',
+};
 const NO_DEVICE: Refusal = { code: 'not_found', error: 'No approved device has that id.' };
 const PAUSED: Refusal = {
   code: 'too_many_failed_codes',
@@ -99,6 +115,12 @@ const CLIENT_NAME_REFUSALS: typeof NAME_REFUSALS = {
   name_taken: { code: 'name_taken', error: 'Another client holds that name.' },
 };
 
+const SILENCE_REFUSALS: Record<Exclude<SetSilence['kind'], 'set'>, Refusal> = {
+  invalid_end: SILENCE_END,
+  not_found: NO_SYSTEM,
+  not_paired: NOT_PAIRED,
+};
+
 const NO_STORE = { 'cache-control': 'no-store' };
 
 const ok = (body: Record<string, unknown>) => Response.json(body, { headers: NO_STORE });
@@ -125,7 +147,8 @@ type Operation = {
   lock: (tx: SQL) => Promise<void>;
   method: 'DELETE' | 'POST' | 'PUT';
   name: OperationName;
-  // The path below the base path. A captured `id` reaches `run`.
+  // The path below the base path. A captured `id` reaches `run`: an identifier,
+  // or a System's name.
   path: RegExp;
   // The change a request's body asks for, or undefined for a body it does not take.
   read: (request: Request) => Promise<Run | undefined>;
@@ -162,12 +185,25 @@ const takingNothing =
   async (request) =>
     (await readCapped(request, MAX_OPERATOR_BYTES)) === '' ? run : undefined;
 
-// The identifiers the database gives: one past its range names nothing.
-const ROW_ID = /^[1-9]\d{0,17}$/u;
-
 // `id` as the database can look it up. Nothing has id 0, so one it cannot hold
 // finds nothing.
-const rowId = (id: string) => (ROW_ID.test(id) ? id : '0');
+const rowId = (id: string) => (OPERATOR_ID.test(id) ? id : '0');
+
+// How long a change waits for a delivery pass in progress, and then for each
+// row another change holds. Together they leave the answer inside the 30
+// seconds a caller waits. Past them the Hub answers `unavailable` and has
+// changed nothing.
+const DELIVERY_WAIT_MS = 20_000;
+const ROW_WAIT_MS = 2000;
+
+const limitRowWaits = async (tx: SQL) => {
+  await tx.unsafe(`SET LOCAL lock_timeout = ${String(ROW_WAIT_MS)}`);
+};
+
+const lockForSilence = async (tx: SQL) => {
+  await lockDelivery(tx, DELIVERY_WAIT_MS);
+  await limitRowWaits(tx);
+};
 
 // Every operation a caller's credential can authorize. An operation belongs
 // here once: its route, its authority, and its place in `GET /self` follow.
@@ -196,7 +232,7 @@ const OPERATIONS: readonly Operation[] = [
     name: 'withdraw_approval_code',
     path: /^\/approval-codes\/(?<id>[^/]+)$/u,
     read: takingNothing(async (tx, { actor, id, now }) => {
-      if (!ROW_ID.test(id)) {
+      if (!OPERATOR_ID.test(id)) {
         return done(null);
       }
       const result = await withdrawApprovalCode(tx, { actor, id, now });
@@ -234,7 +270,7 @@ const OPERATIONS: readonly Operation[] = [
     name: 'revoke_device',
     path: /^\/devices\/(?<id>[^/]+)$/u,
     read: takingNothing(async (tx, { actor, id, now }) =>
-      done((ROW_ID.test(id) ? await revokeDevice(tx, { actor, id, now }) : undefined) ?? null),
+      done((OPERATOR_ID.test(id) ? await revokeDevice(tx, { actor, id, now }) : undefined) ?? null),
     ),
   },
   {
@@ -286,6 +322,34 @@ const OPERATIONS: readonly Operation[] = [
     path: /^\/clients\/(?<id>[^/]+)$/u,
     read: takingNothing(async (tx, context) =>
       done((await revokeClient(tx, { ...context, id: rowId(context.id) })) ?? null),
+    ),
+  },
+  {
+    grant: 'silence',
+    lock: lockForSilence,
+    method: 'PUT',
+    name: 'set_silence',
+    path: /^\/systems\/(?<id>[^/]+)\/silence$/u,
+    read: taking(
+      z.strictObject({ until: z.iso.datetime({ offset: true }) }),
+      ({ until }) =>
+        async (tx, { actor, id: system, now }) => {
+          const result = await setSilence(tx, { actor, now, system, until: Date.parse(until) });
+          return result.kind === 'set'
+            ? done(result.change, { silence: result.silence })
+            : refused(SILENCE_REFUSALS[result.kind]);
+        },
+    ),
+  },
+  {
+    grant: 'silence',
+    // Ending a silence sends nothing by itself, so it waits for no pass.
+    lock: limitRowWaits,
+    method: 'DELETE',
+    name: 'clear_silence',
+    path: /^\/silences\/(?<id>[^/]+)$/u,
+    read: takingNothing(async (tx, context) =>
+      done((await clearSilence(tx, { ...context, id: rowId(context.id) })) ?? null),
     ),
   },
 ];

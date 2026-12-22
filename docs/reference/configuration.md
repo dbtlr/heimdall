@@ -80,7 +80,7 @@ See [worked examples](../hub/README.md) and [how the Hub evaluates load and proc
 
 ### Hub address for changes
 
-The dashboard forwards a browser’s changes to the Hub’s [operator API](http.md#operator-api). It finds the Hub when the first request needs it. The first row that applies wins, and reads never use the address.
+The dashboard forwards changes from a browser or an MCP client to the Hub’s [operator API](http.md#operator-api). It finds the Hub when the first request needs it. The first row that applies wins, and reads never use the address.
 
 | Case | Hub address |
 | --- | --- |

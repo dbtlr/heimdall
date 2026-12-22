@@ -44,8 +44,18 @@ On the Hub’s System, silence a paired System for the maintenance window.
 heimdall-hub silence laptop-1 --for 1h30m
 ```
 
-Run `heimdall-hub silence` to see the end time. To resume early, run `heimdall-hub silence laptop-1 --clear`.
+Run `heimdall-hub silence` to see the end time. To resume early, run `heimdall-hub silence laptop-1 --clear`. A new silence replaces the one the System has.
 
-Silences survive a Hub restart. The dashboard still shows Conditions and health. An alert still active when the silence ends can send on the next pass.
+You can also set and clear a silence without a shell on the Hub’s System.
+
+| From | How |
+| --- | --- |
+| A browser that is an [approved device](../hosting/approve-devices.md) | Use the silence controls on the dashboard. They ship in the same release as this page. |
+| A coding agent | [Grant its client `silence`](../integrations/agents.md#silence-alerts-during-maintenance), then ask it. |
+| A provisioner or script | [Call the Hub](../integrations/clients.md#silence-a-system-during-maintenance) with its client’s token. |
+
+A silence holds messages only. The dashboard still shows Conditions and health. It survives a Hub restart and ends when you unpair the System. A silence can last up to 365 days. The Hub [records](../reference/http.md#change-records) who set and cleared each one.
+
+When a silence ends, the next pass sends what is true then. An alert that is still active sends its push. If you got a push before the silence and that Condition has recovered, the recovery message follows. An alert that started and cleared during the silence sends nothing.
 
 [Troubleshoot a missing alert](../troubleshooting/README.md#an-alert-did-not-arrive) · [User guide](../README.md)

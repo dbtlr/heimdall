@@ -53,7 +53,7 @@ const row = (name: string, more: Partial<FleetSystemRow> = {}): FleetSystemRow =
   open: { alert: 0, warning: 0 },
   projects: { names: [], omitted: 0 },
   services: { down: 0, lastKnown: 0, restarted: 0, total: 2, unknown: 0, up: 2 },
-  silencedUntil: undefined,
+  silence: undefined,
   sleeps: false,
   status: 'up',
   stretches: undefined,

@@ -7,6 +7,7 @@ import { SYSTEM_RANGES } from '@heimdall/schema';
 import type { ConditionKind, ConditionLevel, ConditionTransition } from '@heimdall/schema';
 
 import type { Attention } from './attention-types.ts';
+import type { Silence } from './silences-types.ts';
 import type { Disk } from './system-detail-types.ts';
 
 // The System page's ranges. Up to 7 d its charts draw the Hub's 5-minute
@@ -96,9 +97,8 @@ export type SystemGlance = {
     | { cpuBusyPercent: number; disks: Disk[]; memoryUsedPercent: number | undefined; t: number }
     | undefined;
   name: string;
-  // When the Hub's silence on this System's alerts ends, epoch ms; undefined
-  // when none holds. It changes no status, count, or Condition.
-  silencedUntil: number | undefined;
+  // The silence holding this System's alerts; undefined when none does.
+  silence: Silence | undefined;
   sleeps: boolean;
   status: LaneStatus;
 };

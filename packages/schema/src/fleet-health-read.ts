@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { ConditionLevelSchema } from './conditions.ts';
+import { SilenceSetterSchema } from './operator.ts';
 
 // The input and answer of the dashboard's `fleet_health` MCP tool.
 // Strict objects reject undeclared input keys and catch unexpected fields
@@ -55,12 +56,21 @@ export const FleetHealthEvidenceGapSchema = z.strictObject({
   subject: z.string(),
 });
 
+// The silence holding a System's alerts. `clear_silence` takes its `id`, which
+// is null while the Hub is too old to clear one through its API.
+const FleetHealthSilenceSchema = z.strictObject({
+  id: z.string().nullable(),
+  setAt: TIME,
+  setBy: SilenceSetterSchema,
+  until: TIME,
+});
+
 export const FleetHealthSystemSchema = z.strictObject({
   conditions: z.array(FleetHealthConditionSchema),
   evidenceGaps: z.array(FleetHealthEvidenceGapSchema),
   lastSeenAt: TIME.nullable(),
   open: z.strictObject({ alert: COUNT, note: COUNT, warning: COUNT }),
-  silencedUntil: TIME.nullable(),
+  silence: FleetHealthSilenceSchema.nullable(),
   sleeps: z.boolean(),
   status: z.enum(['unpaired', 'never_seen', 'needs_you', 'asleep', 'up']),
   system: z.string(),

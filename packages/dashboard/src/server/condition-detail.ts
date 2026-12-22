@@ -16,7 +16,7 @@ import { readDiskTrends } from './disk-trends.ts';
 import { bucketStart, inSnapshot, readDeliveryFailingSince } from './fleet-overview.ts';
 import { conditionKind, field } from './hub-rows.ts';
 import { readMemoryHoldersAsOf } from './memory-holders.ts';
-import { readSilencedUntil } from './silences.ts';
+import { readSilences } from './silences.ts';
 import { settleAll } from './snapshot.ts';
 import { parseUpdateObservations, pendingPackageOf } from './update-observations.ts';
 import { readPlatform, readVitalsWindow } from './vitals-window.ts';
@@ -326,7 +326,7 @@ export const readConditionDetailSnapshot = async (
     diskTrends,
     newestSampleAt,
     alerts,
-    silenced,
+    silences,
     failingSince,
   ] = await settleAll([
     readConditionTransitions(sql, [row]),
@@ -355,7 +355,7 @@ export const readConditionDetailSnapshot = async (
       subject: row.subject,
       system: name,
     }),
-    readSilencedUntil(sql, { now, systems: [name] }),
+    readSilences(sql, { now, systems: [name] }),
     readDeliveryFailingSince(sql),
   ]);
   const vitals =
@@ -371,7 +371,7 @@ export const readConditionDetailSnapshot = async (
   return {
     attention,
     clearedAt,
-    delivery: { alerts, failingSince, silencedUntil: silenced.get(name) },
+    delivery: { alerts, failingSince, silence: silences.get(name) },
     diskTrend: diskTrends?.map(
       ({ mount, growth, spanMs, sizeChanged, latestUsedBytes, totalBytes, lastAt }) => ({
         daysUntilFull:

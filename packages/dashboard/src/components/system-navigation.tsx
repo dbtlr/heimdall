@@ -9,6 +9,7 @@ import { cn } from '../lib/utils.ts';
 import type { Range } from '../server/fleet-overview-types.ts';
 import type { SystemNavigation } from '../server/system-navigation.ts';
 import { MARK_COLOR } from './attention-status.tsx';
+import { ConditionGlyph } from './condition-glyph.tsx';
 import { RangePicker } from './range-picker.tsx';
 
 const TAB_NAMES: Record<SystemTab, string> = {
@@ -32,6 +33,10 @@ const statusLabel = (system: SystemNavigation[number]) => {
   return statusWord(system.status);
 };
 
+// The level a System's word names, whose mark stands beside it.
+const markedLevel = ({ level, status }: SystemNavigation[number]) =>
+  status !== 'unpaired' && (level === 'alert' || level === 'warning') ? level : undefined;
+
 const statusColor = (system: SystemNavigation[number]) => {
   if (system.status === 'unpaired') {
     return 'text-muted-foreground';
@@ -41,6 +46,33 @@ const statusColor = (system: SystemNavigation[number]) => {
   }
   return system.status === 'up' ? 'text-status-good-text' : 'text-muted-foreground';
 };
+
+// A chip's mark: the shape of an alert or a warning, or a dot. The current
+// chip is dark in Daylight and light in Dusk, so its mark sits on the page color.
+function ChipMark({ isCurrent, system }: { isCurrent: boolean; system: SystemNavigation[number] }) {
+  const level = markedLevel(system);
+  if (level !== undefined) {
+    return (
+      <span className={cn('rounded-sm', isCurrent && 'bg-background p-0.5')}>
+        <ConditionGlyph kind={level} />
+      </span>
+    );
+  }
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'size-2.5 rounded-full',
+        statusColor(system),
+        isCurrent && 'ring-2 ring-background',
+        system.status === 'up' || system.level !== undefined
+          ? 'bg-current'
+          : 'border-2 border-current',
+        system.status === 'unpaired' && 'border-2 border-dashed bg-transparent',
+      )}
+    />
+  );
+}
 
 // The System's local navigation stays visible: its name and status, a chip for
 // each System to switch to, and its tabs. Switching Systems keeps the tab,
@@ -59,6 +91,7 @@ export function SystemNavigationHeader({
   tab: SystemTab;
 }) {
   const selected = systems.find((system) => system.name === current);
+  const selectedLevel = selected === undefined ? undefined : markedLevel(selected);
   const activePill = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
     activePill.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -78,10 +111,11 @@ export function SystemNavigationHeader({
           {selected !== undefined && (
             <span
               className={cn(
-                'shrink-0 rounded-full bg-secondary px-2.5 py-1 text-sm font-semibold',
+                'flex shrink-0 items-center gap-1.5 rounded-full bg-secondary px-2.5 py-1 text-sm font-semibold',
                 statusColor(selected),
               )}
             >
+              {selectedLevel !== undefined && <ConditionGlyph kind={selectedLevel} />}
               {statusLabel(selected)}
             </span>
           )}
@@ -107,18 +141,7 @@ export function SystemNavigationHeader({
               search={{ range, tab, ...layouts }}
               to="/systems/$name"
             >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'size-2.5 rounded-full',
-                  statusColor(system),
-                  system.name === current && 'ring-2 ring-background',
-                  system.status === 'up' || system.level !== undefined
-                    ? 'bg-current'
-                    : 'border-2 border-current',
-                  system.status === 'unpaired' && 'border-2 border-dashed bg-transparent',
-                )}
-              />
+              <ChipMark isCurrent={system.name === current} system={system} />
               {system.name}
             </Link>
           ))}

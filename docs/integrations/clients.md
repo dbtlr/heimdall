@@ -6,7 +6,7 @@ description: "Give an agent or provisioner its own token, grant it specific chan
 
 A **client** is one program that identifies itself to the Hub with its own token, such as a coding agent or a provisioner. A new client can only read. You grant it each kind of change separately, and you can revoke it without affecting any other client.
 
-Reading needs no client. **No change that a client can make is available yet**, so a grant has no effect today. You can already create clients and set their grants.
+Reading needs no client. **Only the `silence` grant has an effect today.** You can already set the other grants, and each takes effect when a Hub version adds its changes.
 
 ## Before you start
 
@@ -47,15 +47,39 @@ Reading works without a token, so a successful read proves nothing about it. Ask
    curl -sS -H @client.header http://127.0.0.1:8080/api/v1/operator/self
    ```
 
-   **Expected output**
+   **Expected output** for a client with the `silence` grant
 
    ```json
-   { "caller": { "id": "1", "kind": "client", "name": "deploy-agent" }, "operations": [] }
+   {
+     "caller": { "id": "1", "kind": "client", "name": "deploy-agent" },
+     "operations": ["set_silence", "clear_silence"]
+   }
    ```
 
 3. Delete `client.header`.
 
-`operations` lists the changes this client can make on this Hub version. It does not list the grants. If the answer has the code `unauthorized`, the token was replaced or revoked, or was copied incompletely.
+`operations` lists the changes this client can make on this Hub version. It does not list the grants, and it is empty for a client that can only read. If the answer has the code `unauthorized`, the token was replaced or revoked, or was copied incompletely.
+
+## Silence a System during maintenance
+
+A provisioner with the `silence` grant can hold a System’s alerts while it works. Send each request to the Hub from the program’s System, with the `client.header` file from [Check the token](#check-the-token).
+
+1. Set the silence. Replace the System, the address, and the end. The end is an instant, so sending the request again changes nothing.
+
+   ```sh
+   curl -sS -X PUT -H @client.header -H 'content-type: application/json' \
+     -d '{"until":"2026-12-22T14:00:00Z"}' \
+     http://127.0.0.1:8080/api/v1/operator/systems/laptop-1/silence
+   ```
+
+2. Keep `silence.id` from the answer.
+3. When the work ends, clear that silence. Replace `7` with the `id`.
+
+   ```sh
+   curl -sS -X DELETE -H @client.header http://127.0.0.1:8080/api/v1/operator/silences/7
+   ```
+
+If someone replaced the silence meanwhile, clearing yours answers `"change": null` and leaves theirs in place. If the program stops before the last step, the silence ends by itself. See the [silence endpoints](../reference/http.md#silence-endpoints) for each refusal.
 
 ## Replace a token
 

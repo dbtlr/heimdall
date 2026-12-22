@@ -1,4 +1,5 @@
 import {
+  ClearSilenceInputSchema,
   CollectorUsageQuerySchema,
   CollectorUsageReadSchema,
   CollectorsQuerySchema,
@@ -15,6 +16,9 @@ import {
   HubStatisticsReadSchema,
   SessionCostsQuerySchema,
   SessionCostsReadSchema,
+  SetSilenceInputSchema,
+  SilenceClearedSchema,
+  SilenceSetSchema,
   SystemJobsQuerySchema,
   SystemJobsReadSchema,
   SystemServicesQuerySchema,
@@ -30,10 +34,13 @@ import {
 } from '@modelcontextprotocol/server';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { SQL } from 'bun';
+import type { z } from 'zod';
 
 import { DASHBOARD_VERSION } from '../version.ts';
 import { readCollectorsAnswer } from './collectors-answer.ts';
 import { readFleetHealth } from './fleet-health.ts';
+import { NO_ANSWER } from './hub-call.ts';
+import type { Body, CallHub, HubRequest } from './hub-call.ts';
 import { field } from './hub-rows.ts';
 import { readHubSettings } from './hub-settings.ts';
 import { UNAVAILABLE } from './read-answer.ts';
@@ -46,14 +53,16 @@ import {
   readSystemVitals,
 } from './system-read.ts';
 
-// The dashboard's MCP server: read-only tools over stateless
-// Streamable HTTP, each answering from the read a page uses.
+// The dashboard's MCP server over stateless Streamable HTTP. Each read tool
+// answers from the read a page uses. Each change tool passes the caller's own
+// token to the Hub, which alone decides, and the dashboard writes nothing.
 
 const FLEET_HEALTH_DESCRIPTION = [
   'Which Systems of the fleet need attention, and when the Hub last heard from each.',
   'For every System: its status, Last seen, the time of its newest Vitals, a count of its open',
   'Conditions at each level, and each open Condition with the level and reason the Hub set and how',
-  'fresh the evidence behind it is. A System the Hub has never heard from reads never_seen, not up.',
+  'fresh the evidence behind it is, and any silence holding its alerts, with its id, end and setter.',
+  'A System the Hub has never heard from reads never_seen, not up.',
   'Read-only. An answer holds at most 100 Systems and 200 Conditions and counts what it omitted;',
   'pass system to narrow the answer to one System, where the same caps apply.',
 ].join(' ');
@@ -68,13 +77,38 @@ const COLLECTORS_DESCRIPTION = [
   'omitted; pass system to narrow, where the same caps apply.',
 ].join(' ');
 
+const SET_SILENCE_DESCRIPTION = [
+  'Hold alert delivery for one paired System for a time from now, such as 2h. Replaces any silence',
+  'the System has, and repeating the call moves the end. Its Conditions stay visible and still count',
+  'toward health; nothing on the System changes. Needs a client token with the silence grant in the',
+  "MCP connection's Authorization header. An error is JSON with error and code. After",
+  'hub_unreachable or unavailable the outcome is unknown: read fleet_health before trying again.',
+].join(' ');
+
+const CLEAR_SILENCE_DESCRIPTION = [
+  "End one silence by its id, from fleet_health's silence or from set_silence, so alert delivery",
+  'resumes and a Condition still at alert can send at once. A null change means that silence had',
+  'already ended, or was replaced by one with another id. Needs a client token with the silence',
+  "grant in the MCP connection's Authorization header. An error is JSON with error and code.",
+].join(' ');
+
 // A tool result that refuses or fails, in one sentence.
 const refusal = (text: string): CallToolResult => ({
   content: [{ text, type: 'text' }],
   isError: true,
 });
 
+// A read's or a change's answer, as structured content and as the same JSON.
+const answered = (result: Record<string, unknown>): CallToolResult => ({
+  content: [{ text: JSON.stringify(result), type: 'text' }],
+  structuredContent: result,
+});
+
+// The Hub's refusal of a change, or its failure, as the operator API words it.
+const changeRefusal = ({ code, error }: Body) => refusal(JSON.stringify({ code, error }));
+
 type McpInput = {
+  callHub: CallHub;
   database: () => Promise<SQL>;
   now: () => number;
   // Told of a read that failed, before the tool answers that it cannot, and of
@@ -82,7 +116,12 @@ type McpInput = {
   onError: (error: unknown) => void;
 };
 
-const server = ({ database, now, onError }: McpInput) => {
+// The tools for one request, whose `Authorization` header only a change tool
+// uses, and only to pass it to the Hub.
+const server = (
+  { callHub, database, now, onError }: McpInput,
+  authorization: string | undefined,
+) => {
   const mcp = new McpServer(
     { name: 'heimdall', version: DASHBOARD_VERSION },
     { capabilities: { tools: { listChanged: false } } },
@@ -108,14 +147,28 @@ const server = ({ database, now, onError }: McpInput) => {
       if (typeof result === 'string') {
         return refusal(result);
       }
-      return {
-        content: [{ text: JSON.stringify(result), type: 'text' }],
-        structuredContent: result,
-      };
+      return answered(result);
     } catch (error) {
       onError(error);
       return refusal(UNAVAILABLE);
     }
+  };
+  // Asks the Hub for a change and answers what it says, in the fields `schema`
+  // names: a newer Hub can add others.
+  const change = async (
+    request: Omit<HubRequest, 'authorization'>,
+    schema: z.ZodType<Record<string, unknown>>,
+  ): Promise<CallToolResult> => {
+    const { body, status } = await callHub({ ...request, authorization });
+    if (status !== 200) {
+      return changeRefusal(body);
+    }
+    const parsed = schema.safeParse(body);
+    if (!parsed.success) {
+      onError(new Error('The Hub’s answer to a change is not one this version knows.'));
+      return changeRefusal(NO_ANSWER.body);
+    }
+    return answered(parsed.data);
   };
   mcp.registerTool(
     'fleet_health',
@@ -247,14 +300,54 @@ const server = ({ database, now, onError }: McpInput) => {
     },
     (query) => answer(query, readSessionCosts),
   );
+  mcp.registerTool(
+    'set_silence',
+    {
+      // It replaces a silence, and a repeat counts its time from later.
+      annotations: {
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+        readOnlyHint: false,
+      },
+      description: SET_SILENCE_DESCRIPTION,
+      inputSchema: SetSilenceInputSchema,
+      outputSchema: SilenceSetSchema,
+      title: 'Set a silence',
+    },
+    ({ for: forMs, system }) => {
+      const until = new Date(now() + forMs).toISOString();
+      const body = { bytes: JSON.stringify({ until }), type: 'application/json' };
+      return change({ body, method: 'PUT', path: `/systems/${system}/silence` }, SilenceSetSchema);
+    },
+  );
+  mcp.registerTool(
+    'clear_silence',
+    {
+      annotations: {
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+        readOnlyHint: false,
+      },
+      description: CLEAR_SILENCE_DESCRIPTION,
+      inputSchema: ClearSilenceInputSchema,
+      outputSchema: SilenceClearedSchema,
+      title: 'Clear a silence',
+    },
+    ({ id }) => change({ method: 'DELETE', path: `/silences/${id}` }, SilenceClearedSchema),
+  );
   return mcp;
 };
+
+const authorizationOf = (request: Request | undefined) =>
+  request?.headers.get('authorization') ?? undefined;
 
 // One request of a client on a protocol revision from 2025, answered with one
 // JSON body by a server and transport of its own. The SDK's own stateless
 // serving of those revisions answers over an event stream instead.
 const answerLegacy = async (input: McpInput, request: Request): Promise<Response> => {
-  const mcp = server(input);
+  const mcp = server(input, authorizationOf(request));
   const transport = new WebStandardStreamableHTTPServerTransport({
     enableJsonResponse: true,
     sessionIdGenerator: undefined,
@@ -279,10 +372,13 @@ const refuseListening = (id: unknown): Response =>
 // The handler `/mcp` answers with. Each request gets a server of its own, so
 // nothing is kept between requests, and only POST carries a message.
 export const mcpHandler = (input: McpInput): { fetch: (request: Request) => Promise<Response> } => {
-  const current = createMcpHandler(() => server(input), {
-    legacy: 'reject',
-    onerror: input.onError,
-  });
+  const current = createMcpHandler(
+    ({ requestInfo }) => server(input, authorizationOf(requestInfo)),
+    {
+      legacy: 'reject',
+      onerror: input.onError,
+    },
+  );
   return {
     fetch: async (request) => {
       if (request.method !== 'POST') {

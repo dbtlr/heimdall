@@ -247,7 +247,7 @@ function SystemPage() {
         {navigationHeader}
         <main className={`${contentFrame('wide')} pb-8`}>
           <p className="py-3 text-sm text-muted-foreground">{header.lead}</p>
-          <SilenceBanner now={detail.now} until={detail.silencedUntil} />
+          <SilenceBanner now={detail.now} until={detail.silence?.until} />
           <EmptyFleetScene
             current={detail.name}
             empty={{ kind: 'waiting', names: [detail.name] }}
@@ -276,7 +276,7 @@ function SystemPage() {
           <PhraseText phrase={header.tail} />
         </p>
         {!detail.paired && <UnpairedBanner name={detail.name} />}
-        <SilenceBanner now={detail.now} until={detail.silencedUntil} />
+        <SilenceBanner now={detail.now} until={detail.silence?.until} />
         {overview && wide && (
           <div className="hidden lg:block">
             <SystemOverview

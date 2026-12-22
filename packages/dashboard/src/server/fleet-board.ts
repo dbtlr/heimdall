@@ -309,7 +309,7 @@ const readFleetSnapshot = async (sql: SQL, input: FleetInput): Promise<FleetBoar
       open: openOf(lane.name),
       projects: projectsOf(lane.name),
       services: serviceFigures(lane, coverage.get(lane.name)),
-      silencedUntil: lane.silencedUntil,
+      silence: lane.silence,
       sleeps: lane.sleeps,
       status: lane.status,
       stretches: stretchesOf(lane.name),

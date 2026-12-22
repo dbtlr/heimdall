@@ -100,7 +100,7 @@ For either paged route, repeat the filters and set `after` to the previous respo
 
 ## Operator API
 
-The Hub serves the [approval endpoints](#approval-endpoints) and the [client endpoints](#client-endpoints), and the dashboard forwards a browser’s requests to them. **Not available yet:** the dashboard’s **Access** page, MCP tools that make a change, and every operation that a [grant](#grants) allows. Where this section describes those, it is the contract for them. [Who may change Hub state](../architecture.md#who-may-change-hub-state) states the rules behind it.
+The Hub serves the [approval endpoints](#approval-endpoints), the [client endpoints](#client-endpoints), and the [silence endpoints](#silence-endpoints). The dashboard forwards a browser’s requests to them, and its [MCP tools](#change-a-silence) can set and clear a silence. **Not available yet:** the dashboard’s **Access** page, and the operations that every [grant](#grants) but `silence` allows. Where this section describes those, it is the contract for them. [Who may change Hub state](../architecture.md#who-may-change-hub-state) states the rules behind it.
 
 The base path is `/api/v1/operator` on the Hub. Bodies are JSON with `Content-Type: application/json`, up to 16 KiB. Every answer has `Cache-Control: no-store`. The Hub sends no cross-origin (CORS) headers.
 
@@ -202,6 +202,25 @@ Only an approved device can use these endpoints, whichever device created the cl
 
 **Inspection.** Each client shows its grants, the device that created it, when, and its last use, which the Hub stores as it does for a device. Reading over MCP is not a use.
 
+### Silence endpoints
+
+An approved device or a client with the `silence` [grant](#grants) can use these endpoints. The local CLI makes the same changes with [`heimdall-hub silence`](../hub/alerts.md#pause-delivery-during-maintenance).
+
+| Request | Result |
+| --- | --- |
+| `PUT /systems/<name>/silence` with `{"until":"2026-12-22T14:00:00Z"}` | Holds alert delivery for that System until then, replacing any silence it has. Answers `silence`. |
+| `DELETE /silences/<id>` | Ends that one silence, so delivery resumes |
+
+`silence` holds `id`, `system`, `until`, `setAt`, and `setBy`. `setBy` has the `kind` of who set it (`cli`, `device`, or `client`), with an `id` and the name it has now or had last. Both are null for `cli`. A silence set before the Hub recorded this has the kind `unknown`.
+
+**End.** Give `until` as an ISO 8601 date and time with `Z` or an offset. It must be in the future and at most 365 days away by the Hub’s clock. Any other end answers 400 `invalid_request`.
+
+**Replacement.** A new end makes a new silence with its own `id`. The end that the System’s silence already has changes nothing, and the answer holds that silence. Clearing a silence that ended, was cleared, or was replaced answers `change` null and leaves the System’s current silence in place.
+
+**Pairing.** Only a paired System can be silenced, and unpairing it ends its silence. If the Hub knows the System but it is not paired, the answer is 409 `conflict`. That includes a System that is only waiting on a Pairing code. If the Hub does not know the name, the answer is 404 `not_found`.
+
+**Delivery.** Setting a silence waits for alert messages that the Hub is already sending, so none for that System leaves after the answer. If that takes more than 20 seconds, for example because ntfy is slow, the answer is 503 `unavailable` and nothing changed. A silence holds delivery only. Conditions stay visible and count toward health.
+
 ### Grants
 
 A client starts with no grants. Each grant allows one kind of change.
@@ -225,7 +244,7 @@ A change answers 200 with `change`, its [change record](#change-records), beside
 
 | Status | `code` | Meaning |
 | --- | --- | --- |
-| 400 | `invalid_request` | The body is malformed, too large, not sent as `application/json`, or has a field this Hub does not know. It never counts as a failed code. |
+| 400 | `invalid_request` | The body is malformed, too large, not sent as `application/json`, or has a field this Hub does not know. A silence’s end is out of range. It never counts as a failed code. |
 | 400 | `invalid_code` | The approval code is unknown, malformed, expired, replaced, withdrawn, or used. The answer does not say which. |
 | 400 | `invalid_name` | The name breaks the rule for a device or client name. |
 | 401 | `unauthorized` | The credential is missing, unknown, or revoked. |
@@ -259,14 +278,14 @@ After 502, 503, or a lost connection, the outcome is unknown. Read the current s
 | --- | --- |
 | `id`, `at` | Record identifier, and time by the Hub System’s clock |
 | `actor` | `kind` (`cli`, `device`, or `client`), with the `id` and `name` it had then. Both are null for `cli`. |
-| `operation` | `issue_approval_code`, `withdraw_approval_code`, `approve_device`, `rename_device`, `revoke_device`, `create_client`, `set_client_grants`, `replace_client_token`, or `revoke_client`. Later operations add names. |
-| `target` | `kind`, `id`, and `name` of what changed. An approval code has no name, so its `name` is null. The whole field is null for `refused`. |
+| `operation` | `issue_approval_code`, `withdraw_approval_code`, `approve_device`, `rename_device`, `revoke_device`, `create_client`, `set_client_grants`, `replace_client_token`, `revoke_client`, `set_silence`, or `clear_silence`. Later operations add names. |
+| `target` | `kind`, `id`, and `name` of what changed. An approval code has no name, so its `name` is null. A silence’s `name` is its System’s. The whole field is null for `refused`. |
 | `detail` | The operation’s own settings, such as an expiry. Never a credential. |
 | `outcome` | `applied`, `refused`, `failed`, or `unknown` |
 | `reason` | One sentence for `refused`, `failed`, or `unknown`. Null for `applied`. |
 | `count`, `lastAt` | Number of attempts and time of the latest. `count` is 1 except for `refused`. |
 
-The Hub writes the record in the same transaction as the change. An operation that acts outside the database, such as a test message, first records `unknown`. It then records `applied` if the other side accepted, or `failed` if it refused or was never reached. If the Hub cannot tell, for example after a timeout, the outcome stays `unknown`. The new device is both the actor and the target of `approve_device`, and `detail.issuedBy` names who issued the code. For `rename_device`, `target` has the new name and `detail.previousName` has the old one. For `issue_approval_code`, `detail.expiresAt` has the expiry. For `set_client_grants`, `detail.added` and `detail.removed` list the grants that changed.
+The Hub writes the record in the same transaction as the change. An operation that acts outside the database, such as a test message, first records `unknown`. It then records `applied` if the other side accepted, or `failed` if it refused or was never reached. If the Hub cannot tell, for example after a timeout, the outcome stays `unknown`. The new device is both the actor and the target of `approve_device`, and `detail.issuedBy` names who issued the code. For `rename_device`, `target` has the new name and `detail.previousName` has the old one. For `issue_approval_code`, `detail.expiresAt` has the expiry. For `set_client_grants`, `detail.added` and `detail.removed` list the grants that changed. For `set_silence`, `detail.until` has the end, and `detail.replaced` has the `id` and `until` of the silence it replaced, or null. For `clear_silence`, `detail.until` has the end it would have had. A silence that ends by itself, or with its System’s pairing, leaves no `clear_silence` record.
 
 The Hub records a `forbidden` attempt as `refused`. One record per caller, operation, and UTC day counts them all. Its `target` and `detail` are null, because the Hub refuses before it checks what the caller sent. No other [error](#answers-and-errors) leaves a record, and neither does a request that changes nothing. When failed codes pause redemption, the Hub logs one line without the codes.
 
@@ -285,7 +304,7 @@ Within `v1`, operations and fields are only added. The Hub refuses an unknown re
 
 ## MCP server
 
-`POST /mcp` on the dashboard answers Model Context Protocol clients over Streamable HTTP. It has no login. Send `Content-Type: application/json` and an `Accept` header that names both `application/json` and `text/event-stream`.
+`POST /mcp` on the dashboard answers Model Context Protocol clients over Streamable HTTP. Reading needs no login. The two tools that [change a silence](#change-a-silence) need a client’s token. Send `Content-Type: application/json` and an `Accept` header that names both `application/json` and `text/event-stream`.
 
 | Request | Response |
 | --- | --- |
@@ -312,9 +331,24 @@ The Service window ends at `now` and includes ongoing stops however old. The Hub
 
 `collectors` gives each System what **Collectors** shows: its `state`, pairing, first and last accepted Report, Last seen, Collector version and platform, clock offset, transcripts waiting, the Hub's Stale System and Reports rejected Conditions, `asleepInferred`, and any replacement code's expiry. `firstAcceptedReport` is `unknown` for a pairing that sent an accepted Report before the Hub recorded first Reports. A code appears by its System and expiry only. Unpaired Systems with history follow the paired ones. A named System can also be one that is only waiting on a code.
 
+`fleet_health` gives each System its `silence`, or null when none holds its alerts. It has `id`, `until`, `setAt`, and `setBy`, as the [silence endpoints](#silence-endpoints) describe. `id` is null while the Hub is too old to give one.
+
 `collector_usage` gives the Collector's own process on one System, not the whole System's Vitals. Each point holds a bucket's `cpuPercent` and `rssBytes`, each with the `average` over its `samples` and the `highest` single sample. CPU is in percent of all the System's `cpuCores`. A bucket with no Report has no point and falls in a gap. `latest` is the newest raw sample, or `null` once the Hub keeps none. Up to `12h`, buckets are 5 minutes wide, as on **Collectors**. Longer ranges widen them to stay within 181 points.
 
 These six tools have no paging. `omitted` counts entries the caps dropped. Narrow by name or shorten the window. Each job’s `omittedRuns` counts distinct older runs, or is `null` for unknown history. Naming a job keeps the 14-run limit.
+
+### Change a silence
+
+These two tools are the only ones that change anything. The dashboard passes the request’s `Authorization` header to the Hub, and the Hub decides as it does for any [caller](#how-each-caller-reaches-the-hub).
+
+| Tool | Inputs | Answer |
+| --- | --- | --- |
+| [`set_silence`](../../packages/schema/src/operator.ts) | Required `system`, and `for`, a duration as the CLI takes it, such as `30m`, `2h`, or `1d12h` | `change` and `silence` |
+| [`clear_silence`](../../packages/schema/src/operator.ts) | Required `id`, from `fleet_health` or `set_silence` | `change` |
+
+The dashboard turns `for` into the end that it sends to the Hub, by its own clock. Repeating `set_silence` therefore moves the end. The Hub refuses `365d` if the dashboard’s clock is ahead of the Hub’s.
+
+A refusal by the Hub, a missing token, or an unreachable Hub returns a tool result with `isError`. Its text is JSON with the `error` and `code` of the [operator API](#answers-and-errors). After `hub_unreachable` or `unavailable`, read `fleet_health` before you repeat the call. A refused input, such as an invalid duration, returns one sentence and never reaches the Hub.
 
 ### Hub statistics
 

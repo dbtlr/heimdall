@@ -13,6 +13,7 @@ import type { AxisStretch } from './activity-types.ts';
 import type { PeriodTotals } from './agents-overview-types.ts';
 import type { Gap, CpuBucket, LaneStatus } from './fleet-overview-types.ts';
 import type { JobState, JobSuccess } from './home-types.ts';
+import type { Silence } from './silences-types.ts';
 
 // How far back a row's CPU trace reaches: the six-hour comparison. Home's
 // tiles and the Trends view share it, so every CPU window on the landing page
@@ -85,7 +86,7 @@ export type FleetSystemRow = {
   // Projects with a running Session here, newest request first, and how many more.
   projects: { names: string[]; omitted: number };
   services: ServiceFigures;
-  silencedUntil: number | undefined;
+  silence: Silence | undefined;
   sleeps: boolean;
   status: LaneStatus;
   // The System's Session stretches over the six hours, those of one Harness

@@ -3,10 +3,11 @@ import { expect, test } from 'bun:test';
 import { SQL } from 'bun';
 
 import { DELIVERY_LOCK } from './delivery.ts';
+import { MIGRATIONS, migrate } from './migrations.ts';
 import { unpair } from './pairing.ts';
-import { setSilence } from './silences.ts';
+import { lockDelivery } from './silences.ts';
 import { configArgs, hubConfig, invoke } from './testing/cli.ts';
-import { migratedDatabase } from './testing/postgres.ts';
+import { migratedDatabase, testDatabase } from './testing/postgres.ts';
 import { storeToken } from './tokens.ts';
 
 const ISO = String.raw`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z`;
@@ -172,7 +173,7 @@ test('a silence waits out a delivery pass in progress, so that pass cannot send 
   const pass = await s.db.sql.reserve();
   await pass`SELECT pg_advisory_lock(hashtext(${DELIVERY_LOCK}))`;
 
-  const silenced = setSilence(s.db.sql, { forMs: 3_600_000, now: Date.now(), system: 'laptop-1' });
+  const silenced = invoke(['silence', 'laptop-1', '--for', '1h', ...s.args]);
   await waitForLockWait(s.db.sql);
   const duringPass = await s.silences();
   await pass`SELECT pg_advisory_unlock(hashtext(${DELIVERY_LOCK}))`;
@@ -189,11 +190,54 @@ test('a silence outlasts the statement timeout while it waits for a slow deliver
   const pass = await s.db.sql.reserve();
   await pass`SELECT pg_advisory_lock(hashtext(${DELIVERY_LOCK}))`;
 
-  const silenced = setSilence(impatient, { forMs: 3_600_000, now: Date.now(), system: 'laptop-1' });
+  const silenced = impatient.begin((tx) => lockDelivery(tx, 5000));
   await Bun.sleep(300);
   await pass`SELECT pg_advisory_unlock(hashtext(${DELIVERY_LOCK}))`;
   await pass.release();
 
-  expect(await silenced).toBeInstanceOf(Date);
+  await silenced;
   await impatient.close();
+});
+
+test('the CLI records what it set and cleared, and clears a silence that a client set', async () => {
+  await using s = await setup();
+  await invoke(['silence', 'laptop-1', '--for', '2h', ...s.args]);
+  await invoke(['silence', 'laptop-1', '--for', '1h', ...s.args]);
+  await s.db.sql`UPDATE silences SET setter_kind = 'client', setter_id = 7, setter_name = 'agent'`;
+  await invoke(['silence', 'laptop-1', '--clear', ...s.args]);
+  await invoke(['silence', 'laptop-1', '--clear', ...s.args]);
+  await invoke(['silence', 'desktop-1', '--for', '1h', ...s.args]);
+
+  const records: Record<string, unknown>[] = await s.db.sql`
+    SELECT actor_kind, actor_id, operation, target_kind, target_name,
+      jsonb_typeof(detail->'replaced') AS replaced
+    FROM change_records ORDER BY id`;
+  const change = {
+    actor_id: null,
+    actor_kind: 'cli',
+    target_kind: 'silence',
+    target_name: 'laptop-1',
+  };
+  expect(records).toEqual([
+    { ...change, operation: 'set_silence', replaced: 'null' },
+    { ...change, operation: 'set_silence', replaced: 'object' },
+    { ...change, operation: 'clear_silence', replaced: null },
+  ]);
+});
+
+test('a silence from before setters were recorded gets an id and keeps its end, with no setter', async () => {
+  await using db = await testDatabase();
+  await migrate(
+    db.sql,
+    MIGRATIONS.filter(({ version }) => version < 70),
+  );
+  await storeToken(db.sql, { pairedAt: Date.now(), system: 'laptop-1', token: 'laptop-token' });
+  const until = new Date(Date.now() + 3_600_000);
+  await db.sql`INSERT INTO silences (system, until, created_at) VALUES ('laptop-1', ${until}, now())`;
+
+  await migrate(db.sql);
+
+  expect(await db.sql`SELECT id::text, until, setter_kind FROM silences`).toEqual([
+    { id: '1', setter_kind: null, until },
+  ]);
 });

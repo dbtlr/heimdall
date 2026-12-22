@@ -222,10 +222,10 @@ function LastSeenCell({ now, row }: { now: number; row: FleetSystemRow }) {
   return (
     <td className={cn(CELL, 'whitespace-nowrap text-muted-foreground tabular-nums')}>
       {row.lastSeenAt === undefined ? 'Never' : `${formatSpanShort(now - row.lastSeenAt)} ago`}
-      {row.silencedUntil !== undefined && row.silencedUntil > now && (
+      {row.silence !== undefined && row.silence.until > now && (
         <span className="mt-0.5 flex items-center gap-1 text-xs">
           <BellOff aria-hidden="true" className="size-3" />
-          Silenced {silenceLeft(now, row.silencedUntil)}
+          Silenced {silenceLeft(now, row.silence.until)}
         </span>
       )}
     </td>

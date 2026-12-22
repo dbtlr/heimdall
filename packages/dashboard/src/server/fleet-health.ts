@@ -85,7 +85,15 @@ const systemOf = (
     evidenceGaps: gaps.filter((item) => kept.gaps.has(item)).map(gapOf),
     lastSeenAt: isoOrNull(lane.lastSeenAt),
     open,
-    silencedUntil: isoOrNull(lane.silencedUntil),
+    silence:
+      lane.silence === undefined
+        ? null
+        : {
+            id: lane.silence.id ?? null,
+            setAt: new Date(lane.silence.setAt).toISOString(),
+            setBy: lane.silence.setBy,
+            until: new Date(lane.silence.until).toISOString(),
+          },
     sleeps: lane.sleeps,
     status: lane.status,
     system: lane.name,

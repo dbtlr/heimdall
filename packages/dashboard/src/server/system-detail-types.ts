@@ -16,6 +16,7 @@ import type {
   Range,
 } from './fleet-overview-types.ts';
 import type { ServiceChange } from './home-types.ts';
+import type { Silence } from './silences-types.ts';
 
 // One Vitals bucket, starting at `t`: memory used on average, at its lowest
 // and highest, and the memory the System had.
@@ -153,9 +154,8 @@ export type SystemDetail = {
   // Each Session's stretches; empty over the long ranges, which count cost
   // per bucket instead.
   sessions: SessionRow[];
-  // When the Hub's silence on this System's alerts ends, epoch ms; undefined
-  // when none holds. It changes no status, count, or Condition.
-  silencedUntil: number | undefined;
+  // The silence holding this System's alerts; undefined when none does.
+  silence: Silence | undefined;
   sleeps: boolean;
   status: LaneStatus;
   to: number;

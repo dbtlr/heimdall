@@ -33,7 +33,7 @@ import { SECRET_URL, started, startOf } from './hub-settings-testing.ts';
 import { readHubSettings } from './hub-settings.ts';
 import { connect, connectThrough, connectTo, textOf } from './mcp-testing.ts';
 
-const TOOL_NAMES = [
+const READ_TOOLS = [
   'fleet_health',
   'collectors',
   'collector_usage',
@@ -46,6 +46,8 @@ const TOOL_NAMES = [
   'hub_settings',
   'session_costs',
 ];
+const CHANGE_TOOLS = ['set_silence', 'clear_silence'];
+const TOOL_NAMES = [...READ_TOOLS, ...CHANGE_TOOLS];
 const MINUTE = 60_000;
 
 const { addCondition } = timeline(NOW);
@@ -101,7 +103,7 @@ test('an alert is read with its System, level and reason, as the fleet glance ho
     evidenceGaps: [],
     lastSeenAt: iso(NOW),
     open: { alert: 1, note: 0, warning: 0 },
-    silencedUntil: null,
+    silence: null,
     sleeps: false,
     status: 'needs_you',
     system: 'server-1',
@@ -121,7 +123,7 @@ test('an alert is read with its System, level and reason, as the fleet glance ho
   );
 });
 
-test('the server offers read-only tools, and no resource or prompt', async () => {
+test('the server offers tools that say whether they change anything, and no resource or prompt', async () => {
   await using h = await startHub();
   await using mcp = await connectTo(h);
 
@@ -129,7 +131,8 @@ test('the server offers read-only tools, and no resource or prompt', async () =>
 
   expect(tools.map(({ name }) => name)).toEqual(TOOL_NAMES);
   for (const tool of tools) {
-    expect(tool.annotations).toMatchObject({ destructiveHint: false, readOnlyHint: true });
+    const changes = CHANGE_TOOLS.includes(tool.name);
+    expect(tool.annotations).toMatchObject({ destructiveHint: changes, readOnlyHint: !changes });
     expect(tool.inputSchema.additionalProperties).toBe(false);
     expect(tool.outputSchema?.additionalProperties).toBe(false);
   }
@@ -150,7 +153,7 @@ test('a System the Hub has never heard from reads never_seen with no Last seen, 
       evidenceGaps: [],
       lastSeenAt: null,
       open: { alert: 0, note: 0, warning: 0 },
-      silencedUntil: null,
+      silence: null,
       sleeps: false,
       status: 'never_seen',
       system: 'laptop-1',
@@ -212,7 +215,7 @@ test.each([
   expect(mcp.errors).toEqual([]);
 });
 
-test.each(TOOL_NAMES)('%s returns a tool error when the database cannot be read', async (name) => {
+test.each(READ_TOOLS)('%s returns a tool error when the database cannot be read', async (name) => {
   const down = new Error('connection refused');
   await using mcp = await connect(() => Promise.reject(down));
 

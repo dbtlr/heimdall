@@ -282,8 +282,8 @@ function StatusSlot({ now, tile }: { now: number; tile: SystemTile<TileGlance> }
 // the short time since Last seen, or "Never seen". Screen readers get the long form.
 function TileCorner({ lane, now }: { lane: SystemGlance; now: number }) {
   const corner = 'flex-none text-xs whitespace-nowrap text-muted-foreground tabular-nums';
-  if (lane.silencedUntil !== undefined) {
-    const left = silenceLeft(now, lane.silencedUntil);
+  if (lane.silence !== undefined) {
+    const left = silenceLeft(now, lane.silence.until);
     return (
       <span
         aria-label={`Alerts silenced, ${left} left`}
