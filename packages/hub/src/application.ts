@@ -7,6 +7,7 @@ import { verbose } from '@loomcli/plugins/verbose';
 import { version } from '@loomcli/plugins/version';
 import { createValidator, date, integer, text, url } from '@loomcli/validators';
 
+import { accessApproveAction, accessDevicesAction, accessRevokeAction } from './access-commands.ts';
 import { configPlugin, configValues, SERVE_INPUTS } from './configuration.ts';
 import { deliveryTestAction } from './delivery-commands.ts';
 import { duration } from './duration.ts';
@@ -276,6 +277,37 @@ const delivery = new Command('delivery', {
   description: 'Check how the Hub delivers alerts.',
 }).command(deliveryTest);
 
+export const accessApprove = new Command('approve', {
+  description:
+    'Issue an approval code. A browser that enters it on the dashboard can change Hub state until it is revoked.',
+})
+  .option('database', database)
+  .action(accessApproveAction);
+
+export const accessDevices = new Command('devices', {
+  description: 'List the approved devices by id and name.',
+})
+  .option('database', database)
+  .action(accessDevicesAction);
+
+export const accessRevoke = new Command('revoke', {
+  description: 'Revoke an approved device. The Hub refuses its next request.',
+})
+  .argument('id', {
+    description: "The device's id, as access devices lists it.",
+    required: true,
+    validate: integer({ min: 1 }),
+  })
+  .option('database', database)
+  .action(accessRevokeAction);
+
+const access = new Command('access', {
+  description: 'Approve and revoke the browsers that can change Hub state.',
+})
+  .command(accessApprove)
+  .command(accessDevices)
+  .command(accessRevoke);
+
 export const pricesUpdate = new Command('update', {
   description:
     'Load the bundled and configured prices, as serve does when it starts, then fetch the price list and add the prices it changes.',
@@ -300,6 +332,7 @@ export const app = new Application('heimdall-hub', {
   .command(serve)
   .command(pair)
   .command(unpair)
+  .command(access)
   .command(silence)
   .command(purge)
   .command(transcripts)

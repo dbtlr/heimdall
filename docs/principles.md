@@ -4,7 +4,7 @@ Heimdall helps one person see what needs attention across a private fleet, inves
 
 1. **Keep it useful on one System.** A person can start with Vitals alone. Any provisioner can add records. Capturing agent Sessions is a separate choice. Keep the cost of running Heimdall small enough to monitor a laptop alongside its everyday work.
 
-2. **Observe the fleet without managing it.** Show the operator what changed and where to look. Leave decisions about what to install, restart or repair to the operator and their provisioner.
+2. **Observe the fleet without managing it.** Show the operator what changed and where to look. Leave decisions about what to install, restart or repair to the operator and their provisioner. The operator can change what the Hub itself holds, such as a silence or a pairing. Those changes affect Hub state only and never operate a System.
 
 3. **Say what the evidence supports.** Show how old a reading is and what’s missing. A quiet Collector may be asleep. A Session that overlaps a load spike may be unrelated. When some requests lack prices, the priced subtotal is a lower bound on estimated list-price cost.
 

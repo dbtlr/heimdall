@@ -5,6 +5,8 @@ import { REPORT_SCHEMA_VERSION, TRANSCRIPT_OFFSET_HEADER } from '@heimdall/schem
 import type { Report } from '@heimdall/schema';
 import { sample } from '@heimdall/schema/testing';
 
+import { issueApprovalCode, lockApprovals, redeemApprovalCode } from '../approvals.ts';
+import { CLI_ACTOR } from '../change-records.ts';
 import { createHub } from '../hub.ts';
 import { issueCode } from '../pairing.ts';
 import { storeToken } from '../tokens.ts';
@@ -86,6 +88,51 @@ export type Hub = Awaited<ReturnType<typeof startHub>>;
 // Issues a Pairing code for `system` at the Hub's current time, as `heimdall-hub pair` does.
 export const issue = async (h: Hub, system: string) =>
   (await issueCode(h.db.sql, { now: h.clock.now, system })).code;
+
+// Issues an approval code as the local CLI does.
+export const issueApproval = (h: Hub) =>
+  h.db.sql.begin(async (tx) => {
+    await lockApprovals(tx);
+    return issueApprovalCode(tx, { actor: CLI_ACTOR, now: h.clock.now });
+  });
+
+// Approves a device named `name` with a code the local CLI issued.
+export const approveDevice = async (h: Hub, name: string) => {
+  const { code } = await issueApproval(h);
+  const result = await h.db.sql.begin(async (tx) => {
+    await lockApprovals(tx);
+    return redeemApprovalCode(tx, { code, name, now: h.clock.now });
+  });
+  if (result.kind !== 'approved') {
+    throw new Error(`Could not approve ${name}: ${result.kind}`);
+  }
+  return { ...result.device, token: result.token };
+};
+
+// Sends a request to the operator API with `body` as JSON, the way the
+// dashboard forwards a browser's.
+export const operate = (
+  hub: ReturnType<typeof createHub>,
+  [method, path]: readonly [method: string, path: string],
+  {
+    body,
+    headers,
+    token,
+  }: { body?: unknown; headers?: Record<string, string>; token?: string } = {},
+) =>
+  hub.fetch(
+    new Request(`http://hub.test/api/v1/operator${path}`, {
+      ...(body === undefined
+        ? {}
+        : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+      headers: {
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...bearer(token),
+        ...headers,
+      },
+      method,
+    }),
+  );
 
 // The times of a sample every 15 seconds from `from` until before `to` (epoch
 // milliseconds): the span a System was awake for.

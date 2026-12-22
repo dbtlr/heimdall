@@ -193,6 +193,12 @@ Choose **System**, **Light**, or **Dark** under **Appearance** in **More**. The 
 
 The value is under the `heimdall:appearance` key in the browser’s local storage. If the browser blocks storage, the page follows the device. A choice made while storage is blocked applies to the open page only, and **More** says so. Without JavaScript the page shows Dusk. A change in one tab applies to the other open tabs. **Reload** and **Update** keep the choice. The header keeps its plum colors in both themes. The phone tab bar is plum in Dusk. In Daylight it uses the page’s warm white surface, and the current tab is bolder with a heavier icon.
 
+## What this browser can change
+
+Each page load asks the Hub once whether this browser is an [approved device](../glossary.md#authority-to-change-hub-state), and again after a change. While the Hub does not answer, a visible page asks every 30 seconds and its controls stay disabled.
+
+The browser keeps the names of the [operations](http.md#approval-endpoints) it could use last under `heimdall:operations` in local storage, so an approved page has its final layout from the first frame. The names give no authority. No page script can read the device’s token.
+
 ## Page refresh and build updates
 
 | Event | Behavior |
@@ -222,6 +228,6 @@ The guides open in the public Heimdall repository. The dashboard has no sign-in 
 
 ## HTTP behavior
 
-The dashboard has no login. Keep its pages and APIs on a [private network](../hosting/README.md). The [HTTP reference](http.md#dashboard-reads) lists the read endpoints, the [MCP server](http.md#mcp-server), and the [health check](http.md#health).
+Reading the dashboard needs no login. Keep its pages and APIs on a [private network](../hosting/README.md). A browser needs [approval](http.md#operator-api) to change Hub state. The [HTTP reference](http.md#dashboard-reads) lists the read endpoints, the [MCP server](http.md#mcp-server), and the [health check](http.md#health).
 
 The default HTML cache policy is `no-cache`. Error responses use `no-store`. The version endpoint returns the build ID and release without caching. The HTTP idle timeout is 60 seconds. The database statement timeout is 30 seconds.

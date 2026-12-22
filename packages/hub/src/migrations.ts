@@ -4806,6 +4806,58 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 67,
   },
+  {
+    // Who may change Hub state, and what they changed. An approved device is a
+    // browser that holds a token; revoking it deletes the row, and its id is
+    // never given again. It keeps the code it redeemed, so withdrawing that
+    // code can say it was used. A NULL issuer is the local CLI. An issuer has
+    // one code at a time, and a revoked device's goes with it. A change record
+    // names its actor and target as they were. Refusals of one caller and
+    // operation share a record for the UTC day in refused_on, NULL otherwise.
+    sql: `
+      CREATE TABLE approved_devices (
+        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        name text NOT NULL,
+        name_key text NOT NULL UNIQUE,
+        token_hash bytea NOT NULL UNIQUE,
+        approval_code bigint NOT NULL UNIQUE,
+        issuer_device bigint,
+        issuer_name text,
+        approved_at timestamptz NOT NULL,
+        last_used_at timestamptz
+      );
+      CREATE TABLE approval_codes (
+        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        code_hash bytea NOT NULL UNIQUE,
+        issuer_device bigint REFERENCES approved_devices (id) ON DELETE CASCADE,
+        expires_at timestamptz NOT NULL,
+        UNIQUE NULLS NOT DISTINCT (issuer_device)
+      );
+      CREATE TABLE change_records (
+        id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        at timestamptz NOT NULL,
+        last_at timestamptz NOT NULL,
+        count integer NOT NULL DEFAULT 1,
+        actor_kind text NOT NULL CHECK (actor_kind IN ('cli', 'client', 'device')),
+        actor_id text,
+        actor_name text,
+        operation text NOT NULL,
+        target_kind text,
+        target_id text,
+        target_name text,
+        detail jsonb,
+        outcome text NOT NULL CHECK (outcome IN ('applied', 'failed', 'refused', 'unknown')),
+        reason text,
+        refused_on date,
+        CHECK ((outcome = 'refused') = (refused_on IS NOT NULL))
+      );
+      CREATE UNIQUE INDEX change_records_refused
+        ON change_records (actor_kind, actor_id, operation, refused_on)
+        WHERE refused_on IS NOT NULL;
+      CREATE INDEX change_records_latest ON change_records (last_at DESC, id DESC);
+    `,
+    version: 68,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

@@ -19,7 +19,7 @@ Heimdall compares a record with what the Collector observes on that System. Your
 
 ## Read data or receive alerts
 
-Keep the dashboard and its API on a private network that only you can access. Neither requires a login.
+Keep the dashboard and its API on a private network that only you can access. Reading them requires no login.
 
 | Goal | Guide |
 | --- | --- |

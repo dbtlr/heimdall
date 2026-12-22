@@ -37,5 +37,7 @@ export const failureCap = ({
         },
       };
     },
+    // Whether the next attempt would be refused.
+    full: () => failures.filter((failure) => failure.at > clock() - windowMs).length >= limit,
   };
 };

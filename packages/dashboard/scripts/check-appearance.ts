@@ -9,6 +9,7 @@ import { chromium } from 'playwright-core';
 import type { BrowserContext, Page } from 'playwright-core';
 
 import { APPEARANCE_KEY } from '../src/lib/appearance.ts';
+import { isMissingHub } from './page-errors.ts';
 
 const origin = process.argv[2];
 assert(origin, 'Pass the URL of a seeded dashboard build.');
@@ -57,6 +58,7 @@ type Visit = {
 };
 
 // Each change to <html>'s class, and whether the body had been parsed yet.
+// `className` holds the theme's class alone, since the document has layout classes too.
 type ClassChange = { beforeBody: boolean; className: string };
 
 declare global {
@@ -73,7 +75,7 @@ const open = async ({ device, stored, javaScriptEnabled = true, width = 390 }: V
   const errors: string[] = [];
   context.on('weberror', (error) => errors.push(error.error().message));
   context.on('console', (message) => {
-    if (message.type() === 'error') {
+    if (message.type() === 'error' && !isMissingHub(message)) {
       errors.push(message.text());
     }
   });
@@ -104,7 +106,9 @@ const open = async ({ device, stored, javaScriptEnabled = true, width = 390 }: V
         if (record.target === document.documentElement) {
           changes.push({
             beforeBody: document.body === null,
-            className: document.documentElement.className,
+            className: ['dark', 'light']
+              .filter((name) => document.documentElement.classList.contains(name))
+              .join(' '),
           });
         }
       }
@@ -133,7 +137,9 @@ const shown = (page: Page) =>
       status: document.querySelector('body > div[aria-hidden="true"]'),
     };
     return {
-      className: document.documentElement.className,
+      className: ['dark', 'light']
+        .filter((name) => document.documentElement.classList.contains(name))
+        .join(' '),
       colorScheme: getComputedStyle(document.documentElement).colorScheme,
       ...Object.fromEntries(
         Object.entries(surfaces).map(([name, element]) => [
@@ -376,7 +382,7 @@ const cases: Record<string, () => Promise<void>> = {
     const page = await visit(context);
     const other = await visit(context);
     await other.evaluate((key) => localStorage.setItem(key, 'light'), APPEARANCE_KEY);
-    await page.waitForFunction(() => document.documentElement.className === 'light');
+    await page.waitForFunction(() => document.documentElement.classList.contains('light'));
     await expectTheme(page, 'light', 'after another tab stored Light');
     assert.deepEqual(errors, []);
   },

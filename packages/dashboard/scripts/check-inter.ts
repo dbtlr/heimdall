@@ -104,7 +104,10 @@ async function checkSwap(
     before,
     [`${label} moved ${String(after - before)} px when Inter loaded`, ...moved].join('\n  '),
   );
-  assert.equal(await page.evaluate(() => document.documentElement.className), theme, label);
+  assert.ok(
+    await page.evaluate((name) => document.documentElement.classList.contains(name), theme),
+    label,
+  );
 }
 
 try {

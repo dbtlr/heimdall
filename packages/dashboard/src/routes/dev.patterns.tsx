@@ -3,9 +3,15 @@ import { lazy, Suspense } from 'react';
 import type { ReactNode } from 'react';
 
 import type {
+  ButtonLooksExample,
+  ConfirmationExample,
   ExclusiveChoiceExample,
   FilterPatternsExample,
+  OperatorExample,
+  OutcomeLineExample,
+  ShownOnceExample,
   StatusLabelExample,
+  TextFieldExample,
   TopBarPanelExample,
   ViewLinksExample,
 } from '../components/patterns/examples.tsx';
@@ -43,9 +49,15 @@ function Section({ children, title }: { children: ReactNode; title: string }) {
 }
 
 type Examples = {
+  ButtonLooksExample: typeof ButtonLooksExample;
+  ConfirmationExample: typeof ConfirmationExample;
   ExclusiveChoiceExample: typeof ExclusiveChoiceExample;
   FilterPatternsExample: typeof FilterPatternsExample;
+  OperatorExample: typeof OperatorExample;
+  OutcomeLineExample: typeof OutcomeLineExample;
+  ShownOnceExample: typeof ShownOnceExample;
   StatusLabelExample: typeof StatusLabelExample;
+  TextFieldExample: typeof TextFieldExample;
   TopBarPanelExample: typeof TopBarPanelExample;
   ViewLinksExample: typeof ViewLinksExample;
 };
@@ -56,6 +68,12 @@ function Gallery({
   StatusLabelExample: Statuses,
   TopBarPanelExample: Panel,
   ViewLinksExample: Views,
+  ButtonLooksExample: Looks,
+  TextFieldExample: Text,
+  ConfirmationExample: Confirm,
+  ShownOnceExample: Once,
+  OutcomeLineExample: Outcomes,
+  OperatorExample: Browser,
 }: Examples) {
   const { range } = Route.useSearch();
   return (
@@ -74,6 +92,24 @@ function Gallery({
       </Section>
       <Section title="Top bar panel">
         <Panel />
+      </Section>
+      <Section title="Button looks">
+        <Looks />
+      </Section>
+      <Section title="Text field">
+        <Text />
+      </Section>
+      <Section title="Inline confirmation">
+        <Confirm />
+      </Section>
+      <Section title="A value shown once">
+        <Once />
+      </Section>
+      <Section title="Outcome line">
+        <Outcomes />
+      </Section>
+      <Section title="This browser">
+        <Browser />
       </Section>
     </>
   );

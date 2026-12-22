@@ -2,7 +2,7 @@
 
 Run the Hub and dashboard under the same account on one System. Give each monitored System its own Collector. The database can run on the Hub’s System or on a separate database machine.
 
-**The dashboard and its read APIs have no login.** Limit access to a private network that only you can reach. Keep the Hub private too. If you enable transcript capture, the database and backups can contain prompts, responses, and tool output. See the [trust model](../architecture.md#what-stays-private).
+**The dashboard and its read APIs have no login.** Limit access to a private network that only you can reach. Changing what the Hub holds needs [an approved device](approve-devices.md), but reading does not. Keep the Hub private too. If you enable transcript capture, the database and backups can contain prompts, responses, and tool output. See the [trust model](../architecture.md#what-stays-private).
 
 ## Prepare PostgreSQL
 
@@ -56,4 +56,6 @@ If only the Collector needs remote access, leave the dashboard on loopback. To r
 
 Use a private proxy to reach `http://127.0.0.1:3000`, or set `host` in `~/.config/heimdall/dashboard.toml` to the dashboard’s private address. Run `heimdall-dashboard service restart` after changing the file. Open the private URL from your device and check that your Systems appear.
 
-[Service behavior on Linux and macOS](../reference/services.md) · [Maintenance](maintenance.md) · [User guide](../README.md)
+The dashboard accepts a change only from its own pages. Over HTTPS, your proxy needs no extra setting. Over plain HTTP, the proxy must pass the browser’s `Host` header on unchanged. See [how the dashboard checks the origin](../reference/http.md#check-the-origin).
+
+[Service behavior on Linux and macOS](../reference/services.md) · [Approved devices](approve-devices.md) · [Maintenance](maintenance.md) · [User guide](../README.md)

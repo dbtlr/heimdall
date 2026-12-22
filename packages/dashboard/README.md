@@ -1,6 +1,6 @@
 # Heimdall dashboard
 
-The dashboard reads the Hub’s PostgreSQL database through TanStack Start server functions. It uses Bun’s SQL client and never writes to the database. See [architecture boundaries](../../docs/architecture.md).
+The dashboard reads the Hub’s PostgreSQL database through TanStack Start server functions. It uses Bun’s SQL client and never writes to the database. It forwards a browser’s changes to the Hub’s [operator API](../../docs/reference/http.md#operator-api). See [architecture boundaries](../../docs/architecture.md).
 
 - To use the dashboard, start with the [dashboard guide](../../docs/dashboard/README.md).
 - To run a release, follow the [hosting guide](../../docs/hosting/README.md).
@@ -8,7 +8,7 @@ The dashboard reads the Hub’s PostgreSQL database through TanStack Start serve
 
 ## Database URL
 
-**Set `HEIMDALL_DATABASE_URL` to a disposable database before development.** Without that variable, the dashboard reads `[database] url` from `~/.config/heimdall/hub.toml`. That file can point to a live Hub.
+**Set `HEIMDALL_DATABASE_URL` to a disposable database before development.** Without that variable, the dashboard reads `[database] url` from `~/.config/heimdall/hub.toml`. That file can point to a live Hub. With the variable set, the dashboard forwards no change unless `HEIMDALL_HUB_URL` also names a disposable Hub.
 
 The first database request opens the connection pool. The app can build and start without a database.
 

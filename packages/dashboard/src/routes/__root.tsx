@@ -13,6 +13,7 @@ import { AppNavigation, ServiceAttentionCount } from '../components/app-navigati
 import { AppearanceScript, AppearanceWatcher } from '../components/appearance.tsx';
 import { AutoRefresh } from '../components/auto-refresh.tsx';
 import { NavigationProgress } from '../components/navigation-progress.tsx';
+import { OperatorProvider, OperatorScript } from '../components/operator.tsx';
 import { RefreshNotice } from '../components/page-states.tsx';
 import { TopBar } from '../components/top-bar.tsx';
 import { UpdateWatcher } from '../components/update-notice.tsx';
@@ -93,6 +94,7 @@ export const Route = createRootRoute({
     >
       <head>
         <AppearanceScript />
+        <OperatorScript />
         <HeadContent />
       </head>
       <body className="max-lg:pb-(--tab-space) pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
@@ -105,7 +107,9 @@ export const Route = createRootRoute({
         {/* The update watcher sits in the shell, outside the root route, so it keeps
             watching while any route, the root included, shows an error. */}
         <AppearanceWatcher />
-        <UpdateWatcher>{children}</UpdateWatcher>
+        <OperatorProvider>
+          <UpdateWatcher>{children}</UpdateWatcher>
+        </OperatorProvider>
         <Scripts />
       </body>
     </html>

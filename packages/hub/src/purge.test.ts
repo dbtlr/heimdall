@@ -11,6 +11,9 @@ const AT = new Date(Date.UTC(2026, 9, 6, 12, 0, 0));
 
 // Tables that hold nothing of any one System, which a purge leaves alone.
 const FLEET_TABLES = new Set([
+  'approval_codes',
+  'approved_devices',
+  'change_records',
   'current_parsers',
   'delivery_status',
   'fetched_model_prices',

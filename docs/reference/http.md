@@ -1,6 +1,6 @@
 # HTTP endpoints
 
-The Hub accepts writes on port 8080 by default. The dashboard serves pages and queries on port 3000. Both default to loopback. Keep both on a [private network](../hosting/README.md).
+The Hub accepts writes on port 8080 by default. The dashboard serves pages and queries on port 3000, and forwards a browser’s [changes](#operator-api) to the Hub. Both default to loopback. Keep both on a [private network](../hosting/README.md).
 
 ## Health
 
@@ -97,6 +97,171 @@ Use [Doctor](../dashboard/check-the-hub.md#check-capacity-in-doctor) to interpre
 The tool’s `summary.skippedOrdinals` counts missing observations. Within each Hub run, it counts the ordinals between the window’s lowest and highest that no stored pass has. A stored pass that finished outside the window, as can happen after a clock step, does not count.
 
 For either paged route, repeat the filters and set `after` to the previous response’s `next` until it is null. Invalid filters or cursors return 400. An absent day is a gap in observations.
+
+## Operator API
+
+The Hub serves the [approval endpoints](#approval-endpoints), and the dashboard forwards a browser’s requests to them. **Not available yet:** a dashboard page for approving devices, clients and their grants, MCP tools that make a change, and every operation outside the approval endpoints. Where this section describes those, it is the contract for them. [Who may change Hub state](../architecture.md#who-may-change-hub-state) states the rules behind it.
+
+The base path is `/api/v1/operator` on the Hub. Bodies are JSON with `Content-Type: application/json`, up to 16 KiB. Every answer has `Cache-Control: no-store`. The Hub sends no cross-origin (CORS) headers.
+
+### How each caller reaches the Hub
+
+The Hub accepts one credential, `Authorization: Bearer <token>`. It identifies an approved device or a client. A Collector’s token identifies neither.
+
+| Caller | Path to the Hub |
+| --- | --- |
+| Browser | Calls the same path on the dashboard. The dashboard [checks the origin](#check-the-origin), moves the token from the cookie to the header, and forwards the method, path, and body. It drops any `Authorization` header the browser sent. |
+| MCP client | Sends its token in `Authorization` on `POST /mcp`. The dashboard forwards it when a tool makes a change. Read tools ignore it. The MCP server never reads the cookie. |
+| Provisioner | Calls the Hub directly with its client token. |
+| Local CLI | Works on the database without this API, under the same recording rules. |
+
+The dashboard waits up to 30 seconds and follows no redirect. It returns the Hub’s status, body, and `Retry-After` to a browser, except for the token in a redemption. An MCP tool that makes a change instead answers as [every MCP tool does](#mcp-server): a refusal or failure is a tool result with `isError`, holding the Hub’s `error` and `code`.
+
+Devices, clients, grants, waiting codes, and change records are ordinary dashboard reads. They never include a token, a code, or a hash.
+
+### Device cookie
+
+Redeeming an approval code sets the cookie. Page scripts cannot read it.
+
+| Attribute | Value |
+| --- | --- |
+| Name | `__Secure-heimdall-device` over HTTPS, `heimdall-device` over plain HTTP. If both arrive, the dashboard uses `__Secure-heimdall-device`, in whatever order the browser sends them. |
+| `Secure` | Set over HTTPS only. The scheme comes from the `Origin` of the redeeming request, not from a forwarded header. |
+| `HttpOnly`, `SameSite=Strict` | Always set |
+| `Path` | `/api/v1/operator`, so page loads, reads, and MCP calls never carry it |
+| `Domain` | Not set. The cookie stays with the exact host name. |
+| `Max-Age` | 400 days, the longest browsers allow. `GET /self` renews it. The Hub sets no expiry on the token. |
+
+Over plain HTTP, the token is only as private as the network. Use loopback, an encrypted private network, or an HTTPS proxy. Browsers share cookies across the ports of one host name, so another site there can receive this cookie if a page calls the same path on it.
+
+The Hub refuses a revoked device’s next request. The dashboard leaves the refused cookie in place, where it has no use, and redeeming a new code replaces it. It never deletes a cookie, because another dashboard on the same host name can have set it. Two dashboards on one host name share the cookie, so approving a browser on one ends its approval on the other. Give each its own host name.
+
+An installed web app can keep cookies apart from the browser that installed it. If it opens as read-only, enter a separate approval code inside the app. If the app copied the browser’s cookie, both are one approved device and revoking it ends both.
+
+### Check the origin
+
+The dashboard applies these rules to every request here except GET. A failure answers 403 `cross_origin` and never reaches the Hub.
+
+1. `Origin` must be present and hold an `http` or `https` origin.
+2. If `Sec-Fetch-Site` is present, it must be `same-origin`. The browser sets this header, and page scripts cannot change it. It holds behind a proxy that rewrites `Host`.
+3. If `Sec-Fetch-Site` is absent, the host and port in `Origin` must match `Host`. Browsers omit the header on plain HTTP outside loopback. There, a proxy must preserve `Host`.
+
+The dashboard reads no `Forwarded` or `X-Forwarded-*` header and needs no public address setting. A program outside a browser can forge all three headers, but it does not hold the cookie.
+
+### Approval endpoints
+
+Paths are relative to the base path. `<id>` is the identifier of one device or one waiting code.
+
+| Request | Who | Result |
+| --- | --- | --- |
+| `GET /self` | Anyone | `caller` and `operations` |
+| `POST /approval-codes` with `{}` | Approved device | `approvalCode` with `id`, `code`, and `expiresAt` |
+| `DELETE /approval-codes/<id>` | Approved device | Withdraws a waiting code, whoever issued it |
+| `POST /devices` with `{"code":"7K3M-Q9XA","name":"iPhone"}` | Anyone with a code | `device` with `id` and `name`. The Hub adds `token`, which the dashboard moves into the cookie and removes from the body. |
+| `PUT /devices/<id>/name` with `{"name":"Desk Firefox"}` | Approved device, for any device | `device` with `id` and `name` |
+| `DELETE /devices/<id>` | Approved device, for any device | Revokes the device and withdraws the waiting code it issued |
+
+`caller` holds `kind` (`device` or `client`), `id`, and `name`. It is null without a credential. `operations` lists the [operation names](#change-records) that this Hub version supports and this caller can use. It leaves out `approve_device`, which a code authorizes instead of a caller. A revoked or unknown token gets 401.
+
+**Approval codes.** A code has the form of a [Pairing code](#pairing) and lasts 10 minutes. It names no device. Each issuer, which is the local CLI or one approved device, has at most one waiting code. Issuing again replaces that issuer’s code and leaves the others. Send a code only in a request body, never in a URL.
+
+**Device names.** The new device sends its own name with the code. A name is display text of 1 to 40 Unicode characters after trimming, with no control characters. Two approved devices cannot hold the same name, compared without case. Revoking a device frees its name.
+
+**Redemption.** The Hub checks the code first. Only a valid code gets an answer about the name. A taken or invalid name leaves the code waiting and does not count as a failed redemption, so the device can try another name. `POST /devices` ignores any credential, so a browser with a revoked cookie can redeem a new code. If the browser was already approved, its earlier device stays in the list until it is revoked.
+
+**Failed codes.** After 10 failed redemptions in a rolling minute, across all browsers, the Hub pauses redemption. Successes do not count. This limit is separate from the Pairing limit. Reaching one never pauses the other.
+
+**Inspection and revocation.** Each device shows who issued its code and when it last used this API, or that it never has. The Hub stores a first use at once and later ones at most once an hour, so the time can trail by an hour. Redeeming the code is not a use. Revoking a device leaves the devices it approved in place.
+
+**Recovery.** If every approved device is lost, use the local CLI on the Hub’s System. These commands work while the Hub and the dashboard are stopped. Redeeming the code needs both running.
+
+| Command | Result |
+| --- | --- |
+| `heimdall-hub access approve` | Prints an approval code and its expiry |
+| `heimdall-hub access devices` | Lists the approved devices with their `id` and name |
+| `heimdall-hub access revoke <id>` | Revokes the device with that `id`. It takes no name, because any approved device can change a name. |
+
+A lost device keeps its name until it is revoked. Revoke it before you give a new device the same name.
+
+### Grants
+
+A client starts with no grants. Each grant allows one kind of change.
+
+| Wire value | Allows |
+| --- | --- |
+| `silence` | Set and clear silences |
+| `delivery_test` | Send a test message |
+| `pairing_codes` | Issue and withdraw Pairing codes |
+| `unpair` | Unpair a System |
+
+No grant covers approval codes, devices, clients, or grants. The Hub reads the grants for each request, so a change to them applies to the next one.
+
+### Answers and errors
+
+A change answers 200 with `change`, its [change record](#change-records), beside any fields of its own. `change` is null if nothing needed to change. An operation that acts outside the database also answers 200 when it failed or its result is unknown, so read `outcome`. An error holds one sentence and a stable code. It never repeats a submitted value.
+
+```json
+{ "error": "This client has no grant for that change.", "code": "forbidden" }
+```
+
+| Status | `code` | Meaning |
+| --- | --- | --- |
+| 400 | `invalid_request` | The body is malformed, too large, not sent as `application/json`, or has a field this Hub does not know. It never counts as a failed code. |
+| 400 | `invalid_code` | The approval code is unknown, malformed, expired, replaced, withdrawn, or used. The answer does not say which. |
+| 400 | `invalid_name` | The name breaks the rule for a device or client name. |
+| 401 | `unauthorized` | The credential is missing, unknown, or revoked. |
+| 403 | `forbidden` | The caller is known and cannot make this change. |
+| 403 | `cross_origin` | The dashboard refused the request’s origin. |
+| 404 | `not_found` | The System, device, or client to change does not exist. |
+| 404 | `unknown_operation` | This Hub version has no such operation. |
+| 409 | `name_taken` | Another approved device already holds the name, or another client does for a client name. |
+| 409 | `conflict` | The current state rules the change out. |
+| 429 | `too_many_failed_codes` | `Retry-After` gives the wait in seconds. |
+| 502 | `hub_unreachable` | The dashboard has no Hub address, or got no usable answer. |
+| 503 | `unavailable` | The Hub could not complete the request. |
+
+The Hub checks the credential, then the authority, then the body and target. A caller without authority learns nothing about the target. In a redemption, the code takes the place of the credential.
+
+### Repeat a change safely
+
+After 502, 503, or a lost connection, the outcome is unknown. Read the current state, then send the same change again if it is still needed. No idempotency key exists. Every operation follows these rules instead.
+
+- **Setting a state**, such as a device’s name, uses `PUT` with the complete wanted state. An end time is an instant, not a duration. Repeating it changes nothing.
+- **Removing something** uses `DELETE` and names one instance by `id`, never by a name that can be reused. If it is already gone, the answer is 200 with `change` null. A code that was already used is different: withdrawing it answers 409 `conflict` and says so, because a device or Collector now holds a token. Revoke the device or unpair the System instead. After that, nothing holds the code’s token and withdrawing it answers `change` null. Unpairing also names the pairing it ends, so a late repeat cannot end a newer one.
+- **Issuing a code** uses `POST`. A repeat issues a new code, and the lost one never works. A new approval code replaces the one its issuer has waiting. A new Pairing code replaces the one its System has waiting, whoever issued it.
+- **Redeeming a code** happens once. If the answer is lost, repeating it answers `invalid_code`. If the device then appears in the list as never used, its browser never received the token. Revoke that device, then issue and redeem a new code. Until it is revoked, it holds its name.
+- **Creating a client** shows its token once. If the answer is lost, revoke that client and create it again.
+- **Sending a test message** can send a second one.
+
+### Change records
+
+| Field | Content |
+| --- | --- |
+| `id`, `at` | Record identifier, and time by the Hub System’s clock |
+| `actor` | `kind` (`cli`, `device`, or `client`), with the `id` and `name` it had then. Both are null for `cli`. |
+| `operation` | `issue_approval_code`, `withdraw_approval_code`, `approve_device`, `rename_device`, or `revoke_device`. Later operations add names. |
+| `target` | `kind`, `id`, and `name` of what changed. An approval code has no name, so its `name` is null. The whole field is null for `refused`. |
+| `detail` | The operation’s own settings, such as an expiry. Never a credential. |
+| `outcome` | `applied`, `refused`, `failed`, or `unknown` |
+| `reason` | One sentence for `refused`, `failed`, or `unknown`. Null for `applied`. |
+| `count`, `lastAt` | Number of attempts and time of the latest. `count` is 1 except for `refused`. |
+
+The Hub writes the record in the same transaction as the change. An operation that acts outside the database, such as a test message, first records `unknown`. It then records `applied` if the other side accepted, or `failed` if it refused or was never reached. If the Hub cannot tell, for example after a timeout, the outcome stays `unknown`. The new device is both the actor and the target of `approve_device`, and `detail.issuedBy` names who issued the code. For `rename_device`, `target` has the new name and `detail.previousName` has the old one. For `issue_approval_code`, `detail.expiresAt` has the expiry.
+
+The Hub records a `forbidden` attempt as `refused`. One record per caller, operation, and UTC day counts them all. Its `target` and `detail` are null, because the Hub refuses before it checks what the caller sent. No other [error](#answers-and-errors) leaves a record, and neither does a request that changes nothing. When failed codes pause redemption, the Hub logs one line without the codes.
+
+The Hub keeps change records for 365 days. The local CLI records the same operations. Its purge, transcript, and price commands are not operator operations and leave no change record.
+
+### When the Hub is unreachable or a different version
+
+Reads come from the database and continue. The dashboard keeps the cookie, disables its controls, and says it cannot reach the Hub. It does not report the browser as unapproved. After a change with an unknown outcome, it says so and reads the state again.
+
+| Difference | Behavior |
+| --- | --- |
+| Newer dashboard | It offers only what `operations` lists and says when the Hub needs an upgrade. A 404 without a JSON `code` means the Hub predates this API. |
+| Older dashboard | It ignores operations and answer fields it does not know. |
+
+Within `v1`, operations and fields are only added. The Hub refuses an unknown request field rather than ignoring it, so a newer caller never believes an unsupported setting applied.
 
 ## MCP server
 

@@ -35,7 +35,7 @@ import { loadPriceOverrides, syncPrices } from './price-table.ts';
 import { BUNDLED_PRICES } from './prices.ts';
 import type { PriceEntry } from './prices.ts';
 import { projectionNotes, projectTranscripts } from './projection.ts';
-import { pruneJobRuns, pruneServiceStops, pruneVitals } from './retention.ts';
+import { pruneApprovals, pruneJobRuns, pruneServiceStops, pruneVitals } from './retention.ts';
 import { collectScale, refreshWithHistory } from './scale-history.ts';
 import { REFRESH_BUDGET_MS } from './stored-insight.ts';
 import { SYSTEM_CONDITION_THRESHOLDS } from './system-conditions.ts';
@@ -44,6 +44,9 @@ import { checkUpstreams } from './upstream-checks.ts';
 import { listReleases } from './upstream-releases.ts';
 import { HUB_VERSION } from './version.ts';
 
+// How long the server lets a connection sit silent, in seconds. A change can
+// wait on a database lock, and the dashboard waits 30 seconds for its answer.
+const IDLE_TIMEOUT_S = 60;
 const PRUNE_INTERVAL_MS = 3_600_000;
 const CONDITIONS_INTERVAL_MS = 60_000;
 // How often serve records that it is listening, well inside the gap that
@@ -242,6 +245,7 @@ const serveUntilStopped = async ({
       fail: (message) => log.fatal(clean(message)),
       fetch: hub.fetch,
       hostname: options.host,
+      idleTimeout: IDLE_TIMEOUT_S,
       port: options.port,
     });
     const warn = (message: string) => {
@@ -315,7 +319,7 @@ const serveUntilStopped = async ({
         onError: (error) => {
           void log.warn(
             clean(
-              `Could not prune old Vitals, Service stops, and job runs: ${describeError(error)}`,
+              `Could not prune old Vitals, Service stops, job runs, and change records: ${describeError(error)}`,
             ),
           );
         },
@@ -325,6 +329,7 @@ const serveUntilStopped = async ({
             await pruneVitals(sql, now);
             await pruneServiceStops(sql, now);
             await pruneJobRuns(sql, now);
+            await pruneApprovals(sql, now);
           }),
       });
       stopJudging = every({
