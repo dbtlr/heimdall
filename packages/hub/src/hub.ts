@@ -14,6 +14,7 @@ import { readBytes, readCapped } from '@heimdall/service';
 import type { SQL } from 'bun';
 import { z } from 'zod';
 
+import type { DeliveryChannel } from './delivery-config.ts';
 import { failureCap } from './failure-cap.ts';
 import type { CapSlot } from './failure-cap.ts';
 import { createOperator, isOperatorPath } from './operator.ts';
@@ -26,6 +27,9 @@ import { appendChunk, openGeneration } from './transcripts.ts';
 import { HUB_VERSION } from './version.ts';
 
 export type HubDependencies = {
+  // The channel this Hub delivers alerts through, which a delivery test uses;
+  // none while delivery is off.
+  delivery?: DeliveryChannel | undefined;
   // A monotonic clock in milliseconds that times the failure caps'
   // window, so a wall clock stepped back or forward cannot stretch or end a
   // lockout; defaults to performance.now.

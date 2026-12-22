@@ -11,7 +11,9 @@ import type { SQL } from 'bun';
 
 import packageJson from '../package.json' with { type: 'json' };
 import { app } from './application.ts';
+import { CLI_ACTOR } from './change-records.ts';
 import { raise } from './conditions.ts';
+import { startDeliveryTest } from './delivery-test.ts';
 import { storeReport } from './store.ts';
 import { configArgs, configFile, hubConfig, invoke } from './testing/cli.ts';
 import { approveDevice, createClient, gzip, NOW, operate, startHub } from './testing/hub.ts';
@@ -113,6 +115,11 @@ const failingRun = async (db: { sql: SQL }) => {
     await db.sql`SELECT failing_since FROM delivery_status`;
   return rows.map((row) => row.failing_since?.toISOString() ?? null);
 };
+
+const testRecords = (db: { sql: SQL }): Promise<Record<string, unknown>[]> => db.sql`
+  SELECT actor_kind, outcome, reason FROM change_records
+  WHERE operation = 'test_delivery' ORDER BY id
+`;
 
 const homeWithHubConfig = async (lines: string[]) => {
   const home = await tempHome();
@@ -805,6 +812,7 @@ test('delivery test publishes to ntfy without leaking secrets, clears stored fai
   expect(`${stdout}${stderr}`).not.toContain('tk_s3cret');
   expect(stderr).toBe('');
   expect(await failingRun(db)).toEqual([null]);
+  expect(await testRecords(db)).toEqual([{ actor_kind: 'cli', outcome: 'applied', reason: null }]);
   expect(code).toBe(0);
 
   // Home lookup also works.
@@ -841,6 +849,13 @@ test('delivery test reports unreachable DB after sending, and handles 403 or unr
   expect(`${denied.stdout}${denied.stderr}`).not.toContain('heimdall-x7Qp');
   expect(`${denied.stdout}${denied.stderr}`).not.toContain('tk_s3cret');
   expect(await failingRun(db)).toEqual([new Date(FAILING_SINCE).toISOString()]);
+  expect(await testRecords(db)).toEqual([
+    {
+      actor_kind: 'cli',
+      outcome: 'failed',
+      reason: 'The ntfy server answered 403, so check the topic and the access token in hub.toml.',
+    },
+  ]);
   expect(denied.code).toBe(1);
 
   // Unreachable ntfy fails cleanly without leaking secrets.
@@ -850,9 +865,24 @@ test('delivery test reports unreachable DB after sending, and handles 403 or unr
   await using deadCfg = await deliveryConfig(url);
   const unreached = await invoke(['delivery', 'test', ...configArgs(deadCfg)]);
   expect(unreached.stderr).toContain('Could not send the test message:');
+  // The database was not reached either, so nothing recorded the test.
+  expect(unreached.stderr).toContain('Could not record the test. Could not reach the database:');
   expect(`${unreached.stdout}${unreached.stderr}`).not.toContain('heimdall-x7Qp');
   expect(`${unreached.stdout}${unreached.stderr}`).not.toContain('tk_s3cret');
   expect(unreached.code).toBe(1);
+});
+
+test('delivery test sends nothing while another test is being sent', async () => {
+  using ntfy = stubNtfy();
+  await using db = await migratedDatabase();
+  await db.sql.begin((tx) => startDeliveryTest(tx, { actor: CLI_ACTOR, now: Date.now() }));
+  await using config = await deliveryConfig(ntfy.server.url, db.url);
+  const { code, stderr, stdout } = await invoke(['delivery', 'test', ...configArgs(config)]);
+  expect(stderr).toContain('Another test message is being sent.');
+  expect(stdout).toBe('');
+  expect(code).toBe(1);
+  expect(ntfy.received).toEqual([]);
+  expect(await testRecords(db)).toHaveLength(1);
 });
 
 test('delivery test refuses missing or invalid [delivery] sections', async () => {

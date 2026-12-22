@@ -39,6 +39,13 @@ import {
   revokeClient,
   setClientGrants,
 } from './clients.ts';
+import type { DeliveryChannel } from './delivery-config.ts';
+import {
+  finishDeliveryTest,
+  lockDeliveryTest,
+  sendTest,
+  startDeliveryTest,
+} from './delivery-test.ts';
 import { failureCap } from './failure-cap.ts';
 import { showCode } from './pairing.ts';
 import { bearerToken, parseJson } from './request.ts';
@@ -71,6 +78,15 @@ const INVALID_CODE: Refusal = { code: 'invalid_code', error: 'Invalid or expired
 const INVALID_REQUEST: Refusal = {
   code: 'invalid_request',
   error: 'The request is not one this operation takes.',
+};
+const NO_CHANNEL: Refusal = {
+  code: 'conflict',
+  error:
+    'The running Hub delivers no alerts, because it started without a [delivery] section in hub.toml.',
+};
+const TEST_IN_PROGRESS: Refusal = {
+  code: 'conflict',
+  error: 'Another test message is being sent; try again when it has finished.',
 };
 const NO_CLIENT: Refusal = { code: 'not_found', error: 'No client has that id.' };
 const NO_SYSTEM: Refusal = { code: 'not_found', error: 'The Hub knows no System by that name.' };
@@ -128,14 +144,22 @@ const ok = (body: Record<string, unknown>) => Response.json(body, { headers: NO_
 const refuse = ({ code, error }: Refusal, headers: Record<string, string> = {}) =>
   Response.json({ code, error }, { headers: { ...NO_STORE, ...headers }, status: STATUS[code] });
 
-// What a change came to: its record and its own fields, or why the Hub made none.
+// What a change came to: its record and its own fields, or why the Hub made
+// none. A change made outside the database is only recorded as an attempt, and
+// `finish` makes it once that record is committed and no lock is held.
 type Outcome =
+  | { finish: (sql: SQL) => Promise<ChangeRecord>; kind: 'attempted' }
   | { change: ChangeRecord | null; fields?: Record<string, unknown>; kind: 'done' }
   | { kind: 'refused'; refusal: Refusal };
 
 type Run = (
   tx: SQL,
-  context: { actor: OperatorCaller; id: string; now: number },
+  context: {
+    actor: OperatorCaller;
+    delivery: DeliveryChannel | undefined;
+    id: string;
+    now: number;
+  },
 ) => Promise<Outcome>;
 
 type Operation = {
@@ -203,6 +227,11 @@ const limitRowWaits = async (tx: SQL) => {
 const lockForSilence = async (tx: SQL) => {
   await lockDelivery(tx, DELIVERY_WAIT_MS);
   await limitRowWaits(tx);
+};
+
+const lockForDeliveryTest = async (tx: SQL) => {
+  await limitRowWaits(tx);
+  await lockDeliveryTest(tx);
 };
 
 // Every operation a caller's credential can authorize. An operation belongs
@@ -352,6 +381,26 @@ const OPERATIONS: readonly Operation[] = [
       done((await clearSilence(tx, { ...context, id: rowId(context.id) })) ?? null),
     ),
   },
+  {
+    grant: 'delivery_test',
+    lock: lockForDeliveryTest,
+    method: 'POST',
+    name: 'test_delivery',
+    path: /^\/delivery-tests$/u,
+    read: taking(z.strictObject({}), () => async (tx, { actor, delivery, now }) => {
+      if (delivery === undefined) {
+        return refused(NO_CHANNEL);
+      }
+      const started = await startDeliveryTest(tx, { actor, now });
+      return started.kind === 'busy'
+        ? refused(TEST_IN_PROGRESS)
+        : {
+            finish: async (sql) =>
+              finishDeliveryTest(sql, started.change, await sendTest(delivery)),
+            kind: 'attempted',
+          };
+    }),
+  },
 ];
 
 // Why `caller` may not make a change, or undefined when it may.
@@ -380,6 +429,8 @@ export const isOperatorPath = (pathname: string) =>
   pathname === OPERATOR_PATH || pathname.startsWith(`${OPERATOR_PATH}/`);
 
 export type OperatorDependencies = {
+  // The channel the running Hub delivers alerts through, if it has one.
+  delivery?: DeliveryChannel | undefined;
   // A monotonic clock in milliseconds, for the failure cap.
   elapsed: () => number;
   // The Hub's clock in epoch milliseconds.
@@ -389,7 +440,14 @@ export type OperatorDependencies = {
   sql: SQL;
 };
 
-export const createOperator = ({ elapsed, now, onError, onWarn, sql }: OperatorDependencies) => {
+export const createOperator = ({
+  delivery,
+  elapsed,
+  now,
+  onError,
+  onWarn,
+  sql,
+}: OperatorDependencies) => {
   const failures = failureCap({
     clock: elapsed,
     limit: FAILURES_PER_MINUTE,
@@ -454,10 +512,13 @@ export const createOperator = ({ elapsed, now, onError, onWarn, sql }: OperatorD
       const late = denial(held, operation);
       return held === undefined || late !== undefined
         ? refused(late ?? UNAUTHORIZED)
-        : run(tx, { actor: held.actor, id, now: now() });
+        : run(tx, { actor: held.actor, delivery, id, now: now() });
     });
-    return outcome.kind === 'refused'
-      ? deny(caller.actor, operation.name, outcome.refusal)
+    if (outcome.kind === 'refused') {
+      return deny(caller.actor, operation.name, outcome.refusal);
+    }
+    return outcome.kind === 'attempted'
+      ? ok({ change: await outcome.finish(sql) })
       : ok({ change: outcome.change, ...outcome.fields });
   };
 

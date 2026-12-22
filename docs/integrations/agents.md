@@ -1,10 +1,10 @@
 ---
-description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, and to silence a System's alerts."
+description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, to silence a System's alerts, and to test alert delivery."
 ---
 
 # Let an agent read fleet health and Session costs
 
-Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each read uses one snapshot. An agent that you [grant it](#give-the-agent-its-own-identity) can also silence a System’s alerts. The agent needs no database role and no push to parse.
+Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each read uses one snapshot. An agent that you [grant it](#give-the-agent-its-own-identity) can also silence a System’s alerts and test alert delivery. The agent needs no database role and no push to parse.
 
 The dashboard serves a Model Context Protocol (MCP) server at `/mcp`. The agent's Harness starts each request, and the dashboard reads the Hub's database to answer.
 
@@ -14,10 +14,11 @@ flowchart TD
     C[Collector] -->|POST /api/v1/reports| H[Hub]
     H -->|Writes Conditions| P[(PostgreSQL)]
     D -->|Reads one snapshot| P
-    D -->|Forwards a silence| H
+    D -->|Forwards a silence or a test| H
+    H -->|Sends the test message| N[ntfy]
 ```
 
-Every tool only reads, except `set_silence` and `clear_silence`. The Hub decides whether the agent may use those two. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
+Every tool only reads, except `set_silence`, `clear_silence`, and `test_delivery`. The Hub decides whether the agent may use those three. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
 
 ## Before you start
 
@@ -54,7 +55,8 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
       { "name": "hub_settings" },
       { "name": "session_costs" },
       { "name": "set_silence" },
-      { "name": "clear_silence" }
+      { "name": "clear_silence" },
+      { "name": "test_delivery" }
     ]
   },
   "jsonrpc": "2.0",
@@ -102,9 +104,9 @@ Another Harness takes the same address in its own MCP configuration. Choose the 
 
 ## Give the agent its own identity
 
-Reading needs no token, so skip this section unless the agent should silence alerts. The read tools ignore the token. Creating a client needs the dashboard’s **Access** page, which ships in the same release as these tools.
+Reading needs no token, so skip this section unless the agent should silence alerts or test their delivery. The read tools ignore the token. Creating a client needs the dashboard’s **Access** page, which ships in the same release as these tools.
 
-1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it `silence`.
+1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it `silence`, `delivery_test`, or both.
 2. **On the agent’s System**, put the token in the `HEIMDALL_CLIENT_TOKEN` environment variable of the account that runs the Harness.
 3. If you already added the server, remove it.
 
@@ -194,6 +196,25 @@ A failed change returns a tool error with a `code`.
 | `forbidden` | Grant `silence` to this client on the **Access** page. |
 | `not_found`, `conflict` | Use the exact name of a paired System. |
 | `hub_unreachable`, `unavailable` | The change may or may not have happened. Read `fleet_health` before you try again. If the dashboard does not know the Hub’s address, [set it](../reference/configuration.md#hub-address-for-changes). |
+
+## Test alert delivery
+
+First [give the agent its own identity](#give-the-agent-its-own-identity) with the `delivery_test` grant. Then ask it to test alert delivery. It calls `test_delivery` without arguments.
+
+**Each call sends a real, low-priority message** to everyone who receives your alerts. The Hub sends it through the channel it already uses.
+
+If the call succeeds, ntfy accepted the message. Check that **Heimdall test** arrived, because the agent cannot see your device. If the call fails, the tool error holds one of these.
+
+| In the error | Meaning |
+| --- | --- |
+| `change.outcome` is `failed` | The message did not arrive. `change.reason` says what to check. |
+| `change.outcome` is `unknown` | The message may have arrived. Check your device before the agent tries again. |
+| `code` is `conflict` | The Hub sent nothing. It has no `[delivery]` section, or another test is being sent. `error` says which. |
+| `code` is `forbidden` | Grant `delivery_test` to this client on the **Access** page. |
+| `code` is `unauthorized` | [Check the token](clients.md#check-the-token) and the header in the Harness’s configuration. |
+| `code` is `hub_unreachable` or `unavailable` | The message may have been sent. Check your device before the agent tries again. |
+
+See [what each outcome covers](../reference/http.md#delivery-test).
 
 ## Investigate one System
 

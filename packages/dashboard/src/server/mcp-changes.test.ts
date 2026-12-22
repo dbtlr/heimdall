@@ -1,8 +1,19 @@
 import { expect, test } from 'bun:test';
 
-import { approveDevice, createClient, NOW, operate, startHub, unpair } from '@heimdall/hub/testing';
+import {
+  approveDevice,
+  channelTo,
+  createClient,
+  NOW,
+  operate,
+  startHub,
+  stubNtfy,
+  TOPIC,
+  unpair,
+} from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 import {
+  DeliveryTestedSchema,
   FleetHealthReadSchema,
   OPERATOR_PATH,
   SilenceClearedSchema,
@@ -210,4 +221,46 @@ test('a Hub that is missing, stopped, silent, or answers nonsense is a tool erro
   }
   expect(said.filter((text) => text.includes('read the current state'))).toHaveLength(4);
   expect(said.join('\n')).not.toContain('secret-token');
+});
+
+test.each([
+  { outcome: 'applied', status: 200 },
+  { outcome: 'failed', status: 403 },
+  { outcome: 'unknown', status: 504 },
+])(
+  'test_delivery sends one message, and $outcome is a tool error unless it was applied',
+  async ({ outcome, status }) => {
+    using ntfy = stubNtfy(status);
+    await using h = await startHub({ delivery: channelTo(ntfy.server, 'tk_s3cret') });
+    await using hub = serveHub((request) => h.hub.fetch(request));
+    const agent = await createAgent(h, 'agent', ['delivery_test']);
+    await using mcp = await connectAs(h, hub.url, agent.token);
+
+    const result = await call(mcp.client, 'test_delivery', {});
+
+    expect(result.isError ?? false).toBe(outcome !== 'applied');
+    const { change } = DeliveryTestedSchema.parse(JSON.parse(textOf(result)));
+    expect(change).toMatchObject({ actor: { name: 'agent' }, outcome });
+    expect(change.reason === null).toBe(outcome === 'applied');
+    expect(JSON.stringify(result)).not.toContain(TOPIC);
+    expect(JSON.stringify(result)).not.toContain('tk_s3cret');
+    expect(ntfy.received).toHaveLength(1);
+  },
+);
+
+test('a client without the delivery_test grant sends nothing over MCP', async () => {
+  using ntfy = stubNtfy();
+  await using h = await startHub({ delivery: channelTo(ntfy.server) });
+  await using hub = serveHub((request) => h.hub.fetch(request));
+  const agent = await createAgent(h, 'agent', ['silence']);
+  await using mcp = await connectAs(h, hub.url, agent.token);
+  await using anonymous = await connectAs(h, hub.url);
+
+  expect(await failureOf(call(mcp.client, 'test_delivery', {}))).toMatchObject({
+    code: 'forbidden',
+  });
+  expect(await failureOf(call(anonymous.client, 'test_delivery', {}))).toMatchObject({
+    code: 'unauthorized',
+  });
+  expect(ntfy.received).toEqual([]);
 });

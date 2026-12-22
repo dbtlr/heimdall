@@ -19,6 +19,7 @@ import {
   startHub,
   storeToken,
   unpair,
+  whileLocked,
 } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 
@@ -59,32 +60,6 @@ const grant = (h: Hub, by: { token: string }, id: string, grants: string[]) =>
 const refusals = (h: Hub): Promise<Record<string, unknown>[]> => h.db.sql`
   SELECT actor_name, operation, count FROM change_records WHERE outcome = 'refused' ORDER BY id
 `;
-
-// Runs `work` while a delivery pass holds its lock, once `waiting` waits for it.
-const duringPass = async <T>(h: Hub, waiting: () => Promise<T>, work: () => Promise<unknown>) => {
-  const pass = await h.db.sql.reserve();
-  await pass`SELECT pg_advisory_lock(hashtext(${DELIVERY_LOCK}))`;
-  const waited = waiting();
-  try {
-    for (;;) {
-      // oxlint-disable-next-line no-await-in-loop -- polls for the wait to begin.
-      const [row]: { n: number }[] = await pass`
-        SELECT count(*)::int AS n FROM pg_locks l JOIN pg_database d ON d.oid = l.database
-        WHERE l.locktype = 'advisory' AND NOT l.granted AND d.datname = current_database()
-      `;
-      if (row?.n === 1) {
-        break;
-      }
-      // oxlint-disable-next-line no-await-in-loop -- polls for the wait to begin.
-      await Bun.sleep(5);
-    }
-    await work();
-  } finally {
-    await pass`SELECT pg_advisory_unlock(hashtext(${DELIVERY_LOCK}))`;
-    await pass.release();
-  }
-  return waited;
-};
 
 test('a device sets a silence once, replaces it with a new one, and a late clear of the old one leaves the new', async () => {
   await using h = await startHub();
@@ -219,8 +194,9 @@ test('a slow delivery pass keeps no revocation waiting, and a grant removed mean
   const agent = await createClient(h, desk, 'agent');
   await grant(h, desk, agent.id, ['silence']);
 
-  const answer = await duringPass(
+  const answer = await whileLocked(
     h,
+    DELIVERY_LOCK,
     () => refusalOf(put(h, agent.token, iso(NOW + HOUR))),
     async () => {
       // Answered while the pass still holds its lock and the change still waits.
@@ -245,8 +221,9 @@ test('clearing a silence waits for no delivery pass', async () => {
 
 test('a wait for a delivery pass ends after its limit and stores nothing', async () => {
   await using h = await startHub();
-  const error = await duringPass(
+  const error = await whileLocked(
     h,
+    DELIVERY_LOCK,
     () => failure(h.db.sql.begin((tx: SQL) => lockDelivery(tx, 300))),
     async () => {
       await Bun.sleep(500);

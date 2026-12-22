@@ -134,3 +134,8 @@ export const ClearSilenceInputSchema = z.strictObject({
     .regex(OPERATOR_ID)
     .describe("The silence's id, from fleet_health or from set_silence."),
 });
+
+// The answer to a delivery test. The change's `outcome` says whether ntfy took
+// the message.
+export const DeliveryTestedSchema = z.object({ change: ChangeRecordSchema });
+export const TestDeliveryInputSchema = z.strictObject({});
