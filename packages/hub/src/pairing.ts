@@ -1,5 +1,8 @@
+import type { ChangeRecord } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
+import { recordChange } from './change-records.ts';
+import type { Actor } from './change-records.ts';
 import { digest, newToken, storeToken, whenPaired } from './tokens.ts';
 
 // Crockford's base32 alphabet: no I, L, O, or U, which read as other characters.
@@ -39,35 +42,119 @@ export const CODE_LIFETIME_MS = 10 * 60_000;
 
 // A code just issued, with when it stops redeeming (epoch milliseconds), and
 // whether its System already holds a token, which redeeming the code replaces.
-export type IssuedCode = { code: string; expiresAt: number; paired: boolean };
+export type IssuedCode = {
+  change: ChangeRecord;
+  code: string;
+  expiresAt: number;
+  id: string;
+  paired: boolean;
+};
 
 // A code's System and the new token redeeming it gave that System.
 export type Pairing = { system: string; token: string };
 
-// Codes past their expiry redeem nothing, so issuing and redeeming delete them as they go.
-const deleteExpired = async (sql: SQL, now: number) => {
-  await sql`DELETE FROM pairing_codes WHERE expires_at <= ${new Date(now)}`;
+// Codes past their expiry redeem nothing, so issuing and redeeming delete them
+// as they go. It comes last and skips a code another change holds, so it never
+// waits while `tx` holds a code of its own.
+const deleteExpired = async (tx: SQL, now: number) => {
+  await tx`
+    DELETE FROM pairing_codes WHERE id IN (
+      SELECT id FROM pairing_codes WHERE expires_at <= ${new Date(now)} FOR UPDATE SKIP LOCKED
+    )
+  `;
 };
 
 // Issues a Pairing code for `system` at `now` (epoch milliseconds), replacing
-// any code the System holds. The Hub keeps only the code's digest.
-export const issueCode = (
-  sql: SQL,
-  { now, system }: { now: number; system: string },
-): Promise<IssuedCode> =>
-  sql.begin(async (tx) => {
-    await deleteExpired(tx, now);
-    const code = newCode();
-    const expiresAt = now + CODE_LIFETIME_MS;
-    await tx`
-      INSERT INTO pairing_codes (code_hash, system, expires_at)
-      VALUES (${digest(code)}, ${system}, ${new Date(expiresAt)})
-      ON CONFLICT (system) DO UPDATE SET
-        code_hash = excluded.code_hash,
-        expires_at = excluded.expires_at
-    `;
-    return { code, expiresAt, paired: (await whenPaired(tx, system)) !== undefined };
+// the one the System has waiting, whoever issued it. The replacement gets its
+// own id, so withdrawing the old one never touches it. The Hub keeps only the
+// code's digest. `tx` is the change's own transaction, which holds the record.
+export const issueCode = async (
+  tx: SQL,
+  { actor, now, system }: { actor: Actor; now: number; system: string },
+): Promise<IssuedCode> => {
+  const code = newCode();
+  const expiresAt = new Date(now + CODE_LIFETIME_MS);
+  // Where the System has a row, this takes it and answers it unchanged, so what
+  // the new code replaces is exact even when two are issued at once.
+  const [held]: { expires_at: Date; fresh: boolean; id: string }[] = await tx`
+    INSERT INTO pairing_codes (code_hash, system, expires_at)
+    VALUES (${digest(code)}, ${system}, ${expiresAt})
+    ON CONFLICT (system) DO UPDATE SET system = excluded.system
+    RETURNING id::text, expires_at, code_hash = ${digest(code)} AS fresh
+  `;
+  if (held === undefined) {
+    throw new Error('The Pairing code was not stored.');
+  }
+  const [row]: { id: string }[] = held.fresh
+    ? [held]
+    : await tx`
+        UPDATE pairing_codes
+        SET id = DEFAULT, code_hash = ${digest(code)}, expires_at = ${expiresAt}
+        WHERE system = ${system}
+        RETURNING id::text
+      `;
+  if (row === undefined) {
+    throw new Error('The Pairing code was not stored.');
+  }
+  const replaced = !held.fresh && held.expires_at.getTime() > now;
+  const paired = (await whenPaired(tx, system)) !== undefined;
+  const change = await recordChange(tx, {
+    actor,
+    detail: {
+      expiresAt: expiresAt.toISOString(),
+      replaced: replaced ? { expiresAt: held.expires_at.toISOString(), id: held.id } : null,
+    },
+    now,
+    operation: 'issue_pairing_code',
+    target: { id: row.id, kind: 'pairing_code', name: system },
   });
+  await deleteExpired(tx, now);
+  return { change, code, expiresAt: expiresAt.getTime(), id: row.id, paired };
+};
+
+// Withdraws the waiting code `id`, whoever issued it, and leaves its System's
+// token alone. A code whose token the System still holds is `used`; one that
+// expired, was replaced or withdrawn, or whose pairing has ended or been
+// replaced since, is `gone`.
+export const withdrawCode = async (
+  tx: SQL,
+  { actor, id, now }: { actor: Actor; id: string; now: number },
+): Promise<{ change: ChangeRecord; kind: 'withdrawn' } | { kind: 'gone' } | { kind: 'used' }> => {
+  const [withdrawn]: { expires_at: Date; system: string }[] = await tx`
+    DELETE FROM pairing_codes WHERE id = ${id}::bigint AND expires_at > ${new Date(now)}
+    RETURNING system, expires_at
+  `;
+  if (withdrawn === undefined) {
+    // A redemption stores its token before it lets the code go, so a withdrawal
+    // that waited for one finds it here.
+    const used: unknown[] =
+      await tx`SELECT 1 FROM paired_systems WHERE pairing_code = ${id}::bigint`;
+    return { kind: used.length > 0 ? 'used' : 'gone' };
+  }
+  const change = await recordChange(tx, {
+    actor,
+    detail: { expiresAt: withdrawn.expires_at.toISOString() },
+    now,
+    operation: 'withdraw_pairing_code',
+    target: { id, kind: 'pairing_code', name: withdrawn.system },
+  });
+  return { change, kind: 'withdrawn' };
+};
+
+// The id of the code `system` has waiting at `now`, held until `tx` ends so
+// that no other can replace it, or undefined.
+export const holdWaitingCode = async (
+  tx: SQL,
+  system: string,
+  now: number,
+): Promise<string | undefined> => {
+  const [row]: { id: string }[] = await tx`
+    SELECT id::text FROM pairing_codes
+    WHERE system = ${system} AND expires_at > ${new Date(now)}
+    FOR UPDATE
+  `;
+  return row?.id;
+};
 
 // Redeems `code`, as `readCode` returns it, at `now`: a live code is spent and
 // its System gets a new token, replacing its old one, all in one transaction.
@@ -79,18 +166,17 @@ export const redeemCode = (
   { code, now }: { code: string; now: number },
 ): Promise<Pairing | undefined> =>
   sql.begin(async (tx) => {
-    await deleteExpired(tx, now);
-    const [spent]: { system: string }[] = await tx`
+    const [spent]: { id: string; system: string }[] = await tx`
       DELETE FROM pairing_codes
       WHERE code_hash = ${digest(code)} AND expires_at > ${new Date(now)}
-      RETURNING system
+      RETURNING id::text, system
     `;
-    if (spent === undefined) {
-      return undefined;
-    }
     const token = newToken();
-    await storeToken(tx, { pairedAt: now, system: spent.system, token });
-    return { system: spent.system, token };
+    if (spent !== undefined) {
+      await storeToken(tx, { code: spent.id, pairedAt: now, system: spent.system, token });
+    }
+    await deleteExpired(tx, now);
+    return spent === undefined ? undefined : { system: spent.system, token };
   });
 
 // Revokes `system`'s token and withdraws its pending code, answering which of

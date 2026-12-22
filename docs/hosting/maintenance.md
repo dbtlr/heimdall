@@ -17,7 +17,7 @@ Keep the Hub account’s `~/.local/state/heimdall/` directory too. If PostgreSQL
 The Collector binds its identity to the Hub’s URL origin. Changing the scheme, hostname, or port changes the origin. A path change alone keeps the same origin.
 
 1. If the Hub moved, update `hub` in each affected `collector.toml`. Check the [new listener](README.md#connect-a-remote-collector) from the Collector’s System.
-2. [Pair the Collector again](../collectors/pair.md#pair-the-collector) with its existing System name. To rotate just one token, leave the URL unchanged. The old token works on the same Hub until redemption. Until then, **Collectors** shows **Replacement code waiting** on the System. If you moved to a different database, retire the identity on the old Hub separately.
+2. [Pair the Collector again](../collectors/pair.md#pair-the-collector) with its existing System name. To rotate just one token, leave the URL unchanged. The old token works on the same Hub until redemption. Until then, **Collectors** shows **Replacement code waiting** on the System, and you can [withdraw the code](../collectors/pair.md#withdraw-a-code) without ending the old token. If you moved to a different database, retire the identity on the old Hub separately.
 3. After the restart, check the paired name and Hub address with `heimdall-collector service status`. Confirm new readings on the dashboard.
 
 ## Retire a System

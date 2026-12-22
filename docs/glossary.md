@@ -48,7 +48,7 @@ _Avoid_: config (too broad), source alone (a transcript source), current setting
 
 _Avoid_: enrollment, registration, provisioning (a provisioner's install, not Heimdall's identity)
 
-**Pairing code**: A single-use code that the Hub issues for one System. The Collector exchanges it for its identity within 10 minutes. A code waits until the Collector redeems it or it expires. A **replacement code** waits for a System that is already paired, whose current token works until the code is redeemed.
+**Pairing code**: A single-use code that the Hub issues for one System. The Collector exchanges it for its identity within 10 minutes. A code waits until the Collector redeems it, it expires, an operator withdraws it, or a new code for the same System replaces it. A **replacement code** waits for a System that is already paired, whose current token works until the code is redeemed.
 
 _Avoid_: token (the lasting credential a Collector sends with each Report), approval code (it admits a browser, not a Collector), key, password
 

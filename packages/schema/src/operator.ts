@@ -112,6 +112,37 @@ export const SilenceSetSchema = z.object({
 });
 export const SilenceClearedSchema = z.object({ change: ChangeRecordSchema.nullable() });
 
+// The answers to issuing and to withdrawing a Pairing code. The first is the
+// only one that ever holds the code. `paired` is whether the System already
+// holds a token, which works until the code is redeemed.
+export const PairingCodeIssuedSchema = z.object({
+  change: ChangeRecordSchema,
+  pairingCode: z.object({
+    code: z.string(),
+    expiresAt: z.iso.datetime(),
+    id: z.string(),
+    paired: z.boolean(),
+    system: z.string(),
+  }),
+});
+export type PairingCodeIssued = z.infer<typeof PairingCodeIssuedSchema>;
+export const PairingCodeWithdrawnSchema = z.object({ change: ChangeRecordSchema.nullable() });
+
+// What issuing one takes, over the API and MCP alike, and the input of the MCP
+// tool that withdraws one.
+export const IssuePairingCodeInputSchema = z.strictObject({
+  system: z
+    .string()
+    .regex(SYSTEM_NAME)
+    .describe('The System the code pairs, by its exact name. It can be new to the Hub.'),
+});
+export const WithdrawPairingCodeInputSchema = z.strictObject({
+  id: z
+    .string()
+    .regex(OPERATOR_ID)
+    .describe("The code's id, from collectors or from issue_pairing_code. Never the code itself."),
+});
+
 // The inputs of the MCP tools that change a silence. An agent gives a time from
 // now, as the CLI takes it, which is read as milliseconds.
 export const SetSilenceInputSchema = z.strictObject({

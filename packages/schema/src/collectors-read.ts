@@ -4,7 +4,7 @@ import { ConditionLevelSchema } from './conditions.ts';
 
 // The input and answer of the dashboard's `collectors` MCP tool: each
 // System's pairing and Collector, and the Pairing codes waiting. A code is
-// named by its System and expiry only; its value never leaves the Hub.
+// named by its System, expiry and id only; no read ever holds its value.
 // Strict objects reject undeclared input keys and catch unexpected fields
 // in the answer.
 
@@ -56,8 +56,10 @@ export const CollectorsSystemSchema = z.strictObject({
   lastSeenAt: TIME.nullable(),
   paired: z.boolean(),
   pairedAt: TIME.nullable(),
-  // A Pairing code waiting to replace the current pairing, by its expiry.
+  // A Pairing code waiting to replace the current pairing, by its expiry and
+  // the id that withdraws it.
   replacementCodeExpiresAt: TIME.nullable(),
+  replacementCodeId: z.string().nullable(),
   reportsRejected: CONDITION.nullable(),
   sleeps: z.boolean(),
   stale: CONDITION.nullable(),
@@ -72,6 +74,8 @@ export const CollectorsSystemSchema = z.strictObject({
 
 export const CollectorsNewSystemCodeSchema = z.strictObject({
   expiresAt: TIME,
+  // Withdraws this one code and no later one.
+  id: z.string(),
   system: z.string(),
 });
 

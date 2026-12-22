@@ -43,12 +43,15 @@ export type CollectorRow = {
   // The Hub's open Stale System and Reports rejected Conditions.
   stale: CollectorCondition | undefined;
   rejected: CollectorCondition | undefined;
-  // A Pairing code waiting to replace this pairing: only when its expiry.
+  // A Pairing code waiting to replace this pairing: when it expires, and the
+  // id that withdraws it. Both or neither.
   replacementExpiresAt: number | undefined;
+  replacementId: string | undefined;
 };
 
-// A Pairing code waiting for a System that holds no token: its name and expiry.
-export type NewSystemCode = { system: string; expiresAt: number };
+// A Pairing code waiting for a System that holds no token: its name and expiry,
+// and the id that withdraws it.
+export type NewSystemCode = { id: string; system: string; expiresAt: number };
 
 export type CollectorsRead = {
   now: number;

@@ -77,6 +77,8 @@ test('an approved device issues a code that a second browser redeems, and each c
       'set_silence',
       'clear_silence',
       'test_delivery',
+      'issue_pairing_code',
+      'withdraw_pairing_code',
     ],
   });
   expect((await records(h)).slice(2)).toMatchObject([

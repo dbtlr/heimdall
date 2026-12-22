@@ -4,6 +4,7 @@ import { gzip as gzipCallback } from 'node:zlib';
 import { REPORT_SCHEMA_VERSION, TRANSCRIPT_OFFSET_HEADER } from '@heimdall/schema';
 import type { Report } from '@heimdall/schema';
 import { sample } from '@heimdall/schema/testing';
+import type { SQL } from 'bun';
 import { z } from 'zod';
 
 import { issueApprovalCode, lockApprovals, redeemApprovalCode } from '../approvals.ts';
@@ -11,7 +12,7 @@ import { CLI_ACTOR } from '../change-records.ts';
 import { createClient as storeClient } from '../clients.ts';
 import type { DeliveryChannel } from '../delivery-config.ts';
 import { createHub } from '../hub.ts';
-import { issueCode } from '../pairing.ts';
+import { issueCode as storeCode } from '../pairing.ts';
 import { storeToken } from '../tokens.ts';
 import { migratedDatabase } from './postgres.ts';
 
@@ -37,7 +38,9 @@ export { storeToken } from '../tokens.ts';
 
 // What the Collectors page is checked against and seeded with: issuing and
 // redeeming Pairing codes, a rejected Report, and the Hub's stale judgment.
-export { issueCode, redeemCode } from '../pairing.ts';
+export const issueCode = (sql: SQL, input: { now: number; system: string }) =>
+  sql.begin((tx: SQL) => storeCode(tx, { ...input, actor: CLI_ACTOR }));
+export { redeemCode } from '../pairing.ts';
 export { recordRejection } from '../store.ts';
 export { evaluateSystemConditions, SYSTEM_CONDITION_THRESHOLDS } from '../system-conditions.ts';
 
@@ -287,6 +290,26 @@ export const redeem = (hub: ReturnType<typeof createHub>, body: unknown) =>
       method: 'POST',
     }),
   );
+
+// Resolves once `count` sessions wait for a lock.
+export const lockWaits = async (sql: SQL, count: number) => {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    // oxlint-disable-next-line no-await-in-loop -- polls until the sessions block.
+    const [row]: { n: number }[] = await sql`
+      SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'
+    `;
+    if ((row?.n ?? 0) >= count) {
+      return;
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`Fewer than ${String(count)} sessions wait for a lock.`);
+    }
+    // oxlint-disable-next-line no-await-in-loop -- polls until the sessions block.
+    await Bun.sleep(10);
+  }
+};
 
 // A TCP server on a free port that accepts connections and never replies.
 export const silentServer = () => {

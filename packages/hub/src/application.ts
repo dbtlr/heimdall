@@ -128,9 +128,14 @@ const system = {
 
 export const pair = new Command('pair', {
   description:
-    'Issue a Pairing code for a System. On that System, heimdall-collector pair <code> redeems it.',
+    'Issue a Pairing code for a System. On that System, heimdall-collector pair <code> redeems it. With --withdraw, withdraw the code it has waiting.',
 })
   .argument('system', system)
+  .option('withdraw', {
+    description:
+      'Withdraw the Pairing code the System has waiting. A paired System keeps its token.',
+    type: 'boolean',
+  })
   .option('database', database)
   .action(pairAction);
 

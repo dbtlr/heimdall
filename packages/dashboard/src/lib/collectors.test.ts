@@ -40,6 +40,7 @@ const row = (name: string, over: Partial<CollectorRow> = {}): CollectorRow => ({
   platform: 'linux',
   rejected: undefined,
   replacementExpiresAt: undefined,
+  replacementId: undefined,
   sleeps: false,
   spool: { bytes: 0, oldestAt: undefined },
   stale: undefined,
@@ -57,7 +58,11 @@ const unpaired = (name: string, lastReportAt: number | undefined): CollectorRow 
 
 const read = (collectors: CollectorRow[], codes: string[] = []): CollectorsRead => ({
   collectors,
-  newSystemCodes: codes.map((system, i) => ({ expiresAt: NOW + (i + 2) * MINUTE, system })),
+  newSystemCodes: codes.map((system, i) => ({
+    expiresAt: NOW + (i + 2) * MINUTE,
+    id: String(i + 1),
+    system,
+  })),
   now: NOW,
 });
 

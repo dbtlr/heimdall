@@ -1,5 +1,6 @@
 import {
   ClientGrantSchema,
+  IssuePairingCodeInputSchema,
   MAX_OPERATOR_BYTES,
   OPERATOR_ID,
   OPERATOR_PATH,
@@ -10,6 +11,7 @@ import type {
   OperatorCaller,
   OperatorErrorCode,
   OperatorSelf,
+  PairingCodeIssued,
 } from '@heimdall/schema';
 import { readCapped } from '@heimdall/service';
 import type { SQL } from 'bun';
@@ -47,7 +49,7 @@ import {
   startDeliveryTest,
 } from './delivery-test.ts';
 import { failureCap } from './failure-cap.ts';
-import { showCode } from './pairing.ts';
+import { issueCode, showCode, withdrawCode } from './pairing.ts';
 import { bearerToken, parseJson } from './request.ts';
 import { clearSilence, lockDelivery, setSilence } from './silences.ts';
 import type { SetSilence } from './silences.ts';
@@ -118,6 +120,10 @@ const UNKNOWN_OPERATION: Refusal = {
 const USED_CODE: Refusal = {
   code: 'conflict',
   error: 'That code was already used. Revoke the device it approved instead.',
+};
+const USED_PAIRING_CODE: Refusal = {
+  code: 'conflict',
+  error: 'That code was already used. Unpair the System it paired instead.',
 };
 const NAME_REFUSALS: Record<'invalid_name' | 'name_taken', Refusal> = {
   invalid_name: {
@@ -399,6 +405,38 @@ const OPERATIONS: readonly Operation[] = [
               finishDeliveryTest(sql, started.change, await sendTest(delivery)),
             kind: 'attempted',
           };
+    }),
+  },
+  {
+    grant: 'pairing_codes',
+    lock: limitRowWaits,
+    method: 'POST',
+    name: 'issue_pairing_code',
+    path: /^\/pairing-codes$/u,
+    read: taking(IssuePairingCodeInputSchema, ({ system }) => async (tx, { actor, now }) => {
+      const { change, code, expiresAt, id, paired } = await issueCode(tx, { actor, now, system });
+      const pairingCode: PairingCodeIssued['pairingCode'] = {
+        code: showCode(code),
+        expiresAt: new Date(expiresAt).toISOString(),
+        id,
+        paired,
+        system,
+      };
+      return done(change, { pairingCode });
+    }),
+  },
+  {
+    grant: 'pairing_codes',
+    lock: limitRowWaits,
+    method: 'DELETE',
+    name: 'withdraw_pairing_code',
+    path: /^\/pairing-codes\/(?<id>[^/]+)$/u,
+    read: takingNothing(async (tx, context) => {
+      const result = await withdrawCode(tx, { ...context, id: rowId(context.id) });
+      if (result.kind === 'used') {
+        return refused(USED_PAIRING_CODE);
+      }
+      return done(result.kind === 'gone' ? null : result.change);
     }),
   },
 ];

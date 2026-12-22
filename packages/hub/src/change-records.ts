@@ -14,6 +14,7 @@ export type OperationName =
   | 'clear_silence'
   | 'create_client'
   | 'issue_approval_code'
+  | 'issue_pairing_code'
   | 'rename_device'
   | 'replace_client_token'
   | 'revoke_client'
@@ -21,7 +22,8 @@ export type OperationName =
   | 'set_client_grants'
   | 'set_silence'
   | 'test_delivery'
-  | 'withdraw_approval_code';
+  | 'withdraw_approval_code'
+  | 'withdraw_pairing_code';
 
 type Change = {
   actor: Actor;

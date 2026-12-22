@@ -18,7 +18,8 @@ import { DELIVERY_LOCK } from './delivery.ts';
 // 2. The approvals lock (`lockApprovals`), or the delivery test lock
 //    (`lockDeliveryTest`). Nothing takes both.
 // 3. The caller's row, then other devices' and clients' rows.
-// 4. The System's row in `pairing_codes`, then in `paired_systems`.
+// 4. The System's row in `pairing_codes`, then in `paired_systems`. Clearing
+//    away other Systems' expired codes comes last and waits for none of them.
 // 5. The System's row in `silences`.
 
 // Waits up to `waitMs` for a delivery pass in progress, then keeps new ones

@@ -4893,6 +4893,17 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 70,
   },
+  {
+    // Which Pairing code it is, so that a late request to withdraw one finds
+    // nothing once another replaced it. A pairing keeps the id of the code
+    // that made it, which tells a used code from one that is gone. NULL is a
+    // pairing from before this migration.
+    sql: `
+      ALTER TABLE pairing_codes ADD COLUMN id bigint GENERATED ALWAYS AS IDENTITY UNIQUE;
+      ALTER TABLE paired_systems ADD COLUMN pairing_code bigint;
+    `,
+    version: 71,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

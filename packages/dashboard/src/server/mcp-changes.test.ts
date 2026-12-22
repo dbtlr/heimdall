@@ -6,6 +6,7 @@ import {
   createClient,
   NOW,
   operate,
+  redeem,
   startHub,
   stubNtfy,
   TOPIC,
@@ -13,9 +14,12 @@ import {
 } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 import {
+  CollectorsReadSchema,
   DeliveryTestedSchema,
   FleetHealthReadSchema,
   OPERATOR_PATH,
+  PairingCodeIssuedSchema,
+  PairingCodeWithdrawnSchema,
   SilenceClearedSchema,
   SilenceSetSchema,
 } from '@heimdall/schema';
@@ -263,4 +267,50 @@ test('a client without the delivery_test grant sends nothing over MCP', async ()
     code: 'unauthorized',
   });
   expect(ntfy.received).toEqual([]);
+});
+
+test('a client with the pairing_codes grant issues a code it sees once, and withdraws it by the id collectors gives', async () => {
+  await using h = await startHub();
+  await using hub = serveHub((request) => h.hub.fetch(request));
+  const agent = await createAgent(h, 'agent', ['pairing_codes']);
+  const other = await createAgent(h, 'other', ['silence', 'unpair']);
+  await using mcp = await connectAs(h, hub.url, agent.token);
+  await using asOther = await connectAs(h, hub.url, other.token);
+
+  const issued = await call(mcp.client, 'issue_pairing_code', { system: 'laptop-1' });
+  const { change, pairingCode } = PairingCodeIssuedSchema.parse(issued.structuredContent);
+  expect(change).toMatchObject({ actor: { name: 'agent' }, operation: 'issue_pairing_code' });
+  expect(pairingCode).toMatchObject({ paired: true, system: 'laptop-1' });
+
+  const read = await call(mcp.client, 'collectors', { system: 'laptop-1' });
+  expect(textOf(read)).not.toContain(pairingCode.code);
+  const id = CollectorsReadSchema.parse(read.structuredContent).systems[0]?.replacementCodeId;
+  expect(id).toBe(pairingCode.id);
+
+  const withdraw = () => call(mcp.client, 'withdraw_pairing_code', { id });
+  for (const called of [
+    call(asOther.client, 'issue_pairing_code', { system: 'laptop-1' }),
+    call(asOther.client, 'withdraw_pairing_code', { id }),
+  ]) {
+    // oxlint-disable-next-line no-await-in-loop -- one call at a time.
+    expect(await failureOf(called)).toMatchObject({ code: 'forbidden' });
+  }
+  const { change: withdrawn } = PairingCodeWithdrawnSchema.parse(
+    (await withdraw()).structuredContent,
+  );
+  expect(withdrawn).toMatchObject({ operation: 'withdraw_pairing_code' });
+  expect((await withdraw()).structuredContent).toEqual({ change: null });
+  expect((await redeem(h.hub, { code: pairingCode.code })).status).toBe(400);
+});
+
+test('an answer holding a Pairing code that this version cannot read is told to nobody', async () => {
+  await using h = await startHub();
+  await using odd = serveHub(() => Response.json({ change: 'yes', pairingCode: '7K3M-Q9XA' }));
+  await using mcp = await connectAs(h, odd.url, 'token');
+
+  const failed = await failureOf(call(mcp.client, 'issue_pairing_code', { system: 'laptop-1' }));
+
+  expect(failed.code).toBe('hub_unreachable');
+  expect(mcp.errors).toHaveLength(1);
+  expect(JSON.stringify([failed, mcp.errors.map(String)])).not.toContain('7K3M');
 });

@@ -231,7 +231,9 @@ test('a silence from before setters were recorded gets an id and keeps its end, 
     db.sql,
     MIGRATIONS.filter(({ version }) => version < 70),
   );
-  await storeToken(db.sql, { pairedAt: Date.now(), system: 'laptop-1', token: 'laptop-token' });
+  // Stored directly: the current Hub's `storeToken` writes columns that came later.
+  await db.sql`INSERT INTO paired_systems (system, token_hash, paired_at)
+    VALUES ('laptop-1', 'a'::bytea, now())`;
   const until = new Date(Date.now() + 3_600_000);
   await db.sql`INSERT INTO silences (system, until, created_at) VALUES ('laptop-1', ${until}, now())`;
 

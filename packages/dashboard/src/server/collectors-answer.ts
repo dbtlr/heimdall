@@ -46,6 +46,7 @@ const systemOf = (row: CollectorRow, now: number): CollectorsSystem => ({
   paired: row.pairedAt !== undefined,
   pairedAt: isoOrNull(row.pairedAt),
   replacementCodeExpiresAt: isoOrNull(row.replacementExpiresAt),
+  replacementCodeId: row.replacementId ?? null,
   reportsRejected: conditionOf(row.rejected),
   sleeps: row.sleeps,
   stale: conditionOf(row.stale),
@@ -73,9 +74,11 @@ export const readCollectorsAnswer = async (
     return undefined;
   }
   return {
-    newSystemCodes: codes
-      .slice(0, COLLECTORS_MAX_CODES)
-      .map((code) => ({ expiresAt: new Date(code.expiresAt).toISOString(), system: code.system })),
+    newSystemCodes: codes.slice(0, COLLECTORS_MAX_CODES).map(({ expiresAt, id, system }) => ({
+      expiresAt: new Date(expiresAt).toISOString(),
+      id,
+      system,
+    })),
     now: new Date(now).toISOString(),
     omitted: {
       newSystemCodes: Math.max(0, codes.length - COLLECTORS_MAX_CODES),
