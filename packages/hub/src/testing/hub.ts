@@ -36,8 +36,8 @@ export type { RequestFixture, SubagentFixture, ToolCallFixture } from './timelin
 // would: migrate it, pair Systems, store Reports, and load the price table.
 export { appliedSettings, conditionOverrides } from '../applied-settings.ts';
 export { parseConditionLimits, storeConditionLimits } from '../condition-limits.ts';
-export { LIMITS_AREA } from '../limit-settings.ts';
-export { changeSettings, runningSettings } from '../stored-settings.ts';
+export { documentLimits, LIMITS_AREA } from '../limit-settings.ts';
+export { applyDocument, changeSettings, runningSettings } from '../stored-settings.ts';
 export { migrate } from '../migrations.ts';
 export { BUNDLED_PRICES } from '../prices.ts';
 export { syncPrices } from '../price-table.ts';

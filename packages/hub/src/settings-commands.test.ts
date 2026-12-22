@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 
 import { parseConditionLimits } from './condition-limits.ts';
 import { configArgs, configFile, invoke } from './testing/cli.ts';
@@ -67,6 +68,8 @@ test('settings set clears a limit and refuses one that would conflict', async ()
   const refused = await invoke(['settings', 'set', 'disk.alert', '88', ...configArgs(file)]);
   expect(refused.code).toBe(1);
   expect(refused.stderr).toContain('disk.alert for server-2');
+  // The refused change was the one to import the section, and says so.
+  expect(refused.stderr).toContain('Imported the [conditions] section');
 
   const clear = ['settings', 'set', 'disk.warning', '--system', 'server-2', '--clear'];
   expect((await invoke([...clear, ...configArgs(file)])).code).toBe(0);
@@ -104,4 +107,91 @@ test('serve warns that a changed [conditions] section has no effect, without its
   expect(lines).toContain('The [conditions] section of hub.toml has no effect');
   expect(lines).not.toContain('91.5');
   expect(await diskAlert(db)).toBe(92);
+});
+
+const MANAGED = [
+  '[managed.conditions.disk]',
+  'alert = 92',
+  '[initial.conditions.cpu]',
+  'percent = 85',
+];
+
+const applyFile = (file: { path: string }, manager: string, hub: { path: string }) =>
+  invoke(['settings', 'apply', file.path, '--manager', manager, ...configArgs(hub)]);
+
+test('settings apply locks what a document manages, settings set is refused by the manager’s name, and the Hub uses it when it starts', async () => {
+  await using db = await migratedDatabase();
+  await using file = await config(db, ['[conditions]']);
+  await using document = await configFile(MANAGED);
+
+  const applied = await applyFile(document, 'fleet-1', file);
+  expect(applied.stderr).toContain('Imported the [conditions] section');
+  expect(applied.stdout).toContain(
+    'disk.alert for the fleet default = 92 (set, managed by fleet-1): applied',
+  );
+  expect(applied.stdout).toContain('cpu.percent for the fleet default = 85 (initial): applied');
+  expect(applied.stdout).toContain('Version 2 is stored');
+
+  const set = await invoke(['settings', 'set', 'disk.alert', '93', ...configArgs(file)]);
+  expect(set.code).toBe(1);
+  expect(set.stderr).toContain('managed by fleet-1');
+  const shown = await invoke(['settings', 'show', ...configArgs(file)]);
+  expect(shown.stdout).toMatch(/disk\.alert = 92 \(set by fleet-1 at \S+, managed by fleet-1\)/u);
+  expect(shown.stdout).toContain('cpu.percent = 85 (initial value from fleet-1');
+
+  await serve(file, async () => {});
+  expect(await diskAlert(db)).toBe(92);
+  const again = await applyFile(document, 'fleet-1', file);
+  expect(again.stdout).toContain('The configuration document of fleet-1 changed nothing.');
+  expect(again.stdout).toContain('Version 2 is stored');
+});
+
+test('a document is read as JSON by its name, and a refused one names what is wrong and changes nothing', async () => {
+  await using db = await migratedDatabase();
+  await using file = await config(db, ['[conditions]']);
+  await using bad = await configFile(['[managed.conditions.disk]', 'colour = 5150']);
+  const refused = await applyFile(bad, 'fleet-1', file);
+  expect(refused.code).toBe(1);
+  expect(refused.stderr).toContain('document.managed.conditions.disk.colour: not a setting');
+  expect(refused.stderr).not.toContain('5150');
+
+  const path = bad.path.replace(/toml$/u, 'json');
+  await writeFile(path, JSON.stringify({ managed: { conditions: { disk: { alert: 92 } } } }));
+  expect((await applyFile({ path }, 'fleet-1', file)).code).toBe(0);
+  const other = await applyFile({ path }, 'other', file);
+  expect(other.code).toBe(1);
+  expect(other.stderr).toContain('disk.alert for the fleet default is managed by fleet-1.');
+});
+
+test('settings release asks first, naming the manager, and needs --yes without a terminal', async () => {
+  await using db = await migratedDatabase();
+  await using file = await config(db, ['[conditions]']);
+  await using document = await configFile(MANAGED);
+  await applyFile(document, 'fleet-1', file);
+  const releaseIt = (extra: string[], keys?: string[]) =>
+    invoke(
+      ['settings', 'release', 'disk.alert', ...extra, ...configArgs(file)],
+      keys === undefined ? {} : { terminal: { columns: 100, keys, rows: 30 } },
+    );
+  const holder = async () => {
+    const [row]: { manager: string | null; value: number }[] =
+      await db.sql`SELECT manager, value FROM hub_settings WHERE field = 'disk.alert'`;
+    return row;
+  };
+
+  const unasked = await releaseIt([]);
+  expect(unasked.code).not.toBe(0);
+  expect(unasked.stderr).toContain('--yes');
+  const declined = await releaseIt([], ['n\r']);
+  expect(declined.stdout).toContain('disk.alert for the fleet default = 92 is managed by fleet-1.');
+  expect(declined.stdout).toContain('that document locks it again');
+  expect(await holder()).toEqual({ manager: 'fleet-1', value: 92 });
+
+  const released = await releaseIt([], ['y\r']);
+  expect(released.stdout).toContain('Released disk.alert for the fleet default from fleet-1.');
+  expect(await holder()).toEqual({ manager: null, value: 92 });
+  expect((await releaseIt(['--yes'])).stdout).toContain('Nothing changed. No manager holds');
+  await applyFile(document, 'fleet-1', file);
+  expect((await releaseIt(['--yes'])).code).toBe(0);
+  expect((await holder())?.manager).toBeNull();
 });

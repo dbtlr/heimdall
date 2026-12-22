@@ -1,4 +1,10 @@
-import { LIMIT_FIELDS, RECORD_NAME, SOURCE_NAME, SYSTEM_NAME } from '@heimdall/schema';
+import {
+  LIMIT_FIELDS,
+  readDisplayName,
+  RECORD_NAME,
+  SOURCE_NAME,
+  SYSTEM_NAME,
+} from '@heimdall/schema';
 import { listenHostCheck, listenPortCheck, serviceCommand } from '@heimdall/service';
 import { Application, Command } from '@loomcli/core';
 import { configInput } from '@loomcli/plugins/config/extension';
@@ -24,7 +30,9 @@ import { LITELLM_PRICE_LIST, parsePriceSource } from './price-list.ts';
 import { purgeServiceAction, purgeSystemAction } from './purge-commands.ts';
 import { serveAction } from './serve.ts';
 import {
+  settingsApplyAction,
   settingsExportAction,
+  settingsReleaseAction,
   settingsSetAction,
   settingsShowAction,
 } from './settings-commands.ts';
@@ -372,21 +380,24 @@ export const settingsExport = new Command('export', {
   .option('database', database)
   .action(settingsExportAction);
 
+// One Condition limit, as `settings set` and `settings release` take it.
+const limit = {
+  description: 'The limit, as its kind and field, such as disk.alert.',
+  required: true,
+  validate: createValidator({
+    parse: (raw) =>
+      LIMIT_FIELDS.includes(raw)
+        ? { value: raw }
+        : { issues: [{ message: `Use one of ${LIMIT_FIELDS.join(', ')}.` }] },
+  }),
+} as const;
+
 export const settingsSet = new Command('set', {
   description:
     'Store one Condition limit, such as disk.alert 92, for the fleet or with --system for one System. The running Hub uses it within seconds.',
   uses: [configValues],
 })
-  .argument('limit', {
-    description: 'The limit, as its kind and field, such as disk.alert.',
-    required: true,
-    validate: createValidator({
-      parse: (raw) =>
-        LIMIT_FIELDS.includes(raw)
-          ? { value: raw }
-          : { issues: [{ message: `Use one of ${LIMIT_FIELDS.join(', ')}.` }] },
-    }),
-  })
+  .argument('limit', limit)
   .argument('value', {
     description: 'The new value, in the unit of the limit.',
     required: false,
@@ -412,12 +423,58 @@ export const settingsSet = new Command('set', {
   .option('database', database)
   .action(settingsSetAction);
 
+export const settingsApply = new Command('apply', {
+  description:
+    'Apply a configuration document: initial values that give way to edits, and managed values that stay locked. All of it applies, or none. The running Hub uses it within seconds.',
+  uses: [configValues],
+})
+  .argument('file', {
+    description: 'The document, as TOML, or as JSON when its name ends in .json.',
+    required: true,
+    validate: text({ minLength: 1 }),
+  })
+  .option('manager', {
+    description:
+      'The name to apply it under, which holds the locks. A client of that name is the same manager.',
+    required: true,
+    type: 'string',
+    validate: createValidator({
+      parse: (raw) => {
+        const name = readDisplayName(raw);
+        return name === undefined
+          ? { issues: [{ message: 'Use a name of 1 to 40 characters, such as fleet-1.' }] }
+          : { value: name };
+      },
+    }),
+  })
+  .option('database', database)
+  .action(settingsApplyAction);
+
+export const settingsRelease = new Command('release', {
+  description:
+    "End a manager's lock on one Condition limit, for the fleet or with --system for one System. The limit keeps its value, and anyone with permission can change it again.",
+})
+  .argument('limit', limit)
+  .option('system', {
+    description: "Release this System's own limit instead of the fleet default.",
+    type: 'string',
+    validate: text({ message: 'Use a Fleet System name, such as laptop-1.', pattern: SYSTEM_NAME }),
+  })
+  .option('yes', {
+    description: 'Release it without asking, for use in a script.',
+    type: 'boolean',
+  })
+  .option('database', database)
+  .action(settingsReleaseAction);
+
 const settings = new Command('settings', {
   description: 'Show, export, and change the settings the Hub keeps in its database.',
 })
   .command(settingsShow)
   .command(settingsExport)
-  .command(settingsSet);
+  .command(settingsSet)
+  .command(settingsApply)
+  .command(settingsRelease);
 
 // The `heimdall-hub` command line. `main.ts` runs it against the process.
 export const app = new Application('heimdall-hub', {

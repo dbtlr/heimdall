@@ -89,8 +89,9 @@ export const StoredLimitSchema = z.strictObject({
   manager: z.string().nullable(),
   origin: SettingOriginSchema,
   setAt: TIME,
-  // Who set it, or the manager an initial value came from. Null for an imported
-  // value, and the name is null for the local CLI.
+  // Who set it, by the manager's name for a value that a configuration document
+  // set, which is whom an initial value came from. Null for an imported value, and
+  // the name is null for an edit of the local CLI.
   setBy: z
     .strictObject({
       id: z.string().nullable(),

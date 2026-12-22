@@ -1,5 +1,5 @@
 import { ConditionLimitSetSchema } from '@heimdall/schema';
-import type { LimitProblem } from '@heimdall/schema';
+import type { ConfigurationDocument, LimitProblem } from '@heimdall/schema';
 
 import { conditionOverrides } from './applied-settings.ts';
 import {
@@ -9,6 +9,7 @@ import {
   storeConditionLimits,
 } from './condition-limits.ts';
 import type { ConditionLimits, LimitOverrides } from './condition-limits.ts';
+import type { DocumentParts } from './document-plan.ts';
 import type { SettingEdit, SettingsArea } from './stored-settings.ts';
 
 // Condition limits as Hub settings. A field is a limit such as `disk.alert`.
@@ -66,6 +67,23 @@ const explain = (problems: readonly LimitProblem[]): string => {
     : `${upper.field} for ${whose} must be above ${lower.field} by more than the recovery margin.`;
 };
 
+// What one `[conditions]` section sets, for the fleet default and each System.
+const settingsOf = ({
+  systems,
+  ...fleet
+}: LimitOverrides & {
+  systems?: Record<string, LimitOverrides> | undefined;
+}): SettingEdit[] => [
+  ...settingsIn(null, fleet),
+  ...Object.entries(systems ?? {}).flatMap(([system, own]) => settingsIn(system, own)),
+];
+
+// The Condition limits each part of a configuration document names.
+export const documentLimits = ({ initial, managed }: ConfigurationDocument): DocumentParts => ({
+  initial: settingsOf(initial?.conditions ?? {}),
+  managed: settingsOf(managed?.conditions ?? {}),
+});
+
 export const LIMITS_AREA: SettingsArea<ConditionLimits> = {
   derive: (tx, limits, settings) =>
     storeConditionLimits(tx, limits, conditionOverrides(sectionOf(settings))),
@@ -87,12 +105,6 @@ export const LIMITS_AREA: SettingsArea<ConditionLimits> = {
   },
   name: 'conditions',
   read: (settings) => parseConditionLimits(sectionOf(settings)),
-  startup: (section) => {
-    const { systems, ...fleet } = parseConditionSection(section);
-    return [
-      ...settingsIn(null, fleet),
-      ...Object.entries(systems ?? {}).flatMap(([system, own]) => settingsIn(system, own)),
-    ];
-  },
+  startup: (section) => settingsOf(parseConditionSection(section)),
   title: 'Condition limits',
 };

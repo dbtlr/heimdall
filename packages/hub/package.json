@@ -13,6 +13,7 @@
     "@heimdall/service": "workspace:*",
     "@loomcli/core": "0.21.0",
     "@loomcli/plugins": "0.21.0",
+    "@loomcli/prompts": "0.21.0",
     "@loomcli/validators": "0.21.0",
     "zod": "^4.6.5"
   },

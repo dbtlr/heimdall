@@ -6,7 +6,9 @@ import {
   CollectorsQuerySchema,
   CollectorsReadSchema,
   ConditionLimitsChangedSchema,
+  ConfigurationDocumentSchema,
   DeliveryTestedSchema,
+  DocumentAppliedSchema,
   FleetHealthQuerySchema,
   FleetHealthReadSchema,
   HubRefreshPassesQuerySchema,
@@ -148,9 +150,24 @@ const CHANGE_CONDITION_LIMITS_DESCRIPTION = [
   'built-in limit. The running Hub uses the new limits for later judgments, without a restart, once',
   'conditionLimits.active is true. The error invalid_settings changed nothing: problems names each',
   'System and the limits that conflict. The error stale_version means that somebody changed them since:',
-  'read them again before you decide. Needs a client token with the condition_limits grant in the MCP',
-  "connection's Authorization header. An error is JSON with error and code. After hub_unreachable or",
-  'unavailable the outcome is unknown: read hub_settings before trying again.',
+  'read them again before you decide. The error locked changed nothing: locked names each limit a manager',
+  'holds, which stays as it is until the manager or an operator releases it. Needs a client token with',
+  "the condition_limits grant in the MCP connection's Authorization header. An error is JSON with error",
+  'and code. After hub_unreachable or unavailable the outcome is unknown: read hub_settings before',
+  'trying again.',
+].join(' ');
+
+const APPLY_DOCUMENT_DESCRIPTION = [
+  'Apply a configuration document of Hub settings under your own client name, its manager: all of it',
+  'or none. An initial value applies where nothing was ever stored, or over your own earlier initial',
+  'value, and never replaces an edit. A managed value replaces what is stored and locks it, so nobody',
+  'else can change it. The document states everything you manage: a setting you managed before and leave',
+  'out is released and keeps its value, so leaving out managed releases all of yours. To change one limit',
+  'without locking it, use change_condition_limits. The answer gives each setting as it is now, with left',
+  'saying why the document did not change it. The error locked means that another manager holds a setting',
+  'you manage, and invalid_settings that limits conflict; both changed nothing. Needs a client token with',
+  "the configuration_document grant in the MCP connection's Authorization header. An error is JSON with",
+  'error and code. After hub_unreachable or unavailable, applying the same document again is safe.',
 ].join(' ');
 
 // A tool result that refuses or fails, in one sentence.
@@ -167,8 +184,8 @@ const answered = (result: Record<string, unknown>): CallToolResult => ({
 
 // The Hub's refusal of a change, or its failure, as the operator API words it,
 // with what it says of the settings in the way.
-const changeRefusal = ({ code, error, problems, storedVersion }: Body) =>
-  refusal(JSON.stringify({ code, error, problems, storedVersion }));
+const changeRefusal = ({ code, error, locked, problems, storedVersion }: Body) =>
+  refusal(JSON.stringify({ code, error, locked, problems, storedVersion }));
 
 type McpInput = {
   callHub: CallHub;
@@ -497,6 +514,29 @@ const server = (
       return change(
         { body, method: 'PUT', path: '/condition-limits' },
         ConditionLimitsChangedSchema,
+      );
+    },
+  );
+  mcp.registerTool(
+    'apply_configuration_document',
+    {
+      // It replaces and locks settings. A repeat changes nothing.
+      annotations: {
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+        readOnlyHint: false,
+      },
+      description: APPLY_DOCUMENT_DESCRIPTION,
+      inputSchema: ConfigurationDocumentSchema,
+      outputSchema: DocumentAppliedSchema,
+      title: 'Apply a configuration document',
+    },
+    (document) => {
+      const body = { bytes: JSON.stringify(document), type: 'application/json' };
+      return change(
+        { body, method: 'PUT', path: '/configuration-document' },
+        DocumentAppliedSchema,
       );
     },
   );

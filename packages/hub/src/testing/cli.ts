@@ -47,7 +47,8 @@ export const invoke = async (
     env?: Record<string, string>;
     configuredPriceSource?: boolean;
     stop?: AbortSignal;
-    terminal?: MockTerminal | undefined;
+    // With `keys`, what an operator types at it.
+    terminal?: (MockTerminal & { keys?: readonly string[] }) | undefined;
     whileServing?: (hub: URL) => Promise<void>;
   } = {},
 ) => {

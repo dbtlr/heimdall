@@ -28,6 +28,7 @@ Reading needs no client.
    | **Issue and withdraw Pairing codes** | `pairing_codes` | Issue and withdraw Pairing codes for any System. Whoever holds a code can report as its System. |
    | **Unpair Systems** | `unpair` | Unpair any System, which cuts its Collector off and keeps its history |
    | **Change Condition limits** | `condition_limits` | Change the limits the Hub judges Conditions by, for the fleet and for any System. Loose limits can keep an alert from being raised. |
+   | **Apply a configuration document** | `configuration_document` | Set and **lock** any Hub setting that a document can name, under this client’s name. It needs none of the other grants. |
 
 5. Select **Save grants**. Nothing changes until **Grants saved** shows. A save changes only the boxes you changed, so it keeps what another device set meanwhile.
 
@@ -196,6 +197,10 @@ A provisioner with the `condition_limits` grant can set the limits a System is j
 
 The code `stale_version` means that somebody changed a limit after step 1. Read again and check that your change still makes sense. For `invalid_settings`, `problems` names the System and the two limits that conflict. In both cases nothing changed. See the [Condition limits endpoint](../reference/http.md#condition-limits-endpoint).
 
+## Apply a configuration document
+
+To set several limits at once, give starting values, or lock limits against other changes, grant the provisioner `configuration_document` and [apply Hub settings](provision.md#apply-hub-settings). A limit that another manager locked answers `locked`, whichever grants the client has.
+
 ## Replace a token
 
 Replace a token that may have leaked, or on your own schedule. The client keeps its name and grants. **The old token stops working at once**, so the program cannot make changes until it has the new one. Its reads continue.
@@ -215,7 +220,7 @@ To change tokens without a gap, create a second client under another name with t
 
 ## Revoke a client
 
-Revoking ends the token at once and frees the name. **It cannot be undone.** Under **More › Access**, select the client, then **Revoke client**. Check the name and confirm with **Revoke client**. If you cannot use an approved device, [revoke it on the Hub’s System](../hosting/approve-devices.md#revoke-a-client).
+Revoking ends the token at once and frees the name. **It cannot be undone.** Hub settings that the client locked stay locked until someone [releases them](../hub/README.md#release-a-managed-limit). A client you create later with the same name holds those locks again. Under **More › Access**, select the client, then **Revoke client**. Check the name and confirm with **Revoke client**. If you cannot use an approved device, [revoke it on the Hub’s System](../hosting/approve-devices.md#revoke-a-client).
 
 A change that the Hub was already making finishes first. The Hub refuses the client’s next one. A Pairing code it issued still works until it is used or expires. Withdraw any that waits under **Collectors**. Then check **Recent changes** for each System it issued a code for, and unpair any you did not pair yourself.
 

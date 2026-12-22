@@ -43,7 +43,7 @@ TOML places each key under the most recent table heading. Top-level settings suc
 
 ## Condition settings
 
-Condition limits are [Hub settings](../glossary.md#hub-settings). The Hub keeps them in its database and applies a change while it runs. [Change them](../hub/README.md) with `heimdall-hub settings set`, the [operator API](http.md#condition-limits-endpoint), or an agent.
+Condition limits are [Hub settings](../glossary.md#hub-settings). The Hub keeps them in its database and applies a change while it runs. [Change them](../hub/README.md) with `heimdall-hub settings set`, the [operator API](http.md#condition-limits-endpoint), a [configuration document](#configuration-document), or an agent.
 
 A limit is named by its kind and field, such as `disk.alert`. The fleet default applies to every System. A System can set any field for itself and inherits the others. A field that nobody set has its built-in default from the tables below. The Hub validates the whole result, for the fleet and every System, before it stores a change.
 
@@ -51,7 +51,7 @@ A limit is named by its kind and field, such as `disk.alert`. The fleet default 
 
 The Hub reads the values of `[conditions]` once. It imports them at its first start on a version that stores limits, so an upgrade changes no limit. If a `settings` command runs before that start and finds the section, the command imports them instead. After the import, the section has no effect.
 
-The Hub can have the section in a file that a command did not read. Before the import, a command that finds no section therefore leaves the import to the Hub. `settings show` and `settings export` say that nothing is stored yet, and `settings set` refuses. Start the Hub once, or name its file with `--config`.
+The Hub can have the section in a file that a command did not read. Before the import, a command that finds no section therefore leaves the import to the Hub. `settings show` and `settings export` say that nothing is stored yet, and `settings set` and `settings apply` refuse. Start the Hub once, or name its file with `--config`.
 
 | In `hub.toml` after the import | What the Hub does |
 | --- | --- |
@@ -80,6 +80,40 @@ These commands use the database setting and work while the Hub is stopped.
 | `heimdall-hub settings export` | Prints the stored limits as `[conditions]` tables on standard output |
 | `heimdall-hub settings set <limit> <value>` | Stores one limit for the fleet, or for one System with `--system <name>` |
 | `heimdall-hub settings set <limit> --clear` | Clears it, so a System inherits again and the fleet default is the built-in one |
+| `heimdall-hub settings apply <file> --manager <name>` | Applies a [configuration document](#configuration-document) under that name |
+| `heimdall-hub settings release <limit>` | Ends a manager’s lock on one limit, after a confirmation. `--system <name>` names one System’s own limit, and `--yes` skips the question. |
+
+`settings set` and `settings release` exit with 1 and change nothing if the stored limits do not allow the change. Without a terminal, `settings release` needs `--yes`.
+
+### Configuration document
+
+A configuration document holds up to two parts, `initial` and `managed`. It needs at least one. [Apply Hub settings](../integrations/provision.md#apply-hub-settings) shows how to use it.
+
+| Table | Sets |
+| --- | --- |
+| `[initial.conditions.<kind>]` | Starting values of the fleet default |
+| `[initial.conditions.systems.<name>.<kind>]` | Starting values of one System |
+| `[managed.conditions.<kind>]` | Locked values of the fleet default |
+| `[managed.conditions.systems.<name>.<kind>]` | Locked values of one System |
+
+`conditions` takes the same kinds and [fields](#limits-and-their-defaults) as the section in `hub.toml`. To turn `settings export` output into a document, put `initial.` or `managed.` before `conditions` in each table name.
+
+- `settings apply` reads a file as JSON if its name ends in `.json`, and as TOML otherwise. The [operator API](http.md#configuration-document-endpoint) takes the same structure as JSON.
+- A limit can be in one part only. An unknown key or a value that is not a number refuses the document.
+- A document cannot clear a limit. Leave it out instead.
+- An empty managed part, `[managed]`, locks nothing and releases everything the manager held. So does a document without that part.
+- The manager’s name has 1 to 40 characters. Names that differ only in case are one manager, as for clients.
+
+| Stored now | An initial value | A managed value |
+| --- | --- | --- |
+| Nothing | Applies | Applies and locks |
+| This manager’s own initial value, not edited | Applies | Applies and locks |
+| Another manager’s initial value | Leaves it | Applies and locks |
+| An edit, a cleared limit, or an imported value | Leaves it | Applies and locks |
+| A value this manager locked | Releases it. The value stays unless it is still this manager’s unedited initial value. | Applies |
+| A value another manager locked | Leaves it | Refuses the whole document |
+
+The Hub validates the limits that would result, for the fleet and every System, as for any other change. The [`[conditions]` import](#where-conditions-in-hubtoml-applies) comes before the first document. If the Hub never started and `settings apply` finds no `[conditions]` section, it stops and asks you to start the Hub once.
 
 ### Run an older Hub again
 

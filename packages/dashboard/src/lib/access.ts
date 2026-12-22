@@ -52,6 +52,11 @@ export const GRANT_WORDS: Record<ClientGrant, { does: string; hint: string; labe
     hint: 'For the fleet and for each System.',
     label: 'Change Condition limits',
   },
+  configuration_document: {
+    does: 'apply a configuration document',
+    hint: 'Sets and locks Hub settings under this client’s name.',
+    label: 'Apply a configuration document',
+  },
   delivery_test: {
     does: 'test alert delivery',
     hint: 'Send a low-priority test message to the active channel.',
@@ -126,6 +131,7 @@ const textIn = (value: unknown, key: string): string | undefined => {
 
 // What each operation did, by the names the Hub recorded.
 const DID: Record<string, (name: string, change: AccessChange) => string> = {
+  apply_configuration_document: (name) => `Configuration document of ${name} applied`,
   approve_device: (name) => `Device ${name} approved`,
   change_condition_limits: (_, { detail }) => {
     const edits = Array.isArray(detail?.edits) ? detail.edits.length : 0;
@@ -136,6 +142,8 @@ const DID: Record<string, (name: string, change: AccessChange) => string> = {
   issue_approval_code: () => 'Approval code issued',
   issue_pairing_code: (name, { detail }) =>
     `Pairing code issued for ${name}${detail?.replaced ? ', replacing the one waiting' : ''}`,
+  release_setting: (_, { detail }) =>
+    `${textIn(detail, 'field') ?? 'A setting'} for ${textIn(detail, 'system') ?? 'the fleet'} released from ${textIn(detail, 'manager') ?? 'its manager'}`,
   rename_device: (name, { detail }) =>
     `Device ${textIn(detail, 'previousName') ?? ''} renamed to ${name}`,
   replace_client_token: (name) => `Token of client ${name} replaced`,
@@ -167,11 +175,13 @@ const DID: Record<string, (name: string, change: AccessChange) => string> = {
 
 // The same operations as something a caller tried, after "tried to".
 const TRIED: Record<string, string> = {
+  apply_configuration_document: 'apply a configuration document',
   change_condition_limits: 'change Condition limits',
   clear_silence: 'clear a silence',
   create_client: 'add a client',
   issue_approval_code: 'issue an approval code',
   issue_pairing_code: 'issue a Pairing code',
+  release_setting: 'release a managed setting',
   rename_device: 'rename a device',
   replace_client_token: 'replace a client’s token',
   revoke_client: 'revoke a client',

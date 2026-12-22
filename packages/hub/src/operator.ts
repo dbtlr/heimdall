@@ -1,10 +1,12 @@
 import {
   ChangeConditionLimitsInputSchema,
   ClientGrantSchema,
+  ConfigurationDocumentSchema,
   IssuePairingCodeInputSchema,
   MAX_OPERATOR_BYTES,
   OPERATOR_ID,
   OPERATOR_PATH,
+  ReleaseSettingInputSchema,
 } from '@heimdall/schema';
 import type {
   ChangeRecord,
@@ -30,7 +32,7 @@ import {
   revokeDevice,
   withdrawApprovalCode,
 } from './approvals.ts';
-import { mayPerform } from './authority.ts';
+import { CLIENTS_ONLY, mayPerform } from './authority.ts';
 import type { Caller } from './authority.ts';
 import { recordRefusal } from './change-records.ts';
 import type { OperationName } from './change-records.ts';
@@ -52,12 +54,13 @@ import {
   startDeliveryTest,
 } from './delivery-test.ts';
 import { failureCap } from './failure-cap.ts';
+import { documentLimits } from './limit-settings.ts';
 import { endPairing, issueCode, showCode, withdrawCode } from './pairing.ts';
 import { bearerToken, parseJson } from './request.ts';
 import { clearSilence, lockDelivery, setSilence } from './silences.ts';
 import type { SetSilence } from './silences.ts';
-import { changeSettings } from './stored-settings.ts';
-import type { RunningSettingsOf } from './stored-settings.ts';
+import { applyDocument, changeSettings, releaseSetting } from './stored-settings.ts';
+import type { DocumentChange, RunningSettingsOf, SettingsChange } from './stored-settings.ts';
 
 // The operator API: who may change Hub state, decided here alone
 // (docs/reference/http.md#operator-api).
@@ -74,6 +77,7 @@ const STATUS: Record<OperatorErrorCode, number> = {
   invalid_name: 400,
   invalid_request: 400,
   invalid_settings: 400,
+  locked: 409,
   name_taken: 409,
   not_found: 404,
   stale_version: 409,
@@ -84,6 +88,11 @@ const STATUS: Record<OperatorErrorCode, number> = {
 };
 
 const FORBIDDEN: Refusal = { code: 'forbidden', error: 'This caller cannot make that change.' };
+const FORBIDDEN_TO_DEVICES: Refusal = {
+  code: 'forbidden',
+  error:
+    'An approved device cannot apply a configuration document. Use a client with that grant, or heimdall-hub settings apply.',
+};
 const INVALID_CODE: Refusal = { code: 'invalid_code', error: 'Invalid or expired approval code.' };
 const INVALID_REQUEST: Refusal = {
   code: 'invalid_request',
@@ -233,6 +242,39 @@ const takingNothing =
   (run: Run): Operation['read'] =>
   async (request) =>
     (await readCapped(request, MAX_OPERATOR_BYTES)) === '' ? run : undefined;
+
+// The refusal that stands for a change to settings that stored nothing.
+const settingsRefusal = (
+  result: Exclude<DocumentChange | SettingsChange, { kind: 'stored' }>,
+): Outcome => {
+  switch (result.kind) {
+    case 'stale': {
+      return refused({ ...STALE, fields: { storedVersion: result.version } });
+    }
+    case 'locked': {
+      const { locked, reason } = result;
+      return refused({ code: 'locked', error: reason, fields: { locked } });
+    }
+    default: {
+      const { problems, reason } = result;
+      return refused({ code: 'invalid_settings', error: reason, fields: { problems } });
+    }
+  }
+};
+
+// Has the running Hub take up the stored `version` before the answer, whose
+// fields say whether it did.
+const activating = (
+  limits: RunningSettingsOf<ConditionLimits>,
+  { change, version }: { change: ChangeRecord | null; version: number },
+  fields: (state: ConditionLimitsChanged['conditionLimits']) => Record<string, unknown>,
+): Outcome => ({
+  finish: async () => {
+    await limits.refresh();
+    return { change, fields: fields({ ...limits.stateOf(version), version }) };
+  },
+  kind: 'unfinished',
+});
 
 // `id` as the database can look it up. Nothing has id 0, so one it cannot hold
 // finds nothing.
@@ -488,25 +530,57 @@ const OPERATIONS: readonly Operation[] = [
             readVersion,
             section: limits.section,
           });
-          if (result.kind === 'stale') {
-            return refused({ ...STALE, fields: { storedVersion: result.version } });
-          }
-          if (result.kind === 'invalid') {
-            const { problems, reason } = result;
-            return refused({ code: 'invalid_settings', error: reason, fields: { problems } });
-          }
-          return {
-            finish: async () => {
-              await limits.refresh();
-              const { change, version } = result;
-              const conditionLimits: ConditionLimitsChanged['conditionLimits'] = {
-                ...limits.stateOf(version),
-                version,
-              };
-              return { change, fields: { conditionLimits } };
-            },
-            kind: 'unfinished',
-          };
+          return result.kind === 'stored'
+            ? activating(limits, result, (conditionLimits) => ({ conditionLimits }))
+            : settingsRefusal(result);
+        },
+    ),
+  },
+  {
+    grant: CLIENTS_ONLY,
+    lock: limitRowWaits,
+    method: 'PUT',
+    name: 'apply_configuration_document',
+    path: /^\/configuration-document$/u,
+    read: taking(ConfigurationDocumentSchema, (document) => async (tx, { actor, limits, now }) => {
+      const manager = actor.name;
+      const result = await applyDocument(tx, limits.area, {
+        actor,
+        document: documentLimits(document),
+        manager,
+        now,
+        section: limits.section,
+      });
+      if (result.kind !== 'stored') {
+        return settingsRefusal(result);
+      }
+      const { released, settings } = result;
+      return activating(limits, result, (state) => ({
+        conditions: { ...state, released, settings },
+        manager,
+      }));
+    }),
+  },
+  {
+    grant: null,
+    lock: limitRowWaits,
+    method: 'POST',
+    name: 'release_setting',
+    path: /^\/setting-releases$/u,
+    read: taking(
+      ReleaseSettingInputSchema,
+      ({ field, system, version: readVersion }) =>
+        async (tx, { actor, limits, now }) => {
+          const result = await releaseSetting(tx, limits.area, {
+            actor,
+            field,
+            now,
+            readVersion,
+            system,
+          });
+          return result.kind === 'stored'
+            ? activating(limits, result, (conditions) => ({ conditions }))
+            : settingsRefusal(result);
         },
     ),
   },
@@ -517,7 +591,10 @@ const denial = (caller: Caller | undefined, { grant }: Operation): Refusal | und
   if (caller === undefined) {
     return UNAUTHORIZED;
   }
-  return mayPerform(caller, grant) ? undefined : FORBIDDEN;
+  if (mayPerform(caller, grant)) {
+    return undefined;
+  }
+  return caller.actor.kind === 'device' ? FORBIDDEN_TO_DEVICES : FORBIDDEN;
 };
 
 // The caller `token` names, held until `tx` ends: an approved device or a

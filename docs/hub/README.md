@@ -10,7 +10,7 @@ The Hub stores these limits in its database and applies a change while it runs. 
 | --- | --- |
 | The Hub’s System | `heimdall-hub settings set`, as below |
 | A coding agent | [Grant it `condition_limits`](../integrations/agents.md#change-condition-limits) and ask it |
-| A provisioner | Call the [Condition limits endpoint](../reference/http.md#condition-limits-endpoint) |
+| A provisioner | [Apply a configuration document](../integrations/provision.md#apply-hub-settings) |
 
 **Editing `[conditions]` in `hub.toml` has no effect** once the Hub has [imported it](../reference/configuration.md#where-conditions-in-hubtoml-applies).
 
@@ -50,6 +50,31 @@ The laptop inherits the fleet’s note level and recovery margin. At 95% used, t
 The gap between adjacent levels must exceed `hysteresis`, the recovery margin. That is why the alert goes up first. A warning of 85 beside an alert of 90 and a margin of 5 is refused, and nothing changes. The Hub checks a new fleet default against every System’s own limits too, and the refusal names the System in conflict. To change several limits in one step, use the operator API or an agent.
 
 To let the laptop inherit a limit again, clear it with `heimdall-hub settings set disk.alert --clear --system laptop-1`.
+
+## Release a managed limit
+
+A provisioner can lock a limit. `heimdall-hub settings show` then says **managed by** and the provisioner’s name, and `settings set` refuses to change it. Change the limit in that provisioner’s configuration document if you can.
+
+To change it yourself, release the lock first. **If the provisioner’s next document still manages the limit, that document sets it and locks it again.** Take the limit out of the document too.
+
+1. On the Hub’s System, release the limit. For a System’s own limit, add `--system` and its name.
+
+   ```sh
+   heimdall-hub settings release cpu.percent
+   ```
+
+2. Read which manager holds the limit, then answer `y`. A script uses `--yes` instead.
+
+   **Expected output**, without the question
+
+   ```text
+   cpu.percent for the fleet default = 85 is managed by deploy-agent.
+   Releasing it lets others change it again. It keeps its value and its origin.
+   If the next configuration document of deploy-agent still manages it, that document locks it again.
+   Released cpu.percent for the fleet default from deploy-agent.
+   ```
+
+3. Set the value you want with `heimdall-hub settings set`.
 
 ## Choose the right measurement
 

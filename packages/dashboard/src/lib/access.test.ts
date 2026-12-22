@@ -79,6 +79,11 @@ test.each([
     { edits: [{ field: 'disk.alert', previous: 90, system: null, value: 92 }], version: 2 },
     '1 Condition limit changed',
   ],
+  [
+    'release_setting',
+    { field: 'disk.alert', manager: 'fleet-1', system: null, version: 3 },
+    'disk.alert for the fleet released from fleet-1',
+  ],
   ['paint_system', null, 'paint system: server-1'],
 ] as const)('%s with %j reads "%s"', (operation, detail, text) => {
   expect(changeWords(change({ detail: detail as AccessChange['detail'], operation }))).toEqual({
