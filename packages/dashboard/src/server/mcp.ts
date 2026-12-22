@@ -15,6 +15,9 @@ import {
   HubStatisticsDailyReadSchema,
   HubStatisticsQuerySchema,
   HubStatisticsReadSchema,
+  IssuePairingCodeInputSchema,
+  PairingCodeIssuedSchema,
+  PairingCodeWithdrawnSchema,
   SessionCostsQuerySchema,
   SessionCostsReadSchema,
   SetSilenceInputSchema,
@@ -27,6 +30,7 @@ import {
   SystemVitalsQuerySchema,
   SystemVitalsReadSchema,
   TestDeliveryInputSchema,
+  WithdrawPairingCodeInputSchema,
 } from '@heimdall/schema';
 import {
   createMcpHandler,
@@ -75,7 +79,7 @@ const COLLECTORS_DESCRIPTION = [
   'than the recording), its last accepted Report and Last seen, which a rejected Report or a transcript',
   'upload also moves, Collector version and platform, clock offset, transcripts waiting, the Hub’s',
   'Stale System and Reports rejected Conditions, and whether sleep is inferred. A code is named by its',
-  'System and expiry, never its value. Read-only. At most 100 Systems and 100 codes, counting what was',
+  'System, expiry and id, never its value. Read-only. At most 100 Systems and 100 codes, counting what was',
   'omitted; pass system to narrow, where the same caps apply.',
 ].join(' ');
 
@@ -102,6 +106,24 @@ const TEST_DELIVERY_DESCRIPTION = [
   "Needs a client token with the delivery_test grant in the MCP connection's Authorization header.",
   'Any other error is JSON with error and code. After hub_unreachable or unavailable the message may',
   'have been sent.',
+].join(' ');
+
+const ISSUE_PAIRING_CODE_DESCRIPTION = [
+  'Issue a Pairing code that connects one System’s Collector to the Hub. The answer is a credential,',
+  'shown this once: hand pairingCode.code to the operator of that System only, or run',
+  'heimdall-collector pair <code> there yourself, and store it nowhere. It works once, for 10 minutes.',
+  'It replaces any code the System has waiting, whoever issued it. If paired is true, the existing',
+  'Collector keeps reporting until the code is redeemed, and then its token stops working. Needs a',
+  "client token with the pairing_codes grant in the MCP connection's Authorization header. An error is",
+  'JSON with error and code. If the answer is lost, issue another; the lost code then never works.',
+].join(' ');
+
+const WITHDRAW_PAIRING_CODE_DESCRIPTION = [
+  'Withdraw one waiting Pairing code by its id, from collectors or from issue_pairing_code. The',
+  "System's current token keeps working, and no newer code is touched. A null change means that the",
+  'code had expired, or was withdrawn or replaced. The error conflict means that it was already used,',
+  'so only unpairing the System ends the token it gave. Needs a client token with the pairing_codes',
+  "grant in the MCP connection's Authorization header. An error is JSON with error and code.",
 ].join(' ');
 
 // A tool result that refuses or fails, in one sentence.
@@ -372,6 +394,43 @@ const server = (
       const body = { bytes: '{}', type: 'application/json' };
       return change({ body, method: 'POST', path: '/delivery-tests' }, DeliveryTestedSchema);
     },
+  );
+  mcp.registerTool(
+    'issue_pairing_code',
+    {
+      // It replaces a waiting code, and a repeat issues another.
+      annotations: {
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+        readOnlyHint: false,
+      },
+      description: ISSUE_PAIRING_CODE_DESCRIPTION,
+      inputSchema: IssuePairingCodeInputSchema,
+      outputSchema: PairingCodeIssuedSchema,
+      title: 'Issue a Pairing code',
+    },
+    ({ system }) => {
+      const body = { bytes: JSON.stringify({ system }), type: 'application/json' };
+      return change({ body, method: 'POST', path: '/pairing-codes' }, PairingCodeIssuedSchema);
+    },
+  );
+  mcp.registerTool(
+    'withdraw_pairing_code',
+    {
+      annotations: {
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+        readOnlyHint: false,
+      },
+      description: WITHDRAW_PAIRING_CODE_DESCRIPTION,
+      inputSchema: WithdrawPairingCodeInputSchema,
+      outputSchema: PairingCodeWithdrawnSchema,
+      title: 'Withdraw a Pairing code',
+    },
+    ({ id }) =>
+      change({ method: 'DELETE', path: `/pairing-codes/${id}` }, PairingCodeWithdrawnSchema),
   );
   return mcp;
 };

@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 
 import { approveDevice, issueApproval, NOW, startHub } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
+import { PairingCodeIssuedSchema } from '@heimdall/schema';
 
 import { hubCaller } from './hub-call.ts';
 import { operatorHandler } from './operator.ts';
@@ -296,4 +297,21 @@ test('an approved browser sets a silence and clears it, and one that is not appr
   const silence = body.silence as { id: string };
   const cleared = await d.send(['DELETE', `/silences/${silence.id}`], { cookie });
   expect(cleared.body.change).toMatchObject({ operation: 'clear_silence' });
+});
+
+test('an approved browser issues a Pairing code and withdraws it, and one that is not approved gets none', async () => {
+  await using h = await startHub();
+  await using d = inFrontOf(h);
+  const { token } = await approveDevice(h, 'iPhone');
+  const cookie = `${SECURE}=${token}`;
+  const body = { system: 'nas-1' };
+
+  expect((await d.send(['POST', '/pairing-codes'], { body })).body.code).toBe('unauthorized');
+  const issued = await d.send(['POST', '/pairing-codes'], { body, cookie });
+  expect(issued.response.headers.get('cache-control')).toBe('no-store');
+  const { pairingCode } = PairingCodeIssuedSchema.parse(issued.body);
+  const path = `/pairing-codes/${pairingCode.id}`;
+  const withdrawn = await d.send(['DELETE', path], { cookie });
+  expect(withdrawn.body.change).toMatchObject({ operation: 'withdraw_pairing_code' });
+  expect(d.errors).toEqual([]);
 });

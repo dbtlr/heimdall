@@ -29,6 +29,7 @@ type Row = {
   spool_bytes: string | null;
   spool_oldest_at: Date | null;
   replacement_expires_at: Date | null;
+  replacement_id: string | null;
 };
 
 type ConditionRow = {
@@ -71,7 +72,7 @@ const conditionOf = (row: ConditionRow | undefined): CollectorCondition | undefi
 // Every paired System and every unpaired one with history, its pairing, its
 // Collector's latest facts, and the Hub's open stale and rejection
 // Conditions, with the Pairing codes waiting for Systems that hold no token.
-// Only a code's System and expiry are selected, never its digest, nor a
+// Only a code's id, System and expiry are selected, never its digest, nor a
 // token's. Read inside a snapshot, as readCollectors does.
 export const readCollectorsSnapshot = async (sql: SQL, now: number): Promise<CollectorsRead> => {
   const at = new Date(now);
@@ -80,7 +81,8 @@ export const readCollectorsSnapshot = async (sql: SQL, now: number): Promise<Col
       p.first_report_unknown, s.last_report_at, s.last_seen_at, s.collector_version,
       s.collector_platform, s.collector_arch, s.clock_offset_ms::float8 AS clock_offset_ms,
       s.clock_offset_at, s.sleeps,
-      t.spool_bytes::text, t.spool_oldest_at, c.expires_at AS replacement_expires_at
+      t.spool_bytes::text, t.spool_oldest_at, c.expires_at AS replacement_expires_at,
+      c.id::text AS replacement_id
     FROM paired_systems p
     FULL JOIN systems s ON s.name = p.system
     LEFT JOIN transcript_sources t ON t.system = coalesce(p.system, s.name)
@@ -89,8 +91,8 @@ export const readCollectorsSnapshot = async (sql: SQL, now: number): Promise<Col
   const conditions: ConditionRow[] = await sql`
     SELECT id::text, system, kind, level, raised_at, latest_at, latest_reason FROM conditions
     WHERE cleared_at IS NULL AND kind IN ('system_stale', 'reports_rejected') AND subject = ''`;
-  const codes: { system: string; expires_at: Date }[] = await sql`
-    SELECT c.system, c.expires_at FROM pairing_codes c
+  const codes: { id: string; system: string; expires_at: Date }[] = await sql`
+    SELECT c.id::text, c.system, c.expires_at FROM pairing_codes c
     WHERE c.expires_at > ${at}
       AND NOT EXISTS (SELECT 1 FROM paired_systems p WHERE p.system = c.system)
     ORDER BY c.expires_at, c.system`;
@@ -108,6 +110,7 @@ export const readCollectorsSnapshot = async (sql: SQL, now: number): Promise<Col
     platform: row.collector_platform ?? undefined,
     rejected: row.paired_at === null ? undefined : open(row.name, 'reports_rejected'),
     replacementExpiresAt: ms(row.replacement_expires_at),
+    replacementId: row.replacement_id ?? undefined,
     sleeps: row.sleeps === true,
     spool:
       row.spool_bytes === null
@@ -118,7 +121,11 @@ export const readCollectorsSnapshot = async (sql: SQL, now: number): Promise<Col
   }));
   return {
     collectors,
-    newSystemCodes: codes.map((c) => ({ expiresAt: c.expires_at.getTime(), system: c.system })),
+    newSystemCodes: codes.map((c) => ({
+      expiresAt: c.expires_at.getTime(),
+      id: c.id,
+      system: c.system,
+    })),
     now,
   };
 };

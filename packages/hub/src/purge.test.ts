@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 
 import type { SQL } from 'bun';
 
-import { issueCode } from './pairing.ts';
 import { configArgs, hubConfig, invoke } from './testing/cli.ts';
+import { issueCode } from './testing/hub.ts';
 import { migratedDatabase, plainRows } from './testing/postgres.ts';
 import { storeToken } from './tokens.ts';
 

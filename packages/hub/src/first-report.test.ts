@@ -1,10 +1,17 @@
 import { expect, test } from 'bun:test';
 
-import type { SQL } from 'bun';
-
 import { migrate, MIGRATIONS } from './migrations.ts';
 import { storeReport } from './store.ts';
-import { issue, NOW, openGeneration, push, redeem, report, startHub } from './testing/hub.ts';
+import {
+  issue,
+  lockWaits,
+  NOW,
+  openGeneration,
+  push,
+  redeem,
+  report,
+  startHub,
+} from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 import { testDatabase } from './testing/postgres.ts';
 import { digest } from './tokens.ts';
@@ -156,26 +163,6 @@ test('a pairing whose first Report an older Hub accepted has an unknown first Re
     });
   }
 });
-
-// Resolves once `count` sessions wait for a lock.
-const lockWaits = async (sql: SQL, count: number) => {
-  const deadline = Date.now() + 5000;
-  for (;;) {
-    // oxlint-disable-next-line no-await-in-loop -- polls until the sessions block.
-    const [row]: { n: number }[] = await sql`
-      SELECT count(*)::int AS n FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock'
-    `;
-    if ((row?.n ?? 0) >= count) {
-      return;
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`Fewer than ${String(count)} sessions wait for a lock.`);
-    }
-    // oxlint-disable-next-line no-await-in-loop -- polls until the sessions block.
-    await Bun.sleep(10);
-  }
-};
 
 test('a Report under the old token is not the first accepted Report of the pairing that replaced it', async () => {
   await using h = await startHub();

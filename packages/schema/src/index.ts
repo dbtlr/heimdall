@@ -297,6 +297,7 @@ export {
   ClearSilenceInputSchema,
   ClientGrantSchema,
   DeliveryTestedSchema,
+  IssuePairingCodeInputSchema,
   MAX_OPERATOR_BYTES,
   OPERATOR_ID,
   OPERATOR_PATH,
@@ -304,12 +305,15 @@ export {
   OperatorErrorCodeSchema,
   OperatorSelfSchema,
   OperatorSilenceSchema,
+  PairingCodeIssuedSchema,
+  PairingCodeWithdrawnSchema,
   readDisplayName,
   SetSilenceInputSchema,
   SilenceClearedSchema,
   SilenceSetSchema,
   SilenceSetterSchema,
   TestDeliveryInputSchema,
+  WithdrawPairingCodeInputSchema,
 } from './operator.ts';
 export type {
   ChangeRecord,
@@ -319,5 +323,6 @@ export type {
   OperatorErrorCode,
   OperatorSelf,
   OperatorSilence,
+  PairingCodeIssued,
   SilenceSetter,
 } from './operator.ts';

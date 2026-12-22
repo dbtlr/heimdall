@@ -30,7 +30,7 @@ For a remote Hub, replace `hub.example` with its private network name. The Hub l
    heimdall-hub pair laptop-1
    ```
 
-   The Hub prints an expiry time and a command that starts with `heimdall-collector pair`.
+   The Hub prints an expiry time and a command that starts with `heimdall-collector pair`. Other ways to [issue a code](#issue-a-code-without-the-hubs-command-line) give you the code without the command.
 
 2. **On the new System**, run the command that the Hub printed. The code works once and expires after 10 minutes.
 
@@ -54,6 +54,39 @@ For a remote Hub, replace `hub.example` with its private network name. The Hub l
 3. Check that the latest CPU and memory readings are newer than the time you started the Collector.
 
 **Last seen** tells you when the Hub heard from the System. Even a rejected Report can update that time.
+
+## Issue a code without the Hub’s command line
+
+The code is a credential. **Whoever redeems it reports as that System.** The Hub shows it once, so hand it over directly and do not store it.
+
+| From | How |
+| --- | --- |
+| An [approved browser](../hosting/approve-devices.md) | On **Collectors**. These controls ship in the same release as the endpoints below. |
+| A coding agent | [Grant it `pairing_codes`](../integrations/agents.md#issue-a-pairing-code) and ask it for a code |
+| A provisioner | Call the [Pairing code endpoints](../reference/http.md#pairing-code-endpoints) |
+
+On the new System, run `heimdall-collector pair` with the code.
+
+A System has one waiting code at most. A new code replaces the one that is waiting, whoever issued it.
+
+## Withdraw a code
+
+If you issued a code by mistake or it reached the wrong person, withdraw it before it is redeemed. A System that is already paired keeps its token and keeps reporting.
+
+**On the Hub’s System**, name the System.
+
+```sh
+heimdall-hub pair laptop-1 --withdraw
+```
+
+Expected output for a System that is already paired
+
+```text
+Withdrew the Pairing code for laptop-1.
+laptop-1 stays paired. Its token still works.
+```
+
+If the output says that `laptop-1 has no Pairing code waiting`, the code expired, was withdrawn, or was already used. Check **Paired** for the System on **Collectors**. If the wrong Collector used the code, [unpair the System](../hosting/maintenance.md#retire-a-system) and pair it again. Unpairing also ends the System’s silence and keeps its history.
 
 ## Troubleshoot pairing and missing readings
 

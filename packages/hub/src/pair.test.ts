@@ -1,8 +1,17 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 
-import { issueCode, unpair } from './pairing.ts';
-import { issue, listSystems, NOW, push, redeem, report, startHub } from './testing/hub.ts';
+import { unpair } from './pairing.ts';
+import {
+  issue,
+  issueCode,
+  listSystems,
+  NOW,
+  push,
+  redeem,
+  report,
+  startHub,
+} from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 
 const MINUTE = 60_000;

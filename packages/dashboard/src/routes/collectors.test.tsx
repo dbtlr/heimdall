@@ -30,6 +30,7 @@ const row = (name: string, over: Partial<CollectorRow> = {}): CollectorRow => ({
   platform: 'linux',
   rejected: undefined,
   replacementExpiresAt: undefined,
+  replacementId: undefined,
   sleeps: false,
   spool: { bytes: 0, oldestAt: undefined },
   stale: undefined,
@@ -54,6 +55,7 @@ const DATA: CollectorsRead = {
   ],
   newSystemCodes: ['nas-1', 'laptop-2', 'server-3', 'media-2'].map((system, i) => ({
     expiresAt: NOW + (9 - i) * MINUTE,
+    id: String(i + 1),
     system,
   })),
   now: NOW,

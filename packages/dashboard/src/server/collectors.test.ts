@@ -27,17 +27,19 @@ const stateOf = async (h: Hub, system: string, now: number) => {
   return row === undefined ? undefined : collectorState(row, now);
 };
 
-test('every Pairing code is listed by System and expiry, a replacement stays with its System, and no code or token is read', async () => {
+test('every Pairing code is listed by System, expiry and id, a replacement stays with its System, and no code or token is read', async () => {
   await using h = await startHub();
   h.clock.now = NOW + MINUTE;
   await push(h.hub, report('server-1', [NOW]), { token: 'server-token' });
 
   const issuedAt = NOW + 2 * MINUTE;
   const secrets: string[] = ['server-token', 'laptop-token'];
+  const ids = new Map<string, string>();
   for (const [i, system] of ['server-1', 'nas-1', 'laptop-2', 'server-3', 'media-2'].entries()) {
     // oxlint-disable-next-line no-await-in-loop -- issued one after another.
-    const { code } = await issueCode(h.db.sql, { now: issuedAt - i * MINUTE, system });
+    const { code, id } = await issueCode(h.db.sql, { now: issuedAt - i * MINUTE, system });
     secrets.push(code);
+    ids.set(system, id);
   }
   // A code past its expiry is not waiting.
   await issueCode(h.db.sql, { now: NOW - 20 * MINUTE, system: 'gone-1' });
@@ -51,6 +53,10 @@ test('every Pairing code is listed by System and expiry, a replacement stays wit
   ]);
   const server = read.collectors.find((r) => r.name === 'server-1');
   expect(server?.replacementExpiresAt).toBe(issuedAt + 10 * MINUTE);
+  expect(server?.replacementId).toBe(ids.get('server-1'));
+  expect(read.newSystemCodes.map(({ id }) => id)).toEqual(
+    ['media-2', 'server-3', 'laptop-2', 'nas-1'].map((system) => ids.get(system) ?? ''),
+  );
   expect(server?.firstReport).toEqual({ at: NOW + MINUTE, kind: 'at' });
   expect(collectorState(server!, NOW + 2 * MINUTE)).toBe('reporting');
 

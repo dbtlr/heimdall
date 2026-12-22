@@ -6,7 +6,7 @@ description: "Give an agent or provisioner its own token, grant it specific chan
 
 A **client** is one program that identifies itself to the Hub with its own token, such as a coding agent or a provisioner. A new client can only read. You grant it each kind of change separately, and you can revoke it without affecting any other client.
 
-Reading needs no client. **Only the `silence` and `delivery_test` grants have an effect today.** You can already set the other two, and each takes effect when a Hub version adds its changes.
+Reading needs no client. **The `unpair` grant has no effect today.** You can already set it, and it takes effect when a Hub version adds that change. The other three work now.
 
 ## Before you start
 
@@ -24,7 +24,7 @@ Reading needs no client. **Only the `silence` and `delivery_test` grants have an
    | --- | --- |
    | `silence` | Set and clear silences |
    | `delivery_test` | Send a test message |
-   | `pairing_codes` | Issue and withdraw Pairing codes |
+   | `pairing_codes` | Issue and withdraw Pairing codes for any System. Whoever holds a code can report as its System. |
    | `unpair` | Unpair a System |
 
 If the token never appeared, revoke the client and create it again. Until you revoke it, it holds its name.
@@ -103,6 +103,28 @@ This excerpt from an HTTP 200 response shows a message that ntfy refused. It omi
 ```
 
 **Read `outcome`, not the HTTP status.** The status is 200 for a failed test too. Only `applied` means that ntfy accepted the message. After `unknown` or a lost answer, check the device before you send another. See the [delivery test](../reference/http.md#delivery-test) for each outcome and refusal.
+
+## Pair a System while you provision it
+
+A provisioner with the `pairing_codes` grant can issue the code that its new System redeems. Use the `client.header` file from [Check the token](#check-the-token).
+
+1. **On the program’s System**, issue the code. Replace the System and the address.
+
+   ```sh
+   curl -sS -X POST -H @client.header -H 'content-type: application/json' \
+     -d '{"system":"laptop-1"}' \
+     http://127.0.0.1:8080/api/v1/operator/pairing-codes
+   ```
+
+2. Keep `pairingCode.id` from the answer. Keep `pairingCode.code` out of logs. **The Hub shows the code once.**
+3. **On the new System**, run `heimdall-collector pair` with the code within 10 minutes. If `paired` was true, the System’s old token stops working now.
+4. If you no longer need the code, withdraw it instead. Replace `12` with the `id`.
+
+   ```sh
+   curl -sS -X DELETE -H @client.header http://127.0.0.1:8080/api/v1/operator/pairing-codes/12
+   ```
+
+Withdrawing never ends a working token. The code `conflict` means that a Collector already used the Pairing code. See the [Pairing code endpoints](../reference/http.md#pairing-code-endpoints).
 
 ## Replace a token
 

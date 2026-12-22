@@ -46,7 +46,13 @@ const READ_TOOLS = [
   'hub_settings',
   'session_costs',
 ];
-const CHANGE_TOOLS = ['set_silence', 'clear_silence', 'test_delivery'];
+const CHANGE_TOOLS = [
+  'set_silence',
+  'clear_silence',
+  'test_delivery',
+  'issue_pairing_code',
+  'withdraw_pairing_code',
+];
 const TOOL_NAMES = [...READ_TOOLS, ...CHANGE_TOOLS];
 const MINUTE = 60_000;
 
@@ -450,7 +456,7 @@ test('hub_settings keeps a database error, and the URL it names, out of its answ
   expect(textOf(result)).not.toContain('db-s3cret');
 });
 
-test('collectors reads each pairing, its first accepted Report and waiting codes by System and expiry, never a code or token', async () => {
+test('collectors reads each pairing, its first accepted Report and waiting codes by System, expiry and id, never a code or token', async () => {
   await using h = await startHub();
   await hear(h, 'server-1', NOW + MINUTE);
   const secrets = ['server-token', 'laptop-token'];
@@ -463,7 +469,9 @@ test('collectors reads each pairing, its first accepted Report and waiting codes
 
   const { answer, text } = await collectors(mcp.client);
 
-  expect(answer.newSystemCodes).toEqual([{ expiresAt: iso(NOW + 12 * MINUTE), system: 'nas-1' }]);
+  expect(answer.newSystemCodes).toEqual([
+    { expiresAt: iso(NOW + 12 * MINUTE), id: fresh.id, system: 'nas-1' },
+  ]);
   expect(answer.omitted).toEqual({ newSystemCodes: 0, systems: 0 });
   expect(answer.systems.map((s) => [s.system, s.state, s.firstAcceptedReport])).toEqual([
     ['laptop-1', 'awaiting', 'none_yet'],
@@ -475,6 +483,7 @@ test('collectors reads each pairing, its first accepted Report and waiting codes
     lastAcceptedReportAt: iso(NOW + MINUTE),
     lastSeenAt: iso(NOW + MINUTE),
     replacementCodeExpiresAt: iso(NOW + 12 * MINUTE),
+    replacementCodeId: replacement.id,
     stale: null,
   });
   for (const secret of secrets) {

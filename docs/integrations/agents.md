@@ -1,10 +1,10 @@
 ---
-description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, to silence a System's alerts, and to test alert delivery."
+description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, to silence a System's alerts, to test alert delivery, and to issue Pairing codes."
 ---
 
 # Let an agent read fleet health and Session costs
 
-Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each read uses one snapshot. An agent that you [grant it](#give-the-agent-its-own-identity) can also silence a System’s alerts and test alert delivery. The agent needs no database role and no push to parse.
+Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each read uses one snapshot. An agent that you [grant it](#give-the-agent-its-own-identity) can also silence a System’s alerts, test alert delivery, or issue a Pairing code. The agent needs no database role and no push to parse.
 
 The dashboard serves a Model Context Protocol (MCP) server at `/mcp`. The agent's Harness starts each request, and the dashboard reads the Hub's database to answer.
 
@@ -14,11 +14,11 @@ flowchart TD
     C[Collector] -->|POST /api/v1/reports| H[Hub]
     H -->|Writes Conditions| P[(PostgreSQL)]
     D -->|Reads one snapshot| P
-    D -->|Forwards a silence or a test| H
+    D -->|Forwards a change| H
     H -->|Sends the test message| N[ntfy]
 ```
 
-Every tool only reads, except `set_silence`, `clear_silence`, and `test_delivery`. The Hub decides whether the agent may use those three. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
+Every tool only reads, except `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, and `withdraw_pairing_code`. The Hub decides whether the agent may use those five. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
 
 ## Before you start
 
@@ -56,7 +56,9 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
       { "name": "session_costs" },
       { "name": "set_silence" },
       { "name": "clear_silence" },
-      { "name": "test_delivery" }
+      { "name": "test_delivery" },
+      { "name": "issue_pairing_code" },
+      { "name": "withdraw_pairing_code" }
     ]
   },
   "jsonrpc": "2.0",
@@ -104,9 +106,9 @@ Another Harness takes the same address in its own MCP configuration. Choose the 
 
 ## Give the agent its own identity
 
-Reading needs no token, so skip this section unless the agent should silence alerts or test their delivery. The read tools ignore the token. Creating a client needs the dashboard’s **Access** page, which ships in the same release as these tools.
+Reading needs no token, so skip this section unless the agent should silence alerts, test their delivery, or issue Pairing codes. The read tools ignore the token. Creating a client needs the dashboard’s **Access** page, which ships in the same release as these tools.
 
-1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it `silence`, `delivery_test`, or both.
+1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it only what it needs from `silence`, `delivery_test`, and `pairing_codes`.
 2. **On the agent’s System**, put the token in the `HEIMDALL_CLIENT_TOKEN` environment variable of the account that runs the Harness.
 3. If you already added the server, remove it.
 
@@ -215,6 +217,20 @@ If the call succeeds, ntfy accepted the message. Check that **Heimdall test** ar
 | `code` is `hub_unreachable` or `unavailable` | The message may have been sent. Check your device before the agent tries again. |
 
 See [what each outcome covers](../reference/http.md#delivery-test).
+
+## Issue a Pairing code
+
+A Pairing code lets one Collector report as the System it names. First [give the agent its own identity](#give-the-agent-its-own-identity) with the `pairing_codes` grant. **The code appears in the agent’s conversation**, which its Harness can keep in a transcript. The code works once and expires after 10 minutes.
+
+| Ask the agent | Tool | Example arguments |
+| --- | --- | --- |
+| Issue a code for `pi-1` | `issue_pairing_code` | `{"system":"pi-1"}` |
+| Which codes are waiting? | `collectors` | `{}` |
+| Withdraw that code | `withdraw_pairing_code` | `{"id":"12"}` |
+
+On the new System, you or the agent [redeems the code](../collectors/pair.md#pair-the-collector). If `paired` in the answer is true, the System’s Collector keeps reporting until then. Ask the agent to check `collectors` first, because a new code replaces one that somebody else issued.
+
+A withdrawal takes the `id` of one code, so it cannot end a newer code or a working token. If `change` is null, that code had expired, or was withdrawn or replaced. If the `code` is `conflict`, a Collector already used it. For `forbidden`, grant `pairing_codes` to this client. The other errors are those of a [silence](#silence-alerts-during-maintenance). Read `collectors` after an unknown outcome.
 
 ## Investigate one System
 

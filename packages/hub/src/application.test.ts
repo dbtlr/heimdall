@@ -265,6 +265,43 @@ test('unpair revokes paired tokens, withdraws pending codes, and exits 1 for unp
   expect(missing.code).toBe(1);
 });
 
+test('pair --withdraw ends only the waiting code, records both changes, and exits 1 when none waits', async () => {
+  await using db = await migratedDatabase();
+  await storeToken(db.sql, { pairedAt: Date.now(), system: 'laptop-1', token: 'laptop-token' });
+  await using config = await hubConfig(db);
+  const withdraw = (system: string) =>
+    invoke(['pair', system, '--withdraw', ...configArgs(config)]);
+
+  for (const [system, said] of [
+    ['laptop-1', '\nlaptop-1 stays paired. Its token still works.\n'],
+    ['server-1', '\n'],
+  ] as const) {
+    // oxlint-disable no-await-in-loop -- one System at a time.
+    await invoke(['pair', system, ...configArgs(config)]);
+    const withdrawn = await withdraw(system);
+    expect(withdrawn.stdout).toBe(`Withdrew the Pairing code for ${system}.${said}`);
+    expect(withdrawn.code).toBe(0);
+    const missing = await withdraw(system);
+    expect(missing.stderr).toContain(`${system} has no Pairing code waiting.`);
+    expect(missing.code).toBe(1);
+    // oxlint-enable no-await-in-loop
+  }
+
+  expect(await db.sql`SELECT system FROM pairing_codes`).toHaveLength(0);
+  expect(await db.sql`SELECT system FROM paired_systems`).toEqual([{ system: 'laptop-1' }]);
+  expect(
+    await db.sql`SELECT actor_kind, operation, target_name FROM change_records ORDER BY id`,
+  ).toEqual(
+    ['laptop-1', 'server-1'].flatMap((system) =>
+      ['issue_pairing_code', 'withdraw_pairing_code'].map((operation) => ({
+        actor_kind: 'cli',
+        operation,
+        target_name: system,
+      })),
+    ),
+  );
+});
+
 const APPROVAL_CODE = /^Approval code: (?<code>[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})\n/u;
 
 test('access approve, devices and revoke work with no Hub running, and a lost device can be replaced', async () => {
