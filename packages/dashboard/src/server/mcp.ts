@@ -1,5 +1,6 @@
 import {
   ChangeConditionLimitsInputSchema,
+  ChangeDeliverySettingsInputSchema,
   ClearSilenceInputSchema,
   CollectorUsageQuerySchema,
   CollectorUsageReadSchema,
@@ -7,6 +8,7 @@ import {
   CollectorsReadSchema,
   ConditionLimitsChangedSchema,
   ConfigurationDocumentSchema,
+  DeliverySettingsChangedSchema,
   DeliveryTestedSchema,
   DocumentAppliedSchema,
   FleetHealthQuerySchema,
@@ -157,15 +159,32 @@ const CHANGE_CONDITION_LIMITS_DESCRIPTION = [
   'trying again.',
 ].join(' ');
 
+const CHANGE_DELIVERY_SETTINGS_DESCRIPTION = [
+  'Change how the Hub delivers alerts: the ntfy server, topic and access token, the dashboard address in',
+  'each message, and whether delivery is on. All of it applies, or none. First read hub_settings: pass its',
+  'delivery.version.storedVersion as version. What you leave out stays. The topic and token are never',
+  'read back: hub_settings says only whether each is set. What you type here stays in your own transcript,',
+  'so ask the operator to enter a secret on Hub settings or with heimdall-hub delivery set instead, or give',
+  '{"localFile": true} to take it from the file that the Hub’s startup configuration names. A new server',
+  'needs the topic again, and the token if one is set, in the same call. Turning delivery off keeps the',
+  'channel. The running Hub uses the change, without a restart, once delivery.active is true. Alerts that',
+  'are open can then send at once. The error invalid_settings changed nothing: problems names each field.',
+  'The error stale_version means that somebody changed them since. The error locked means that a manager',
+  'holds the channel. Needs a client token with the delivery_settings grant in the MCP connection’s',
+  'Authorization header. An error is JSON with error and code. After hub_unreachable or unavailable the',
+  'outcome is unknown: read hub_settings before trying again.',
+].join(' ');
+
 const APPLY_DOCUMENT_DESCRIPTION = [
   'Apply a configuration document of Hub settings under your own client name, its manager: all of it',
   'or none. An initial value applies where nothing was ever stored, or over your own earlier initial',
   'value, and never replaces an edit. A managed value replaces what is stored and locks it, so nobody',
   'else can change it. The document states everything you manage: a setting you managed before and leave',
-  'out is released and keeps its value, so leaving out managed releases all of yours. To change one limit',
-  'without locking it, use change_condition_limits. The answer gives each setting as it is now, with left',
+  'out is released and keeps its value, so leaving out managed releases all of yours. A delivery channel',
+  'is given whole and has one lock; give a secret as {"localFile": true} to keep it out of your transcript.',
+  'To change one limit without locking it, use change_condition_limits. The answer gives each setting as it is now, with left',
   'saying why the document did not change it. The error locked means that another manager holds a setting',
-  'you manage, and invalid_settings that limits conflict; both changed nothing. Needs a client token with',
+  'you manage, and invalid_settings that settings do not hold together; both changed nothing. Needs a client token with',
   "the configuration_document grant in the MCP connection's Authorization header. An error is JSON with",
   'error and code. After hub_unreachable or unavailable, applying the same document again is safe.',
 ].join(' ');
@@ -365,7 +384,7 @@ const server = (
     {
       annotations,
       description:
-        'What the running Hub applied when it started and where each value came from: builtin, file (hub.toml), flag, environment or unknown. Delivery state, timer passes, retention and storage. Condition limits from built-in to fleet default to each System that sets its own (up to 100, omitted counted): limits holds what the Hub judges by, stored what its database holds with each origin, and version whether the stored version is active or pending. Never database URLs, topics, tokens or paths.',
+        'What the running Hub applied when it started and where each value came from: builtin, file (hub.toml), flag, environment or unknown. Alert delivery as the Hub uses it and as it is stored, with who set or manages each part and each secret only as set, local_file or not_set. Timer passes, retention and storage. Condition limits from built-in to fleet default to each System that sets its own (up to 100, omitted counted): limits holds what the Hub judges by, stored what its database holds with each origin, and version whether the stored version is active or pending. Never database URLs, topics, tokens or paths.',
       inputSchema: HubSettingsQuerySchema,
       outputSchema: HubSettingsReadSchema,
       title: 'Hub settings',
@@ -514,6 +533,29 @@ const server = (
       return change(
         { body, method: 'PUT', path: '/condition-limits' },
         ConditionLimitsChangedSchema,
+      );
+    },
+  );
+  mcp.registerTool(
+    'change_delivery_settings',
+    {
+      // It replaces settings. A repeat is refused, since the version has moved on.
+      annotations: {
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+        readOnlyHint: false,
+      },
+      description: CHANGE_DELIVERY_SETTINGS_DESCRIPTION,
+      inputSchema: ChangeDeliverySettingsInputSchema,
+      outputSchema: DeliverySettingsChangedSchema,
+      title: 'Change alert delivery',
+    },
+    (input) => {
+      const body = { bytes: JSON.stringify(input), type: 'application/json' };
+      return change(
+        { body, method: 'PUT', path: '/delivery-settings' },
+        DeliverySettingsChangedSchema,
       );
     },
   );

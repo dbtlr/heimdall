@@ -28,6 +28,7 @@ Reading needs no client.
    | **Issue and withdraw Pairing codes** | `pairing_codes` | Issue and withdraw Pairing codes for any System. Whoever holds a code can report as its System. |
    | **Unpair Systems** | `unpair` | Unpair any System, which cuts its Collector off and keeps its history |
    | **Change Condition limits** | `condition_limits` | Change the limits the Hub judges Conditions by, for the fleet and for any System. Loose limits can keep an alert from being raised. |
+   | **Change alert delivery** | `delivery_settings` | Send alerts to another ntfy server or topic, or turn delivery off. **The next alerts go where this client says.** It can never read the topic or token. |
    | **Apply a configuration document** | `configuration_document` | Set and **lock** any Hub setting that a document can name, under this client’s name. It needs none of the other grants. |
 
 5. Select **Save grants**. Nothing changes until **Grants saved** shows. A save changes only the boxes you changed, so it keeps what another device set meanwhile.
@@ -102,7 +103,7 @@ This excerpt from an HTTP 200 response shows a message that ntfy refused. It omi
   "change": {
     "operation": "test_delivery",
     "outcome": "failed",
-    "reason": "The ntfy server answered 403, so check the topic and the access token in hub.toml."
+    "reason": "The ntfy server answered 403, so check the topic and the access token."
   }
 }
 ```
@@ -197,9 +198,31 @@ A provisioner with the `condition_limits` grant can set the limits a System is j
 
 The code `stale_version` means that somebody changed a limit after step 1. Read again and check that your change still makes sense. For `invalid_settings`, `problems` names the System and the two limits that conflict. In both cases nothing changed. See the [Condition limits endpoint](../reference/http.md#condition-limits-endpoint).
 
+## Change alert delivery
+
+A program with the `delivery_settings` grant can rotate the access token without seeing the old one. Use the `client.header` file from [Check the token](#check-the-token).
+
+1. Read `delivery.version.storedVersion` with `hub_settings`, as in [Set Condition limits](#set-condition-limits-while-you-provision).
+2. Save the change as `delivery.json`, readable only by the program’s account. Replace `3` with the version.
+
+   ```json
+   { "version": 3, "channel": { "token": "replace-with-the-new-token" } }
+   ```
+
+3. Send the file, so that the token never becomes an argument that other processes can see. Then delete it.
+
+   ```sh
+   curl -sS -X PUT -H @client.header -H 'content-type: application/json' \
+     -d @delivery.json http://127.0.0.1:8080/api/v1/operator/delivery-settings
+   ```
+
+4. Check that `delivery.active` is true, then [send a test](#test-alert-delivery) if the client has that grant.
+
+Use HTTPS or an encrypted private network to reach a Hub on another System, because the request holds the token. See the [delivery settings endpoint](../reference/http.md#delivery-settings-endpoint) for a new server and each refusal.
+
 ## Apply a configuration document
 
-To set several limits at once, give starting values, or lock limits against other changes, grant the provisioner `configuration_document` and [apply Hub settings](provision.md#apply-hub-settings). A limit that another manager locked answers `locked`, whichever grants the client has.
+To set limits and delivery at once, give starting values, or lock settings against other changes, grant the provisioner `configuration_document` and [apply Hub settings](provision.md#apply-hub-settings). A setting that another manager locked answers `locked`, whichever grants the client has.
 
 ## Replace a token
 

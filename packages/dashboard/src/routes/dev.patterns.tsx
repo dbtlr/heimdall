@@ -10,6 +10,7 @@ import type {
   ListInspectorExample,
   OperatorExample,
   OutcomeLineExample,
+  SecretFieldExample,
   SettingFieldExample,
   SettingOutcomeExample,
   ShownOnceExample,
@@ -67,6 +68,7 @@ type Examples = {
   ListInspectorExample: typeof ListInspectorExample;
   OperatorExample: typeof OperatorExample;
   OutcomeLineExample: typeof OutcomeLineExample;
+  SecretFieldExample: typeof SecretFieldExample;
   SettingFieldExample: typeof SettingFieldExample;
   SettingOutcomeExample: typeof SettingOutcomeExample;
   ShownOnceExample: typeof ShownOnceExample;
@@ -90,6 +92,7 @@ function Gallery({
   OutcomeLineExample: Outcomes,
   OperatorExample: Browser,
   ListInspectorExample: Listed,
+  SecretFieldExample: Secrets,
   SettingFieldExample: Fields,
   SettingOutcomeExample: Settled,
   SourceLabelExample: Sources,
@@ -120,6 +123,7 @@ function Gallery({
       </Section>
       <Section title="A setting’s field">
         <Fields />
+        <Secrets />
       </Section>
       <Section title="Origin, lock and draft">
         <Sources />

@@ -12,6 +12,8 @@ Keep the Collector’s state directory through upgrades. It contains the identit
 
 Keep the Hub account’s `~/.local/state/heimdall/` directory too. If PostgreSQL was unavailable, the Hub can use a marker there to record a gap. Doctor shows the incomplete coverage after the nightly check. Restart with the same database host, port and name so the Hub can recover that gap. If the Hub logs a marker error, check that the Hub account can read and write this directory.
 
+The same directory holds `hub-secrets.key`, which encrypts the [ntfy topic and access token](../hub/alerts.md#keep-the-secrets-private) in the database. If you move or restore the Hub’s database without it, enter both again. Back up the key apart from the database.
+
 ## Move the Hub or rotate a token
 
 The Collector binds its identity to the Hub’s URL origin. Changing the scheme, hostname, or port changes the origin. A path change alone keeps the same origin.

@@ -17,11 +17,15 @@ export const keyOf = ({ field, system }: Pick<SettingEdit, 'field' | 'system'>) 
 
 // Two names of one manager. Clients hold their names without regard to case, so
 // a manager does too.
-const isSameManager = (name: string | null | undefined, manager: string) =>
+export const isSameManager = (name: string | null | undefined, manager: string) =>
   name?.toLowerCase() === manager.toLowerCase();
 
 // What becomes of a setting, whose value is of its area's kind.
 export type PlannedSetting = Omit<DocumentSetting, 'value'> & { value: unknown };
+
+// The setting that a lock on `field` covers. Most fields are their own, and one
+// lock can cover several.
+export type UnitOf = (field: string) => string;
 
 export type DocumentPlan = {
   // What another manager holds, which refuses the whole document.
@@ -37,7 +41,11 @@ export type DocumentPlan = {
 
 export const planDocument = (
   { initial, managed }: DocumentParts,
-  { manager, stored }: { manager: string; stored: readonly StoredSetting[] },
+  {
+    manager,
+    stored,
+    unitOf = (field) => field,
+  }: { manager: string; stored: readonly StoredSetting[]; unitOf?: UnitOf | undefined },
 ): DocumentPlan => {
   const held = new Map(stored.map((setting) => [keyOf(setting), setting]));
   const wanted = new Set(managed.map(keyOf));
@@ -62,9 +70,22 @@ export const planDocument = (
     return now.value === null ? 'cleared' : 'edited';
   };
 
+  // Settings under one lock start together or not at all: a document never fills
+  // in beside what somebody chose for the others.
+  const leftOfUnit = new Map<string, NonNullable<PlannedSetting['left']>>();
+  for (const edit of initial) {
+    const left = reasonToLeave(edit, held.get(keyOf(edit)));
+    if (left !== null && left !== 'equal') {
+      leftOfUnit.set(keyOf({ field: unitOf(edit.field), system: edit.system }), left);
+    }
+  }
+
   const startAt = (edit: SettingEdit): PlannedSetting => {
     const now = held.get(keyOf(edit));
-    const left = reasonToLeave(edit, now);
+    const left =
+      reasonToLeave(edit, now) ??
+      leftOfUnit.get(keyOf({ field: unitOf(edit.field), system: edit.system })) ??
+      null;
     return {
       changed: left === null,
       field: edit.field,
@@ -73,7 +94,7 @@ export const planDocument = (
       manager: isSameManager(now?.manager, manager) ? null : (now?.manager ?? null),
       origin: left === null ? 'initial' : (now?.origin ?? 'initial'),
       system: edit.system,
-      value: left === null ? edit.value : now?.value,
+      value: left === null ? edit.value : (now?.value ?? null),
     };
   };
 

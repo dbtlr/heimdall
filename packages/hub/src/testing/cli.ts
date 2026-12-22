@@ -39,6 +39,7 @@ export const invoke = async (
     cwd,
     env = {},
     configuredPriceSource = false,
+    stdin,
     stop,
     terminal,
     whileServing,
@@ -46,6 +47,8 @@ export const invoke = async (
     cwd?: string | undefined;
     env?: Record<string, string>;
     configuredPriceSource?: boolean;
+    // What is piped to it.
+    stdin?: string;
     stop?: AbortSignal;
     // With `keys`, what an operator types at it.
     terminal?: (MockTerminal & { keys?: readonly string[] }) | undefined;
@@ -58,12 +61,16 @@ export const invoke = async (
   const effectiveHome = env.HOME ?? home;
   const effectiveCwd = cwd ?? effectiveHome;
   assertInside(effectiveCwd, effectiveHome);
-  const mock = mockProcess({
+  const facts = {
     argv,
     cwd: effectiveCwd,
     env: { HOME: home, ...(configuredPriceSource ? {} : { HEIMDALL_PRICE_SOURCE: 'off' }), ...env },
-    ...(terminal === undefined ? {} : { terminal }),
-  });
+  };
+  const mock = mockProcess(
+    stdin === undefined
+      ? { ...facts, ...(terminal === undefined ? {} : { terminal }) }
+      : { ...facts, stdin },
+  );
   let serving: Promise<void> | undefined;
   // The mock records output without events, so poll it for the address.
   const watch = setInterval(() => {

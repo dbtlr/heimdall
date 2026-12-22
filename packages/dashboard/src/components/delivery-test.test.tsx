@@ -19,7 +19,6 @@ import { settle, show, useDocument } from './ui/test-dom.ts';
 useDocument();
 
 const AT = '2026-12-22T13:29:10.000Z';
-const NTFY = { kind: 'ntfy', server: 'ntfy.example.net', source: 'file' } as const;
 
 const change = (outcome: 'applied' | 'failed' | 'unknown', reason: string | null = null) => ({
   actor: { id: '1', kind: 'device' as const, name: 'iPhone' },
@@ -44,12 +43,12 @@ test.each<[string, TestSent, ReturnType<typeof testOutcome>]>([
     'failed, with what to check in a file the Hub reads as it starts',
     {
       answer: {
-        change: change('failed', 'The ntfy server answered 403, so check the token in hub.toml.'),
+        change: change('failed', 'The ntfy server answered 403, so check the token.'),
       },
       kind: 'done',
     },
     {
-      detail: 'The ntfy server answered 403, so check the token in hub.toml. Then restart the Hub.',
+      detail: 'The ntfy server answered 403, so check the token.',
       kind: 'failed',
       text: 'The test at 14:29 was not sent.',
     },
@@ -76,7 +75,7 @@ const said = () => document.querySelector('[role="status"]')?.textContent;
 const open = async (
   operations: string[] | undefined,
   answer: () => Promise<Response> | Response = () => new Response(),
-  channel: Parameters<typeof DeliveryTest>[0]['channel'] = NTFY,
+  state: Parameters<typeof DeliveryTest>[0]['delivery']['state'] = 'current',
 ) => {
   const hub = { operations };
   let sent = 0;
@@ -100,7 +99,7 @@ const open = async (
   function Page() {
     const [page, setPage] = useState('index');
     move = setPage;
-    return page === 'gone' ? null : <DeliveryTest channel={channel} key={page} />;
+    return page === 'gone' ? null : <DeliveryTest delivery={{ state }} key={page} />;
   }
   const router = createRouter({
     history: createMemoryHistory({ initialEntries: ['/'] }),
@@ -148,7 +147,7 @@ test('one press sends one message, holds the button with its focus, and the resu
   expect(said()).toContain('Sends one real, low-priority message');
 });
 
-test('a browser that cannot test sees nothing, one revoked by its test hears why, and no channel is said plainly', async () => {
+test('a browser that cannot test sees nothing, one revoked by its test hears why, and delivery that is off says so', async () => {
   const reader = await open([]);
   expect(document.body.textContent).toBe('');
   await reader.move('gone');
@@ -163,7 +162,7 @@ test('a browser that cannot test sees nothing, one revoked by its test hears why
   expect(said()).toContain('This browser is no longer approved');
   await p.move('gone');
 
-  await open(['test_delivery'], undefined, { kind: 'off', server: null, source: 'builtin' });
+  await open(['test_delivery'], undefined, 'off');
   expect(button()).toBeNull();
-  expect(document.body.textContent).toContain('No channel to test.');
+  expect(document.body.textContent).toContain('Turn delivery on to send a test message.');
 });

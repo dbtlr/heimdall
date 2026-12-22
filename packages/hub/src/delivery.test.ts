@@ -26,16 +26,18 @@ const setup = async () => {
     refuses: undefined,
   };
   const pass = (minutes: number) =>
-    deliverAlerts(db.sql, {
-      dashboard: DASHBOARD,
-      now: at(minutes),
-      send: async (message) => {
-        if (channel.down || channel.refuses === message.priority) {
-          throw new Error('ntfy is unreachable');
-        }
-        sent.push(message);
-      },
-    });
+    deliverAlerts(db.sql, () =>
+      Promise.resolve({
+        dashboard: DASHBOARD,
+        now: at(minutes),
+        send: async (message) => {
+          if (channel.down || channel.refuses === message.priority) {
+            throw new Error('ntfy is unreachable');
+          }
+          sent.push(message);
+        },
+      }),
+    );
   // Service down for nginx on server-1, raised (or cleared) at a minute.
   const down = (minutes: number, service = 'nginx', system = 'server-1') =>
     db.sql.begin((tx) =>
@@ -414,15 +416,17 @@ test('two Hubs sharing a database send a push once', async () => {
   const sent: Message[] = [];
   const { promise: held, resolve: release } = Promise.withResolvers<void>();
   const { promise: sending, resolve: startSending } = Promise.withResolvers<void>();
-  const slow = deliverAlerts(d.db.sql, {
-    dashboard: DASHBOARD,
-    now: at(0.5),
-    send: async (message) => {
-      startSending();
-      await held;
-      sent.push(message);
-    },
-  });
+  const slow = deliverAlerts(d.db.sql, () =>
+    Promise.resolve({
+      dashboard: DASHBOARD,
+      now: at(0.5),
+      send: async (message) => {
+        startSending();
+        await held;
+        sent.push(message);
+      },
+    }),
+  );
   // The second Hub's pass finds the first one's running and sends nothing.
   await sending;
   await d.pass(0.5);

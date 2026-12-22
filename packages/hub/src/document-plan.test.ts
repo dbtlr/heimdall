@@ -135,3 +135,16 @@ test('a lock covers one scope, so a System’s own value is another setting', ()
   expect(conflicts).toEqual([]);
   expect(writes).toEqual([{ ...own, origin: 'set' }]);
 });
+
+const unitOf = (field: string) => field.split('.')[0] ?? field;
+
+test('settings under one lock start together, or an edit to any of them leaves them all', () => {
+  const parts = { initial: [value('disk.alert', 90), value('disk.note', 60)], managed: [] };
+  const planned = (held: StoredSetting[]) =>
+    planDocument(parts, { manager: 'fleet-1', stored: held, unitOf });
+
+  expect(planned([]).writes).toHaveLength(2);
+  const edited = planned([stored()]);
+  expect(edited.writes).toEqual([]);
+  expect(edited.settings.map(({ left }) => left)).toEqual(['edited', 'edited']);
+});

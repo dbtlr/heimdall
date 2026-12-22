@@ -1,9 +1,11 @@
 import {
   appliedSettings,
+  deliveryArea,
   hubStatusRecorder,
   LITELLM_PRICE_LIST,
   PASS_SCHEDULES,
   recordListening,
+  runningSettings,
   testLimits,
 } from '@heimdall/hub/testing';
 import type { SQL } from 'bun';
@@ -16,6 +18,21 @@ const CONDITIONS = {
     'laptop-1': { clock: { warning: 150 } },
     'workstation-1': { memory: { percent: 80 } },
   },
+};
+
+// The `[delivery]` section it reads. The database takes no secret from it: this box
+// seals nothing and opens everything, so a Hub started on the sample asks for the
+// topic and token again.
+const DELIVERY = {
+  dashboard: 'https://dashboard.example/',
+  token: 'seed-token',
+  topic: 'seed-topic',
+  url: 'https://ntfy.example.net/',
+};
+const BOX = {
+  exposure: async () => undefined,
+  open: async () => '',
+  seal: async () => 'sample',
 };
 
 // Every timer pass `serve` runs, each recorded once as it would be.
@@ -43,12 +60,6 @@ export const seedHubSettings = async (sql: SQL, now: number) => {
     applied: appliedSettings({
       argv: ['serve', '--port', '8080'],
       config: { conditions: CONDITIONS, database: { url: 'set' }, delivery: {} },
-      delivery: {
-        dashboard: new URL('https://dashboard.example/'),
-        token: 'seed-token',
-        topic: 'seed-topic',
-        url: new URL('https://ntfy.example.net/'),
-      },
       env: {},
       listening: '127.0.0.1:8080',
       options: {
@@ -65,6 +76,14 @@ export const seedHubSettings = async (sql: SQL, now: number) => {
   });
   const startedAt = clock.now;
   await testLimits(sql, { now: () => clock.now, section: CONDITIONS, startedAt }).start();
+  await runningSettings({
+    area: deliveryArea({ box: BOX, local: undefined }),
+    now: () => clock.now,
+    section: DELIVERY,
+    sql,
+    startedAt,
+    warn: console.warn,
+  }).start();
   clock.now = now;
   for (const pass of PASSES) {
     // oxlint-disable-next-line no-await-in-loop -- one pass at a time, as serve records them.

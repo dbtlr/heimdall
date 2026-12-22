@@ -1,10 +1,9 @@
-import { parseDuration } from '@heimdall/schema';
+import { parseDuration, minutesText } from '@heimdall/schema';
 import type { ActionHandler } from '@loomcli/core';
 
 import type { silence } from './application.ts';
 import { CLI_ACTOR } from './change-records.ts';
 import { CLI_DELIVERY_WAIT_MS, withDatabase } from './commands.ts';
-import { minutesText } from './delivery.ts';
 import {
   activeSilences,
   clearSilence,

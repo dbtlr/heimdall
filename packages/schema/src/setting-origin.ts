@@ -14,6 +14,8 @@ export type SettingOrigin = z.infer<typeof SettingOriginSchema>;
 export const RunningSettingsSchema = z.object({
   // The newest version it could not load, with the reason.
   failure: z.object({ at: z.number(), reason: z.string(), version: z.int() }).nullable(),
+  // What it uses, for an area with no other copy that a reader can take it from.
+  inUse: z.unknown().optional(),
   loadedAt: z.number(),
   startedAt: z.number(),
   // Startup configuration has values for the area that differ from the ones

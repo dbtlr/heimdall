@@ -1,4 +1,4 @@
-import { parseDeliveryChannel } from '../delivery-config.ts';
+import type { DeliveryChannel } from '../delivery-config.ts';
 
 type Received = { authorization: string | null; body: unknown; path: string };
 
@@ -27,15 +27,16 @@ export const stubNtfy = (status = 200, held: Promise<unknown> = Promise.resolve(
 // The topic of every channel `channelTo` makes, which nothing may show.
 export const TOPIC = 'heimdall-x7Qp';
 
-export const channelTo = (server: { url: URL }, token?: string) => {
-  const parsed = parseDeliveryChannel({
-    dashboard: 'https://dashboard.example/',
-    token,
-    topic: TOPIC,
-    url: server.url.href,
-  });
-  if (parsed === undefined) {
-    throw new Error('A channel was expected.');
-  }
-  return parsed;
-};
+export const channelTo = (server: { url: URL }, token?: string): DeliveryChannel => ({
+  token,
+  topic: TOPIC,
+  url: server.url,
+});
+
+// The `[delivery]` section for a channel to `server`, as hub.toml has it.
+export const deliverySectionTo = (server: { url: URL }, token?: string) => ({
+  dashboard: 'https://dashboard.example/',
+  ...(token === undefined ? {} : { token }),
+  topic: TOPIC,
+  url: server.url.href,
+});

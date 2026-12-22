@@ -104,7 +104,7 @@ Store the token with your provisioner’s other secrets, never in its declaratio
 
 ## Apply Hub settings
 
-A **configuration document** states the [Hub settings](../glossary.md#hub-settings) your provisioner wants. It covers Condition limits. The Hub applies the whole document or refuses it, and the running Hub needs no restart.
+A **configuration document** states the [Hub settings](../glossary.md#hub-settings) your provisioner wants. It covers Condition limits and [alert delivery](#manage-the-delivery-channel). The Hub applies the whole document or refuses it, and the running Hub needs no restart.
 
 Choose a part for each limit.
 
@@ -162,6 +162,39 @@ If the command exits with 1, no setting changed. A command that runs before the 
 | One limit `must be above` another | Two limits conflict, perhaps with one that a System sets for itself. Correct the document or that System’s limit. |
 | `not a setting` | The document has a key this Hub version does not know. Check the [format](../reference/configuration.md#configuration-document). |
 
+### Manage the delivery channel
+
+A provisioner can lock where alerts go and leave everything else to the operator. Keep the topic and token in files that your provisioner places on the Hub’s System, so that the document holds no secret.
+
+1. Place the two files so that only the Hub’s account can read them. Each holds one secret and nothing else.
+2. Name them in the Hub’s `~/.config/heimdall/hub.toml`, with the one server they are for. Restart the Hub.
+
+   ```toml
+   [delivery_secrets]
+   server = "https://ntfy.example"
+   topic_file = "/run/secrets/ntfy-topic"
+   token_file = "/run/secrets/ntfy-token"
+   ```
+
+3. Add the channel to your document. The initial values turn delivery on once and leave the operator free to change them.
+
+   ```toml
+   [managed.delivery.channel]
+   server = "https://ntfy.example"
+   topic = { localFile = true }
+   token = { localFile = true }
+
+   [initial.delivery]
+   on = true
+   dashboard = "https://dashboard.example"
+   ```
+
+4. Apply the document as [above](#apply-hub-settings), then run `heimdall-hub delivery test`.
+
+To rotate a secret, replace the content of its file. The next message uses it, and the document stays the same.
+
+You can write the topic or token as text in the document instead. The Hub stores it encrypted, and applying the same document again changes nothing. **The document then holds the secret, so protect it.** The [reference](../reference/configuration.md#delivery-in-a-document) gives each key.
+
 ### Apply it from another System
 
 A client with the `configuration_document` [grant](clients.md#create-a-client) sends the same document to the Hub as JSON. The client’s name is the manager. A client named `deploy-agent` and `--manager deploy-agent` are one manager, so either can change what the other locked. Use the `client.header` file from [Check the token](clients.md#check-the-token), and replace the address with your Hub’s.
@@ -172,7 +205,7 @@ curl -sS -X PUT -H @client.header -H 'content-type: application/json' \
   http://127.0.0.1:8080/api/v1/operator/configuration-document
 ```
 
-This excerpt from an HTTP 200 response omits `change` and the second setting. `active` is true once the running Hub uses the result.
+This excerpt from an HTTP 200 response omits `change`, `delivery`, and the second setting. `active` is true once the running Hub uses the result.
 
 ```json
 {

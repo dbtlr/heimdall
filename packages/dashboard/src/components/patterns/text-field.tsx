@@ -11,7 +11,9 @@ import { StatusLabel } from './status-label.tsx';
 // hydrates would put a named value, such as a code, in the URL. `unit` follows the
 // value inside the field. A dashed edge marks a `isDraft` value, which is not
 // applied, and `fact` says what is true whatever is typed: it stays above an error.
-// `isRefused` marks a field whose error stands beside it, not under it.
+// `isRefused` marks a field whose error stands beside it, not under it. A field for
+// a secret leaves out `value`: it keeps its own text, which then never reaches the
+// markup, and a new `key` empties it.
 export function TextField({
   className,
   error,
@@ -39,7 +41,7 @@ export function TextField({
   label: ReactNode;
   onChange: (value: string) => void;
   unit?: string | undefined;
-  value: string;
+  value?: string | undefined;
 }) {
   const isInvalid = error !== undefined || isRefused;
   const control = (
@@ -52,7 +54,7 @@ export function TextField({
         inputClassName,
       )}
       onValueChange={onChange}
-      value={value}
+      {...(value !== undefined && { value })}
     />
   );
   return (

@@ -8,6 +8,7 @@ import {
   recordListening,
   report,
   storeConditionLimits,
+  testDelivery,
   testLimits,
 } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
@@ -31,7 +32,6 @@ export type Start = Parameters<typeof appliedSettings>[0];
 export const startOf = (change: Partial<Start> = {}): Start => ({
   argv: ['serve'],
   config: {},
-  delivery: undefined,
   env: { HEIMDALL_DATABASE_URL: SECRET_URL },
   listening: '127.0.0.1:8080',
   options: {
@@ -47,21 +47,23 @@ export const startOf = (change: Partial<Start> = {}): Start => ({
 // A Hub that started an hour ago with `start`, or recorded nothing of what it
 // applied when `start` is null, judging Conditions by `section`, and last
 // heard `heardAt`. The one that recorded nothing is older than stored settings.
-// Answers the limits the newer one uses.
+// It delivers by `delivery`, its `[delivery]` section. Answers the limits the newer
+// one uses.
 export const started = async (
   h: Hub,
   {
+    delivery,
     heardAt = NOW,
     section,
     start = startOf(),
-  }: { heardAt?: number; section?: unknown; start?: Start | null } = {},
+  }: { delivery?: unknown; heardAt?: number; section?: unknown; start?: Start | null } = {},
 ) => {
   await push(h.hub, report('server-1', [NOW]), { token: 'server-token' });
   await push(h.hub, report('laptop-1', [NOW]), { token: 'laptop-token' });
   const status = hubStatusRecorder({ now: () => STARTED, sql: h.db.sql, warn: () => {} });
   await status.start({
     ...(start === null ? {} : { applied: appliedSettings(start) }),
-    deliveryConfigured: start?.delivery !== undefined,
+    deliveryConfigured: delivery !== undefined,
     passes: PASSES,
     version: '1.2.3',
   });
@@ -72,6 +74,11 @@ export const started = async (
     );
   } else {
     await limits.start();
+    await testDelivery(h.db.sql, {
+      home: h.home,
+      section: delivery,
+      startedAt: STARTED,
+    }).running.start();
   }
   await recordListening(h.db.sql, heardAt);
   return limits;

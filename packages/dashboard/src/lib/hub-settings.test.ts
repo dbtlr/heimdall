@@ -188,7 +188,7 @@ describe('limitChains', () => {
 describe('sectionMarks', () => {
   test('marks failing delivery and a pass that needs a look, and nothing else', () => {
     const marks = sectionMarks({
-      deliveryState: 'failing',
+      delivery: { state: 'failing', version: ACTIVE },
       limits: ACTIVE,
       passes: [{ state: 'ok' }, { state: 'warning' }],
       pricesPass: 'ok',
@@ -199,7 +199,7 @@ describe('sectionMarks', () => {
     });
     expect(
       sectionMarks({
-        deliveryState: 'current',
+        delivery: { state: 'current', version: ACTIVE },
         limits: ACTIVE,
         passes: [{ state: 'ok' }],
         pricesPass: 'warning',

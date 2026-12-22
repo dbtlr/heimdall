@@ -1,5 +1,5 @@
 ---
-description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, to silence a System's alerts, to test alert delivery, to issue Pairing codes, to unpair a System, and to change Condition limits."
+description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, to silence a System's alerts, to test alert delivery, to issue Pairing codes, to unpair a System, to change Condition limits, and to change alert delivery."
 ---
 
 # Let an agent read fleet health and Session costs
@@ -18,7 +18,7 @@ flowchart TD
     H -->|Sends the test message| N[ntfy]
 ```
 
-Every tool only reads, except `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, `unpair_system`, `change_condition_limits`, and `apply_configuration_document`. The Hub decides whether the agent may use those eight. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
+Every tool only reads, except `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, `unpair_system`, `change_condition_limits`, `change_delivery_settings`, and `apply_configuration_document`. The Hub decides whether the agent may use those nine. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
 
 ## Before you start
 
@@ -61,6 +61,7 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
       { "name": "withdraw_pairing_code" },
       { "name": "unpair_system" },
       { "name": "change_condition_limits" },
+      { "name": "change_delivery_settings" },
       { "name": "apply_configuration_document" }
     ]
   },
@@ -109,9 +110,9 @@ Another Harness takes the same address in its own MCP configuration. Choose the 
 
 ## Give the agent its own identity
 
-Reading needs no token, so skip this section unless the agent should silence alerts, test their delivery, issue Pairing codes, unpair Systems, or change Condition limits. The read tools ignore the token. Creating a client needs a browser that is an [approved device](../hosting/approve-devices.md).
+Reading needs no token, so skip this section unless the agent should silence alerts, test their delivery, issue Pairing codes, unpair Systems, change Condition limits, or change alert delivery. The read tools ignore the token. Creating a client needs a browser that is an [approved device](../hosting/approve-devices.md).
 
-1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it only what it needs from `silence`, `delivery_test`, `pairing_codes`, `unpair`, and `condition_limits`.
+1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it only what it needs from `silence`, `delivery_test`, `pairing_codes`, `unpair`, `condition_limits`, and `delivery_settings`.
 2. **On the agent’s System**, put the token in the `HEIMDALL_CLIENT_TOKEN` environment variable of the account that runs the Harness.
 3. If you already added the server, remove it.
 
@@ -214,7 +215,7 @@ If the call succeeds, ntfy accepted the message. Check that **Heimdall test** ar
 | --- | --- |
 | `change.outcome` is `failed` | The message did not arrive. `change.reason` says what to check. |
 | `change.outcome` is `unknown` | The message may have arrived. Check your device before the agent tries again. |
-| `code` is `conflict` | The Hub sent nothing. It has no `[delivery]` section, or another test is being sent. `error` says which. |
+| `code` is `conflict` | The Hub sent nothing. Delivery is off or not set up, or another test is being sent. `error` says which. |
 | `code` is `forbidden` | Grant `delivery_test` to this client on the **Access** page. |
 | `code` is `unauthorized` | [Check the token](clients.md#check-the-token) and the header in the Harness’s configuration. |
 | `code` is `hub_unreachable` or `unavailable` | The message may have been sent. Check your device before the agent tries again. |
@@ -274,6 +275,22 @@ The other errors are those of a [silence](#silence-alerts-during-maintenance). R
 
 An agent that acts as your provisioner can use `apply_configuration_document` with the `configuration_document` grant. **It locks every limit in the managed part under the client’s name**, and releases those it managed before and leaves out. See [what a document does](provision.md#apply-hub-settings).
 
+## Change alert delivery
+
+First [give the agent its own identity](#give-the-agent-its-own-identity) with the `delivery_settings` grant. **An agent with this grant decides where your alerts go.**
+
+| Ask the agent | Tool | Example arguments |
+| --- | --- | --- |
+| Is alert delivery on? | `hub_settings` | `{}` |
+| Turn delivery off | `change_delivery_settings` | `{"version":3,"on":false}` |
+| Open another dashboard address from messages | `change_delivery_settings` | `{"version":4,"dashboard":"https://dashboard.example"}` |
+
+`version` is `delivery.version.storedVersion` from `hub_settings`. That tool says only whether a topic and token are set.
+
+**Do not give the agent a topic or a token.** What it sends stays in its transcript, which Heimdall can archive. [Enter the secret yourself](../hub/alerts.md#change-the-channel), or keep it in a [local file](../reference/configuration.md#secrets-in-local-files) and let the agent send `{"localFile":true}`.
+
+The errors are those of [Condition limits](#change-condition-limits), with `delivery_settings` as the grant. `invalid_settings` names each field that is missing or not valid.
+
 ## Investigate one System
 
 Use the exact `system` from `fleet_health`, even for an unpaired System. Each call reads a new snapshot. Compare `now` and `lastSeenAt` before you treat an observation as current.
@@ -312,7 +329,7 @@ Look for consecutive passes where `elapsedMs` reached `budgetMs` and `eligible` 
 
 Ask the agent to call `hub_settings` with no arguments. Check `hub.settingsRecorded` and `hub.silent` first. A Hub that recorded nothing reports each `source` as `unknown`. A silent Hub reports the last settings it applied.
 
-For one System's limits, pass `{"system":"laptop-1"}`. Read `conditionLimits.fleet.set` for the limits set fleet-wide, and the System's `set` for its own. A field in neither comes from `builtin`. Each `stored` list says who set a limit. If `conditionLimits.version.state` is `pending`, the Hub does not use the newest stored limits yet.
+For one System's limits, pass `{"system":"laptop-1"}`. Read `conditionLimits.fleet.set` for the limits set fleet-wide, and the System's `set` for its own. A field in neither comes from `builtin`. Each `stored` list says who set a limit. If `conditionLimits.version.state` is `pending`, the Hub does not use the newest stored limits yet. `delivery` has a `version` and a `stored` list of its own.
 
 ## Estimate a project’s Session costs
 

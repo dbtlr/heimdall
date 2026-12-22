@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 
 import {
   approveDevice,
-  channelTo,
   createClient,
+  deliverySectionTo,
   NOW,
   operate,
   push,
@@ -18,6 +18,7 @@ import type { Hub } from '@heimdall/hub/testing';
 import {
   CollectorsReadSchema,
   ConditionLimitsChangedSchema,
+  DeliverySettingsChangedSchema,
   DeliveryTestedSchema,
   DocumentAppliedSchema,
   FleetHealthReadSchema,
@@ -31,6 +32,7 @@ import {
 } from '@heimdall/schema';
 import type { Client } from '@modelcontextprotocol/client';
 
+import { readAccess } from './access.ts';
 import { connect, textOf } from './mcp-testing.ts';
 
 const HOUR = 3_600_000;
@@ -241,7 +243,7 @@ test.each([
   'test_delivery sends one message, and $outcome is a tool error unless it was applied',
   async ({ outcome, status }) => {
     using ntfy = stubNtfy(status);
-    await using h = await startHub({ delivery: channelTo(ntfy.server, 'tk_s3cret') });
+    await using h = await startHub({ delivery: deliverySectionTo(ntfy.server, 'tk_s3cret') });
     await using hub = serveHub((request) => h.hub.fetch(request));
     const agent = await createAgent(h, 'agent', ['delivery_test']);
     await using mcp = await connectAs(h, hub.url, agent.token);
@@ -260,7 +262,7 @@ test.each([
 
 test('a client without the delivery_test grant sends nothing over MCP', async () => {
   using ntfy = stubNtfy();
-  await using h = await startHub({ delivery: channelTo(ntfy.server) });
+  await using h = await startHub({ delivery: deliverySectionTo(ntfy.server) });
   await using hub = serveHub((request) => h.hub.fetch(request));
   const agent = await createAgent(h, 'agent', ['silence']);
   await using mcp = await connectAs(h, hub.url, agent.token);
@@ -423,4 +425,59 @@ test('a client applies a configuration document as its manager, whose lock then 
   expect(
     ConditionLimitsChangedSchema.parse(changed.structuredContent).conditionLimits,
   ).toMatchObject({ version: 3 });
+});
+
+test('a client with the delivery_settings grant sets up delivery, and no answer or error repeats a secret', async () => {
+  using ntfy = stubNtfy();
+  await using h = await startHub();
+  await using hub = serveHub((request) => h.hub.fetch(request));
+  await h.db.sql`
+    INSERT INTO hub_status (version, started_at, delivery_configured, last_runs)
+    VALUES ('test', ${new Date(NOW)}, false, '{}')`;
+  await h.limits.start();
+  await h.delivery.start();
+  const agent = await createAgent(h, 'agent', ['delivery_settings', 'delivery_test']);
+  await using mcp = await connectAs(h, hub.url, agent.token);
+  const said: unknown[] = [];
+  const set = async (input: Record<string, unknown>) => {
+    const result = await call(mcp.client, 'change_delivery_settings', input);
+    said.push(result);
+    return result;
+  };
+  const channel = { server: ntfy.server.url.href, token: 'tk_s3cret', topic: TOPIC };
+
+  const made = await set({ channel, dashboard: 'https://dashboard.example', on: true, version: 1 });
+  expect(DeliverySettingsChangedSchema.parse(made.structuredContent).delivery).toEqual({
+    active: true,
+    problem: null,
+    version: 2,
+  });
+  said.push(
+    await call(mcp.client, 'test_delivery', {}),
+    await call(mcp.client, 'hub_settings', {}),
+  );
+  expect(ntfy.received).toMatchObject([{ authorization: 'Bearer tk_s3cret' }]);
+
+  for (const input of [
+    { channel: { token: 'tk_s3cret' }, version: 1 },
+    { channel: { token: 'tk_s3cret here' }, version: 2 },
+    { channel: { tk_s3cret: TOPIC }, version: 2 },
+    { channel: { token: { tk_s3cret: true } }, version: 2 },
+    { channel: 'tk_s3cret', version: TOPIC },
+    { [TOPIC]: 'tk_s3cret', version: 2 },
+    // Last, so the caller's one record of the day is of this refusal.
+    { dashboard: `https://ntfy.example/${TOPIC}`, version: 2 },
+  ]) {
+    // oxlint-disable-next-line no-await-in-loop -- one call at a time.
+    expect((await set(input)).isError).toBe(true);
+  }
+  // What the Access page carries for any reader.
+  const access = await readAccess(h.db.sql, { now: NOW });
+  expect(access?.changes[0]).toMatchObject({
+    detail: { edits: [{ field: 'dashboard', value: 'https://ntfy.example/…' }] },
+    outcome: 'refused',
+  });
+  const text = JSON.stringify([said, mcp.errors.map(String), access]);
+  expect(text).not.toContain('tk_s3cret');
+  expect(text).not.toContain(TOPIC);
 });

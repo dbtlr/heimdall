@@ -297,7 +297,7 @@ test('grants stay a draft with its count until the Hub has them, through a refus
         }),
   );
   const user = userEvent.setup({ document });
-  expect(boxes()).toEqual(['true', 'false', 'false', 'false', 'false', 'false']);
+  expect(boxes()).toEqual(['true', 'false', 'false', 'false', 'false', 'false', 'false']);
   await user.click([...document.querySelectorAll<HTMLElement>('[role="checkbox"]')][3]!);
   await settle();
   expect(text()).toContain('1 grant not saved');
@@ -396,7 +396,7 @@ test('what another device changes is never this browser’s to save', async () =
   await tick(3);
   refresh([client('1', 'maintenance-agent', ['unpair'])]);
   await settle();
-  expect(boxes()).toEqual(['false', 'false', 'false', 'true', 'false', 'false']);
+  expect(boxes()).toEqual(['false', 'false', 'false', 'true', 'false', 'false', 'false']);
   expect(text()).not.toContain('not saved');
   refresh([client('1', 'maintenance-agent')]);
   await settle();
@@ -507,8 +507,8 @@ const saveAs = async (after: () => Response) => {
 test('a draft stays a draft while the Hub is away, in boxes that nobody can tick', async () => {
   await saveAs(() => refusal(502, 'hub_unreachable'));
   expect(document.activeElement?.textContent).toBe('Save grants');
-  expect(boxes()).toEqual(['true', 'false', 'false', 'true', 'false', 'false']);
-  expect(document.querySelectorAll('[role="checkbox"][aria-disabled="true"]')).toHaveLength(6);
+  expect(boxes()).toEqual(['true', 'false', 'false', 'true', 'false', 'false', 'false']);
+  expect(document.querySelectorAll('[role="checkbox"][aria-disabled="true"]')).toHaveLength(7);
   expect(text()).toContain('1 grant not saved');
 });
 

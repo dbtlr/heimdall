@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { ChevronRight } from 'lucide-react';
 import type { ReactNode } from 'react';
 
+import { CHANNEL } from '../lib/delivery-draft.ts';
 import { sectionMarks, SETTINGS_SECTIONS, settingsSectionLabel } from '../lib/hub-settings.ts';
 import type { SettingsSection } from '../lib/hub-settings.ts';
 import { limitKindOf } from '../lib/limit-kinds.ts';
@@ -11,7 +12,7 @@ import { formatClock, formatDate, formatSpan, formatSpanShort } from '../lib/tim
 import { cn } from '../lib/utils.ts';
 import type { HubSettingsPage } from '../server/hub-settings-page.ts';
 import { DateTime, InZone } from './date-time.tsx';
-import { DeliveryTest } from './delivery-test.tsx';
+import { DeliverySection } from './delivery-section.tsx';
 import { LimitsSection } from './limits-section.tsx';
 import { SourceLabel } from './patterns/source-label.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
@@ -81,86 +82,6 @@ function SettingsCard({
       </header>
       {children}
     </section>
-  );
-}
-
-function DeliveryCard({ read }: { read: HubSettingsRead }) {
-  const { channel, failingSince, lastPushAt, notPushed, state, tokenSet, topicSet } = read.delivery;
-  const now = Date.parse(read.now);
-  const failing = ms(failingSince);
-  let status: ReactNode = <StatusLabel mark="unknown">Unknown</StatusLabel>;
-  if (state === 'failing' && failing !== undefined) {
-    status = (
-      <StatusLabel mark="warning">
-        Failing since <DateTime at={failing} format="when" now={now} />
-      </StatusLabel>
-    );
-  } else if (state === 'current') {
-    status = <StatusLabel mark="up">Current</StatusLabel>;
-  } else if (state === 'off') {
-    status = <span className="text-muted-foreground">Not configured</span>;
-  }
-  let channelText: ReactNode = <Unknown />;
-  if (channel.kind === 'off') {
-    channelText = 'Off';
-  } else if (channel.kind === 'ntfy') {
-    channelText =
-      channel.server === null ? (
-        'ntfy'
-      ) : (
-        <>
-          ntfy at <Literal>{channel.server}</Literal>
-        </>
-      );
-  }
-  let secrets: ReactNode = <Unknown />;
-  if (topicSet === false) {
-    secrets = 'Not set';
-  } else if (topicSet === true) {
-    secrets = tokenSet === true ? 'Set, hidden' : 'Topic set, hidden; no token';
-  }
-  const lastPush = ms(lastPushAt);
-  return (
-    <SettingsCard
-      aside={
-        <>
-          {status}
-          {channel.kind === 'ntfy' && (
-            <Link
-              activeOptions={{ exact: true }}
-              className="inline-flex min-h-11 items-center text-link"
-              to="/hub"
-            >
-              View delivery
-            </Link>
-          )}
-        </>
-      }
-
-      section="delivery"
-    >
-      <Facts>
-        <Fact label="Channel" source={channel.source}>
-          {channelText}
-        </Fact>
-        <Fact label="Topic and token" source={channel.source}>
-          <span className="text-muted-foreground">{secrets}</span>
-        </Fact>
-        {channel.kind !== 'off' && (
-          <>
-            <Fact label="Not pushed">{notPushed === 0 ? 'None' : count(notPushed, 'alert')}</Fact>
-            <Fact label="Last push">
-              {lastPush === undefined ? (
-                'None yet'
-              ) : (
-                <DateTime at={lastPush} format="when" now={now} />
-              )}
-            </Fact>
-          </>
-        )}
-      </Facts>
-      <DeliveryTest channel={channel} />
-    </SettingsCard>
   );
 }
 
@@ -319,7 +240,14 @@ function PassesCard({ read }: { read: HubSettingsRead }) {
                     <td className="px-4 py-2 whitespace-nowrap tabular-nums">
                       {pass.off ? (
                         <span className="inline-flex items-center gap-2">
-                          Off <SourceLabel source={read.prices.source.source} />
+                          Off{' '}
+                          <SourceLabel
+                            source={
+                              pass.pass === 'delivery'
+                                ? read.delivery.source
+                                : read.prices.source.source
+                            }
+                          />
                         </span>
                       ) : (
                         span(pass.intervalMs)
@@ -397,7 +325,7 @@ function Section({
   const { read } = page;
   switch (section) {
     case 'delivery': {
-      return <DeliveryCard read={read} />;
+      return <DeliverySection item={item} read={read} />;
     }
     case 'limits': {
       return <LimitsSection item={item} page={page} />;
@@ -472,18 +400,23 @@ export function SettingsLede({
       <>What the running Hub, {version}, judges by. A change here applies without a restart.</>
     );
   }
+  if (section === 'delivery' && read.delivery.source === 'stored') {
+    return (
+      <>How the running Hub, {version}, delivers alerts. A change here applies without a restart.</>
+    );
+  }
   return (
     <>
       What Hub {version} applied when it started <StartedOn at={started} />.
       {section === undefined &&
-        ' Values come from hub.toml, startup flags, the environment, or built-in defaults. The Hub stores its Condition limits, which can change while it runs.'}
+        ' Values come from hub.toml, startup flags, the environment, or built-in defaults. The Hub stores its Condition limits and delivery settings, which can change while it runs.'}
     </>
   );
 }
 
 const marksOf = (read: HubSettingsRead) =>
   sectionMarks({
-    deliveryState: read.delivery.state,
+    delivery: read.delivery,
     limits: read.conditionLimits.version,
     passes: read.passes,
     pricesPass: read.prices.pass,
@@ -587,7 +520,9 @@ export function HubSettingsContent({
   const { read } = page;
   const shown = section ?? SETTINGS_SECTIONS[0].key;
   // The inspector has the page's title and its way back below 1024 px.
-  const isItem = section === 'limits' && limitKindOf(item) !== undefined;
+  const isItem =
+    (section === 'limits' && limitKindOf(item) !== undefined) ||
+    (section === 'delivery' && item === CHANNEL);
   return (
     <>
       <div className={cn('lg:hidden', isItem && 'sr-only')}>

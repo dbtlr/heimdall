@@ -28,10 +28,15 @@ export const readDocument = async (path: string): Promise<ConfigurationDocument>
   if (parsed.success) {
     return parsed.data;
   }
-  const problems = parsed.error.issues.map((issue) =>
-    issue.code === 'custom'
-      ? issue.message
-      : describeIssue('document', issue, ({ message }) => message),
-  );
+  const problems = parsed.error.issues.map((issue) => {
+    if (issue.code === 'custom') {
+      return issue.message;
+    }
+    // An unknown key in the delivery section can be a secret put in the wrong
+    // place, so only its table is named.
+    return issue.code === 'unrecognized_keys' && issue.path.includes('delivery')
+      ? `document.${issue.path.join('.')}: ${issue.message}`
+      : describeIssue('document', issue, ({ message }) => message);
+  });
   throw new Error(`The configuration document is not valid. ${problems.join('; ')}`);
 };

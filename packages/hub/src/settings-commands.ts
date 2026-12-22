@@ -1,3 +1,4 @@
+import { DeliveryInUseSchema } from '@heimdall/schema';
 import { escapeControlCharacters } from '@loomcli/core';
 import type { ActionHandler } from '@loomcli/core';
 import { confirm } from '@loomcli/prompts';
@@ -12,26 +13,50 @@ import type {
 } from './application.ts';
 import { CLI_ACTOR } from './change-records.ts';
 import { withDatabase } from './commands.ts';
+import { parseLocalSecrets } from './delivery-config.ts';
+import {
+  deliveryArea,
+  documentDelivery,
+  openDelivery,
+  shownDelivery,
+  unreadableText,
+} from './delivery-settings.ts';
+import type { DeliverySettings } from './delivery-settings.ts';
 import { readDocument } from './document-file.ts';
 import type { PlannedSetting } from './document-plan.ts';
 import { describeError } from './errors.ts';
 import { documentLimits, LIMITS_AREA, tablesOf } from './limit-settings.ts';
+import { secretBox, secretKeyPath } from './secret-box.ts';
 import {
   applyDocument,
   changeSettings,
   describeLock,
+  lockedUnder,
   readNewestSettings,
   readSettingsVersion,
   releaseSetting,
 } from './stored-settings.ts';
-import type { SettingEdit, StoredSetting } from './stored-settings.ts';
+import type { AreaDocument, SettingEdit, SettingsRules, StoredSetting } from './stored-settings.ts';
 
-// What a command says when it was the one to import `[conditions]`.
-const IMPORTED =
-  'Imported the [conditions] section of the configuration file as stored Condition limits.';
+// What the commands call each area, and the section of hub.toml it imports.
+type AreaWords = { section: string; settings: string; title: string };
+const LIMITS: AreaWords = {
+  section: '[conditions]',
+  settings: 'Condition limits',
+  title: 'Condition limits',
+};
+export const DELIVERY: AreaWords = {
+  section: '[delivery]',
+  settings: 'delivery settings',
+  title: 'Delivery',
+};
 
-const NOT_IMPORTED =
-  'None is stored yet. The Hub imports the [conditions] section of its configuration file when it starts.';
+// What a command says when it was the one to import a section.
+export const importedText = ({ section, settings }: AreaWords) =>
+  `Imported the ${section} section of the configuration file as stored ${settings}.`;
+
+const notImported = ({ section }: AreaWords) =>
+  `None is stored yet. The Hub imports the ${section} section of its configuration file when it starts.`;
 
 const originText = ({ manager, origin, setAt, setBy }: StoredSetting): string => {
   const at = setAt.toISOString();
@@ -44,9 +69,12 @@ const originText = ({ manager, origin, setAt, setBy }: StoredSetting): string =>
   return manager === null ? words[origin] : `${words[origin]}, managed by ${manager}`;
 };
 
-const versionText = ({ running, version }: Awaited<ReturnType<typeof readSettingsVersion>>) => {
+const versionText = (
+  words: AreaWords,
+  { running, version }: Awaited<ReturnType<typeof readSettingsVersion>>,
+) => {
   if (version === 0) {
-    return NOT_IMPORTED;
+    return notImported(words);
   }
   if (running?.version === version) {
     return `Version ${String(version)} is stored, and the Hub that started last recorded that it uses it.`;
@@ -60,10 +88,50 @@ const versionText = ({ running, version }: Awaited<ReturnType<typeof readSetting
   return `Version ${String(version)} is stored and pending. ${used}${why}`;
 };
 
-// `heimdall-hub settings show`: the newest stored Condition limits as written,
-// where each came from, and whether the Hub that started last recorded that it
-// uses them. That Hub may have stopped since.
+// The delivery area of a command run by the account whose home is `home`, with
+// the configuration file's sections. It seals with that account's key, which the
+// Hub must be able to read. Any command that imports `[delivery]` can make the key
+// file. Only `delivery set` and `settings apply` say so, through `madeKey`.
+export const deliveryFor = (
+  home: string,
+  config: { delivery?: unknown; delivery_secrets?: unknown },
+) => {
+  const path = secretKeyPath(home);
+  const box = secretBox(path);
+  const local = parseLocalSecrets(config.delivery_secrets);
+  const hadKey = Bun.file(path).exists();
+  return {
+    area: deliveryArea({ box, local }),
+    // What to warn of once the command has changed something, or nothing.
+    madeKey: async () =>
+      !(await hadKey) && (await Bun.file(path).exists())
+        ? `Created the key file ${path}, which seals the topic and token. Run this command from the account that runs the Hub, or the Hub cannot read them.`
+        : undefined,
+    open: (settings: DeliverySettings) => openDelivery(settings, { box, local }),
+    section: config.delivery,
+  };
+};
+
+// One line for each stored delivery setting. A secret is only set or not.
+const deliveryLines = (settings: readonly StoredSetting[]): string[] =>
+  settings.map((setting) => {
+    const shown = shownDelivery(setting);
+    const words: Record<string, string> = {
+      local_file: 'is taken from the local file',
+      not_set: 'is not set',
+      set: 'is set',
+    };
+    const value = setting.field.startsWith('channel.') ? words[String(shown)] : undefined;
+    return `  ${setting.field} ${value ?? `= ${String(shown)}`} (${originText(setting)})`;
+  });
+
+const DELIVERY_UNSET = 'Delivery is not set up, so the Hub pushes no alerts.';
+
+// `heimdall-hub settings show`: the newest stored settings as written, where each
+// came from, and whether the Hub that started last recorded that it uses them. That
+// Hub may have stopped since.
 export const settingsShowAction: ActionHandler<typeof settingsShow> = async ({
+  host,
   options,
   out,
   provided,
@@ -71,42 +139,69 @@ export const settingsShowAction: ActionHandler<typeof settingsShow> = async ({
   style,
 }) => {
   const clean = (message: string) => style.escape(escapeControlCharacters(message));
-  const { imported, settings, state } = await withDatabase(
+  const now = Date.now();
+  const { delivery, limits } = await withDatabase(
     options.database,
     { out, signal, style },
-    async (sql) => ({
-      ...(await readNewestSettings(sql, LIMITS_AREA, {
-        now: Date.now(),
-        section: provided.config.conditions,
-      })),
-      state: await readSettingsVersion(sql, LIMITS_AREA.name),
-    }),
+    async (sql) => {
+      const { area, section } = deliveryFor(host.home, provided.config);
+      return {
+        delivery: {
+          ...(await readNewestSettings(sql, area, { now, section })),
+          state: await readSettingsVersion(sql, area.name),
+        },
+        limits: {
+          ...(await readNewestSettings(sql, LIMITS_AREA, {
+            now,
+            section: provided.config.conditions,
+          })),
+          state: await readSettingsVersion(sql, LIMITS_AREA.name),
+        },
+      };
+    },
   );
-  if (imported) {
-    await out.warn(IMPORTED);
-  }
-  await out.print(clean(`Condition limits. ${versionText(state)}`));
-  if (state.version === 0) {
-    return;
-  }
-  const set = settings.filter(({ value }) => value !== null);
-  if (set.length === 0) {
-    await out.print('No limit is set, so every System uses the built-in limits.');
-    return;
-  }
-  let level: string | null | undefined;
-  for (const setting of set) {
-    if (setting.system !== level) {
-      level = setting.system;
+  for (const { imported, words } of [
+    { imported: limits.imported, words: LIMITS },
+    { imported: delivery.imported, words: DELIVERY },
+  ]) {
+    if (imported) {
       // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
-      await out.print(level ?? 'Fleet default');
+      await out.warn(importedText(words));
     }
-    // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
-    await out.print(
-      clean(`  ${setting.field} = ${String(setting.value)} (${originText(setting)})`),
+  }
+  const lines = [`Condition limits. ${versionText(LIMITS, limits.state)}`];
+  if (limits.state.version > 0) {
+    lines.push(...limitLines(limits.settings.filter(({ value }) => value !== null)));
+  }
+  lines.push('', `Delivery. ${versionText(DELIVERY, delivery.state)}`);
+  if (delivery.state.version > 0) {
+    const set = deliveryLines(delivery.settings);
+    const used = DeliveryInUseSchema.safeParse(delivery.state.running?.inUse).data;
+    lines.push(
+      ...(set.length === 0 ? [DELIVERY_UNSET] : set),
+      ...(used === undefined || used.unreadable.length === 0
+        ? []
+        : [unreadableText(used.unreadable)]),
     );
   }
-  await out.print('Every other limit is inherited or built in.');
+  for (const line of lines) {
+    // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
+    await out.print(clean(line));
+  }
+};
+
+const limitLines = (set: readonly StoredSetting[]): string[] => {
+  if (set.length === 0) {
+    return ['No limit is set, so every System uses the built-in limits.'];
+  }
+  const lines = new Map<string, string[]>();
+  for (const setting of set) {
+    const level = setting.system ?? 'Fleet default';
+    const own = lines.get(level) ?? [level];
+    own.push(`  ${setting.field} = ${String(setting.value)} (${originText(setting)})`);
+    lines.set(level, own);
+  }
+  return [...[...lines.values()].flat(), 'Every other limit is inherited or built in.'];
 };
 
 // Stored settings as the tables of `[conditions]`, which an older Hub reads.
@@ -133,9 +228,46 @@ const tomlOf = (settings: readonly SettingEdit[]): string => {
         .join('\n\n');
 };
 
+// Stored delivery settings as the `[delivery]` table an older Hub reads, less the
+// secrets, which nothing gives back, and less a server with a path, which nothing
+// shows: an older Hub would take the `…` for a real path. An older Hub delivers whenever it finds the
+// table, so delivery that is off is left as comments.
+const deliveryToml = (settings: readonly StoredSetting[]): string => {
+  const shown = new Map(settings.map((setting) => [setting.field, shownDelivery(setting)]));
+  const server = shown.get('channel.server');
+  if (server === undefined) {
+    return '# Delivery is not set up.';
+  }
+  const hasPath = typeof server === 'string' && server.endsWith('/…');
+  const secrets = ['topic', 'token'].filter(
+    (secret) => (shown.get(`channel.${secret}`) ?? 'not_set') !== 'not_set',
+  );
+  const dashboard = shown.get('dashboard');
+  const table = [
+    '[delivery]',
+    ...(hasPath ? [] : [`url = ${JSON.stringify(server)}`]),
+    ...(dashboard === undefined ? [] : [`dashboard = ${JSON.stringify(dashboard)}`]),
+  ];
+  return [
+    `# The ${secrets.join(' and ')} ${secrets.length === 1 ? 'is' : 'are'} left out. Add ${secrets.length === 1 ? 'it' : 'them'} before an older Hub reads this table.`,
+    ...(hasPath
+      ? [
+          '# The address of the ntfy server is left out too, because it has a path, which is never shown. Add it as url by hand.',
+        ]
+      : []),
+    ...(shown.get('on') === true
+      ? table
+      : [
+          '# Delivery is off. An older Hub delivers whenever it finds this table.',
+          ...table.map((line) => `# ${line}`),
+        ]),
+  ].join('\n');
+};
+
 // `heimdall-hub settings export`: the newest stored settings as TOML. Only the
 // TOML goes to standard output, so it can go straight into a file.
 export const settingsExportAction: ActionHandler<typeof settingsExport> = async ({
+  host,
   options,
   out,
   provided,
@@ -147,21 +279,32 @@ export const settingsExportAction: ActionHandler<typeof settingsExport> = async 
     print: (message: string) => out.warn(message),
     warn: (message: string) => out.warn(message),
   };
-  const { imported, settings, version } = await withDatabase(
+  const now = Date.now();
+  const { delivery, limits } = await withDatabase(
     options.database,
     { out: aside, signal, style },
-    (sql) =>
-      readNewestSettings(sql, LIMITS_AREA, {
-        now: Date.now(),
+    async (sql) => {
+      const { area, section } = deliveryFor(host.home, provided.config);
+      const read = await readNewestSettings(sql, LIMITS_AREA, {
+        now,
         section: provided.config.conditions,
-      }),
+      });
+      return { delivery: await readNewestSettings(sql, area, { now, section }), limits: read };
+    },
   );
-  if (imported) {
-    await out.warn(IMPORTED);
+  if (limits.imported) {
+    await out.warn(importedText(LIMITS));
   }
-  await out.print(
-    style.escape(version === 0 ? `# Condition limits. ${NOT_IMPORTED}` : tomlOf(settings)),
-  );
+  if (delivery.imported) {
+    await out.warn(importedText(DELIVERY));
+  }
+  const text = [
+    limits.version === 0 ? `# Condition limits. ${notImported(LIMITS)}` : tomlOf(limits.settings),
+    delivery.version === 0
+      ? `# Delivery. ${notImported(DELIVERY)}`
+      : deliveryToml(delivery.settings),
+  ].join('\n\n');
+  await out.print(style.escape(text));
 };
 
 // `heimdall-hub settings set <limit> [value]`: stores one Condition limit for the
@@ -182,7 +325,7 @@ export const settingsSetAction: ActionHandler<typeof settingsSet> = async ({
   const system = options.system ?? null;
   const { imported, result } = await withDatabase(options.database, { out, signal, style }, (sql) =>
     sql.begin(async (tx) => ({
-      imported: await requireStartupValues(tx, provided.config),
+      imported: await requireStartupValues(tx, LIMITS_AREA, provided.config.conditions),
       result: await changeSettings(tx, LIMITS_AREA, {
         actor: CLI_ACTOR,
         edits: [{ field: limit, system, value: value ?? null }],
@@ -194,17 +337,13 @@ export const settingsSetAction: ActionHandler<typeof settingsSet> = async ({
   );
   // The import stands even when the change is refused, so it is said first.
   if (imported) {
-    await out.warn(IMPORTED);
+    await out.warn(importedText(LIMITS));
   }
   const nothing = imported ? 'Nothing else changed.' : 'Nothing changed.';
   if (result.kind === 'invalid') {
     out.fatal(`${nothing} ${result.reason}`);
   } else if (result.kind === 'locked') {
-    out.fatal(
-      style.escape(
-        `${nothing} ${result.reason} Change it in that manager's configuration document, or end the lock with heimdall-hub settings release.`,
-      ),
-    );
+    out.fatal(style.escape(`${nothing} ${result.reason} ${LOCKED_ADVICE}`));
   } else if (result.kind === 'stored' && result.change === null) {
     await out.print(`${nothing} ${limit} already has that value.`);
   } else {
@@ -213,6 +352,9 @@ export const settingsSetAction: ActionHandler<typeof settingsSet> = async ({
     );
   }
 };
+
+export const LOCKED_ADVICE =
+  "Change it in that manager's configuration document, or end the lock with heimdall-hub settings release.";
 
 const whose = ({ field, system }: { field: string; system: string | null }) =>
   `${field} for ${system ?? 'the fleet default'}`;
@@ -233,24 +375,29 @@ const leftText = ({ left, manager }: PlannedSetting): string => {
   return words[left];
 };
 
-const plannedLine = (setting: PlannedSetting): string => {
-  const { manager, origin, value } = setting;
-  const held = manager === null ? origin : `${origin}, managed by ${manager}`;
-  const now = value === null ? 'has no value' : `= ${JSON.stringify(value)}`;
-  return `  ${whose(setting)} ${now} (${held}): ${leftText(setting)}`;
-};
+const plannedLine =
+  (name: (setting: PlannedSetting) => string) =>
+  (setting: PlannedSetting): string => {
+    const { manager, origin, value } = setting;
+    const held = manager === null ? origin : `${origin}, managed by ${manager}`;
+    const now = value === null ? 'has no value' : `= ${JSON.stringify(value)}`;
+    return `  ${name(setting)} ${now} (${held}): ${leftText(setting)}`;
+  };
+
+const deliveryName = ({ field }: { field: string }) => `delivery.${field}`;
 
 // The first change imports the startup values, so it must know them: the Hub
 // can have them in a file that this command did not read. Answers whether this
 // change is the one that imports them, which holds even when it is then refused.
-const requireStartupValues = async (
+export const requireStartupValues = async (
   tx: SQL,
-  config: { conditions?: unknown },
+  { name }: SettingsRules,
+  section: unknown,
 ): Promise<boolean> => {
-  const { version } = await readSettingsVersion(tx, LIMITS_AREA.name);
-  if (version === 0 && config.conditions === undefined) {
+  const { version } = await readSettingsVersion(tx, name);
+  if (version === 0 && section === undefined) {
     throw new Error(
-      'Nothing changed. This command found no [conditions] section, and the Hub may have one to import from another file. Start the Hub once, or name its file with --config.',
+      `Nothing changed. This command found no [${name}] section, and the Hub may have one to import from another file. Start the Hub once, or name its file with --config.`,
     );
   }
   return version === 0;
@@ -261,6 +408,7 @@ const requireStartupValues = async (
 // became of each setting. The running Hub picks it up.
 export const settingsApplyAction: ActionHandler<typeof settingsApply> = async ({
   args,
+  host,
   options,
   out,
   provided,
@@ -273,41 +421,76 @@ export const settingsApplyAction: ActionHandler<typeof settingsApply> = async ({
   const document = await readDocument(args.file).catch((error: unknown) =>
     out.fatal(clean(describeError(error))),
   );
-  const { imported, result, state } = await withDatabase(
-    options.database,
-    { out, signal, style },
-    async (sql) => ({
-      ...(await sql.begin(async (tx) => ({
-        imported: await requireStartupValues(tx, provided.config),
-        result: await applyDocument(tx, LIMITS_AREA, {
-          actor: CLI_ACTOR,
-          document: documentLimits(document),
-          manager,
-          now: Date.now(),
-          section: provided.config.conditions,
-        }),
-      }))),
-      state: await readSettingsVersion(sql, LIMITS_AREA.name),
-    }),
-  );
+  const applied = await withDatabase(options.database, { out, signal, style }, async (sql) => {
+    const delivery = deliveryFor(host.home, provided.config);
+    const every = [
+      {
+        area: LIMITS_AREA,
+        document: documentLimits(document),
+        section: provided.config.conditions,
+      },
+      { area: delivery.area, document: documentDelivery(document), section: delivery.section },
+    ];
+    const outcome = await sql.begin(async (tx) => {
+      const imported: string[] = [];
+      const parts: AreaDocument[] = [];
+      for (const part of every) {
+        const isNamed = part.document.initial.length + part.document.managed.length > 0;
+        // An area whose section this command did not find, and that the document
+        // leaves alone, is the Hub's to import. Its manager holds nothing there.
+        if (
+          isNamed ||
+          part.section !== undefined ||
+          // oxlint-disable-next-line no-await-in-loop -- one transaction, a few areas.
+          (await readSettingsVersion(tx, part.area.name)).version > 0
+        ) {
+          // oxlint-disable-next-line no-await-in-loop -- as above.
+          if (await requireStartupValues(tx, part.area, part.section)) {
+            imported.push(part.area.name);
+          }
+          parts.push(part);
+        }
+      }
+      return {
+        imported,
+        result: await applyDocument(tx, parts, { actor: CLI_ACTOR, manager, now: Date.now() }),
+      };
+    });
+    return {
+      ...outcome,
+      madeKey: await delivery.madeKey(),
+      states: {
+        delivery: await readSettingsVersion(sql, delivery.area.name),
+        limits: await readSettingsVersion(sql, LIMITS_AREA.name),
+      },
+    };
+  });
+  const { imported, madeKey, result, states } = applied;
   // The import stands even when the document is refused, so it is said first.
-  if (imported) {
-    await out.warn(IMPORTED);
+  for (const words of [LIMITS, DELIVERY]) {
+    if (imported.some((name) => words.section === `[${name}]`)) {
+      // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
+      await out.warn(importedText(words));
+    }
   }
-  const nothing = imported ? 'Nothing else changed.' : 'Nothing changed.';
-  if (result.kind === 'invalid') {
-    const reasons = result.problems.map((problem) => LIMITS_AREA.explain([problem]));
-    out.fatal(clean(`${nothing} ${reasons.join(' ')}`));
-  } else if (result.kind === 'locked') {
-    out.fatal(clean(`${nothing} ${result.locked.map(describeLock).join(' ')}`));
+  const nothing = imported.length > 0 ? 'Nothing else changed.' : 'Nothing changed.';
+  if (result.kind !== 'stored') {
+    out.fatal(clean(`${nothing} ${result.reason}`));
   } else {
+    if (madeKey !== undefined) {
+      await out.warn(clean(madeKey));
+    }
+    const { conditions, delivery } = result.areas;
     const lines = [
       result.change === null
         ? `The configuration document of ${manager} changed nothing.`
         : `Applied the configuration document of ${manager}.`,
-      ...result.settings.map(plannedLine),
-      ...result.released.map((setting) => `  ${whose(setting)}: released`),
-      `Condition limits. ${versionText(state)}`,
+      ...conditions.settings.map(plannedLine(whose)),
+      ...conditions.released.map((setting) => `  ${whose(setting)}: released`),
+      ...delivery.settings.map(plannedLine(deliveryName)),
+      ...delivery.released.map((setting) => `  ${deliveryName(setting)}: released`),
+      `Condition limits. ${versionText(LIMITS, states.limits)}`,
+      `Delivery. ${versionText(DELIVERY, states.delivery)}`,
     ];
     for (const line of lines) {
       // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
@@ -316,29 +499,42 @@ export const settingsApplyAction: ActionHandler<typeof settingsApply> = async ({
   }
 };
 
-// `heimdall-hub settings release <limit>`: ends the lock a manager holds on one
+// `heimdall-hub settings release <setting>`: ends the lock a manager holds on one
 // setting, after a confirmation. It releases only what it showed: a change made
 // meanwhile refuses it.
 export const settingsReleaseAction: ActionHandler<typeof settingsRelease> = async (context) => {
-  const { args, options, out, signal, style } = context;
+  const { args, host, options, out, provided, signal, style } = context;
   const clean = (message: string) => style.escape(escapeControlCharacters(message));
-  const target = { field: args.limit, system: options.system ?? null };
+  const { area: name, field } = args.setting;
+  const isDelivery = name === 'delivery';
+  const system = options.system ?? null;
+  if (isDelivery && system !== null) {
+    out.fatal(
+      'Nothing changed. Delivery is one setting for the whole fleet, so leave out --system.',
+    );
+  }
+  const target = { field, system };
+  const called = isDelivery ? deliveryName(target) : whose(target);
+  const area: SettingsRules = isDelivery
+    ? deliveryFor(host.home, provided.config).area
+    : LIMITS_AREA;
   const { settings, version } = await withDatabase(
     options.database,
     { out, signal, style },
     // Without a section it imports nothing, and nothing is locked before the import.
-    (sql) => readNewestSettings(sql, LIMITS_AREA, { now: Date.now(), section: undefined }),
+    (sql) => readNewestSettings(sql, area, { now: Date.now(), section: undefined }),
   );
-  const held = settings.find(
-    ({ field, system }) => field === target.field && system === target.system,
-  );
-  if (held === undefined || held.manager === null) {
-    await out.print(`Nothing changed. No manager holds ${whose(target)}.`);
+  const [held] = lockedUnder(area, settings, target);
+  const manager = held?.manager ?? null;
+  if (held === undefined || manager === null) {
+    await out.print(`Nothing changed. No manager holds ${called}.`);
     return;
   }
-  const { manager } = held;
+  const value = isDelivery
+    ? describeLock(area, { ...target, manager })
+    : `${called} = ${String(held.value)} is managed by ${manager}.`;
   for (const line of [
-    `${whose(target)} = ${String(held.value)} is managed by ${manager}.`,
+    field === 'channel' ? `${value} The lock covers its server, topic, and token.` : value,
     'Releasing it lets others change it again. It keeps its value and its origin.',
     `If the next configuration document of ${manager} still manages it, that document locks it again.`,
   ]) {
@@ -357,7 +553,7 @@ export const settingsReleaseAction: ActionHandler<typeof settingsRelease> = asyn
   }
   const result = await withDatabase(options.database, { out, signal, style }, (sql) =>
     sql.begin((tx) =>
-      releaseSetting(tx, LIMITS_AREA, {
+      releaseSetting(tx, area, {
         ...target,
         actor: CLI_ACTOR,
         now: Date.now(),
@@ -366,8 +562,8 @@ export const settingsReleaseAction: ActionHandler<typeof settingsRelease> = asyn
     ),
   );
   if (result.kind === 'stale') {
-    out.fatal('Nothing changed. The Condition limits changed meanwhile. Run the command again.');
+    out.fatal(`Nothing changed. The ${area.title} changed meanwhile. Run the command again.`);
   } else {
-    await out.print(clean(`Released ${whose(target)} from ${manager}.`));
+    await out.print(clean(`Released ${called} from ${manager}.`));
   }
 };

@@ -9,9 +9,10 @@ import type { serve } from './application.ts';
 import { appliedSettings } from './applied-settings.ts';
 import type { StartInputs } from './applied-settings.ts';
 import { openDatabase, STATEMENT_TIMEOUT_MS } from './database.ts';
-import { parseDeliveryChannel } from './delivery-config.ts';
-import type { DeliveryChannel } from './delivery-config.ts';
-import { clearFailingRun, deliverAlerts } from './delivery.ts';
+import { parseLocalSecrets } from './delivery-config.ts';
+import type { LocalSecrets } from './delivery-config.ts';
+import { deliveryPass } from './delivery-pass.ts';
+import { deliveryArea, openDelivery } from './delivery-settings.ts';
 import { describeError } from './errors.ts';
 import { evaluateConditions } from './evaluate-conditions.ts';
 import {
@@ -27,7 +28,6 @@ import { keepInsightReaderGranted } from './insight-reader.ts';
 import { LIMITS_AREA } from './limit-settings.ts';
 import { recordListening } from './listening.ts';
 import { describeLockWait, lockTimeoutOption, migrateWhenFree } from './migration-wait.ts';
-import { ntfySender } from './ntfy.ts';
 import { FETCH_TIMEOUT_MS } from './price-list.ts';
 import type { PriceSource } from './price-list.ts';
 import { loadPriceOverrides, syncPrices } from './price-table.ts';
@@ -36,6 +36,7 @@ import type { PriceEntry } from './prices.ts';
 import { projectionNotes, projectTranscripts } from './projection.ts';
 import { pruneApprovals, pruneJobRuns, pruneServiceStops, pruneVitals } from './retention.ts';
 import { collectScale, refreshWithHistory } from './scale-history.ts';
+import { secretBox, secretKeyPath } from './secret-box.ts';
 import { REFRESH_BUDGET_MS } from './stored-insight.ts';
 import { checkStartupSection, runningSettings } from './stored-settings.ts';
 import { SYSTEM_CONDITION_THRESHOLDS } from './system-conditions.ts';
@@ -118,16 +119,17 @@ export const serveAction: ActionHandler<typeof serve> = async ({
   });
   try {
     // A section that does not parse is fatal; Loom does not look inside it.
-    const delivery = await Promise.resolve(provided.config.delivery)
-      .then(parseDeliveryChannel)
+    const local = await Promise.resolve(provided.config.delivery_secrets)
+      .then(parseLocalSecrets)
       .catch((error: unknown) =>
-        log.fatal(clean(`Invalid Hub delivery settings: ${describeError(error)}`)),
+        log.fatal(clean(`Invalid Hub delivery secrets: ${describeError(error)}`)),
       );
     await serveUntilStopped({
       clean,
       conditions: provided.config.conditions,
-      delivery,
+      deliverySection: provided.config.delivery,
       home: host.home,
+      local,
       lockTimeout: lockTimeoutOption(host.env),
       log,
       options,
@@ -159,8 +161,9 @@ const loadConfiguredPrices = async (
 const serveUntilStopped = async ({
   clean,
   conditions,
-  delivery,
+  deliverySection,
   home,
+  local,
   lockTimeout,
   log,
   options,
@@ -168,10 +171,12 @@ const serveUntilStopped = async ({
   start,
 }: {
   clean: (message: string) => string;
-  // The `[conditions]` section, which only a first start imports.
+  // The `[conditions]` and `[delivery]` sections, which only a first start imports.
   conditions: unknown;
-  delivery: DeliveryChannel | undefined;
+  deliverySection: unknown;
   home: string;
+  // The files on this System that hold a delivery secret.
+  local: LocalSecrets | undefined;
   start: StartInputs;
   lockTimeout: { lockTimeoutMs?: number };
   log: RuntimeLog;
@@ -209,22 +214,21 @@ const serveUntilStopped = async ({
     if (signal.aborted) {
       return;
     }
-    // Before the Hub listens, so one that cannot import its limits never takes a
+    const box = secretBox(secretKeyPath(home));
+    const area = deliveryArea({ box, local });
+    // Before the Hub listens, so one that cannot import its settings never takes a
     // Report.
     await checkStartupSection(sql, LIMITS_AREA, conditions).catch((error: unknown) =>
       log.fatal(clean(`Invalid Hub Condition limits: ${describeError(error)}`)),
+    );
+    await checkStartupSection(sql, area, deliverySection).catch((error: unknown) =>
+      log.fatal(clean(`Invalid Hub delivery settings: ${describeError(error)}`)),
     );
     // PostgreSQL's messages name the host and role, never the password.
     await syncPrices(sql, { bundled: BUNDLED_PRICES, configured: configuredPrices }).catch(
       (error: unknown) =>
         log.fatal(clean(`Could not load the price table: ${describeError(error)}`)),
     );
-    // Turning delivery off must not leave the dashboard saying it is failing.
-    if (delivery === undefined) {
-      await clearFailingRun(sql).catch((error: unknown) =>
-        log.fatal(clean(`Could not clear the delivery status: ${describeError(error)}`)),
-      );
-    }
     // The insight reader is granted after the migrations, so it covers every
     // view they made. Neither a reader not created yet nor a failed grant stops
     // the Hub; both are tried again while it runs.
@@ -236,14 +240,11 @@ const serveUntilStopped = async ({
       void log.warn(clean(message));
     };
     const startedAt = Date.now();
-    const limits = runningSettings({
-      area: LIMITS_AREA,
-      now: Date.now,
-      section: conditions,
-      sql,
-      startedAt,
-      warn,
-    });
+    const running = { now: Date.now, sql, startedAt, warn };
+    const limits = runningSettings({ ...running, area: LIMITS_AREA, section: conditions });
+    const delivery = runningSettings({ ...running, area, section: deliverySection });
+    const open = (settings: Parameters<typeof openDelivery>[0]) =>
+      openDelivery(settings, { box, local });
     const hub = createHub({
       delivery,
       limits,
@@ -252,6 +253,7 @@ const serveUntilStopped = async ({
         void log.warn(clean(`Could not answer a request: ${describeError(error)}`));
       },
       onWarn: warn,
+      openDelivery: open,
       sql,
     });
     const server = listenOrFail({
@@ -279,7 +281,6 @@ const serveUntilStopped = async ({
           ? { ...PASS_SCHEDULES.prices, off: true as const }
           : PASS_SCHEDULES.prices,
     };
-    const { delivery: deliverySchedule, ...otherSchedules } = schedules;
     // Pruning, judging Conditions, delivering alerts, parsing transcripts, and
     // checking upstreams are routine, so only a failure, a parser switch, or a
     // parser left behind is logged, and the next round tries again. A failed
@@ -302,13 +303,13 @@ const serveUntilStopped = async ({
       await status.start({
         applied: appliedSettings({
           ...start,
-          delivery,
           listening: server.url.host,
           options,
           priceOverrideModels,
         }),
-        deliveryConfigured: delivery !== undefined,
-        passes: delivery === undefined ? otherSchedules : schedules,
+        // Until the delivery settings are loaded, which says it.
+        deliveryConfigured: deliverySection !== undefined,
+        passes: schedules,
         startedAt,
         version: HUB_VERSION,
       });
@@ -327,6 +328,25 @@ const serveUntilStopped = async ({
           'The [conditions] section of hub.toml has no effect, and differs from what the Hub imported. Change the stored Condition limits instead, and remove the section.',
         );
       }
+      // Delivery that cannot start leaves the rest of the Hub working. Each delivery
+      // pass tries again, and fails with the reason until it can.
+      const deliveryLoaded = await delivery.start().catch((error: unknown) => {
+        warn(`Could not load the delivery settings: ${describeError(error)}`);
+      });
+      if (deliveryLoaded?.imported === true && deliverySection !== undefined) {
+        await log.info(
+          'Imported the [delivery] section of hub.toml into the database. The Hub does not read that section again. The topic and token stay in the file until you remove them.',
+        );
+      }
+      if (deliveryLoaded?.startupIgnored === true) {
+        await log.warn(
+          'The [delivery] section of hub.toml has no effect, and differs from what the Hub imported. Change the stored delivery settings instead, and remove the section.',
+        );
+      }
+      const exposure = await box.exposure();
+      if (exposure !== undefined) {
+        await log.warn(clean(exposure));
+      }
       const paired = await pairedSystemCount(sql);
       await log.info(clean(`Listening on ${server.url.href} for ${systemCount(paired)}.`));
       stopListening = every({
@@ -343,7 +363,10 @@ const serveUntilStopped = async ({
         onError: (error) => {
           warn(`Could not check the stored settings: ${describeError(error)}`);
         },
-        task: limits.refresh,
+        task: async () => {
+          await limits.refresh();
+          await delivery.refresh();
+        },
       });
       stopPruning = every({
         intervalMs: PASS_SCHEDULES.prune.intervalMs,
@@ -381,21 +404,25 @@ const serveUntilStopped = async ({
             });
           }),
       });
-      if (delivery !== undefined) {
+      const deliver = deliveryPass({
         // The server's host is no secret; the topic and token never reach the log.
-        await log.info(clean(`Delivering alerts through ${delivery.url.host}.`));
-        const send = ntfySender(delivery);
-        stopDelivering = every({
-          intervalMs: deliverySchedule.intervalMs,
-          onError: (error) => {
-            void log.warn(clean(`Could not deliver alerts: ${describeError(error)}`));
-          },
-          task: () =>
-            status.pass('delivery', () =>
-              deliverAlerts(sql, { dashboard: delivery.dashboard, now: Date.now(), send }),
-            ),
-        });
-      }
+        log: (message) => {
+          void log.info(clean(message));
+        },
+        now: Date.now,
+        open,
+        running: delivery,
+        sql,
+      });
+      stopDelivering = every({
+        intervalMs: PASS_SCHEDULES.delivery.intervalMs,
+        onError: (error) => {
+          if (deliver.isNews(error)) {
+            warn(`Could not deliver alerts: ${describeError(error)}`);
+          }
+        },
+        task: () => status.pass('delivery', deliver.run),
+      });
       stopProjecting = every({
         intervalMs: PASS_SCHEDULES.parse.intervalMs,
         onError: (error) => {

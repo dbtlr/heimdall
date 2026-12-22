@@ -225,7 +225,6 @@ describe('serve', () => {
       conditions: { source: 'file' },
       configFile: { valuesRead: true },
       database: { source: 'file' },
-      delivery: { server: '127.0.0.1:1', source: 'file', tokenSet: true },
       host: { source: 'environment', value: '127.0.0.1' },
       insightReader: { source: 'builtin', value: null },
       port: { source: 'flag', value: '0' },

@@ -84,7 +84,7 @@ test('an answer that is not 2xx failed, except a proxy that lost the server behi
     [504, 'unknown'],
   ]);
   expect(statusVerdict(403).reason).toBe(
-    'The ntfy server answered 403, so check the topic and the access token in hub.toml.',
+    'The ntfy server answered 403, so check the topic and the access token.',
   );
 });
 
@@ -123,11 +123,13 @@ test('a Condition at alert reaches ntfy as one push, then one recovered message 
   await db.sql`INSERT INTO systems (name, last_seen_at) VALUES ('server-1', now())`;
   const send = ntfySender(channelTo(ntfy.server));
   const pass = (minutes: number) =>
-    deliverAlerts(db.sql, {
-      dashboard: new URL('https://dashboard.example/'),
-      now: NOW + minutes * 60_000,
-      send,
-    });
+    deliverAlerts(db.sql, () =>
+      Promise.resolve({
+        dashboard: new URL('https://dashboard.example/'),
+        now: NOW + minutes * 60_000,
+        send,
+      }),
+    );
   const service = { kind: 'service_down', subject: 'nginx', system: 'server-1' } as const;
 
   await db.sql.begin((tx) =>
@@ -165,11 +167,13 @@ test('a client’s silence holds a push and a recovery through a Hub restart, an
   await h.db.sql`INSERT INTO systems (name, last_seen_at) VALUES ('server-1', now())`;
   const send = ntfySender(channelTo(ntfy.server));
   const pass = (minutes: number) =>
-    deliverAlerts(h.db.sql, {
-      dashboard: new URL('https://dashboard.example/'),
-      now: at(minutes),
-      send,
-    });
+    deliverAlerts(h.db.sql, () =>
+      Promise.resolve({
+        dashboard: new URL('https://dashboard.example/'),
+        now: at(minutes),
+        send,
+      }),
+    );
   const down = (minutes: number, subject: string) =>
     h.db.sql.begin((tx) =>
       raise(tx, { ...service(subject), now: new Date(at(minutes)), reason: 'inactive (dead).' }),
@@ -199,10 +203,12 @@ test('a client’s silence holds a push and a recovery through a Hub restart, an
 
   // A Hub that starts now finds the silence, holds delivery, and can clear it.
   const restarted = createHub({
+    delivery: h.delivery,
     limits: h.limits,
     now: () => at(31),
     onError: (error) => h.errors.push(error),
     onWarn: () => undefined,
+    openDelivery: h.openDelivery,
     sql: h.db.sql,
   });
   await pass(31);

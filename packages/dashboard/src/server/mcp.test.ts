@@ -54,6 +54,7 @@ const CHANGE_TOOLS = [
   'withdraw_pairing_code',
   'unpair_system',
   'change_condition_limits',
+  'change_delivery_settings',
   'apply_configuration_document',
 ];
 const TOOL_NAMES = [...READ_TOOLS, ...CHANGE_TOOLS];
@@ -393,16 +394,16 @@ const collectors = async (client: Client, input: Record<string, unknown> = {}) =
 test('hub_settings answers what the Hub settings page reads, and never a secret or path', async () => {
   await using h = await startHub();
   await started(h, {
+    delivery: {
+      dashboard: 'https://dashboard.example/',
+      token: 'tk_s3cret',
+      topic: 'heimdall-x7Qp',
+      url: 'https://ntfy.example.net/',
+    },
     section: { disk: { alert: 92 }, systems: { 'laptop-1': { clock: { warning: 150 } } } },
     start: startOf({
       argv: ['serve', '--port', '9000'],
       config: { database: { url: SECRET_URL }, delivery: {}, prices: { overrides: '/srv/p.json' } },
-      delivery: {
-        dashboard: new URL('https://dashboard.example/'),
-        token: 'tk_s3cret',
-        topic: 'heimdall-x7Qp',
-        url: new URL('https://ntfy.example.net/'),
-      },
       env: {},
       options: { ...startOf().options, port: '9000' },
       priceOverrideModels: 2,

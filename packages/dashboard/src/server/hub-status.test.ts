@@ -189,13 +189,15 @@ test('alert delivery waits 10 minutes before warning on failing sends unless the
     if (delivers) {
       try {
         await status.pass('delivery', () =>
-          deliverAlerts(h.db.sql, {
-            dashboard: new URL('http://hub.test/'),
-            now: at,
-            send: async () => {
-              throw new Error('channel unreachable');
-            },
-          }),
+          deliverAlerts(h.db.sql, () =>
+            Promise.resolve({
+              dashboard: new URL('http://hub.test/'),
+              now: at,
+              send: async () => {
+                throw new Error('channel unreachable');
+              },
+            }),
+          ),
         );
       } catch {
         // Expected delivery failure.

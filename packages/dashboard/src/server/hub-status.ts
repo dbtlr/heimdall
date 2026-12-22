@@ -1,5 +1,8 @@
+import { DeliveryInUseSchema, RunningSettingsSchema } from '@heimdall/schema';
+import type { DeliveryInUse, RunningSettings } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
+import { secretNames } from '../lib/delivery-words.ts';
 import { deliveryFailingShown, isAsleep } from '../lib/fleet.ts';
 import { agoText, isRunning, judgePass, usualMost } from '../lib/hub-passes.ts';
 import type { PassJudgment, PassRecord } from '../lib/hub-passes.ts';
@@ -198,6 +201,23 @@ export const readDelivery = async (tx: SQL, now: number): Promise<DeliveryRow | 
     ) AS unpushed
     FROM delivery_status`;
   return delivery;
+};
+
+// The delivery settings that the Hub of the status row recorded it uses.
+// Undefined for a Hub that records none, whose row a newer Hub may have left some in.
+export const readRunningDelivery = async (
+  tx: SQL,
+  row: Runtime | undefined,
+): Promise<{ inUse: DeliveryInUse | undefined; running: RunningSettings } | undefined> => {
+  if (row === undefined) {
+    return undefined;
+  }
+  const [status]: { delivery: unknown }[] =
+    await tx`SELECT to_jsonb(h) -> 'settings' -> 'delivery' AS delivery FROM hub_status h`;
+  const running = RunningSettingsSchema.safeParse(status?.delivery).data;
+  return running?.startedAt === row.started_at.getTime()
+    ? { inUse: DeliveryInUseSchema.safeParse(running.inUse).data, running }
+    : undefined;
 };
 
 // The listening pass's record with its heartbeat folded in. The pass's only
@@ -613,10 +633,23 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
       'Delivery pass',
       deliveryRun === undefined ? undefined : withoutFailure(deliveryRun),
     );
+    const deliveryUsed = (await readRunningDelivery(tx, runtime.row))?.inUse;
     if (runtime.row === undefined) {
       add('Alert delivery', 'unknown', ['Configuration unknown'], deliveryDetail);
     } else if (!runtime.row.delivery_configured) {
-      add('Alert delivery', 'ok', ['Not configured'], silenced);
+      const isKept = deliveryUsed !== undefined && deliveryUsed.server !== null;
+      add('Alert delivery', 'ok', [isKept ? 'Off' : 'Not configured'], silenced);
+    } else if (deliveryUsed !== undefined && deliveryUsed.unreadable.length > 0 && !isDown) {
+      const unpushed = delivery?.unpushed ?? 0;
+      add(
+        'Alert delivery',
+        'warning',
+        [
+          `Cannot send. Enter the ${secretNames(deliveryUsed.unreadable)} again on Hub settings.`,
+          ...(unpushed > 0 ? [` ${count(unpushed, 'alert')} not pushed.`] : []),
+        ],
+        deliveryDetail,
+      );
     } else if (failingSince !== undefined && !isDown) {
       const unpushed = delivery?.unpushed ?? 0;
       add(

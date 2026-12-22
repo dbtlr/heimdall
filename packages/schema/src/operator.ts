@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { LIMIT_FIELDS } from './conditions.ts';
+import { DELIVERY_LOCKS, DeliveryFieldSchema, SecretStateSchema } from './delivery-settings.ts';
 import { DURATION_HELP, parseDuration } from './duration.ts';
 import { SYSTEM_NAME } from './report.ts';
 import { SettingOriginSchema } from './setting-origin.ts';
@@ -64,6 +65,7 @@ export const CLIENT_GRANTS = [
   'unpair',
   'condition_limits',
   'configuration_document',
+  'delivery_settings',
 ] as const;
 export const ClientGrantSchema = z.enum(CLIENT_GRANTS);
 export type ClientGrant = z.infer<typeof ClientGrantSchema>;
@@ -250,19 +252,28 @@ export const ChangeConditionLimitsInputSchema = z.strictObject({
 });
 export type ChangeConditionLimitsInput = z.infer<typeof ChangeConditionLimitsInputSchema>;
 
-// The answer to changing Condition limits. `active` is whether the running Hub
-// uses that version, and `problem` why it does not.
+// What became of an area's stored version. `active` is whether the running Hub
+// uses it, and `problem` why it does not.
+const AreaStateSchema = z.object({
+  active: z.boolean(),
+  problem: z.string().nullable(),
+  version: z.int(),
+});
+export type AreaState = z.infer<typeof AreaStateSchema>;
+
+// The answers to changing Condition limits and to changing delivery.
 export const ConditionLimitsChangedSchema = z.object({
   change: ChangeRecordSchema.nullable(),
-  conditionLimits: z.object({
-    active: z.boolean(),
-    problem: z.string().nullable(),
-    version: z.int(),
-  }),
+  conditionLimits: AreaStateSchema,
 });
 export type ConditionLimitsChanged = z.infer<typeof ConditionLimitsChangedSchema>;
+export const DeliverySettingsChangedSchema = z.object({
+  change: ChangeRecordSchema.nullable(),
+  delivery: AreaStateSchema,
+});
+export type DeliverySettingsChanged = z.infer<typeof DeliverySettingsChangedSchema>;
 
-// Why the limits a change would leave are not valid, one entry for each invalid
+// Why the settings a change would leave are not valid, one entry for each invalid
 // value or conflicting pair, so one System can have several. `system` is null for
 // the fleet default. Either a value is out of its own range, or two limits are too
 // close: `gap`, which is `upper` less `lower`, must be
@@ -323,6 +334,12 @@ export const DocumentSettingSchema = z.object({
 });
 export type DocumentSetting = z.infer<typeof DocumentSettingSchema>;
 
+// The same for delivery, whose secrets it gives as set or not.
+export const DocumentDeliverySettingSchema = DocumentSettingSchema.extend({
+  field: DeliveryFieldSchema,
+  value: z.union([SecretStateSchema, z.string(), z.boolean()]).nullable(),
+});
+
 const SettingNameSchema = DocumentSettingSchema.pick({ field: true, system: true });
 
 // The answer to applying a configuration document, with a section for each area
@@ -330,25 +347,39 @@ const SettingNameSchema = DocumentSettingSchema.pick({ field: true, system: true
 // and the document leaves out.
 export const DocumentAppliedSchema = z.object({
   change: ChangeRecordSchema.nullable(),
-  conditions: ConditionLimitsChangedSchema.shape.conditionLimits.extend({
+  conditions: AreaStateSchema.extend({
     released: z.array(SettingNameSchema),
     settings: z.array(DocumentSettingSchema),
+  }),
+  delivery: AreaStateSchema.extend({
+    released: z.array(SettingNameSchema),
+    settings: z.array(DocumentDeliverySettingSchema),
   }),
   manager: z.string(),
 });
 export type DocumentApplied = z.infer<typeof DocumentAppliedSchema>;
 
-// What releasing one lock takes, and its answer. It names the version it was read
-// at, so a late repeat never ends a lock that was taken since.
-export const ReleaseSettingInputSchema = z.strictObject({
-  area: z.literal('conditions'),
-  field: z.enum(LIMIT_FIELDS),
-  system: z.string().regex(SYSTEM_NAME).nullable(),
-  version: z.int().nonnegative(),
-});
+// What releasing one lock takes, and its answer, which has the section of the
+// area it names. It names the version it was read at, so a late repeat never ends
+// a lock that was taken since.
+export const ReleaseSettingInputSchema = z.discriminatedUnion('area', [
+  z.strictObject({
+    area: z.literal('conditions'),
+    field: z.enum(LIMIT_FIELDS),
+    system: z.string().regex(SYSTEM_NAME).nullable(),
+    version: z.int().nonnegative(),
+  }),
+  z.strictObject({
+    area: z.literal('delivery'),
+    field: z.enum(DELIVERY_LOCKS),
+    system: z.null(),
+    version: z.int().nonnegative(),
+  }),
+]);
 export type ReleaseSettingInput = z.infer<typeof ReleaseSettingInputSchema>;
 export const SettingReleasedSchema = z.object({
   change: ChangeRecordSchema.nullable(),
-  conditions: ConditionLimitsChangedSchema.shape.conditionLimits,
+  conditions: AreaStateSchema,
 });
 export type SettingReleased = z.infer<typeof SettingReleasedSchema>;
+export const DeliveryReleasedSchema = DeliverySettingsChangedSchema;

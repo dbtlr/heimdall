@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { gzip as gzipCallback } from 'node:zlib';
 
@@ -10,10 +13,13 @@ import { z } from 'zod';
 import { issueApprovalCode, lockApprovals, redeemApprovalCode } from '../approvals.ts';
 import { CLI_ACTOR } from '../change-records.ts';
 import { createClient as storeClient } from '../clients.ts';
-import type { DeliveryChannel } from '../delivery-config.ts';
+import type { LocalSecrets } from '../delivery-config.ts';
+import { deliveryPass } from '../delivery-pass.ts';
+import { deliveryArea, openDelivery } from '../delivery-settings.ts';
 import { createHub } from '../hub.ts';
 import { LIMITS_AREA } from '../limit-settings.ts';
 import { issueCode as storeCode, unpairSystem } from '../pairing.ts';
+import { secretBox, secretKeyPath } from '../secret-box.ts';
 import { lockDelivery } from '../silences.ts';
 import { runningSettings } from '../stored-settings.ts';
 import { storeToken } from '../tokens.ts';
@@ -36,7 +42,9 @@ export type { RequestFixture, SubagentFixture, ToolCallFixture } from './timelin
 // would: migrate it, pair Systems, store Reports, and load the price table.
 export { appliedSettings, conditionOverrides } from '../applied-settings.ts';
 export { parseConditionLimits, storeConditionLimits } from '../condition-limits.ts';
+export { deliveryArea, deliveryEdits, documentDelivery } from '../delivery-settings.ts';
 export { documentLimits, LIMITS_AREA } from '../limit-settings.ts';
+export { secretBox, secretKeyPath } from '../secret-box.ts';
 export { applyDocument, changeSettings, runningSettings } from '../stored-settings.ts';
 export { migrate } from '../migrations.ts';
 export { BUNDLED_PRICES } from '../prices.ts';
@@ -57,7 +65,7 @@ export { evaluateSystemConditions, SYSTEM_CONDITION_THRESHOLDS } from '../system
 export { listSystems } from './systems.ts';
 
 // A stand-in ntfy server and a channel to it.
-export { channelTo, stubNtfy, TOPIC } from './ntfy.ts';
+export { channelTo, deliverySectionTo, stubNtfy, TOPIC } from './ntfy.ts';
 
 // What the dashboard's Hub status page is checked against: the Hub's own
 // status recorder, listening heartbeat, and delivery pass, and which
@@ -91,15 +99,53 @@ export const testLimits = (
   } = {},
 ) => runningSettings({ area: LIMITS_AREA, now, section, sql, startedAt, warn });
 
+// The delivery settings a Hub whose account's home is `home` uses, with `section`
+// as its `[delivery]` and `local` as its files. They are not loaded until `start`.
+export const testDelivery = (
+  sql: SQL,
+  {
+    home,
+    local,
+    now = () => NOW,
+    section,
+    startedAt = NOW,
+    warn = () => {},
+  }: {
+    home: string;
+    local?: LocalSecrets | undefined;
+    now?: () => number;
+    section?: unknown;
+    startedAt?: number;
+    warn?: (message: string) => void;
+  },
+) => {
+  const box = secretBox(secretKeyPath(home));
+  const running = runningSettings({
+    area: deliveryArea({ box, local }),
+    now,
+    section,
+    sql,
+    startedAt,
+    warn,
+  });
+  return {
+    box,
+    open: (settings: Parameters<typeof openDelivery>[0]) => openDelivery(settings, { box, local }),
+    running,
+  };
+};
+
 // A Hub on a migrated database, holding nothing a test before it stored, where two Systems are paired, with
 // tokens a test can name. The wall clock reads `clock.now` and the monotonic
-// clock `clock.elapsed`, so a test can move either between requests. It delivers
-// through `delivery`, and has no channel without it.
+// clock `clock.elapsed`, so a test can move either between requests. `delivery` is
+// its `[delivery]` section, which it has imported and uses. `home` holds its key.
 export const startHub = async ({
-  delivery,
+  delivery: section,
+  local,
   ...options
-}: { delivery?: DeliveryChannel; fresh?: boolean } = {}) => {
+}: { delivery?: unknown; fresh?: boolean; local?: LocalSecrets } = {}) => {
   const db = await migratedDatabase(options);
+  const home = await mkdtemp(join(tmpdir(), 'heimdall-hub-home-'));
   await storeToken(db.sql, { pairedAt: NOW, system: 'server-1', token: 'server-token' });
   await storeToken(db.sql, { pairedAt: NOW, system: 'laptop-1', token: 'laptop-token' });
   const clock = { elapsed: 0, now: NOW };
@@ -109,6 +155,20 @@ export const startHub = async ({
     now: () => clock.now,
     warn: (message) => warnings.push(message),
   });
+  const {
+    box,
+    open,
+    running: delivery,
+  } = testDelivery(db.sql, {
+    home,
+    local,
+    now: () => clock.now,
+    section,
+    warn: (message) => warnings.push(message),
+  });
+  if (section !== undefined) {
+    await delivery.start();
+  }
   const hub = createHub({
     delivery,
     elapsed: () => clock.elapsed,
@@ -116,16 +176,34 @@ export const startHub = async ({
     now: () => clock.now,
     onError: (error) => errors.push(error),
     onWarn: (message) => warnings.push(message),
+    openDelivery: open,
     sql: db.sql,
   });
+  const logged: string[] = [];
   return {
+    box,
     clock,
     db,
+    delivery,
+    // The delivery pass that `serve` runs on a timer.
+    deliveryPass: deliveryPass({
+      log: (message) => logged.push(message),
+      now: () => clock.now,
+      open,
+      running: delivery,
+      sql: db.sql,
+    }),
     errors,
+    home,
     hub,
     limits,
+    logged,
+    openDelivery: open,
     warnings,
-    [Symbol.asyncDispose]: () => db[Symbol.asyncDispose](),
+    [Symbol.asyncDispose]: async () => {
+      await db[Symbol.asyncDispose]();
+      await rm(home, { force: true, recursive: true });
+    },
   };
 };
 

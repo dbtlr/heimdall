@@ -1,23 +1,14 @@
-import { InvalidSettingsSchema, LockedSettingsSchema, StaleVersionSchema } from '@heimdall/schema';
-import type { LimitKind, LimitProblem, LockedSetting } from '@heimdall/schema';
+import type { LimitKind } from '@heimdall/schema';
 
 import { limitKey, restingText, scopeOfKey } from './limit-config.ts';
 import type { LimitDraft, LimitsView, Scope } from './limit-config.ts';
-import type { Sent } from './operator.ts';
 import { taskStore } from './setting-drafts.ts';
+import type { SettingRefusal } from './setting-refusal.ts';
 
 // What this browser has started on each kind of Condition limit.
 
 export type LimitRefusal =
-  // Limits that would not hold together, or a value the Hub does not take.
-  | { kind: 'invalid'; problems: readonly LimitProblem[] }
-  | { kind: 'locked'; locked: readonly LockedSetting[] }
-  // The answer was lost, so the change may have been made.
-  // `sent` is the text it was made of.
-  | { error: string; kind: 'lost'; sent: LimitDraft['typed'] }
-  | { error: string; kind: 'other' }
-  // Somebody else stored `version` after the page was read.
-  | { kind: 'stale'; version: number }
+  | SettingRefusal<LimitDraft['typed']>
   // Some text is not a number, so nothing was sent.
   | { kind: 'unreadable' };
 
@@ -83,27 +74,4 @@ export const draftAfter = (
   return typed.length === 0
     ? undefined
     : { base: view.stored.own, typed: Object.fromEntries(typed) };
-};
-
-// Why the Hub did not make the change that `typed` came to, or may have.
-export const refusalOf = (
-  sent: Exclude<Sent<unknown>, { kind: 'done' }>,
-  typed: LimitDraft['typed'],
-): LimitRefusal => {
-  if (sent.kind === 'unknown') {
-    return { error: sent.error, kind: 'lost', sent: typed };
-  }
-  const invalid = InvalidSettingsSchema.safeParse(sent.details).data;
-  const locked = LockedSettingsSchema.safeParse(sent.details).data;
-  const stale = StaleVersionSchema.safeParse(sent.details).data;
-  if (sent.code === 'invalid_settings' && invalid !== undefined) {
-    return { kind: 'invalid', problems: invalid.problems };
-  }
-  if (sent.code === 'locked' && locked !== undefined) {
-    return { kind: 'locked', locked: locked.locked };
-  }
-  if (sent.code === 'stale_version' && stale !== undefined) {
-    return { kind: 'stale', version: stale.storedVersion };
-  }
-  return { error: sent.error, kind: 'other' };
 };

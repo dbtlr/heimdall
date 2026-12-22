@@ -12,16 +12,22 @@ import { migratedDatabase } from './testing/postgres.ts';
 
 const alert = (value: number) => ({ conditions: { disk: { alert: value } } });
 
-const apply = (sql: SQL, manager: string, document: ConfigurationDocument, section?: unknown) =>
-  sql.begin((tx) =>
-    applyDocument(tx, LIMITS_AREA, {
+// What became of the limits of a document, with the change it left.
+const apply = async (
+  sql: SQL,
+  manager: string,
+  document: ConfigurationDocument,
+  section?: unknown,
+) => {
+  const result = await sql.begin((tx) =>
+    applyDocument(tx, [{ area: LIMITS_AREA, document: documentLimits(document), section }], {
       actor: CLI_ACTOR,
-      document: documentLimits(document),
       manager,
       now: NOW,
-      section,
     }),
   );
+  return result.kind === 'stored' ? { ...result, ...result.areas.conditions } : result;
+};
 
 const edit = (sql: SQL, field: string, value: number | null, system: string | null = null) =>
   sql.begin((tx) =>
@@ -75,14 +81,18 @@ test('a document is stored as one version, with its manager on each value, and t
   ]);
   expect(await lastRecord(db.sql)).toEqual({
     detail: {
-      edits: [
-        { field: 'disk.alert', previous: null, system: null, value: 95 },
-        { field: 'cpu.percent', previous: null, system: 'server-1', value: 85 },
-      ],
-      locked: [{ field: 'cpu.percent', system: 'server-1' }],
+      areas: {
+        conditions: {
+          edits: [
+            { field: 'disk.alert', previous: null, system: null, value: 95 },
+            { field: 'cpu.percent', previous: null, system: 'server-1', value: 85 },
+          ],
+          locked: [{ field: 'cpu.percent', system: 'server-1' }],
+          released: [],
+          version: 2,
+        },
+      },
       manager: 'fleet-1',
-      released: [],
-      version: 2,
     },
     operation: 'apply_configuration_document',
     outcome: 'applied',
@@ -163,7 +173,11 @@ test('a setting its manager leaves out keeps its value, and an operator can chan
   await using db = await migratedDatabase();
   await apply(db.sql, 'fleet-1', { managed: alert(92) });
   expect(await apply(db.sql, 'fleet-1', { managed: {} })).toMatchObject({
-    change: { detail: { released: [{ field: 'disk.alert', system: null }] } },
+    change: {
+      detail: {
+        areas: { conditions: { released: [{ field: 'disk.alert', system: null }] } },
+      },
+    },
     released: [{ field: 'disk.alert', system: null }],
     version: 3,
   });
@@ -176,7 +190,7 @@ test('a setting its manager leaves out keeps its value, and an operator can chan
 const race = async <T>(sql: SQL, changes: readonly (() => Promise<T>)[]): Promise<T[]> => {
   const holder = await sql.reserve();
   await holder`BEGIN`;
-  await holder`SELECT 1 FROM hub_settings_areas FOR UPDATE`;
+  await holder`SELECT 1 FROM hub_settings_areas ORDER BY area FOR UPDATE`;
   const running: Promise<T>[] = [];
   for (const start of changes) {
     running.push(start());
