@@ -547,13 +547,15 @@ describe('delivery context', () => {
       raisedAt: -13 * MINUTE,
     });
     const links: string[] = [];
-    await deliverAlerts(sql, {
-      dashboard: new URL('https://dashboard.example/'),
-      now: NOW,
-      send: async ({ click }) => {
-        links.push(new URL(click).pathname);
-      },
-    });
+    await deliverAlerts(sql, () =>
+      Promise.resolve({
+        dashboard: new URL('https://dashboard.example/'),
+        now: NOW,
+        send: async ({ click }) => {
+          links.push(new URL(click).pathname);
+        },
+      }),
+    );
     expect(links).toEqual([`/systems/server-1/conditions/${id}`]);
     const detail = await read(h, { id, name: service.system });
     expect(detail?.delivery.alerts).toEqual([{ pushedAt, recoveredAt: NOW }]);

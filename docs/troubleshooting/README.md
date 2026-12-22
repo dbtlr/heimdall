@@ -43,7 +43,7 @@ heimdall-hub: Option "--port" (from port in .config/heimdall/hub.toml): Expected
 | Exit code | What to look for |
 | --- | --- |
 | 2 | Unknown key, invalid type, or parse error. These can stop every command, including status. An invalid option value stops commands that read the option. |
-| 1 at startup | The binary can parse the file but rejects a section such as `[delivery]`, `[sessions]`, or `[updates]`. The Hub rejects `[conditions]` only when it would import it. Check the named setting. Other runtime failures also use 1. |
+| 1 at startup | The binary can parse the file but rejects a section such as `[delivery_secrets]`, `[sessions]`, or `[updates]`. The Hub rejects `[conditions]` and `[delivery]` only when it would import them. It rejects a bad `[delivery_secrets]` at every start. Check the named setting. Other runtime failures also use 1. |
 
 On Linux, a current unit stays failed after exit 2. On macOS, launchd can repeat the error every 10 seconds. If the Service never logs the file path, refresh an older unit with `service install` after correcting the file.
 
@@ -60,6 +60,31 @@ The [conditions] section of hub.toml has no effect, and differs from what the Hu
 3. Remove `[conditions]` from `hub.toml`. Removing it changes no limit, and the warning stops at the next start.
 
 If the first line of `settings show` still says **pending** after a few seconds, check that the Hub is running. If it gives a reason why the Hub could not load the version, correct that limit. If the reason says **not a setting**, a newer Hub stored the limit, so upgrade this one.
+
+## A change to delivery in hub.toml does not apply
+
+The Hub stores its delivery settings in its database. It [imported `[delivery]` once](../reference/configuration.md#where-delivery-in-hubtoml-applies) and does not use the section again. If the section differs from what the Hub imported, the Hub logs a warning when it starts.
+
+1. On the Hub’s System, run `heimdall-hub settings show`. **Delivery** lists what is stored.
+2. [Change the channel](../hub/alerts.md#change-the-channel) on the dashboard or with `heimdall-hub delivery set`.
+3. Remove `[delivery]` from `hub.toml`. It holds the topic and token as plain text.
+
+## The Hub cannot read the topic or token
+
+**Delivery** on **Hub settings** says **Cannot send**, and the Hub sends no alerts. Its log says that this System cannot read the stored topic or access token. The database holds them encrypted, and the key in `~/.local/state/heimdall/hub-secrets.key` is missing or is not the one that encrypted them. This happens if you restore or move the database without that file, or if you ran `heimdall-hub delivery set` as another account.
+
+1. If you have a copy of the key file, put it back on the Hub’s System. Make the Hub’s account its owner and run `chmod 600 ~/.local/state/heimdall/hub-secrets.key`. The Hub reads it again within 30 seconds.
+2. If you do not, enter the secrets again as the account that runs the Hub, or on the dashboard. The Hub creates a new key.
+
+   ```sh
+   heimdall-hub delivery set --topic-from -
+   heimdall-hub delivery set --token-from -
+   ```
+
+3. If the Hub says that the file does not hold a key, move the file away before step 2. The Hub never replaces one.
+4. Run `heimdall-hub delivery test`.
+
+If the reason names `topic_file` or `token_file`, the secret is in a [local file](../reference/configuration.md#secrets-in-local-files) instead. Check that the file exists, holds only the secret, and is readable by the Hub’s account.
 
 ## The Hub does not start
 
@@ -97,7 +122,7 @@ After correcting the URL, restart the dashboard. Check its health again before o
 
 1. Check the Condition’s level in the dashboard. Only alerts send pushes.
 2. Open the affected System’s page. Check whether it says **Alerts silenced until**.
-3. Check **Hub status** for delivery failures. Verify the [ntfy configuration](../hub/alerts.md), then [send a test message](../hub/alerts.md#test-delivery-again).
+3. Check **Hub status** for delivery failures. Check that **Delivery** on **Hub settings** is not off, verify the [ntfy channel](../hub/alerts.md), then [send a test message](../hub/alerts.md#test-delivery-again).
 4. If the Hub was offline, check **Activity** for a Condition that cleared before delivery resumed. The Hub cannot send an alert about its own outage while it is down.
 
 [User guide](../README.md) · [Service commands](../reference/services.md)

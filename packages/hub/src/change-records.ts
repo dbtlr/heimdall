@@ -13,6 +13,7 @@ export type OperationName =
   | 'apply_configuration_document'
   | 'approve_device'
   | 'change_condition_limits'
+  | 'change_delivery_settings'
   | 'clear_silence'
   | 'create_client'
   | 'issue_approval_code'

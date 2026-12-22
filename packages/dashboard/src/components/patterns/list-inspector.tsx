@@ -211,15 +211,19 @@ export function InspectorTrigger({
 
 // The foot of an inspector at rest: what came of the last change with the way
 // `back` to the list on a phone, why this inspector's controls are disabled, and on
-// a phone the trigger. It takes no room for a browser that can do no `operation`,
+// a phone the trigger. `next` is what to do after the change instead, at every
+// width: it takes the trigger's place, which the feature then keeps in the
+// inspector's middle. It takes no room for a browser that can do no `operation`,
 // which is what the trigger starts.
 export function RestBar({
   back,
+  next,
   operation,
   outcome,
   trigger,
 }: {
   back?: ReactNode;
+  next?: ReactNode;
   operation: string;
   outcome: Outcome | undefined;
   trigger?: Trigger | undefined;
@@ -244,11 +248,12 @@ export function RestBar({
           )
         }
       </OperatorControl>
-      <div className="flex items-center lg:hidden">
+      <div className={cn('flex items-center', next === undefined && 'lg:hidden')}>
         {isSaying && back !== undefined && (
-          <div className={cn(BAR, 'pt-0 pr-0 sm:max-lg:pr-0')}>{back}</div>
+          <div className={cn(BAR, 'pt-0 pr-0 sm:max-lg:pr-0 lg:hidden')}>{back}</div>
         )}
-        {trigger !== undefined && (
+        {next !== undefined && <div className={cn(BAR, 'min-w-0 flex-1 pt-0')}>{next}</div>}
+        {next === undefined && trigger !== undefined && (
           <OperatorControl operation={operation}>
             {(blocked) => (
               <div

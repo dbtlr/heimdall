@@ -29,17 +29,17 @@ export class SendError extends Error {
 
 const adviceFor = (status: number): string => {
   if (status >= 300 && status < 400) {
-    return 'which is a redirect, so set url in hub.toml to its final address';
+    return 'which is a redirect, so change the ntfy server to its final address';
   }
   if (status === 401 || status === 403) {
-    return 'so check the topic and the access token in hub.toml';
+    return 'so check the topic and the access token';
   }
   if (status === 429) {
     return 'so it is limiting messages; wait before you send another';
   }
   return status >= 500
     ? 'so check the ntfy server and its log'
-    : 'so check the url and topic in hub.toml';
+    : 'so check the server’s address and the topic';
 };
 
 // What an answer other than 2xx means. A proxy gives 502 and 504 when it lost or
@@ -74,14 +74,14 @@ export const unansweredVerdict = (error: unknown): Verdict => {
     return {
       outcome: 'failed',
       reason:
-        'The ntfy server was not reached, so check that it is running and that url in hub.toml is right.',
+        'The ntfy server was not reached, so check that it is running and that its address is right.',
     };
   }
   if (typeof code === 'string' && NO_TLS.test(code)) {
     return {
       outcome: 'failed',
       reason:
-        'No secure connection to the ntfy server could be made, so check its certificate and url in hub.toml.',
+        'No secure connection to the ntfy server could be made, so check its certificate and its address.',
     };
   }
   return {
@@ -96,6 +96,10 @@ export const unansweredVerdict = (error: unknown): Verdict => {
 // Bun quotes the whole address in some errors, and an address can hold a
 // credential.
 export const withoutAddress = (message: string) => message.replaceAll(/ fetching "[^"]*"/gu, '');
+
+// A user name and password that an imported address held are kept as the header
+// they make. A token has no space, so it never reads as one.
+const authorizationOf = (token: string) => (token.startsWith('Basic ') ? token : `Bearer ${token}`);
 
 // Sends to the channel's ntfy server as one JSON publish to the server's
 // address, so the topic travels in the body and the token in a header. Anything
@@ -114,7 +118,7 @@ export const ntfySender =
       }),
       headers: {
         'Content-Type': 'application/json',
-        ...(channel.token === undefined ? {} : { Authorization: `Bearer ${channel.token}` }),
+        ...(channel.token === undefined ? {} : { Authorization: authorizationOf(channel.token) }),
       },
       method: 'POST',
       // Following a redirect would turn the publish into a GET without its body,

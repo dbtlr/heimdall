@@ -241,6 +241,39 @@ export function SettingFieldExample() {
   );
 }
 
+// A secret that goes in and is never shown again. The field keeps its own text.
+export function SecretFieldExample() {
+  const [round, setRound] = useState(0);
+  const [isEntered, setEntered] = useState(false);
+  return (
+    <div className="max-w-xs space-y-2">
+      <TextField
+        autoComplete="new-password"
+        hint={
+          isEntered
+            ? 'Hidden as you type, and never shown after it is saved.'
+            : 'A token is set. Leave this empty to keep it.'
+        }
+        isDraft={isEntered}
+        key={round}
+        label="New access token"
+        onChange={(text) => setEntered(text !== '')}
+        type="password"
+      />
+      <button
+        className={BUTTON_LOOKS.quiet}
+        onClick={() => {
+          setRound(round + 1);
+          setEntered(false);
+        }}
+        type="button"
+      >
+        Discard
+      </button>
+    </div>
+  );
+}
+
 const SET_AT = Date.UTC(2026, 0, 14);
 
 export function SourceLabelExample() {
@@ -536,7 +569,7 @@ export function OutcomeLineExample() {
       <li>
         <OutcomeLine
           outcome={{
-            detail: 'Check the token in hub.toml, then restart the Hub.',
+            detail: 'Check the topic and the access token.',
             kind: 'failed',
             text: 'Test not sent: ntfy refused the token (403).',
           }}

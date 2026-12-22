@@ -1,4 +1,4 @@
-import { CONDITION_KIND_NAMES, conditionSubject } from '@heimdall/schema';
+import { alertBody, alertTitle } from '@heimdall/schema';
 import type { ConditionKind, ConditionLevel } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
@@ -111,26 +111,6 @@ const dueRecoveries = (sql: SQL, now: number): Promise<DueRecovery[]> => sql`
   ORDER BY d.system, d.kind, d.subject
 `;
 
-const titleOf = ({ kind, subject, system }: Identity) => {
-  const label = conditionSubject({ kind, subject });
-  return `${CONDITION_KIND_NAMES[kind]} on ${system}${label === '' ? '' : `: ${label}`}`;
-};
-
-// A whole number of minutes, as hours and minutes.
-export const minutesText = (ms: number) => {
-  const minutes = Math.floor(ms / 60_000);
-  if (minutes < 1) {
-    return 'under a minute';
-  }
-  const hours = Math.floor(minutes / 60);
-  return [
-    hours > 0 ? `${String(hours)} h` : '',
-    minutes % 60 > 0 ? `${String(minutes % 60)} min` : '',
-  ]
-    .filter((part) => part !== '')
-    .join(' ');
-};
-
 const timesText = (times: number) => {
   if (times <= 1) {
     return 'once';
@@ -200,9 +180,9 @@ const batch = (
 const pushMessage = (pushes: readonly DuePush[], now: number, dashboard: URL): Message =>
   batch(
     pushes.map((push) => ({
-      body: `${push.reason} At alert for ${minutesText(now - push.alertSince.getTime())}.`,
+      body: alertBody(push.reason, now - push.alertSince.getTime()),
       click: conditionPage(dashboard, push.system, push.id),
-      title: titleOf(push),
+      title: alertTitle(push),
     })),
     { dashboard, noun: 'alerts', priority: 'high' },
   );
@@ -222,17 +202,17 @@ const recoveredMessage = (recoveries: readonly DueRecovery[], dashboard: URL): M
     recoveries.map((recovery) => ({
       body: `${standing(recovery.level)}. Reached alert ${timesText(recovery.times)}.`,
       click: conditionPage(dashboard, recovery.system, recovery.latest),
-      title: `${prefix}${titleOf(recovery)}`,
+      title: `${prefix}${alertTitle(recovery)}`,
     })),
     { dashboard, noun: 'recovered', priority: 'low' },
   );
 };
 
-// Ends any run of failed sends: after a send gets through, when `serve` starts
-// with delivery off so a status from before is not shown, and after a
-// successful `delivery test`.
+// Ends any run of failed sends: after a send gets through, on a pass with
+// delivery off so a status from before is not shown, and after a successful
+// `delivery test`.
 export const clearFailingRun = async (sql: SQL): Promise<void> => {
-  await sql`UPDATE delivery_status SET failing_since = NULL`;
+  await sql`UPDATE delivery_status SET failing_since = NULL WHERE failing_since IS NOT NULL`;
 };
 
 // Sends `message`, then records what it covered in one transaction. A failed
@@ -341,9 +321,14 @@ const deliverPass = async (
 // transaction, so sends stay outside any transaction.
 export const DELIVERY_LOCK = 'heimdall-alert-delivery';
 
+type PassOptions = { dashboard: URL; now: number; send: Send };
+
+// Runs one pass with what `choose` answers, or sends nothing for undefined. It
+// chooses under the lock, so a change that waited for the lock has either been
+// chosen or waits for this pass to end.
 export const deliverAlerts = async (
   sql: SQL,
-  options: { dashboard: URL; now: number; send: Send },
+  choose: () => Promise<PassOptions | undefined>,
 ): Promise<void> => {
   const session = await sql.reserve();
   try {
@@ -354,7 +339,10 @@ export const deliverAlerts = async (
       return;
     }
     try {
-      await deliverPass(session, options);
+      const options = await choose();
+      if (options !== undefined) {
+        await deliverPass(session, options);
+      }
     } finally {
       await session`SELECT pg_advisory_unlock(hashtext(${DELIVERY_LOCK}))`;
     }

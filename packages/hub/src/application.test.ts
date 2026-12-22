@@ -11,9 +11,7 @@ import type { SQL } from 'bun';
 
 import packageJson from '../package.json' with { type: 'json' };
 import { app } from './application.ts';
-import { CLI_ACTOR } from './change-records.ts';
 import { raise } from './conditions.ts';
-import { startDeliveryTest } from './delivery-test.ts';
 import { DELIVERY_LOCK } from './delivery.ts';
 import { storeReport } from './store.ts';
 import { configArgs, configFile, hubConfig, invoke } from './testing/cli.ts';
@@ -108,27 +106,11 @@ const stubNtfy = (status = 200) => {
   return { received, server, [Symbol.dispose]: () => void server.stop(true) };
 };
 
-const deliveryConfig = (url: URL, database = UNREACHED_DATABASE) =>
-  configFile([
-    '[database]',
-    `url = "${database.href}"`,
-    '[delivery]',
-    `url = "${url.href}"`,
-    'topic = "heimdall-x7Qp"',
-    'token = "tk_s3cret"',
-    'dashboard = "https://dashboard.example/"',
-  ]);
-
 const failingRun = async (db: { sql: SQL }) => {
   const rows: { failing_since: Date | null }[] =
     await db.sql`SELECT failing_since FROM delivery_status`;
   return rows.map((row) => row.failing_since?.toISOString() ?? null);
 };
-
-const testRecords = (db: { sql: SQL }): Promise<Record<string, unknown>[]> => db.sql`
-  SELECT actor_kind, outcome, reason FROM change_records
-  WHERE operation = 'test_delivery' ORDER BY id
-`;
 
 const homeWithHubConfig = async (lines: string[]) => {
   const home = await tempHome();
@@ -744,45 +726,28 @@ test('service status stops with code 2 on unknown keys, invalid ports, or malfor
   }
 });
 
-test('serve refuses invalid [delivery] in explicit config or home hub.toml before opening DB, and invalid [conditions] it would import', async () => {
-  await using config = await configFile([
-    'host = "127.0.0.1"',
-    'port = 0',
-    '[database]',
-    `url = "${UNREACHED_DATABASE.href}"`,
-    '[delivery]',
-    'url = "https://ntfy.example"',
-    'topic = "not a topic"',
-    'dashboard = "https://dashboard.example/"',
-  ]);
-  const explicit = await invoke(['serve', ...configArgs(config)]);
-  expect(explicit.stderr).toContain('Invalid Hub delivery settings: delivery.topic');
-  expect(explicit.stderr).not.toContain('not a topic');
-  expect(explicit.stderr).not.toContain('database');
-  expect(explicit.code).toBe(1);
-
-  await using homeDelivery = await homeWithHubConfig([
-    '[database]',
-    `url = "${UNREACHED_DATABASE.href}"`,
-    '[delivery]',
-    'url = "https://ntfy.example"',
-    'topic = "not a topic"',
-    'dashboard = "https://dashboard.example/"',
-  ]);
-  const fromHomeDelivery = await invoke(['serve'], { env: { HOME: homeDelivery.path } });
-  expect(fromHomeDelivery.stderr).toContain('Invalid Hub delivery settings: delivery.topic');
-  expect(fromHomeDelivery.code).toBe(1);
-
+test('serve refuses invalid [delivery] and [conditions] sections it would import, and invalid [delivery_secrets] at every start', async () => {
   await using db = await migratedDatabase();
-  await using homeCond = await homeWithHubConfig([
-    '[database]',
-    `url = "${db.url.href}"`,
-    '[conditions.disk]',
-    'note = 80',
+  const refusal = async (lines: string[]) => {
+    await using home = await homeWithHubConfig(['[database]', `url = "${db.url.href}"`, ...lines]);
+    const { code, stderr } = await invoke(['serve'], { env: { HOME: home.path } });
+    expect(code).toBe(1);
+    return stderr;
+  };
+  const topic = await refusal([
+    '[delivery]',
+    'url = "https://ntfy.example"',
+    'topic = "not a topic"',
+    'dashboard = "https://dashboard.example/"',
   ]);
-  const fromHomeCond = await invoke(['serve'], { env: { HOME: homeCond.path } });
-  expect(fromHomeCond.stderr).toContain('Invalid Hub Condition limits');
-  expect(fromHomeCond.code).toBe(1);
+  expect(topic).toContain('Invalid Hub delivery settings: delivery.topic');
+  expect(topic).not.toContain('not a topic');
+  expect(await refusal(['[conditions.disk]', 'note = 80'])).toContain(
+    'Invalid Hub Condition limits',
+  );
+  const secrets = await refusal(['[delivery_secrets]', 'topic_file = "heimdall-x7Qp"']);
+  expect(secrets).toContain('Invalid Hub delivery secrets: delivery_secrets');
+  expect(secrets).not.toContain('heimdall-x7Qp');
 });
 
 test('serve with [delivery] pushes open alerts to ntfy without logging secrets and preserves delivery status when idle', async () => {
@@ -830,7 +795,7 @@ test('serve with [delivery] pushes open alerts to ntfy without logging secrets a
   expect(await failingRun(db)).toEqual([new Date(FAILING_SINCE).toISOString()]);
 });
 
-test('serve without a [delivery] section clears a stored failing delivery status', async () => {
+test('serve with delivery not set up clears a stored failing delivery status', async () => {
   await using db = await migratedDatabase();
   await db.sql`UPDATE delivery_status SET failing_since = now()`;
   await using config = await hubConfig(db);
@@ -839,48 +804,6 @@ test('serve without a [delivery] section clears a stored failing delivery status
 
   expect(await failingRun(db)).toEqual([null]);
   expect(code).toBe(130);
-});
-
-test('delivery test publishes to ntfy without leaking secrets, clears stored failing runs, and supports home hub.toml', async () => {
-  using ntfy = stubNtfy();
-  await using db = await migratedDatabase();
-  await db.sql`UPDATE delivery_status SET failing_since = ${FAILING_SINCE}`;
-  await using config = await deliveryConfig(ntfy.server.url, db.url);
-
-  const { code, stderr, stdout } = await invoke(['delivery', 'test', ...configArgs(config)]);
-  expect(ntfy.received).toEqual([
-    {
-      authorization: 'Bearer tk_s3cret',
-      body: {
-        click: 'https://dashboard.example/',
-        message: 'Alert delivery works. This message is only a test.',
-        priority: 2,
-        tags: ['white_check_mark'],
-        title: 'Heimdall test',
-        topic: 'heimdall-x7Qp',
-      },
-    },
-  ]);
-  expect(stdout).toContain(`Sent a test message through ${ntfy.server.url.host}.\n`);
-  expect(`${stdout}${stderr}`).not.toContain('heimdall-x7Qp');
-  expect(`${stdout}${stderr}`).not.toContain('tk_s3cret');
-  expect(stderr).toBe('');
-  expect(await failingRun(db)).toEqual([null]);
-  expect(await testRecords(db)).toEqual([{ actor_kind: 'cli', outcome: 'applied', reason: null }]);
-  expect(code).toBe(0);
-
-  // Home lookup also works.
-  await using home = await homeWithHubConfig([
-    '[database]',
-    `url = "${db.url.href}"`,
-    '[delivery]',
-    `url = "${ntfy.server.url.href}"`,
-    'topic = "heimdall-x7Qp"',
-    'dashboard = "https://dashboard.example/"',
-  ]);
-  const fromHome = await invoke(['delivery', 'test'], { env: { HOME: home.path } });
-  expect(fromHome.stdout).toContain(`Sent a test message through ${ntfy.server.url.host}.`);
-  expect(fromHome.code).toBe(0);
 });
 
 test('an unpair interrupted while it waits for a delivery pass leaves the System paired', async () => {
@@ -900,81 +823,4 @@ test('an unpair interrupted while it waits for a delivery pass leaves the System
   expect((await unpairing).stdout).toBe('');
   expect(await db.sql`SELECT system FROM paired_systems`).toHaveLength(1);
   expect(await db.sql`SELECT id FROM change_records`).toHaveLength(0);
-});
-
-test('delivery test reports unreachable DB after sending, and handles 403 or unreachable ntfy without clearing failing runs', async () => {
-  // Reachable ntfy + unreachable DB still reports sent and exits 1 naming DB.
-  using okNtfy = stubNtfy();
-  await using okCfg = await deliveryConfig(okNtfy.server.url);
-  const dbFail = await invoke(['delivery', 'test', ...configArgs(okCfg)]);
-  expect(okNtfy.received).toHaveLength(1);
-  expect(dbFail.stdout).toContain(`Sent a test message through ${okNtfy.server.url.host}.\n`);
-  expect(dbFail.stderr).toContain('Could not record the test. Could not reach the database:');
-  expect(dbFail.code).toBe(1);
-
-  // 403 from ntfy preserves stored failing_since and redacts secrets.
-  using deniedNtfy = stubNtfy(403);
-  await using db = await migratedDatabase();
-  await db.sql`UPDATE delivery_status SET failing_since = ${FAILING_SINCE}`;
-  await using deniedCfg = await deliveryConfig(deniedNtfy.server.url, db.url);
-  const denied = await invoke(['delivery', 'test', ...configArgs(deniedCfg)]);
-  expect(denied.stderr).toContain('Could not send the test message: The ntfy server answered 403.');
-  expect(`${denied.stdout}${denied.stderr}`).not.toContain('heimdall-x7Qp');
-  expect(`${denied.stdout}${denied.stderr}`).not.toContain('tk_s3cret');
-  expect(await failingRun(db)).toEqual([new Date(FAILING_SINCE).toISOString()]);
-  expect(await testRecords(db)).toEqual([
-    {
-      actor_kind: 'cli',
-      outcome: 'failed',
-      reason: 'The ntfy server answered 403, so check the topic and the access token in hub.toml.',
-    },
-  ]);
-  expect(denied.code).toBe(1);
-
-  // Unreachable ntfy fails cleanly without leaking secrets.
-  const dead = stubNtfy();
-  const { url } = dead.server;
-  dead[Symbol.dispose]();
-  await using deadCfg = await deliveryConfig(url);
-  const unreached = await invoke(['delivery', 'test', ...configArgs(deadCfg)]);
-  expect(unreached.stderr).toContain('Could not send the test message:');
-  // The database was not reached either, so nothing recorded the test.
-  expect(unreached.stderr).toContain('Could not record the test. Could not reach the database:');
-  expect(`${unreached.stdout}${unreached.stderr}`).not.toContain('heimdall-x7Qp');
-  expect(`${unreached.stdout}${unreached.stderr}`).not.toContain('tk_s3cret');
-  expect(unreached.code).toBe(1);
-});
-
-test('delivery test sends nothing while another test is being sent', async () => {
-  using ntfy = stubNtfy();
-  await using db = await migratedDatabase();
-  await db.sql.begin((tx) => startDeliveryTest(tx, { actor: CLI_ACTOR, now: Date.now() }));
-  await using config = await deliveryConfig(ntfy.server.url, db.url);
-  const { code, stderr, stdout } = await invoke(['delivery', 'test', ...configArgs(config)]);
-  expect(stderr).toContain('Another test message is being sent.');
-  expect(stdout).toBe('');
-  expect(code).toBe(1);
-  expect(ntfy.received).toEqual([]);
-  expect(await testRecords(db)).toHaveLength(1);
-});
-
-test('delivery test refuses missing or invalid [delivery] sections', async () => {
-  await using noneCfg = await configFile(['[database]', `url = "${UNREACHED_DATABASE.href}"`]);
-  const none = await invoke(['delivery', 'test', ...configArgs(noneCfg)]);
-  expect(none.stderr).toContain('no [delivery] section');
-  expect(none.stdout).toBe('');
-  expect(none.code).toBe(1);
-
-  await using invalidCfg = await configFile([
-    '[database]',
-    `url = "${UNREACHED_DATABASE.href}"`,
-    '[delivery]',
-    'url = "https://ntfy.example"',
-    'topic = "not a topic"',
-    'dashboard = "https://dashboard.example/"',
-  ]);
-  const invalid = await invoke(['delivery', 'test', ...configArgs(invalidCfg)]);
-  expect(invalid.stderr).toContain('Invalid Hub delivery settings: delivery.topic');
-  expect(invalid.stderr).not.toContain('not a topic');
-  expect(invalid.code).toBe(1);
 });

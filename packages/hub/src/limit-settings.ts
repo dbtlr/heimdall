@@ -103,6 +103,7 @@ export const LIMITS_AREA: SettingsArea<ConditionLimits> = {
     kept.delete('');
     return { ...fleet, systems: kept };
   },
+  lockName: ({ field, system }) => `${field} for ${system ?? 'the fleet default'}`,
   name: 'conditions',
   read: (settings) => parseConditionLimits(sectionOf(settings)),
   startup: (section) => settingsOf(parseConditionSection(section)),

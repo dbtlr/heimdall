@@ -1,8 +1,8 @@
 import { ConditionLimitsChangedSchema } from '@heimdall/schema';
-import { useRouter } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
-import type { ReactNode, RefObject } from 'react';
+import type { ReactNode } from 'react';
 
+import { focusShown } from '../lib/focus-shown.ts';
 import {
   draftEdits,
   limitKey,
@@ -13,11 +13,11 @@ import {
   valueIn,
   withEdits,
 } from '../lib/limit-config.ts';
-import type { LimitConfig, LimitsView, Scope } from '../lib/limit-config.ts';
+import type { LimitConfig, LimitDraft, LimitsView, Scope } from '../lib/limit-config.ts';
 import { limitText } from '../lib/limit-kinds.ts';
 import type { LimitKindSpec } from '../lib/limit-kinds.ts';
 import { ladderLane } from '../lib/limit-ladder.ts';
-import { draftAfter, limitTasks, NO_TASK, refusalOf, updateTask } from '../lib/limit-task.ts';
+import { draftAfter, limitTasks, NO_TASK, updateTask } from '../lib/limit-task.ts';
 import type { LimitTask } from '../lib/limit-task.ts';
 import {
   appliedText,
@@ -29,9 +29,10 @@ import {
 } from '../lib/limit-words.ts';
 import { controlState, HUB_UNREACHABLE } from '../lib/operator.ts';
 import { listNames } from '../lib/phrase.ts';
-import { useHubChange } from '../lib/use-hub-change.ts';
+import { FOUND } from '../lib/setting-refusal.ts';
 import { CHANGE_LIMITS, useLimitDraft } from '../lib/use-limit-draft.ts';
 import type { Drafting } from '../lib/use-limit-draft.ts';
+import { useSettingChange } from '../lib/use-setting-change.ts';
 import {
   AddSystem,
   CollapsedSystems,
@@ -62,16 +63,6 @@ import {
 import type { Outcome } from './patterns/outcome-line.tsx';
 import { activeOutcome } from './patterns/setting-outcome.tsx';
 import { DraftLabel, notApplied } from './patterns/source-label.tsx';
-
-// Moves focus to whichever of `places` this width shows, once the page has it.
-const focusShown = (...places: readonly RefObject<HTMLElement | null>[]) => {
-  requestAnimationFrame(() => {
-    const shown =
-      places.find(({ current }) => (current?.getClientRects().length ?? 0) > 0) ??
-      places.find(({ current }) => current !== null);
-    shown?.current?.focus({ preventScroll: true });
-  });
-};
 
 // Which levels get a lane, a sentence or fields, and which Systems a line only.
 // `system` is the one the page is narrowed to.
@@ -362,8 +353,7 @@ const editable = (kind: LimitKindSpec, view: LimitsView, system: string | undefi
 // Sends the draft of one kind, and keeps it with the reason when that fails.
 const useApply = (drafting: Drafting, onDone: (left: Partial<LimitTask>) => void) => {
   const { edits, kind, task, typed, unreadable, view } = drafting;
-  const change = useHubChange();
-  const router = useRouter();
+  const change = useSettingChange<LimitDraft['typed']>();
   // The page shows a change whose answer was lost, so it was made.
   const lost = task.refusal?.kind === 'lost' ? task.refusal.sent : undefined;
   useEffect(() => {
@@ -372,7 +362,7 @@ const useApply = (drafting: Drafting, onDone: (left: Partial<LimitTask>) => void
       updateTask(kind.key, {
         ...(draft === undefined && NO_TASK),
         draft,
-        made: { text: 'The answer was lost, but the Hub has the change.', version: view.version },
+        made: { text: FOUND, version: view.version },
         refusal: undefined,
       });
     }
@@ -391,7 +381,7 @@ const useApply = (drafting: Drafting, onDone: (left: Partial<LimitTask>) => void
       made: undefined,
       refusal: undefined,
     });
-    const sent = await change({
+    const sent = await change(typed, {
       answers: ConditionLimitsChangedSchema,
       body: { edits, version: view.version },
       method: 'PUT',
@@ -408,11 +398,7 @@ const useApply = (drafting: Drafting, onDone: (left: Partial<LimitTask>) => void
       }
       return;
     }
-    if (sent.kind === 'refused') {
-      // The Hub knows something that the page does not.
-      await router.invalidate();
-    }
-    updateTask(kind.key, { isPending: false, refusal: refusalOf(sent, typed) });
+    updateTask(kind.key, { isPending: false, refusal: sent.refusal });
   };
 };
 

@@ -67,14 +67,26 @@ const settings = (change: Partial<HubSettingsRead> = {}): HubSettingsPage => ({
       version: ACTIVE,
     },
     delivery: {
-      channel: { kind: 'ntfy', server: 'ntfy.example.net', source: 'file' },
+      dashboard: null,
       failingSince: '2026-10-06T11:40:00.000Z',
       lastPushAt: '2026-10-06T11:31:00.000Z',
       notPushed: 2,
+      on: true,
       openDeliveries: 1,
+      server: 'ntfy.example.net',
+      source: 'file',
       state: 'failing',
-      tokenSet: true,
-      topicSet: true,
+      stored: [],
+      token: 'set',
+      topic: 'set',
+      unreadable: [],
+      version: {
+        ...ACTIVE,
+        activeSince: null,
+        activeVersion: null,
+        state: 'unknown',
+        storedVersion: null,
+      },
     },
     hub: {
       lastHeardAt: NOW,
@@ -142,8 +154,8 @@ const wordsOf = async (section: SettingsSection | undefined, item?: string) =>
 test('each value reads with its source in words, and secrets never render', async () => {
   // Desktop opens the first section until the address names one.
   const delivery = await wordsOf(undefined);
-  expect(delivery).toContain('ntfy at ntfy.example.net Source: hub.toml');
-  expect(delivery).toContain('Set, hidden');
+  expect(delivery).toMatch(/Server ntfy\.example\.net .* Access token Set .*Source: hub\.toml/u);
+  expect(delivery).toContain('Not pushed 2 alerts');
   expect(await wordsOf('prices')).toContain('3 models Source: Flag');
   const startup = await wordsOf('startup');
   expect(startup).toContain('Connected, address hidden Source: Environment');
@@ -280,6 +292,9 @@ test('Hub status links each governed checklist row to its Hub settings section',
     ['/hub/settings/retention', 'View Retention and storage settings'],
   ]);
   for (const link of links) {
-    expect(link[2]!.replaceAll(/<span class="sr-only">[^<]*<\/span>/gu, '')).toBe('View settings');
+    // One child, so that the flex row keeps the space on screen.
+    expect(link[2]!.replaceAll(/<span class="sr-only">[^<]*<\/span>/gu, '')).toBe(
+      '<span>View settings</span>',
+    );
   }
 });

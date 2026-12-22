@@ -39,6 +39,8 @@ export const approvedAs =
         'replace_client_token',
         'revoke_client',
         'change_condition_limits',
+        'change_delivery_settings',
+        'test_delivery',
         'release_setting',
       ],
     });

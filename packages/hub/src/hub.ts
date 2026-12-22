@@ -14,32 +14,25 @@ import { readBytes, readCapped } from '@heimdall/service';
 import type { SQL } from 'bun';
 import { z } from 'zod';
 
-import type { ConditionLimits } from './condition-limits.ts';
-import type { DeliveryChannel } from './delivery-config.ts';
 import { failureCap } from './failure-cap.ts';
 import type { CapSlot } from './failure-cap.ts';
 import { createOperator, isOperatorPath } from './operator.ts';
+import type { OperatorDependencies } from './operator.ts';
 import { readCode, redeemCode } from './pairing.ts';
 import { bearerToken, parseJson } from './request.ts';
 import { shortened } from './shortened.ts';
 import { recordRejection, seeSystem, storeReport } from './store.ts';
-import type { RunningSettingsOf } from './stored-settings.ts';
 import { systemForToken } from './tokens.ts';
 import { appendChunk, openGeneration } from './transcripts.ts';
 import { HUB_VERSION } from './version.ts';
 
-export type HubDependencies = {
-  // The channel this Hub delivers alerts through, which a delivery test uses;
-  // none while delivery is off.
-  delivery?: DeliveryChannel | undefined;
+export type HubDependencies = Pick<OperatorDependencies, 'delivery' | 'limits' | 'openDelivery'> & {
   // A monotonic clock in milliseconds that times the failure caps'
   // window, so a wall clock stepped back or forward cannot stretch or end a
   // lockout; defaults to performance.now.
   elapsed?: () => number;
   // How long the health check waits for the database; defaults to HEALTH_TIMEOUT_MS.
   healthTimeoutMs?: number;
-  // The Condition limits this Hub uses, which a change to them takes up.
-  limits: RunningSettingsOf<ConditionLimits>;
   // The Hub's clock in epoch milliseconds: the time it receives each Report or
   // redeems a Pairing code.
   now: () => number;

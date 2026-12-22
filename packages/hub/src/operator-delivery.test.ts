@@ -6,8 +6,8 @@ import { DELIVERY_TEST_LOCK, SENDING_MS } from './delivery-test.ts';
 import {
   answerOf,
   approveDevice,
-  channelTo,
   createClient,
+  deliverySectionTo,
   NOW,
   operate,
   refusalOf,
@@ -59,7 +59,7 @@ const createAgent = async (h: Hub, by: { id: string; name: string; token: string
 
 test('a device sends one low-priority message through the Hub’s channel, which ends a run of failed sends', async () => {
   using ntfy = stubNtfy();
-  await using h = await startHub({ delivery: channelTo(ntfy.server, TOKEN) });
+  await using h = await startHub({ delivery: deliverySectionTo(ntfy.server, TOKEN) });
   const desk = await approveDevice(h, 'Desk Firefox');
   await h.db.sql`UPDATE delivery_status SET failing_since = ${EARLIER}`;
 
@@ -94,11 +94,11 @@ test('a device sends one low-priority message through the Hub’s channel, which
 
 test('a client needs the delivery_test grant, and a caller without it sends nothing', async () => {
   using ntfy = stubNtfy();
-  await using h = await startHub({ delivery: channelTo(ntfy.server) });
+  await using h = await startHub({ delivery: deliverySectionTo(ntfy.server) });
   const desk = await approveDevice(h, 'Desk Firefox');
   const reader = await createClient(h, desk, 'reader');
   await operate(h.hub, ['PUT', `/clients/${reader.id}/grants`], {
-    body: { grants: ['silence', 'pairing_codes', 'unpair'] },
+    body: { grants: ['silence', 'pairing_codes', 'unpair', 'delivery_settings'] },
     token: desk.token,
   });
 
@@ -119,7 +119,7 @@ test('a client needs the delivery_test grant, and a caller without it sends noth
 
 test('a client revoked before its attempt is recorded sends nothing', async () => {
   using ntfy = stubNtfy();
-  await using h = await startHub({ delivery: channelTo(ntfy.server) });
+  await using h = await startHub({ delivery: deliverySectionTo(ntfy.server) });
   const desk = await approveDevice(h, 'Desk Firefox');
   const agent = await createAgent(h, desk);
 
@@ -177,7 +177,7 @@ test.each([
   'a message is $outcome when "$says", which neither starts nor resets a run of failed sends',
   async ({ ntfy, outcome, says }) => {
     using stub = ntfy();
-    await using h = await startHub({ delivery: channelTo(stub.server, TOKEN) });
+    await using h = await startHub({ delivery: deliverySectionTo(stub.server, TOKEN) });
     const { token } = await approveDevice(h, 'Desk Firefox');
 
     const change = await tested(h, token);
@@ -198,7 +198,7 @@ test.each([
 test('while a message is being sent its record reads unknown, no lock is held, and no second one is sent', async () => {
   const answer = Promise.withResolvers<undefined>();
   using ntfy = stubNtfy(200, answer.promise);
-  await using h = await startHub({ delivery: channelTo(ntfy.server) });
+  await using h = await startHub({ delivery: deliverySectionTo(ntfy.server) });
   const desk = await approveDevice(h, 'Desk Firefox');
   const agent = await createAgent(h, desk);
 
@@ -231,7 +231,7 @@ test('while a message is being sent its record reads unknown, no lock is held, a
 test('two callers at once send one message', async () => {
   const answer = Promise.withResolvers<undefined>();
   using ntfy = stubNtfy(200, answer.promise);
-  await using h = await startHub({ delivery: channelTo(ntfy.server) });
+  await using h = await startHub({ delivery: deliverySectionTo(ntfy.server) });
   const { token } = await approveDevice(h, 'Desk Firefox');
   const both = [send(h, token), send(h, token)];
   expect((await Promise.race(both)).status).toBe(409);
@@ -243,7 +243,7 @@ test('two callers at once send one message', async () => {
 
 test('a test whose Hub stopped stays unknown and soon blocks no other', async () => {
   using ntfy = stubNtfy();
-  await using h = await startHub({ delivery: channelTo(ntfy.server) });
+  await using h = await startHub({ delivery: deliverySectionTo(ntfy.server) });
   const { token } = await approveDevice(h, 'Desk Firefox');
   const at = new Date(NOW);
   await h.db.sql`

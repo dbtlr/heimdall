@@ -9,11 +9,8 @@ import type { LimitKindSpec } from '../lib/limit-kinds.ts';
 import { limitTasks, updateTask } from '../lib/limit-task.ts';
 import { capitalized } from '../lib/limit-words.ts';
 import { useHubChange } from '../lib/use-hub-change.ts';
-import { OperatorControl } from './operator.tsx';
-import { Confirmation, useConfirmation } from './patterns/confirmation.tsx';
 import { InspectorPart } from './patterns/list-inspector.tsx';
-import { SourceLabel } from './patterns/source-label.tsx';
-import { BUTTON_LOOKS } from './ui/button-look.ts';
+import { SettingLock } from './patterns/setting-lock.tsx';
 
 function LockRow({
   field,
@@ -30,7 +27,6 @@ function LockRow({
   system: Scope;
   view: LimitsView;
 }) {
-  const asked = useConfirmation();
   const change = useHubChange();
   const router = useRouter();
   const name = limitName(system, field);
@@ -59,39 +55,18 @@ function LockRow({
     return sent;
   };
   return (
-    <li className="py-1">
-      <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="wrap-anywhere">{capitalized(name)}</span>
-          <b className="font-semibold">{value}</b>
-          <SourceLabel manager={manager} source="set" />
-        </span>
-        <OperatorControl operation="release_setting">
-          {(blocked) => (
-            <button
-              {...asked.trigger}
-              className={BUTTON_LOOKS.quiet}
-              disabled={blocked !== undefined}
-            >
-              Release<span className="sr-only"> {name}</span>
-            </button>
-          )}
-        </OperatorControl>
-      </div>
-      <Confirmation
-        asked={asked}
-        className="mt-2 mb-3 rounded-lg border p-3"
-        confirm="Release the lock"
-        isDestructive={false}
-        onConfirm={release}
-        returnTo={heading}
-        title={`Release ${name} from ${manager}?`}
-      >
-        Its value stays {value}, and anyone who can change Condition limits can then change it. The
-        next configuration document from {manager} locks it again, unless the setting is removed
-        there.
-      </Confirmation>
-    </li>
+    <SettingLock
+      heading={heading}
+      label={capitalized(name)}
+      manager={manager}
+      name={name}
+      onRelease={release}
+      value={value}
+    >
+      Its value stays {value}, and anyone who can change Condition limits can then change it. The
+      next configuration document from {manager} locks it again, unless the setting is removed
+      there.
+    </SettingLock>
   );
 }
 

@@ -49,22 +49,22 @@ export const SOURCE_WORDS: Record<ValueSource, string> = {
   unknown: 'Unknown',
 };
 
-// Whether the limits shown are the ones stored, and why not. Nothing to say
+type Version = HubSettingsRead['conditionLimits']['version'];
+
+// Whether the settings shown are the ones stored, and why not. Nothing to say
 // while they are, or for a Hub that stores none.
-export const limitsNotices = ({
-  startupIgnored,
-  state,
-  storedVersion,
-  problem,
-}: HubSettingsRead['conditionLimits']['version']): { key: string; text: string }[] => [
+const settingsNotices = (
+  { problem, startupIgnored, state, storedVersion }: Version,
+  { called, section }: { called: string; section: string },
+): { key: string; text: string }[] => [
   ...(state === 'pending'
     ? [
         {
           key: 'pending',
           text:
             problem?.version === storedVersion && problem !== null
-              ? `A stored change is pending. The Hub could not load it and keeps the limits below: ${problem.reason}`
-              : 'A stored change is pending. The Hub has not recorded that it uses it, so the limits below can be older.',
+              ? `A stored change is pending. The Hub could not load it and keeps the ${called} below: ${problem.reason}`
+              : `A stored change is pending. The Hub has not recorded that it uses it, so the ${called} below can be older.`,
         },
       ]
     : []),
@@ -72,31 +72,39 @@ export const limitsNotices = ({
     ? [
         {
           key: 'startup',
-          text: 'The [conditions] section of hub.toml changed after the Hub imported it, and the change has no effect. The limits below are the ones the Hub stores.',
+          text: `The ${section} section of hub.toml changed after the Hub imported it, and the change has no effect. The ${called} below are the ones the Hub stores.`,
         },
       ]
     : []),
 ];
+export const limitsNotices = (version: Version) =>
+  settingsNotices(version, { called: 'limits', section: '[conditions]' });
+export const deliveryNotices = (version: Version) =>
+  settingsNotices(version, { called: 'settings', section: '[delivery]' });
 
 type SectionMark = { mark: StatusMark; word: string };
 
 // The status word a section carries in the navigation: Delivery's failure,
-// Condition limits that need a look, and Prices or Timer passes when a pass needs
+// settings that need a look, and Prices or Timer passes when a pass needs
 // one, as Hub status judges them. A section that needs nothing carries none.
 export const sectionMarks = ({
-  deliveryState,
+  delivery,
   limits,
   passes,
   pricesPass,
 }: {
-  deliveryState: HubSettingsRead['delivery']['state'];
+  delivery: Pick<HubSettingsRead['delivery'], 'state' | 'version'>;
   limits: HubSettingsRead['conditionLimits']['version'];
   passes: readonly Pick<HubSettingsPass, 'state'>[];
   pricesPass: HubSettingsPass['state'];
 }): Partial<Record<SettingsSection, SectionMark>> => {
   const look = { mark: 'warning', word: 'Needs a look' } as const;
   return {
-    ...(deliveryState === 'failing' ? { delivery: { mark: 'warning', word: 'Failing' } } : {}),
+    ...(deliveryNotices(delivery.version).length > 0 ? { delivery: look } : {}),
+    ...(delivery.state === 'failing' ? { delivery: { mark: 'warning', word: 'Failing' } } : {}),
+    ...(delivery.state === 'cannot_send'
+      ? { delivery: { mark: 'warning', word: 'Cannot send' } }
+      : {}),
     ...(limitsNotices(limits).length > 0 ? { limits: look } : {}),
     ...(pricesPass === 'warning' ? { prices: look } : {}),
     ...(passes.some((p) => p.state === 'warning') ? { passes: look } : {}),

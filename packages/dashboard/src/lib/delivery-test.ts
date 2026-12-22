@@ -28,8 +28,7 @@ export const testOutcome = (sent: TestSent, timeZone: string): Outcome => {
   }
   const isFailed = outcome === 'failed' || outcome === 'refused';
   return {
-    // The Hub reads the file only when it starts.
-    detail: `${reason ?? 'The Hub gave no reason.'}${reason?.includes('hub.toml') === true ? ' Then restart the Hub.' : ''}`,
+    detail: reason ?? 'The Hub gave no reason.',
     kind: isFailed ? 'failed' : 'unknown',
     text: isFailed ? `The test at ${at} was not sent.` : `The test at ${at} may have been sent.`,
   };

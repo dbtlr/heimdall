@@ -1,11 +1,13 @@
 import { z } from 'zod';
 
 import { ConditionLimitSetSchema } from './conditions.ts';
+import { DeliveryDocumentSchema } from './delivery-settings.ts';
 import { SYSTEM_NAME } from './report.ts';
 
 // A configuration document: the Hub settings a provisioner wants
 // (docs/reference/configuration.md#configuration-document). Each part holds one
-// section for each area of Hub settings, written as hub.toml writes it.
+// section for each area of Hub settings. Condition limits are written as hub.toml
+// writes them.
 
 const { clock, cpu, disk, memory, process, updates } = ConditionLimitSetSchema.shape;
 const LimitTablesSchema = z.strictObject({
@@ -20,7 +22,10 @@ const SystemNameSchema = z.string().regex(SYSTEM_NAME);
 const ConditionsSchema = LimitTablesSchema.extend({
   systems: z.record(SystemNameSchema, LimitTablesSchema).optional(),
 });
-const PartSchema = z.strictObject({ conditions: ConditionsSchema.optional() });
+const PartSchema = z.strictObject({
+  conditions: ConditionsSchema.optional(),
+  delivery: DeliveryDocumentSchema.optional(),
+});
 
 // The key of every value below `value`, such as `conditions.disk.alert`.
 const keysIn = (part: object = {}, path: readonly string[] = []): string[] =>

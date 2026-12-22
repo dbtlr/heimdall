@@ -85,7 +85,6 @@ describe('appliedSettings', () => {
   const base = {
     argv: ['serve'],
     config: {},
-    delivery: undefined,
     env: { HEIMDALL_DATABASE_URL: SECRET_URL },
     listening: '127.0.0.1:8080',
     options: {
@@ -103,7 +102,7 @@ describe('appliedSettings', () => {
     expect(applied.host).toEqual({ source: 'builtin', value: '127.0.0.1' });
     expect(applied.port).toEqual({ source: 'builtin', value: '8080' });
     expect(applied.database).toEqual({ source: 'environment' });
-    expect(applied.delivery).toEqual({ server: null, source: 'builtin', tokenSet: false });
+    expect(applied).not.toHaveProperty('delivery');
     expect(applied.conditions.source).toBe('builtin');
     expect(applied.conditions.builtin.disk).toEqual(DISK_LIMITS);
     expect(applied.conditions.builtin.clock).toEqual(CLOCK_LIMITS);
@@ -123,16 +122,10 @@ describe('appliedSettings', () => {
       config: {
         conditions: { disk: { alert: 92 } },
         database: { url: SECRET_URL },
-        delivery: {},
+        delivery: { token: 'tk_s3cret', topic: 'heimdall-x7Qp' },
         host: '0.0.0.0',
         port: 8081,
         prices: { overrides: '/srv/prices.json' },
-      },
-      delivery: {
-        dashboard: new URL('https://dashboard.example/'),
-        token: 'tk_s3cret',
-        topic: 'heimdall-x7Qp',
-        url: new URL('https://ntfy.example.net/'),
       },
       env: {},
       options: { ...base.options, host: '0.0.0.0', port: '9000' },
@@ -141,11 +134,6 @@ describe('appliedSettings', () => {
     expect(applied.host).toEqual({ source: 'file', value: '0.0.0.0' });
     expect(applied.port).toEqual({ source: 'flag', value: '9000' });
     expect(applied.database).toEqual({ source: 'file' });
-    expect(applied.delivery).toEqual({
-      server: 'ntfy.example.net',
-      source: 'file',
-      tokenSet: true,
-    });
     expect(applied.priceOverrides).toEqual({ models: 3, source: 'file' });
     expect(applied.conditions.source).toBe('file');
     expect(applied.configFile).toEqual({ valuesRead: true });

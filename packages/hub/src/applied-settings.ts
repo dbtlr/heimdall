@@ -4,7 +4,6 @@ import { BUILTIN_LIMITS, parseConditionSection } from './condition-limits.ts';
 import type { ConditionOverrides } from './condition-limits.ts';
 import { SERVE_INPUTS } from './configuration.ts';
 import type { ServeInput } from './configuration.ts';
-import type { DeliveryChannel } from './delivery-config.ts';
 import type { PriceSource } from './price-list.ts';
 import {
   JOB_RUN_RETENTION_DAYS,
@@ -72,19 +71,17 @@ export const conditionOverrides = (section: unknown): ConditionOverrides => {
 };
 
 // What `serve` applied as it started listening, and where each value came
-// from. It holds the database's source but not its URL, whether delivery has
-// a token but not the topic or token, and how many models the overrides file
-// prices but not its path.
+// from. It holds the database's source but not its URL, and how many models the
+// overrides file prices but not its path. Delivery is a Hub setting, so nothing
+// of it is here.
 export const appliedSettings = ({
   argv,
   config,
-  delivery,
   env,
   listening,
   options,
   priceOverrideModels,
 }: StartInputs & {
-  delivery: DeliveryChannel | undefined;
   listening: string;
   options: {
     host: string;
@@ -105,11 +102,6 @@ export const appliedSettings = ({
       valuesRead: typeof config === 'object' && config !== null && Object.keys(config).length > 0,
     },
     database: { source: source(SERVE_INPUTS.database) },
-    delivery: {
-      server: delivery === undefined ? null : delivery.url.host,
-      source: section('delivery'),
-      tokenSet: delivery?.token !== undefined,
-    },
     host: { source: source(SERVE_INPUTS.host), value: options.host },
     insightReader: {
       source: source(SERVE_INPUTS['insight-reader']),

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { ConditionLimitSetSchema, LimitFieldSchema } from './conditions.ts';
+import { DELIVERY_SECRETS, DeliveryFieldSchema, SecretStateSchema } from './delivery-settings.ts';
 import { FleetHealthReadSchema } from './fleet-health-read.ts';
 import { SettingOriginSchema } from './setting-origin.ts';
 
@@ -43,11 +44,11 @@ export const HubAppliedSchema = z.object({
   conditions: z.object({ builtin: ConditionLimitSetSchema, source: RecordedSourceSchema }),
   configFile: z.object({ valuesRead: z.boolean() }),
   database: z.object({ source: RecordedSourceSchema }),
-  delivery: z.object({
-    server: z.string().nullable(),
-    source: RecordedSourceSchema,
-    tokenSet: z.boolean(),
-  }),
+  // Only from a Hub that delivers by the [delivery] section of hub.toml. A later
+  // one stores its delivery settings.
+  delivery: z
+    .object({ server: z.string().nullable(), source: RecordedSourceSchema, tokenSet: z.boolean() })
+    .optional(),
   host: z.object({ source: RecordedSourceSchema, value: z.string() }),
   insightReader: z.object({ source: RecordedSourceSchema, value: z.string().nullable() }),
   listening: z.string(),
@@ -81,10 +82,9 @@ const setting = <T extends z.ZodType>(value: T) =>
 
 const PassStateSchema = z.enum(['ok', 'warning', 'unknown']);
 
-// One Condition limit as the newest stored version holds it, which the running
-// Hub may not use yet.
-export const StoredLimitSchema = z.strictObject({
-  field: LimitFieldSchema,
+// What the newest stored version says of one setting beside its value, which the
+// running Hub may not use yet.
+const StoredSettingSchema = z.strictObject({
   // Who has locked it, whatever its origin; null while nobody has.
   manager: z.string().nullable(),
   origin: SettingOriginSchema,
@@ -99,9 +99,20 @@ export const StoredLimitSchema = z.strictObject({
       name: z.string().nullable(),
     })
     .nullable(),
+});
+// One Condition limit.
+export const StoredLimitSchema = StoredSettingSchema.extend({
+  field: LimitFieldSchema,
   value: z.number(),
 });
 export type StoredLimit = z.infer<typeof StoredLimitSchema>;
+// One setting of alert delivery. A secret is only set or not, and a server's
+// address leaves out a path it has.
+export const StoredDeliverySchema = StoredSettingSchema.extend({
+  field: DeliveryFieldSchema,
+  value: z.union([SecretStateSchema, z.string(), z.boolean()]).nullable(),
+});
+export type StoredDelivery = z.infer<typeof StoredDeliverySchema>;
 
 export const HubSettingsSystemLimitsSchema = z.strictObject({
   // The limits the Hub judges this System by, its own fields merged over the
@@ -154,11 +165,6 @@ const SettingsVersionSchema = z.strictObject({
   state: z.enum(['active', 'pending', 'unknown']),
   storedVersion: z.int().nullable(),
 });
-const ChannelSchema = z.strictObject({
-  kind: z.enum(['ntfy', 'off']).nullable(),
-  server: z.string().nullable(),
-  source: SettingSourceReadSchema,
-});
 const Flag = z.boolean().nullable();
 const Text = z.string().nullable();
 const Days = setting(z.number());
@@ -170,6 +176,8 @@ const OverridesSchema = z.strictObject({
 });
 const SourceOnly = z.strictObject({ source: SettingSourceReadSchema });
 
+const SecretNames = z.array(z.enum(DELIVERY_SECRETS));
+
 export const HubSettingsReadSchema = z.strictObject({
   conditionLimits: z.strictObject({
     builtin: ConditionLimitSetSchema.nullable(),
@@ -180,15 +188,25 @@ export const HubSettingsReadSchema = z.strictObject({
     systemsSettingOwn: COUNT,
     version: SettingsVersionSchema,
   }),
+  // The delivery that the running Hub uses, and what is stored. An older Hub has
+  // it from hub.toml and stores none.
   delivery: z.strictObject({
-    channel: ChannelSchema,
+    dashboard: Text,
     failingSince: NullableTime,
     lastPushAt: NullableTime,
     notPushed: COUNT,
+    on: Flag,
     openDeliveries: COUNT,
-    state: z.enum(['off', 'current', 'failing', 'unknown']),
-    tokenSet: Flag,
-    topicSet: Flag,
+    server: Text,
+    source: SettingSourceReadSchema,
+    // `not_set_up` has no channel, `off` has one that is kept, and `cannot_send`
+    // holds a secret that the Hub's System cannot read.
+    state: z.enum(['not_set_up', 'off', 'current', 'failing', 'cannot_send', 'unknown']),
+    stored: z.array(StoredDeliverySchema),
+    token: SecretStateSchema.nullable(),
+    topic: SecretStateSchema.nullable(),
+    unreadable: SecretNames,
+    version: SettingsVersionSchema,
   }),
   hub: z.strictObject({
     lastHeardAt: NullableTime,

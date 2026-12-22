@@ -3,16 +3,17 @@ import { toml } from '@loomcli/plugins/config/toml';
 import { z } from 'zod';
 
 // The keys of hub.toml. The scalar ones feed options through `configInput`
-// links; `conditions` and `delivery` stay `unknown`. `serve` validates
-// `delivery` with `parseDeliveryChannel`, which refuses a bad section at
-// startup. `conditions` is imported once into the stored Hub settings and has no
-// effect after that, so its keys stay accepted (stored-settings.ts).
+// links; the sections stay `unknown`. `conditions` and `delivery` are imported
+// once into the stored Hub settings and have no effect after that, so their keys
+// stay accepted (stored-settings.ts). `delivery_secrets` names files on this
+// System, and `parseLocalSecrets` refuses a bad one without its values.
 const hubFile = z.object({
   conditions: z.unknown().optional(),
   database: z
     .object({ insight_reader: z.string().optional(), url: z.string().optional() })
     .optional(),
   delivery: z.unknown().optional(),
+  delivery_secrets: z.unknown().optional(),
   host: z.string().optional(),
   port: z.union([z.string(), z.number()]).optional(),
   prices: z.object({ overrides: z.string().optional(), source: z.string().optional() }).optional(),

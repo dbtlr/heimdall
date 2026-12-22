@@ -96,7 +96,9 @@ const raiseDown = (h: Hub) =>
   );
 
 const pass = (h: Hub, now: number, send: (message: Message) => Promise<void>) =>
-  deliverAlerts(h.db.sql, { dashboard: new URL('https://dashboard.example/'), now, send });
+  deliverAlerts(h.db.sql, () =>
+    Promise.resolve({ dashboard: new URL('https://dashboard.example/'), now, send }),
+  );
 
 // A Hub where laptop-1 reports, archives a transcript, and has an alert
 // delivered, a silence, and a replacement code waiting.

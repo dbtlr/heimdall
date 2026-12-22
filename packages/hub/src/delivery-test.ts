@@ -3,10 +3,10 @@ import type { SQL } from 'bun';
 
 import { recordAttempt, settleAttempt } from './change-records.ts';
 import type { Actor } from './change-records.ts';
-import type { DeliveryChannel } from './delivery-config.ts';
 import { clearFailingRun } from './delivery.ts';
+import type { Send } from './delivery.ts';
 import { describeError } from './errors.ts';
-import { ntfySender, SEND_TIMEOUT_MS, SendError } from './ntfy.ts';
+import { SEND_TIMEOUT_MS, SendError } from './ntfy.ts';
 
 // A delivery test: one low-priority message through the channel alerts use.
 // The CLI and the operator API share these steps, in this order:
@@ -64,10 +64,16 @@ export type TestResult =
   | { error: string; outcome: 'failed' | 'unknown'; reason: string }
   | { outcome: 'applied'; reason: null };
 
-export const sendTest = async (channel: DeliveryChannel): Promise<TestResult> => {
+export const sendTest = async ({
+  dashboard,
+  send,
+}: {
+  dashboard: URL;
+  send: Send;
+}): Promise<TestResult> => {
   try {
-    await ntfySender(channel)({
-      click: channel.dashboard.href,
+    await send({
+      click: dashboard.href,
       message: 'Alert delivery works. This message is only a test.',
       priority: 'low',
       title: 'Heimdall test',

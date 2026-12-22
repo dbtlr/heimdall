@@ -268,11 +268,11 @@ test('silences, unpairings, delivery passes, and revocations at once never deadl
       put(h, desk.token, iso(NOW + 4 * HOUR + round)),
       failure(unpair(h.db.sql, 'laptop-1')),
       failure(
-        deliverAlerts(h.db.sql, {
+        deliverAlerts(h.db.sql, async () => ({
           dashboard: new URL('https://dashboard.example/'),
           now: NOW,
           send: () => Promise.resolve(),
-        }),
+        })),
       ),
     ]);
     errors.push(others[1], others[2]);

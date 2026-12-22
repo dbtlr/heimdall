@@ -4947,6 +4947,13 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 73,
   },
+  {
+    // Alert delivery as the second area of Hub settings. Its topic and access
+    // token are stored sealed, and so is its startup_digest, under a key that
+    // stays in a file on the Hub's System (HMD-385).
+    sql: `INSERT INTO hub_settings_areas (area) VALUES ('delivery');`,
+    version: 74,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

@@ -157,6 +157,22 @@ Each part's state appears as a word beside its mark: **Current**, **Needs a look
 
 **Hub settings** has six sections: **Delivery**, **Condition limits**, **Prices**, **Retention and storage**, **Timer passes**, and **Startup**. Each has its own address, `delivery`, `limits`, `prices`, `retention`, `passes`, or `startup`. From 1024 px, the section stands beside the navigation, and an address without one shows **Delivery**. Below 1024 px, that address lists the sections, and each section is a page. Beside each value, a label names its source: **Built-in**, **hub.toml**, **Flag**, **Environment**, or **Unknown**. Pass states use the Hub status judgments. While the Hub is silent, delivery and each pass read **Unknown**.
 
+### Delivery
+
+**Delivery** lists the one ntfy channel. `item=channel` opens it. From 1024 px it is always open beside the list. Below 1024 px it opens as a page.
+
+| State | Meaning |
+| --- | --- |
+| **Current** | The latest messages got through, or none was due |
+| **Failing** | Messages have not got through for 10 minutes |
+| **Cannot send** | The Hub’s System [cannot read a stored secret](../troubleshooting/README.md#the-hub-cannot-read-the-topic-or-token) |
+| **Off** | Somebody turned delivery off, and the channel is kept |
+| **Not set up** | There is no channel |
+
+The page shows the server and the dashboard address in use. It shows only whether a topic and a token are set or in a file on the Hub’s System. The labels are those of a [Condition limit](#condition-limits). A new topic or token is hidden as you type. If you leave the page and come back, it says that one is entered and leaves the field empty. A draft stays in the page’s memory until it is reloaded or applied. It never enters the address or the browser’s storage.
+
+**Delivery** says **Needs a look** while a stored change is pending or `[delivery]` in `hub.toml` has values without effect.
+
 ### Condition limits
 
 **Condition limits** lists six kinds. `item` opens one: `disk`, `cpu`, `memory`, `clock`, `process`, or `updates`. From 1024 px it opens beside the list, which shows **Disk** without an `item`. Below 1024 px it opens as a page. `system=<name>` shows the limits of one System beside the fleet default.
@@ -250,8 +266,10 @@ The browser keeps the names of the [operations](http.md#approval-endpoints) it c
 | **Silence alerts** | In the header of a paired System that no silence holds, on every tab |
 | **Change end**, **Clear silence** | In the banner of a silenced System |
 | **Change** and the name of a kind of limit | In that kind of [Condition limit](#condition-limits), unless no limit of that kind can be edited, for the fleet or on any paired System, or a change is still pending. With one System chosen, only its own limits count. |
-| **Release** | Beside each managed limit, for an approved device |
-| **Send test message** | On the **Delivery** card of **Hub settings**, if the Hub has a channel |
+| **Set up delivery**, **Change channel**, or **Change dashboard address** | In the [ntfy channel](#delivery), unless every value is managed or a change is still pending |
+| **Turn delivery off**, **Turn delivery on** | In the ntfy channel, unless a manager holds whether delivery is on |
+| **Release** | Beside each managed setting, for an approved device |
+| **Send test message** | On the **Delivery** card of **Hub settings** while delivery is on, or beside the outcome of a change to it |
 
 Every browser sees the banner, with who set the current end and when. The end that a panel shows follows the dashboard server’s clock, not the device’s. If a silence ends, is cleared, or is replaced while the page is open, the page says so and shows what holds now. A draft in an open panel stays.
 

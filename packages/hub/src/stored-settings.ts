@@ -10,7 +10,7 @@ import type { SQL } from 'bun';
 import { recordChange, recordRefusal } from './change-records.ts';
 import type { Actor, OperationName } from './change-records.ts';
 import { keyOf, planDocument } from './document-plan.ts';
-import type { DocumentParts, PlannedSetting } from './document-plan.ts';
+import type { DocumentParts, DocumentPlan, PlannedSetting, UnitOf } from './document-plan.ts';
 import { describeError } from './errors.ts';
 import { MIGRATION_LOCK } from './migrations.ts';
 import { digest } from './tokens.ts';
@@ -36,23 +36,71 @@ export type StoredSetting = SettingEdit & {
 
 export type SettingSetter = { id: string | null; kind: Actor['kind']; name: string | null };
 
-export type SettingsArea<Value> = {
-  // Rewrites the copies other readers take from the settings the Hub uses.
-  derive: (tx: SQL, value: Value, settings: readonly SettingEdit[]) => Promise<void>;
-  // Why settings do not hold together, as one sentence that names no value.
+// What a change to an area goes by, whatever it makes of its settings.
+export type SettingsRules = {
+  // Why settings do not hold together, as sentences that name no value.
   explain: (problems: readonly LimitProblem[]) => string;
-  // What the Hub used last, for one that starts and cannot load its settings.
-  lastUsed: (sql: SQL) => Promise<Value>;
-  name: 'conditions';
+  // What a refusal calls a setting that a manager holds.
+  lockName: (setting: Pick<SettingEdit, 'field' | 'system'>) => string;
+  name: 'conditions' | 'delivery';
   // What `settings` come to as a whole. Throws an `InvalidSettingsError` for
   // ones that do not hold together.
-  read: (settings: readonly SettingEdit[]) => Value;
+  read: (settings: readonly SettingEdit[]) => unknown;
+  // Only for an area that holds secrets.
+  secrets?: AreaSecrets;
   // The values its section of startup configuration sets, or none without one.
   // Throws for a section that is not valid.
   startup: (section: unknown) => SettingEdit[];
   // What a log line and a change record call it.
   title: string;
+  // Only for an area where one lock covers several fields.
+  unitOf?: UnitOf;
 };
+
+export type AreaSecrets = {
+  // Refuses, as `settle` does, `edits` that would leave a secret in what `settings`
+  // show. `settings` are the whole configuration with the edits in it, ready to store.
+  check: (settings: readonly SettingEdit[], edits: readonly SettingEdit[]) => Promise<void>;
+  // The digest of a section of startup configuration, kept so that the database
+  // cannot be searched for what the section held, and whether `kept` is of
+  // `values`: undefined when that cannot be told any more.
+  digest: {
+    isOf: (values: readonly SettingEdit[], kept: string) => Promise<boolean | undefined>;
+    keep: (values: readonly SettingEdit[]) => Promise<string>;
+  };
+  // `edits` ready to store: no secret as it was entered is left in them. Throws
+  // an `InvalidSettingsError` for a change that must enter one again. A secret
+  // that `manager` gave before and gives again keeps its stored form, so that its
+  // document can be applied again and change nothing. Nobody else is told that a
+  // secret is the stored one.
+  settle: (
+    edits: readonly SettingEdit[],
+    context: { isImport?: true; manager?: string; stored: readonly StoredSetting[] },
+  ) => Promise<SettingEdit[]>;
+  // A value as a change record keeps it, also for a change that was refused.
+  recorded: (setting: SettingEdit) => unknown;
+  // A value as an answer or a command may show it.
+  shown: (setting: SettingEdit) => unknown;
+};
+
+export type SettingsArea<Value> = Omit<SettingsRules, 'read'> & {
+  // Rewrites the copies other readers take from the settings the Hub uses.
+  derive?: (tx: SQL, value: Value, settings: readonly SettingEdit[]) => Promise<void>;
+  // For an area that readers take from the Hub's status row: what the row says is
+  // in use, and why the Hub cannot act on it, or null. The Hub looks again each
+  // time it checks for a newer version, and warns when the reason changes.
+  inspect?: (value: Value) => Promise<{ inUse: unknown; warning: string | null }>;
+  // What the Hub used last, for one that starts and cannot load its settings.
+  // Undefined when nothing says.
+  lastUsed: (sql: SQL) => Promise<Value | undefined>;
+  read: (settings: readonly SettingEdit[]) => Value;
+  // Rewrites what else the status row says of it, as the version in use is
+  // recorded.
+  record?: (tx: SQL, value: Value | undefined, startedAt: Date) => Promise<void>;
+};
+
+const shownValue = ({ secrets }: SettingsRules, setting: SettingEdit) =>
+  secrets === undefined ? setting.value : secrets.shown(setting);
 
 // Settings that do not hold together, and every reason why.
 export class InvalidSettingsError extends Error {
@@ -164,7 +212,7 @@ const writeLocks = async (
 
 // What tells one section of startup configuration from another, whatever the
 // order of its keys. It holds none of the values.
-const digestOf = (values: readonly SettingEdit[]) =>
+export const digestOf = (values: readonly SettingEdit[]) =>
   digest(
     JSON.stringify(
       values
@@ -173,21 +221,30 @@ const digestOf = (values: readonly SettingEdit[]) =>
     ),
   ).toString('hex');
 
+// `values` of startup configuration, ready to store.
+const checkedImport = async (area: SettingsRules, values: readonly SettingEdit[]) => {
+  const edits = (await area.secrets?.settle(values, { isImport: true, stored: [] })) ?? values;
+  area.read(edits);
+  return edits;
+};
+
 // Copies `section` of startup configuration into an area that never imported
 // one, as its version 1, and answers whether it did. The area is held.
-const importHeld = async <Value>(
+const importHeld = async (
   tx: SQL,
-  area: SettingsArea<Value>,
+  area: SettingsRules,
   { now, section, version }: { now: number; section: unknown; version: number },
 ): Promise<boolean> => {
   if (version > 0) {
     return false;
   }
   const values = area.startup(section);
-  area.read(values);
-  await writeStored(tx, area.name, { edits: values, now, origin: 'imported', setBy: null });
+  const edits = await checkedImport(area, values);
+  const digested =
+    area.secrets === undefined ? digestOf(values) : await area.secrets.digest.keep(values);
+  await writeStored(tx, area.name, { edits, now, origin: 'imported', setBy: null });
   await tx`
-    UPDATE hub_settings_areas SET version = 1, startup_digest = ${digestOf(values)}
+    UPDATE hub_settings_areas SET version = 1, startup_digest = ${digested}
     WHERE area = ${area.name}
   `;
   return true;
@@ -197,9 +254,9 @@ const importHeld = async <Value>(
 // Hub is stopped. An area that never imported its startup inputs does so first,
 // unless the command found no section: the Hub can have one in a file that the
 // command did not read. The version is 0 while nothing is imported.
-export const readNewestSettings = <Value>(
+export const readNewestSettings = (
   sql: SQL,
-  area: SettingsArea<Value>,
+  area: SettingsRules,
   { now, section }: { now: number; section: unknown },
 ): Promise<{ imported: boolean; settings: StoredSetting[]; version: number }> =>
   sql.begin(async (tx) => {
@@ -231,9 +288,9 @@ type Change = {
 
 // The area's stored settings and version, held until `tx` ends. An area that
 // never imported its startup inputs, which `section` holds, does so first.
-const openArea = async <Value>(
+const openArea = async (
   tx: SQL,
-  area: SettingsArea<Value>,
+  area: SettingsRules,
   { now, section }: { now: number; section: unknown },
 ) => {
   const held = await holdArea(tx, area.name);
@@ -262,59 +319,80 @@ const storeNext = async (
   };
 };
 
-// The whole configuration that `edits` would leave must hold together, or the
-// refusal is recorded and answered, and nothing else is stored.
-const refuseInvalid = async <Value>(
-  tx: SQL,
-  area: SettingsArea<Value>,
-  {
-    change: { actor, detail, now, operation },
-    edits,
-    stored,
-  }: { change: Change; edits: readonly SettingEdit[]; stored: readonly SettingEdit[] },
-): Promise<InvalidChange | undefined> => {
-  const result = new Map([...stored, ...edits].map((setting) => [keyOf(setting), setting]));
+// Why the configuration that `work` settles or reads does not hold together, or
+// nothing when it does.
+const problemsOf = async (work: () => Promise<unknown>): Promise<readonly LimitProblem[]> => {
   try {
-    area.read([...result.values()]);
-    return undefined;
+    await work();
+    return [];
   } catch (error) {
     if (!(error instanceof InvalidSettingsError)) {
       throw error;
     }
-    const { problems } = error;
-    const reason = area.explain(problems);
-    await recordRefusal(tx, { actor, detail: { ...detail, problems }, now, operation, reason });
-    return { kind: 'invalid', problems, reason };
+    return error.problems;
   }
 };
 
-export const describeLock = ({ field, manager, system }: LockedSetting): string =>
-  `${field} for ${system ?? 'the fleet default'} is managed by ${manager}.`;
+// Whether the whole configuration that `edits` would leave holds together.
+const problemsAfter = (
+  area: SettingsRules,
+  { edits, stored }: { edits: readonly SettingEdit[]; stored: readonly SettingEdit[] },
+) =>
+  problemsOf(async () => {
+    const result = new Map([...stored, ...edits].map((setting) => [keyOf(setting), setting]));
+    const settings = [...result.values()];
+    area.read(settings);
+    await area.secrets?.check(settings, edits);
+  });
+
+// Records and answers the refusal of a change that would not hold together, for
+// which nothing else is stored.
+const refuseInvalid = async (
+  tx: SQL,
+  { actor, detail, now, operation }: Change,
+  { problems, reason }: { problems: readonly LimitProblem[]; reason: string },
+): Promise<InvalidChange | undefined> => {
+  if (problems.length === 0) {
+    return undefined;
+  }
+  await recordRefusal(tx, { actor, detail: { ...detail, problems }, now, operation, reason });
+  return { kind: 'invalid', problems, reason };
+};
+
+export const describeLock = (area: SettingsRules, setting: LockedSetting): string =>
+  `${area.lockName(setting)} is managed by ${setting.manager}.`;
 
 // Refuses a change to what a manager has locked, and records that. The reason
 // names the first setting in the way and who holds it.
 const refuseLocked = async (
   tx: SQL,
   { actor, detail, now, operation }: Change,
-  locked: readonly LockedSetting[],
+  { locked, reason }: { locked: readonly LockedSetting[]; reason: string | undefined },
 ): Promise<LockedChange | undefined> => {
-  const [first] = locked;
-  if (first === undefined) {
+  if (reason === undefined) {
     return undefined;
   }
-  const reason = describeLock(first);
   await recordRefusal(tx, { actor, detail: { ...detail, locked }, now, operation, reason });
   return { kind: 'locked', locked, reason };
 };
 
-const editsDetail = (edits: readonly SettingEdit[], stored: readonly SettingEdit[]) => {
-  const values = new Map(stored.map((setting) => [keyOf(setting), setting.value]));
-  return edits.map((edit) => ({
-    field: edit.field,
-    previous: values.get(keyOf(edit)) ?? null,
-    system: edit.system,
-    value: edit.value,
-  }));
+const editsDetail = (
+  area: SettingsRules,
+  edits: readonly SettingEdit[],
+  stored: readonly SettingEdit[],
+) => {
+  const held = new Map(stored.map((setting) => [keyOf(setting), setting]));
+  const recorded = area.secrets?.recorded ?? (({ value }: SettingEdit) => value);
+  return edits.map((edit) => {
+    const { field, system } = edit;
+    const previous = held.get(keyOf(edit)) ?? { field, system, value: null };
+    return {
+      field,
+      previous: recorded(previous),
+      system,
+      value: recorded(edit),
+    };
+  });
 };
 
 // Stores `edits` as the area's next version, all of them or none, in the
@@ -324,9 +402,9 @@ const editsDetail = (edits: readonly SettingEdit[], stored: readonly SettingEdit
 // refuses them. A change that drafts from nothing leaves it out. Edits that change
 // no value store nothing, so `change` is null. An area that never imported its
 // startup inputs, which `section` holds, does so first.
-export const changeSettings = async <Value>(
+export const changeSettings = async (
   tx: SQL,
-  area: SettingsArea<Value>,
+  area: SettingsRules,
   {
     actor,
     edits,
@@ -356,7 +434,7 @@ export const changeSettings = async <Value>(
   }
   const change = {
     actor,
-    detail: { edits: editsDetail(changed, stored) },
+    detail: { edits: editsDetail(area, changed, stored) },
     now,
     operation,
     target: { id: null, kind: 'hub_settings', name: area.title },
@@ -365,97 +443,205 @@ export const changeSettings = async <Value>(
     const manager = held.get(keyOf({ field, system }))?.manager ?? null;
     return manager === null ? [] : [{ field, manager, system }];
   });
+  const [first] = locked;
+  const refusedLock = await refuseLocked(tx, change, {
+    locked,
+    reason: first && describeLock(area, first),
+  });
+  if (refusedLock !== undefined) {
+    return refusedLock;
+  }
+  let ready: readonly SettingEdit[] = changed;
+  const unsettled = await problemsOf(async () => {
+    ready = (await area.secrets?.settle(changed, { stored })) ?? changed;
+  });
+  const problems =
+    unsettled.length > 0 ? unsettled : await problemsAfter(area, { edits: ready, stored });
   return (
-    (await refuseLocked(tx, change, locked)) ??
-    (await refuseInvalid(tx, area, { change, edits: changed, stored })) ??
+    (await refuseInvalid(tx, change, { problems, reason: area.explain(problems) })) ??
     storeNext(tx, area.name, {
       change,
       version,
-      write: () => writeStored(tx, area.name, { edits: changed, now, origin: 'set', setBy: actor }),
+      write: () => writeStored(tx, area.name, { edits: ready, now, origin: 'set', setBy: actor }),
     })
   );
 };
 
-const scopeOf = ({ field, system }: SettingEdit) => ({ field, system });
+const scopeOf = ({ field, system }: Pick<SettingEdit, 'field' | 'system'>) => ({ field, system });
+
+// What a configuration document names of one area, and that area's section of
+// startup configuration.
+export type AreaDocument = { area: SettingsRules; document: DocumentParts; section: unknown };
+
+// What became of one area: its version, and what the document did there.
+export type AppliedArea = {
+  released: { field: string; system: string | null }[];
+  settings: PlannedSetting[];
+  version: number;
+};
 
 export type DocumentChange =
   | InvalidChange
   | LockedChange
-  | (StoredChange & {
-      released: { field: string; system: string | null }[];
-      settings: PlannedSetting[];
-    });
+  | {
+      areas: Record<SettingsRules['name'], AppliedArea>;
+      change: ChangeRecord | null;
+      kind: 'stored';
+    };
 
-// Applies the settings of one area that a configuration document of `manager`
-// names, all of it or none, as the area's next version and in the change's
-// transaction `tx`. It drafts from nothing: `planDocument` decides from what is
-// stored now. The local CLI's `actor` has no name, so each value it sets keeps
-// the manager's, as a client's does.
-export const applyDocument = async <Value>(
+type PlannedArea = {
+  area: SettingsRules;
+  plan: DocumentPlan;
+  // Why what the document names cannot be made ready to store.
+  problems: readonly LimitProblem[];
+  stored: readonly StoredSetting[];
+  version: number;
+};
+
+const isChanged = ({ plan: { locks, releases, writes } }: PlannedArea) =>
+  writes.length + locks.length + releases.length > 0;
+
+// Applies a configuration document of `manager`, all of it or none, in the
+// change's transaction `tx`. `parts` has every area, since a document releases
+// what its manager held and it leaves out. Each area is held, planned, and
+// validated before any is written, and one record tells of them all. It drafts
+// from nothing: `planDocument` decides from what is stored now. The local CLI's
+// `actor` has no name, so each value it sets keeps the manager's, as a client's
+// does.
+export const applyDocument = async (
   tx: SQL,
-  area: SettingsArea<Value>,
-  {
-    actor,
-    document,
-    manager,
-    now,
-    section,
-  }: { actor: Actor; document: DocumentParts; manager: string; now: number; section: unknown },
+  parts: readonly AreaDocument[],
+  { actor, manager, now }: { actor: Actor; manager: string; now: number },
 ): Promise<DocumentChange> => {
-  const { stored, version } = await openArea(tx, area, { now, section });
-  const { conflicts, locks, releases, settings, writes } = planDocument(document, {
+  const planned: PlannedArea[] = [];
+  // In the order every other change holds several areas.
+  for (const { area, document, section } of parts.toSorted((a, b) =>
+    a.area.name < b.area.name ? -1 : 1,
+  )) {
+    // oxlint-disable-next-line no-await-in-loop -- one transaction, a few areas.
+    const { stored, version } = await openArea(tx, area, { now, section });
+    let ready = document;
+    // oxlint-disable-next-line no-await-in-loop -- as above.
+    const problems = await problemsOf(async () => {
+      if (area.secrets !== undefined) {
+        const { settle } = area.secrets;
+        ready = {
+          initial: await settle(document.initial, { manager, stored }),
+          managed: await settle(document.managed, { manager, stored }),
+        };
+      }
+    });
+    const plan = planDocument(ready, { manager, stored, unitOf: area.unitOf });
+    planned.push({ area, plan, problems, stored, version });
+  }
+  const changing = planned.filter(isChanged);
+  // What the record says of each area the document changes, or would have.
+  const detailOf = (advance: 0 | 1) => ({
+    areas: Object.fromEntries(
+      changing.map(({ area, plan, stored, version }) => [
+        area.name,
+        {
+          edits: editsDetail(area, plan.writes, stored),
+          locked: plan.locks.map(scopeOf),
+          released: plan.releases.map(scopeOf),
+          version: version + advance,
+        },
+      ]),
+    ),
     manager,
-    stored,
   });
-  const released = releases.map(scopeOf);
   const change = {
     actor,
-    detail: {
-      edits: editsDetail(writes, stored),
-      locked: locks.map(scopeOf),
-      manager,
-      released,
-    },
+    detail: detailOf(0),
     now,
     operation: 'apply_configuration_document' as const,
     target: { id: null, kind: 'configuration_document', name: manager },
   };
+  const conflicts = planned.flatMap(({ area, plan }) =>
+    plan.conflicts.map((conflict) => ({ conflict, reason: describeLock(area, conflict) })),
+  );
   // The detail of a `locked` refusal names the locks in the way, not the ones wanted.
-  const conflict = await refuseLocked(tx, change, conflicts);
+  const conflict = await refuseLocked(tx, change, {
+    locked: conflicts.map((each) => each.conflict),
+    reason: conflicts.length === 0 ? undefined : unique(conflicts).join(' '),
+  });
   if (conflict !== undefined) {
     return conflict;
   }
-  if (writes.length + locks.length + releases.length === 0) {
-    return { change: null, kind: 'stored', released, settings, version };
-  }
-  const invalid = await refuseInvalid(tx, area, { change, edits: writes, stored });
-  if (invalid !== undefined) {
-    return invalid;
+  // Nothing was wrong with what a document that changes nothing leaves in place.
+  const checked = planned.filter((each) => isChanged(each) || each.problems.length > 0);
+  const invalid = await Promise.all(
+    checked.map(async ({ area, plan, problems: unready, stored }) => {
+      const problems =
+        unready.length > 0 ? unready : await problemsAfter(area, { edits: plan.writes, stored });
+      return { problems, reason: problems.length === 0 ? '' : area.explain(problems) };
+    }),
+  );
+  const refusedWhole = await refuseInvalid(tx, change, {
+    problems: invalid.flatMap(({ problems }) => problems),
+    reason: unique(invalid).join(' '),
+  });
+  if (refusedWhole !== undefined) {
+    return refusedWhole;
   }
   const setBy = { ...actor, name: manager };
-  const made = await storeNext(tx, area.name, {
-    change,
-    version,
-    write: async () => {
-      for (const origin of ['initial', 'set'] as const) {
-        const edits = writes.filter((each) => each.origin === origin);
-        // oxlint-disable-next-line no-await-in-loop -- one transaction, two origins.
-        await writeStored(tx, area.name, { edits, now, origin, setBy });
-      }
-      await writeLocks(tx, area.name, { manager, settings: locks });
-      await writeLocks(tx, area.name, { manager: null, settings: releases });
-    },
-  });
-  return { ...made, released, settings };
+  for (const { area, plan, version } of changing) {
+    for (const origin of ['initial', 'set'] as const) {
+      const edits = plan.writes.filter((each) => each.origin === origin);
+      // oxlint-disable-next-line no-await-in-loop -- one transaction, two origins.
+      await writeStored(tx, area.name, { edits, now, origin, setBy });
+    }
+    // oxlint-disable-next-line no-await-in-loop -- one transaction, a few areas.
+    await writeLocks(tx, area.name, { manager, settings: plan.locks });
+    // oxlint-disable-next-line no-await-in-loop -- as above.
+    await writeLocks(tx, area.name, { manager: null, settings: plan.releases });
+    // oxlint-disable-next-line no-await-in-loop -- as above.
+    await setVersion(tx, area.name, version + 1);
+  }
+  const appliedTo = (name: SettingsRules['name']): AppliedArea => {
+    const found = planned.find(({ area }) => area.name === name);
+    return found === undefined
+      ? { released: [], settings: [], version: 0 }
+      : {
+          released: found.plan.releases.map(scopeOf),
+          settings: found.plan.settings.map((setting) => ({
+            ...setting,
+            value: shownValue(found.area, setting),
+          })),
+          version: found.version + (isChanged(found) ? 1 : 0),
+        };
+  };
+  return {
+    areas: { conditions: appliedTo('conditions'), delivery: appliedTo('delivery') },
+    change:
+      changing.length === 0 ? null : await recordChange(tx, { ...change, detail: detailOf(1) }),
+    kind: 'stored',
+  };
 };
+
+// Each reason once: several settings can be under one lock.
+const unique = (each: readonly { reason: string }[]) => [
+  ...new Set(each.map(({ reason }) => reason).filter((reason) => reason !== '')),
+];
+
+// The settings of `stored` that one manager's lock on `field` holds.
+export const lockedUnder = (
+  { unitOf = (field) => field }: SettingsRules,
+  stored: readonly StoredSetting[],
+  { field, system }: { field: string; system: string | null },
+): StoredSetting[] =>
+  stored.filter(
+    (setting) =>
+      setting.manager !== null && setting.system === system && unitOf(setting.field) === field,
+  );
 
 // Releases the lock on one setting, which keeps its value and its origin, as the
 // area's next version and in the change's transaction `tx`. A version newer than
 // `readVersion` refuses it, so it never ends a lock that nobody read. A setting
 // that is not locked changes nothing, so `change` is null.
-export const releaseSetting = async <Value>(
+export const releaseSetting = async (
   tx: SQL,
-  area: SettingsArea<Value>,
+  area: SettingsRules,
   {
     actor,
     field,
@@ -474,22 +660,21 @@ export const releaseSetting = async <Value>(
   if (readVersion !== version) {
     return { kind: 'stale', version };
   }
-  const held = (await readStored(tx, area.name)).find(
-    (setting) => keyOf(setting) === keyOf({ field, system }),
-  );
-  if (held === undefined || held.manager === null) {
+  const held = lockedUnder(area, await readStored(tx, area.name), { field, system });
+  const manager = held[0]?.manager ?? null;
+  if (manager === null) {
     return { change: null, kind: 'stored', version };
   }
   return storeNext(tx, area.name, {
     change: {
       actor,
-      detail: { field, manager: held.manager, system },
+      detail: { field, manager, system },
       now,
       operation: 'release_setting',
       target: { id: null, kind: 'hub_settings', name: area.title },
     },
     version,
-    write: () => writeLocks(tx, area.name, { manager: null, settings: [held] }),
+    write: () => writeLocks(tx, area.name, { manager: null, settings: held }),
   });
 };
 
@@ -547,6 +732,10 @@ export const runningSettings = <Value>({
     version: null,
   };
   let recorded = false;
+  // What the last inspection warned of.
+  let warned: string | null = null;
+  // Why this Hub could not start on the area, until it does.
+  let unstarted: string | undefined;
   // Whether the last look failed, so an outage is logged once.
   let failing = false;
   // One look at a time, in the order they were asked for: one that starts after
@@ -562,7 +751,7 @@ export const runningSettings = <Value>({
     return next;
   };
 
-  type Loaded = { running: RunningSettings; value: Value; warning?: string };
+  type Loaded = { running: RunningSettings; value: Value | undefined; warning?: string };
 
   // Loads the newest stored version, and what it means for the copies, in `tx`.
   // The Hub uses it only once `tx` has committed (`take`).
@@ -582,12 +771,12 @@ export const runningSettings = <Value>({
         warning: `Could not load version ${String(version)} of the ${area.title}: ${reason} The Hub keeps the ones it used last.`,
       };
     }
-    await area.derive(tx, value, settings);
+    await area.derive?.(tx, value, settings);
     return { running: { ...running, failure: null, loadedAt: now(), version }, value };
   };
 
   const take = (loaded: Loaded) => {
-    used = { value: loaded.value };
+    used = loaded.value === undefined ? undefined : { value: loaded.value };
     running = loaded.running;
     recorded = false;
     if (loaded.warning !== undefined) {
@@ -598,15 +787,55 @@ export const runningSettings = <Value>({
   // Says which version this Hub uses, once it does. Another Hub's row stays
   // as it is.
   const record = async () => {
-    const result = await sql`
-      UPDATE hub_status
-      SET settings = coalesce(settings, '{}') || ${sql.json({ [area.name]: running })}::jsonb
-      WHERE started_at = ${new Date(startedAt)}
-    `;
-    recorded = result.count > 0;
+    recorded = await sql.begin(async (tx) => {
+      const result = await tx`
+        UPDATE hub_status
+        SET settings = coalesce(settings, '{}') || ${tx.json({ [area.name]: running })}::jsonb
+        WHERE started_at = ${new Date(startedAt)}
+      `;
+      await area.record?.(tx, used?.value, new Date(startedAt));
+      return result.count > 0;
+    });
+  };
+
+  // Notes what the Hub can make of the settings it uses, which can change while
+  // they do not.
+  const inspect = async () => {
+    const found = used === undefined ? undefined : await area.inspect?.(used.value);
+    if (found === undefined) {
+      return;
+    }
+    if (!Bun.deepEquals(running.inUse, found.inUse)) {
+      running = { ...running, inUse: found.inUse };
+      recorded = false;
+    }
+    if (found.warning !== null && found.warning !== warned) {
+      warn(found.warning);
+    }
+    warned = found.warning;
+  };
+
+  const begin = async () => {
+    const { imported, loaded, startupIgnored } = await sql.begin(async (tx) => {
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${MIGRATION_LOCK}))`;
+      const { startup_digest: digested, version } = await holdArea(tx, area.name);
+      const isFirst = await importHeld(tx, area, { now: now(), section, version });
+      return {
+        imported: isFirst,
+        loaded: await load(tx),
+        startupIgnored: !isFirst && !(await isWithoutChange(area, section, digested)),
+      };
+    });
+    take({ ...loaded, running: { ...loaded.running, startupIgnored } });
+    await inspect();
+    return { imported, startupIgnored };
   };
 
   const look = async () => {
+    if (unstarted !== undefined) {
+      await begin();
+      unstarted = undefined;
+    }
     const [stored]: { version: number }[] = await sql`
       SELECT version FROM hub_settings_areas WHERE area = ${area.name}
     `;
@@ -619,6 +848,7 @@ export const runningSettings = <Value>({
         }),
       );
     }
+    await inspect();
     if (!recorded) {
       await record();
     }
@@ -626,13 +856,18 @@ export const runningSettings = <Value>({
 
   return {
     area,
-    // The settings in force. Only a Hub that started has any.
+    // The settings in force, for an area that always has some once it started.
     current: (): Value => {
       if (used === undefined) {
         throw new Error(`The ${area.title} are not loaded yet.`);
       }
       return used.value;
     },
+    // The settings in force, or why there are none.
+    inForce: (): { value: Value } | { why: string } =>
+      used ?? {
+        why: unstarted ?? running.failure?.reason ?? `The ${area.title} are not loaded yet.`,
+      },
     refresh: (): Promise<void> =>
       inTurn(async () => {
         try {
@@ -648,22 +883,19 @@ export const runningSettings = <Value>({
     section,
     start: (): Promise<{ imported: boolean; startupIgnored: boolean }> =>
       inTurn(async () => {
-        const { imported, loaded, startupIgnored } = await sql.begin(async (tx) => {
-          await tx`SELECT pg_advisory_xact_lock(hashtext(${MIGRATION_LOCK}))`;
-          const { startup_digest: digested, version } = await holdArea(tx, area.name);
-          const isFirst = await importHeld(tx, area, { now: now(), section, version });
-          return {
-            imported: isFirst,
-            loaded: await load(tx),
-            startupIgnored: !isFirst && !isWithoutChange(area, section, digested),
-          };
-        });
-        take({ ...loaded, running: { ...loaded.running, startupIgnored } });
+        let begun: Awaited<ReturnType<typeof begin>>;
+        try {
+          begun = await begin();
+        } catch (error) {
+          // For a caller that carries on: the next look tries again.
+          unstarted = describeError(error);
+          throw error;
+        }
         // Only the record of it can wait for the next look.
         await record().catch((error: unknown) => {
           warn(`Could not record the ${area.title} in use: ${describeError(error)}`);
         });
-        return { imported, startupIgnored };
+        return begun;
       }),
     // Whether the Hub uses `version` or a later one and has said so, and if
     // not, why.
@@ -684,33 +916,43 @@ export const runningSettings = <Value>({
 
 export type RunningSettingsOf<Value> = ReturnType<typeof runningSettings<Value>>;
 
-// Whether `section` sets nothing, or what the area imported. One that is not
-// valid is neither.
-const isWithoutChange = <Value>(
-  area: SettingsArea<Value>,
+// Whether `section` sets nothing, or what the area imported, or can no longer be
+// compared. One that is not valid is none of these.
+const isWithoutChange = async (
+  area: SettingsRules,
   section: unknown,
   imported: string | null,
-) => {
+): Promise<boolean> => {
+  let values: SettingEdit[];
   try {
-    const values = area.startup(section);
-    return values.length === 0 || digestOf(values) === imported;
+    values = area.startup(section);
   } catch {
     return false;
   }
+  if (values.length === 0) {
+    return true;
+  }
+  if (area.secrets === undefined) {
+    return digestOf(values) === imported;
+  }
+  return imported === null ? false : ((await area.secrets.digest.isOf(values, imported)) ?? true);
 };
 
 // Refuses to start on a section that is not valid while the area still has to
 // import it. Later it has no effect, so nothing is checked.
-export const checkStartupSection = async <Value>(
+export const checkStartupSection = async (
   sql: SQL,
-  area: SettingsArea<Value>,
+  area: SettingsRules,
   section: unknown,
 ): Promise<void> => {
   const [row]: { version: number }[] = await sql`
     SELECT version FROM hub_settings_areas WHERE area = ${area.name}
   `;
   if (row?.version === 0) {
-    area.read(area.startup(section));
+    const values = area.startup(section);
+    if (area.secrets === undefined) {
+      area.read(values);
+    }
   }
 };
 

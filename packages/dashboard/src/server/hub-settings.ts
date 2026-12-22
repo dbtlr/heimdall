@@ -4,6 +4,8 @@ import {
   HubAppliedSchema,
   LimitFieldSchema,
   RunningSettingsSchema,
+  shownAddress,
+  StoredDeliverySchema,
   StoredLimitSchema,
 } from '@heimdall/schema';
 import type {
@@ -14,6 +16,7 @@ import type {
   HubSettingsSystemLimits,
   RunningSettings,
   SettingSourceRead,
+  StoredDelivery,
   StoredLimit,
 } from '@heimdall/schema';
 import type { SQL } from 'bun';
@@ -27,6 +30,7 @@ import {
   readDelivery,
   readOldestKept,
   readPriceModels,
+  readRunningDelivery,
   readRuntime,
 } from './hub-status.ts';
 import { readSnapshot } from './snapshot.ts';
@@ -36,7 +40,8 @@ import { readSnapshot } from './snapshot.ts';
 // `hub_settings` MCP tool alike. Values come only from what the Hub recorded
 // in its database, never from a configuration file the dashboard can see, and
 // a Hub that recorded none reads as unknown. The Hub records no database URL,
-// ntfy topic or token, or file path, so none can reach this answer.
+// ntfy topic or token, or file path, and a stored secret is read only as set or
+// not, so none can reach this answer.
 
 // The timer passes in the order the page lists them; any other a newer Hub
 // records follows in name order.
@@ -105,42 +110,106 @@ type StoredRow = {
   value: unknown;
 };
 
+// Who set a stored setting, when, and who has locked it.
+const provenance = (row: Omit<StoredRow, 'field' | 'system' | 'value'>) => ({
+  manager: row.manager,
+  origin: row.origin,
+  setAt: row.set_at.toISOString(),
+  setBy:
+    row.actor_kind === null
+      ? null
+      : { id: row.actor_id, kind: row.actor_kind, name: row.actor_name },
+});
+
 // The newest stored version of the Condition limits and every value it holds,
-// by System, with the fleet default under ''. A cleared value is none. Undefined
-// for a Hub that predates stored settings.
-const readStoredLimits = async (tx: SQL) => {
+// by System, with the fleet default under ''. A cleared value is none. The same for
+// delivery, whose removed token stays in the list. Undefined for a Hub that
+// predates stored settings.
+const readStored = async (tx: SQL) => {
   const [held]: { present: boolean }[] =
     await tx`SELECT to_regclass('hub_settings') IS NOT NULL AS present`;
   if (held?.present !== true) {
     return undefined;
   }
-  const [area]: { version: number }[] =
-    await tx`SELECT version FROM hub_settings_areas WHERE area = 'conditions'`;
-  const rows: StoredRow[] = await tx`
-    SELECT s.system, s.field, s.value, s.origin, s.set_at, s.manager, s.actor_kind, s.actor_id,
-      coalesce(d.name, s.actor_name) AS actor_name
+  const areas: { area: string; version: number }[] =
+    await tx`SELECT area, version FROM hub_settings_areas`;
+  const versionIn = (name: string) => areas.find(({ area }) => area === name)?.version ?? 0;
+  // A sealed secret never leaves the database, even as it is stored.
+  const rows: (StoredRow & { area: string })[] = await tx`
+    SELECT s.area, s.system, s.field, s.origin, s.set_at, s.manager, s.actor_kind, s.actor_id,
+      coalesce(d.name, s.actor_name) AS actor_name,
+      CASE
+        WHEN s.area = 'conditions' OR s.field IN ('channel.server', 'dashboard', 'on') THEN s.value
+        WHEN s.value IS NULL THEN '"not_set"'::jsonb
+        WHEN s.value ? 'localFile' THEN '"local_file"'::jsonb
+        ELSE '"set"'::jsonb
+      END AS value
     FROM hub_settings s
     LEFT JOIN approved_devices d ON s.actor_kind = 'device' AND d.id::text = s.actor_id
-    WHERE s.area = 'conditions' AND s.value IS NOT NULL ORDER BY s.system, s.field`;
-  const stored = new Map<string, StoredLimit[]>();
+    WHERE s.area IN ('conditions', 'delivery') ORDER BY s.area, s.system, s.field`;
+  const limits = new Map<string, StoredLimit[]>();
+  const delivery: StoredDelivery[] = [];
   for (const row of rows) {
-    // A newer Hub can store a limit this version does not know.
-    const { data } = StoredLimitSchema.safeParse({
-      field: row.field,
-      manager: row.manager,
-      origin: row.origin,
-      setAt: row.set_at.toISOString(),
-      setBy:
-        row.actor_kind === null
-          ? null
-          : { id: row.actor_id, kind: row.actor_kind, name: row.actor_name },
-      value: row.value,
-    });
-    if (data !== undefined) {
-      stored.set(row.system, [...(stored.get(row.system) ?? []), data]);
+    const { field: name, value } = row;
+    // A newer Hub can store a setting this version does not know.
+    if (row.area === 'delivery') {
+      const shown =
+        (name === 'channel.server' || name === 'dashboard') && typeof value === 'string'
+          ? shownAddress(name, value)
+          : value;
+      const { data } = StoredDeliverySchema.safeParse({
+        ...provenance(row),
+        field: name,
+        value: shown,
+      });
+      delivery.push(...(data === undefined ? [] : [data]));
+    } else if (value !== null) {
+      const { data } = StoredLimitSchema.safeParse({ ...provenance(row), field: name, value });
+      if (data !== undefined) {
+        limits.set(row.system, [...(limits.get(row.system) ?? []), data]);
+      }
     }
   }
-  return { stored, version: area?.version ?? 0 };
+  return {
+    delivery: { stored: delivery, version: versionIn('delivery') },
+    limits: { stored: limits, version: versionIn('conditions') },
+  };
+};
+
+// What the answer says of delivery: from what the running Hub recorded it uses, or
+// from the `[delivery]` section that an older one applied when it started.
+const deliveryUsed = (
+  used: Awaited<ReturnType<typeof readRunningDelivery>>,
+  applied: HubApplied | undefined,
+): Pick<
+  HubSettingsRead['delivery'],
+  'dashboard' | 'on' | 'server' | 'source' | 'token' | 'topic' | 'unreadable'
+> => {
+  if (used?.inUse !== undefined) {
+    return { ...used.inUse, source: 'stored' };
+  }
+  const older = applied?.delivery;
+  if (older === undefined) {
+    return {
+      dashboard: null,
+      on: null,
+      server: null,
+      source: 'unknown',
+      token: null,
+      topic: null,
+      unreadable: [],
+    };
+  }
+  const isSet = older.server !== null;
+  return {
+    dashboard: null,
+    on: isSet,
+    server: older.server,
+    source: older.source,
+    token: older.tokenSet ? 'set' : 'not_set',
+    topic: isSet ? 'set' : 'not_set',
+    unreadable: [],
+  };
 };
 
 // What the answer says of the stored version beside the one in use. `running`
@@ -226,8 +295,8 @@ export const readHubSettings = async (
     );
     const settings = RunningSettingsSchema.safeParse(status?.settings).data;
     const running = ofThisStart(settings, settings?.startedAt);
-    const kept = await readStoredLimits(tx);
-    const storedOf = (system: string) => kept?.stored.get(system) ?? [];
+    const kept = await readStored(tx);
+    const storedOf = (system: string) => kept?.limits.stored.get(system) ?? [];
     const [listening]: { heard_at: Date | null }[] = await tx`SELECT heard_at FROM hub_listening`;
     const rows: LimitsRow[] = await tx`
       SELECT c.system, c.limits, to_jsonb(c) -> 'overrides' AS overrides,
@@ -287,7 +356,7 @@ export const readHubSettings = async (
     });
     // A System whose first own limits the Hub does not use yet is still judged
     // by the fleet's.
-    const waiting = [...(kept?.stored.keys() ?? [])].filter(
+    const waiting = [...(kept?.limits.stored.keys() ?? [])].filter(
       (system) => system !== '' && !rows.some((r) => r.system === system),
     );
     if (fleetLimits !== null && waiting.length > 0) {
@@ -309,19 +378,17 @@ export const readHubSettings = async (
     const shown = named === undefined ? settingOwn : settingOwn.filter((s) => s.system === named);
 
     const failingSince = deliveryFailingSince(delivery?.failing_since, runs.delivery, now);
+    const runningDelivery = await readRunningDelivery(tx, row);
+    const inUse = deliveryUsed(runningDelivery, applied);
     let deliveryState: HubSettingsRead['delivery']['state'] = 'unknown';
     if (row !== undefined && !isDown) {
       if (!row.delivery_configured) {
-        deliveryState = 'off';
+        deliveryState = inUse.server === null ? 'not_set_up' : 'off';
+      } else if (inUse.unreadable.length > 0) {
+        deliveryState = 'cannot_send';
       } else {
         deliveryState = failingSince === undefined ? 'current' : 'failing';
       }
-    }
-    let channelKind: 'ntfy' | 'off' | null = null;
-    if (applied !== undefined) {
-      channelKind = applied.delivery.server === null ? 'off' : 'ntfy';
-    } else if (row !== undefined) {
-      channelKind = row.delivery_configured ? 'ntfy' : 'off';
     }
 
     const prices = runs.prices;
@@ -345,21 +412,17 @@ export const readHubSettings = async (
         pairedSystems: paired?.systems ?? 0,
         systems: shown.slice(0, maxSystems),
         systemsSettingOwn: settingOwn.length,
-        version: versionOf(kept?.version ?? 0, running),
+        version: versionOf(kept?.limits.version ?? 0, running),
       },
       delivery: {
-        channel: {
-          kind: channelKind,
-          server: applied?.delivery.server ?? null,
-          source: applied?.delivery.source ?? 'unknown',
-        },
+        ...inUse,
         failingSince: deliveryState === 'failing' ? iso(failingSince) : null,
         lastPushAt: iso(delivery?.last_push),
         notPushed: delivery?.unpushed ?? 0,
         openDeliveries: delivery?.open ?? 0,
         state: deliveryState,
-        tokenSet: applied?.delivery.tokenSet ?? null,
-        topicSet: applied === undefined ? null : applied.delivery.server !== null,
+        stored: kept?.delivery.stored ?? [],
+        version: versionOf(kept?.delivery.version ?? 0, runningDelivery?.running),
       },
       hub: {
         lastHeardAt: iso(lastHeard),
@@ -370,7 +433,13 @@ export const readHubSettings = async (
         version: row?.version ?? null,
       },
       now: new Date(now).toISOString(),
-      passes: passesOf(runs, judge),
+      // The pass always runs, and does nothing while delivery is off.
+      passes: passesOf(
+        row?.delivery_configured === false && runs.delivery !== undefined
+          ? { ...runs, delivery: { ...runs.delivery, off: true } }
+          : runs,
+        judge,
+      ),
       prices: {
         lastFetchAt: iso(prices?.succeeded_at),
         models: { configured: models.configured, fetched: models.fetched, total: models.models },

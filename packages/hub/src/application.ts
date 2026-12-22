@@ -1,4 +1,5 @@
 import {
+  DELIVERY_LOCKS,
   LIMIT_FIELDS,
   readDisplayName,
   RECORD_NAME,
@@ -21,7 +22,7 @@ import {
   accessRevokeClientAction,
 } from './access-commands.ts';
 import { configPlugin, configValues, SERVE_INPUTS } from './configuration.ts';
-import { deliveryTestAction } from './delivery-commands.ts';
+import { deliverySetAction, deliveryTestAction } from './delivery-commands.ts';
 import { duration } from './duration.ts';
 import { INSIGHT_READER_ROLE } from './insight-reader.ts';
 import { pairAction, unpairAction } from './pair-commands.ts';
@@ -291,15 +292,61 @@ const transcripts = new Command('transcripts', {
 
 export const deliveryTest = new Command('test', {
   description:
-    "Send one low-priority test message through the [delivery] channel, to check that alerts can reach a phone. A message that gets through ends the dashboard's delivery failing status.",
+    "Send one low-priority test message through the stored delivery channel, to check that alerts can reach a phone. A message that gets through ends the dashboard's delivery failing status.",
   uses: [configValues],
 })
   .option('database', database)
   .action(deliveryTestAction);
 
+// Where a command reads a secret from. A secret is never an argument, which other
+// processes on the System can see.
+const secretFrom = (what: string) =>
+  ({
+    description: `Read the ${what} from this file once and store it sealed. - asks for it, or reads standard input.`,
+    type: 'string',
+    validate: text({ minLength: 1 }),
+  }) as const;
+
+export const deliverySet = new Command('set', {
+  description:
+    'Change how the Hub delivers alerts: the ntfy server, topic, and access token, the dashboard address in each message, and whether delivery is on. What you leave out stays. The running Hub uses it within seconds.',
+  uses: [configValues],
+})
+  .option('server', {
+    description:
+      'The ntfy server, such as https://ntfy.example. A new one needs the topic again, and the token if one is set.',
+    type: 'string',
+  })
+  .option('topic-from', secretFrom('topic'))
+  .option('token-from', secretFrom('access token'))
+  .option('topic-local-file', {
+    description:
+      'Take the topic from the file that topic_file under [delivery_secrets] names, each time the Hub sends.',
+    type: 'boolean',
+  })
+  .option('token-local-file', {
+    description:
+      'Take the access token from the file that token_file under [delivery_secrets] names, each time the Hub sends.',
+    type: 'boolean',
+  })
+  .option('remove-token', { description: 'Remove the access token.', type: 'boolean' })
+  .option('dashboard', {
+    description: 'The dashboard address that each message links to.',
+    type: 'string',
+  })
+  .option('on', { description: 'Turn delivery on.', type: 'boolean' })
+  .option('off', {
+    description: 'Turn delivery off. The channel stays stored.',
+    type: 'boolean',
+  })
+  .option('database', database)
+  .action(deliverySetAction);
+
 const delivery = new Command('delivery', {
-  description: 'Check how the Hub delivers alerts.',
-}).command(deliveryTest);
+  description: 'Set up and check how the Hub delivers alerts.',
+})
+  .command(deliverySet)
+  .command(deliveryTest);
 
 export const accessApprove = new Command('approve', {
   description:
@@ -366,7 +413,7 @@ const prices = new Command('prices', {
 
 export const settingsShow = new Command('show', {
   description:
-    'Show the stored Condition limits, where each came from, and whether the Hub that started last recorded that it uses them.',
+    'Show the stored Condition limits and delivery settings, where each came from, and whether the Hub that started last recorded that it uses them. A topic or token is only set or not.',
   uses: [configValues],
 })
   .option('database', database)
@@ -374,13 +421,13 @@ export const settingsShow = new Command('show', {
 
 export const settingsExport = new Command('export', {
   description:
-    'Print the stored Condition limits as the [conditions] tables of hub.toml, which an older Hub reads.',
+    'Print the stored settings as the [conditions] and [delivery] tables of hub.toml, which an older Hub reads. The topic and token are left out.',
   uses: [configValues],
 })
   .option('database', database)
   .action(settingsExportAction);
 
-// One Condition limit, as `settings set` and `settings release` take it.
+// One Condition limit, as `settings set` takes it.
 const limit = {
   description: 'The limit, as its kind and field, such as disk.alert.',
   required: true,
@@ -450,11 +497,35 @@ export const settingsApply = new Command('apply', {
   .option('database', database)
   .action(settingsApplyAction);
 
+// What `settings release` takes: a limit, or a setting of delivery by its area.
+const lockable = {
+  description: `The setting, such as disk.alert, or ${DELIVERY_LOCKS.map((field) => `delivery.${field}`).join(', ')}.`,
+  required: true,
+  validate: createValidator({
+    parse: (raw) => {
+      const field = DELIVERY_LOCKS.find((each) => raw === `delivery.${each}`);
+      if (field !== undefined) {
+        return { value: { area: 'delivery' as const, field } };
+      }
+      return LIMIT_FIELDS.includes(raw)
+        ? { value: { area: 'conditions' as const, field: raw } }
+        : {
+            issues: [
+              {
+                message: `Use a limit such as disk.alert, or one of ${DELIVERY_LOCKS.map((each) => `delivery.${each}`).join(', ')}.`,
+              },
+            ],
+          };
+    },
+  }),
+} as const;
+
 export const settingsRelease = new Command('release', {
   description:
-    "End a manager's lock on one Condition limit, for the fleet or with --system for one System. The limit keeps its value, and anyone with permission can change it again.",
+    "End a manager's lock on one setting: a Condition limit, for the fleet or with --system for one System, or the delivery channel. The setting keeps its value, and anyone with permission can change it again.",
+  uses: [configValues],
 })
-  .argument('limit', limit)
+  .argument('setting', lockable)
   .option('system', {
     description: "Release this System's own limit instead of the fleet default.",
     type: 'string',

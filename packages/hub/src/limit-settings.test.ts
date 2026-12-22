@@ -67,7 +67,8 @@ const settingsIn = (sql: SQL): Promise<Record<string, unknown>[]> =>
   sql`SELECT system, field, value, origin FROM hub_settings ORDER BY system, field`;
 
 // The derived copy that the dashboard draws from, as limits.
-const copied = async (sql: SQL): Promise<ConditionLimits> => LIMITS_AREA.lastUsed(sql);
+const copied = async (sql: SQL): Promise<ConditionLimits> =>
+  (await LIMITS_AREA.lastUsed(sql)) ?? parseConditionLimits(undefined);
 
 const records = (sql: SQL): Promise<Record<string, unknown>[]> =>
   sql`SELECT operation, outcome, detail, reason FROM change_records ORDER BY id`;

@@ -180,16 +180,17 @@ test('the local CLI under a client’s name is that manager, and either route an
   };
   const overApi = await applied(h, fleet.token, document);
   const byCli = await other.db.sql.begin((tx) =>
-    applyDocument(tx, LIMITS_AREA, {
-      actor: CLI_ACTOR,
-      document: documentLimits(document),
-      manager: 'fleet-1',
-      now: NOW,
-      section: undefined,
-    }),
+    applyDocument(
+      tx,
+      [{ area: LIMITS_AREA, document: documentLimits(document), section: undefined }],
+      { actor: CLI_ACTOR, manager: 'fleet-1', now: NOW },
+    ),
   );
   const { released, settings, version } = overApi.conditions;
-  expect(byCli).toMatchObject({ kind: 'stored', released, settings, version });
+  expect(byCli).toMatchObject({
+    areas: { conditions: { released, settings, version } },
+    kind: 'stored',
+  });
 
   // Each route's document updates and releases the other's locks.
   await using file = await configFile(['[managed.conditions.disk]', 'alert = 94']);

@@ -114,7 +114,10 @@ function Check({ check }: { check: HubCheck }) {
             params={{ section: check.settings }}
             to="/hub/settings/$section"
           >
-            View <span className="sr-only">{settingsSectionLabel(check.settings)} </span>settings
+            {/* One child, because a flex row drops the space beside a hidden one. */}
+            <span>
+              View <span className="sr-only">{settingsSectionLabel(check.settings)} </span>settings
+            </span>
           </Link>
         )}
         {check.link !== undefined && <HubPageLink link={check.link} />}

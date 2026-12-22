@@ -57,6 +57,11 @@ export const GRANT_WORDS: Record<ClientGrant, { does: string; hint: string; labe
     hint: 'Sets and locks Hub settings under this client’s name.',
     label: 'Apply a configuration document',
   },
+  delivery_settings: {
+    does: 'change alert delivery',
+    hint: 'The ntfy server, topic and token, and whether delivery is on.',
+    label: 'Change alert delivery',
+  },
   delivery_test: {
     does: 'test alert delivery',
     hint: 'Send a low-priority test message to the active channel.',

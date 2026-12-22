@@ -1,5 +1,6 @@
 import {
   ChangeConditionLimitsInputSchema,
+  ChangeDeliverySettingsInputSchema,
   ClientGrantSchema,
   ConfigurationDocumentSchema,
   IssuePairingCodeInputSchema,
@@ -9,9 +10,9 @@ import {
   ReleaseSettingInputSchema,
 } from '@heimdall/schema';
 import type {
+  AreaState,
   ChangeRecord,
   ClientGrant,
-  ConditionLimitsChanged,
   OperatorCaller,
   OperatorErrorCode,
   OperatorSelf,
@@ -46,7 +47,8 @@ import {
   setClientGrants,
 } from './clients.ts';
 import type { ConditionLimits } from './condition-limits.ts';
-import type { DeliveryChannel } from './delivery-config.ts';
+import { deliveryEdits, documentDelivery, unreadableText } from './delivery-settings.ts';
+import type { DeliverySettings, OpenedDelivery } from './delivery-settings.ts';
 import {
   finishDeliveryTest,
   lockDeliveryTest,
@@ -57,6 +59,7 @@ import { failureCap } from './failure-cap.ts';
 import { documentLimits } from './limit-settings.ts';
 import { endPairing, issueCode, showCode, withdrawCode } from './pairing.ts';
 import { bearerToken, parseJson } from './request.ts';
+import { SecretKeyError } from './secret-box.ts';
 import { clearSilence, lockDelivery, setSilence } from './silences.ts';
 import type { SetSilence } from './silences.ts';
 import { applyDocument, changeSettings, releaseSetting } from './stored-settings.ts';
@@ -100,8 +103,20 @@ const INVALID_REQUEST: Refusal = {
 };
 const NO_CHANNEL: Refusal = {
   code: 'conflict',
+  error: 'Alert delivery is not set up, so there is no channel to test.',
+};
+const DELIVERY_OFF: Refusal = {
+  code: 'conflict',
+  error: 'Alert delivery is off, so nothing was sent. Turn it on first.',
+};
+const NO_DELIVERY_SETTINGS: Refusal = {
+  code: 'conflict',
+  error: 'The Hub could not load its delivery settings, so nothing was sent. Its log says why.',
+};
+const NO_KEY: Refusal = {
+  code: 'conflict',
   error:
-    'The running Hub delivers no alerts, because it started without a [delivery] section in hub.toml.',
+    'Nothing changed. The Hub cannot use the key file that it seals secrets with. Its log says why.',
 };
 const TEST_IN_PROGRESS: Refusal = {
   code: 'conflict',
@@ -185,16 +200,24 @@ type Outcome =
   | (Done & { kind: 'done' })
   | { kind: 'refused'; refusal: Refusal };
 
+// The settings the running Hub uses, by area.
+export type RunningAreas = {
+  delivery: RunningSettingsOf<DeliverySettings>;
+  limits: RunningSettingsOf<ConditionLimits>;
+};
+
 type Run = (
   tx: SQL,
-  context: {
+  context: RunningAreas & {
     actor: OperatorCaller;
-    delivery: DeliveryChannel | undefined;
     id: string;
-    limits: RunningSettingsOf<ConditionLimits>;
     now: number;
+    openDelivery: OpenDelivery;
   },
 ) => Promise<Outcome>;
+
+// What the Hub can send with the delivery settings it uses.
+type OpenDelivery = (settings: DeliverySettings) => Promise<OpenedDelivery>;
 
 type Operation = {
   // The one grant that lets a client make this change, or null for a change
@@ -262,23 +285,46 @@ const settingsRefusal = (
   }
 };
 
-// Has the running Hub take up the stored `version` before the answer, whose
-// fields say whether it did.
+// Has the running Hub take up the stored `version` of an area, and answers
+// whether it did.
+const activate = async (
+  area: RunningSettingsOf<ConditionLimits> | RunningSettingsOf<DeliverySettings>,
+  version: number,
+): Promise<AreaState> => {
+  await area.refresh();
+  return { ...area.stateOf(version), version };
+};
+
+// Does that before the answer, whose fields say what came of it.
 const activating = (
-  limits: RunningSettingsOf<ConditionLimits>,
-  { change, version }: { change: ChangeRecord | null; version: number },
-  fields: (state: ConditionLimitsChanged['conditionLimits']) => Record<string, unknown>,
-): Outcome => ({
-  finish: async () => {
-    await limits.refresh();
-    return { change, fields: fields({ ...limits.stateOf(version), version }) };
-  },
-  kind: 'unfinished',
-});
+  change: ChangeRecord | null,
+  fields: () => Promise<Record<string, unknown>>,
+): Outcome => ({ finish: async () => ({ change, fields: await fields() }), kind: 'unfinished' });
 
 // `id` as the database can look it up. Nothing has id 0, so one it cannot hold
 // finds nothing.
 const rowId = (id: string) => (OPERATOR_ID.test(id) ? id : '0');
+
+// Why the Hub has no channel to send a test through.
+const noTest = (opened: Exclude<OpenedDelivery, { kind: 'ready' }> | undefined): Refusal => {
+  switch (opened?.kind) {
+    case 'off': {
+      return DELIVERY_OFF;
+    }
+    case 'not_set_up': {
+      return NO_CHANNEL;
+    }
+    case 'unreadable': {
+      return {
+        code: 'conflict',
+        error: `Nothing was sent. ${unreadableText(opened.secrets)}`,
+      };
+    }
+    default: {
+      return NO_DELIVERY_SETTINGS;
+    }
+  }
+};
 
 // How long a change waits for a delivery pass in progress, and then for each
 // row another change holds. Together they leave the answer inside the 30
@@ -291,7 +337,8 @@ const limitRowWaits = async (tx: SQL) => {
   await tx.unsafe(`SET LOCAL lock_timeout = ${String(ROW_WAIT_MS)}`);
 };
 
-// For a change after which no message about the System may leave.
+// For a change after which no message may leave as it would have before: one about a
+// System, or one through the channel that was in use.
 const lockBehindDelivery = async (tx: SQL) => {
   await lockDelivery(tx, DELIVERY_WAIT_MS);
   await limitRowWaits(tx);
@@ -455,16 +502,18 @@ const OPERATIONS: readonly Operation[] = [
     method: 'POST',
     name: 'test_delivery',
     path: /^\/delivery-tests$/u,
-    read: taking(z.strictObject({}), () => async (tx, { actor, delivery, now }) => {
-      if (delivery === undefined) {
-        return refused(NO_CHANNEL);
+    read: taking(z.strictObject({}), () => async (tx, { actor, delivery, now, openDelivery }) => {
+      const settings = delivery.inForce();
+      const opened = 'value' in settings ? await openDelivery(settings.value) : undefined;
+      if (opened?.kind !== 'ready') {
+        return refused(noTest(opened));
       }
       const started = await startDeliveryTest(tx, { actor, now });
       return started.kind === 'busy'
         ? refused(TEST_IN_PROGRESS)
         : {
             finish: async (sql) => ({
-              change: await finishDeliveryTest(sql, started.change, await sendTest(delivery)),
+              change: await finishDeliveryTest(sql, started.change, await sendTest(opened)),
             }),
             kind: 'unfinished',
           };
@@ -531,35 +580,78 @@ const OPERATIONS: readonly Operation[] = [
             section: limits.section,
           });
           return result.kind === 'stored'
-            ? activating(limits, result, (conditionLimits) => ({ conditionLimits }))
+            ? activating(result.change, async () => ({
+                conditionLimits: await activate(limits, result.version),
+              }))
+            : settingsRefusal(result);
+        },
+    ),
+  },
+  {
+    grant: 'delivery_settings',
+    lock: lockBehindDelivery,
+    method: 'PUT',
+    name: 'change_delivery_settings',
+    path: /^\/delivery-settings$/u,
+    read: taking(
+      ChangeDeliverySettingsInputSchema,
+      ({ version: readVersion, ...input }) =>
+        async (tx, { actor, delivery, now }) => {
+          const result = await changeSettings(tx, delivery.area, {
+            actor,
+            edits: deliveryEdits(input),
+            now,
+            operation: 'change_delivery_settings',
+            readVersion,
+            section: delivery.section,
+          });
+          return result.kind === 'stored'
+            ? activating(result.change, async () => ({
+                delivery: await activate(delivery, result.version),
+              }))
             : settingsRefusal(result);
         },
     ),
   },
   {
     grant: CLIENTS_ONLY,
-    lock: limitRowWaits,
+    // Any document: whether it changes delivery is known only once it is planned, and
+    // this lock comes first.
+    lock: lockBehindDelivery,
     method: 'PUT',
     name: 'apply_configuration_document',
     path: /^\/configuration-document$/u,
-    read: taking(ConfigurationDocumentSchema, (document) => async (tx, { actor, limits, now }) => {
-      const manager = actor.name;
-      const result = await applyDocument(tx, limits.area, {
-        actor,
-        document: documentLimits(document),
-        manager,
-        now,
-        section: limits.section,
-      });
-      if (result.kind !== 'stored') {
-        return settingsRefusal(result);
-      }
-      const { released, settings } = result;
-      return activating(limits, result, (state) => ({
-        conditions: { ...state, released, settings },
-        manager,
-      }));
-    }),
+    read: taking(
+      ConfigurationDocumentSchema,
+      (document) =>
+        async (tx, { actor, delivery, limits, now }) => {
+          const manager = actor.name;
+          const result = await applyDocument(
+            tx,
+            [
+              { area: limits.area, document: documentLimits(document), section: limits.section },
+              {
+                area: delivery.area,
+                document: documentDelivery(document),
+                section: delivery.section,
+              },
+            ],
+            { actor, manager, now },
+          );
+          if (result.kind !== 'stored') {
+            return settingsRefusal(result);
+          }
+          const { areas, change } = result;
+          return activating(change, async () => ({
+            conditions: {
+              ...areas.conditions,
+              ...(await activate(limits, areas.conditions.version)),
+            },
+            delivery: { ...areas.delivery, ...(await activate(delivery, areas.delivery.version)) },
+            manager,
+          }));
+        },
+    ),
   },
   {
     grant: null,
@@ -569,9 +661,10 @@ const OPERATIONS: readonly Operation[] = [
     path: /^\/setting-releases$/u,
     read: taking(
       ReleaseSettingInputSchema,
-      ({ field, system, version: readVersion }) =>
-        async (tx, { actor, limits, now }) => {
-          const result = await releaseSetting(tx, limits.area, {
+      ({ area: name, field, system, version: readVersion }) =>
+        async (tx, { actor, delivery, limits, now }) => {
+          const running = name === 'delivery' ? delivery : limits;
+          const result = await releaseSetting(tx, running.area, {
             actor,
             field,
             now,
@@ -579,7 +672,9 @@ const OPERATIONS: readonly Operation[] = [
             system,
           });
           return result.kind === 'stored'
-            ? activating(limits, result, (conditions) => ({ conditions }))
+            ? activating(result.change, async () => ({
+                [name]: await activate(running, result.version),
+              }))
             : settingsRefusal(result);
         },
     ),
@@ -614,17 +709,14 @@ const RedemptionSchema = z.strictObject({ code: z.string(), name: z.string() });
 export const isOperatorPath = (pathname: string) =>
   pathname === OPERATOR_PATH || pathname.startsWith(`${OPERATOR_PATH}/`);
 
-export type OperatorDependencies = {
-  // The channel the running Hub delivers alerts through, if it has one.
-  delivery?: DeliveryChannel | undefined;
+export type OperatorDependencies = RunningAreas & {
   // A monotonic clock in milliseconds, for the failure cap.
   elapsed: () => number;
-  // The Condition limits the running Hub uses.
-  limits: RunningSettingsOf<ConditionLimits>;
   // The Hub's clock in epoch milliseconds.
   now: () => number;
   onError: (error: unknown) => void;
   onWarn: (message: string) => void;
+  openDelivery: OpenDelivery;
   sql: SQL;
 };
 
@@ -635,6 +727,7 @@ export const createOperator = ({
   now,
   onError,
   onWarn,
+  openDelivery,
   sql,
 }: OperatorDependencies) => {
   const failures = failureCap({
@@ -701,7 +794,7 @@ export const createOperator = ({
       const late = denial(held, operation);
       return held === undefined || late !== undefined
         ? refused(late ?? UNAUTHORIZED)
-        : run(tx, { actor: held.actor, delivery, id, limits, now: now() });
+        : run(tx, { actor: held.actor, delivery, id, limits, now: now(), openDelivery });
     });
     if (outcome.kind === 'refused') {
       return deny(caller.actor, operation.name, outcome.refusal);
@@ -783,7 +876,7 @@ export const createOperator = ({
       return await route(request, new URL(request.url).pathname.slice(OPERATOR_PATH.length));
     } catch (error) {
       onError(error);
-      return refuse(UNAVAILABLE);
+      return refuse(error instanceof SecretKeyError ? NO_KEY : UNAVAILABLE);
     }
   };
 };

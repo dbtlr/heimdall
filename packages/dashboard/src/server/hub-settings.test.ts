@@ -1,14 +1,18 @@
 import { expect, test } from 'bun:test';
+import { rm } from 'node:fs/promises';
 
 import {
   appliedSettings,
   applyDocument,
   changeSettings,
+  deliveryEdits,
   documentLimits,
   hubStatusRecorder,
   LIMITS_AREA,
   NOW,
+  secretKeyPath,
   startHub,
+  testDelivery,
 } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 import { HubSettingsReadSchema } from '@heimdall/schema';
@@ -47,10 +51,13 @@ test('a Hub on built-in defaults reads every value as Built-in, and every System
     port: { source: 'builtin', value: '8080' },
   });
   expect(settings.delivery).toMatchObject({
-    channel: { kind: 'off', server: null, source: 'builtin' },
-    state: 'off',
-    tokenSet: false,
-    topicSet: false,
+    on: false,
+    server: null,
+    source: 'stored',
+    state: 'not_set_up',
+    stored: [],
+    token: 'not_set',
+    topic: 'not_set',
   });
   expect(settings.conditionLimits).toMatchObject({
     fleet: { set: [], source: 'builtin' },
@@ -146,13 +153,11 @@ test('a managed limit reads with its manager, and an initial one with the manage
     managed: { conditions: { disk: { alert: 92 } } },
   };
   await h.db.sql.begin((tx) =>
-    applyDocument(tx, LIMITS_AREA, {
-      actor: { id: null, kind: 'cli', name: null },
-      document: documentLimits(document),
-      manager: 'fleet-1',
-      now: NOW,
-      section: undefined,
-    }),
+    applyDocument(
+      tx,
+      [{ area: LIMITS_AREA, document: documentLimits(document), section: undefined }],
+      { actor: { id: null, kind: 'cli', name: null }, manager: 'fleet-1', now: NOW },
+    ),
   );
   const setBy = { id: null, kind: 'cli', name: 'fleet-1' };
   expect((await read(h)).conditionLimits.fleet.stored).toMatchObject([
@@ -178,8 +183,13 @@ test('an older Hub that recorded nothing it applied reads every source as Unknow
     listening: null,
     port: { source: 'unknown', value: null },
   });
-  expect(settings.delivery.channel).toEqual({ kind: 'off', server: null, source: 'unknown' });
-  expect(settings.delivery.tokenSet).toBeNull();
+  expect(settings.delivery).toMatchObject({
+    server: null,
+    source: 'unknown',
+    state: 'not_set_up',
+    token: null,
+    topic: null,
+  });
   expect(settings.conditionLimits.builtin).toBeNull();
   expect(settings.conditionLimits.fleet).toMatchObject({ set: null, source: 'unknown' });
   expect(settings.conditionLimits.systems[0]).toMatchObject({ set: null, source: 'unknown' });
@@ -217,25 +227,29 @@ test('a stopped Hub keeps the last settings it applied and reads as silent', asy
 test('delivery reads its server, never its topic or token, and fails as Hub status says', async () => {
   await using h = await startHub();
   await started(h, {
+    delivery: {
+      dashboard: 'https://dashboard.example/',
+      token: 'tk_s3cret',
+      topic: 'heimdall-x7Qp',
+      url: 'https://ntfy.example.net/',
+    },
     start: startOf({
       config: { database: { url: SECRET_URL }, delivery: {} },
-      delivery: {
-        dashboard: new URL('https://dashboard.example/'),
-        token: 'tk_s3cret',
-        topic: 'heimdall-x7Qp',
-        url: new URL('https://ntfy.example.net/'),
-      },
       env: {},
     }),
   });
   await h.db.sql`UPDATE delivery_status SET failing_since = ${new Date(NOW - 20 * MINUTE)}`;
   const settings = await read(h);
   expect(settings.delivery).toMatchObject({
-    channel: { kind: 'ntfy', server: 'ntfy.example.net', source: 'file' },
+    dashboard: 'https://dashboard.example',
     failingSince: new Date(NOW - 20 * MINUTE).toISOString(),
+    on: true,
+    server: 'https://ntfy.example.net',
+    source: 'stored',
     state: 'failing',
-    tokenSet: true,
-    topicSet: true,
+    token: 'set',
+    topic: 'set',
+    version: { state: 'active', storedVersion: 1 },
   });
   expect(settings.startup.database).toEqual({ source: 'file' });
   const text = JSON.stringify(settings);
@@ -259,17 +273,7 @@ test('a Hub that restarts as the settings are read shows one Hub, never two mixe
   });
   const restart = () =>
     restarted.start({
-      applied: appliedSettings(
-        startOf({
-          config: { delivery: {} },
-          delivery: {
-            dashboard: new URL('https://dashboard.example/'),
-            token: undefined,
-            topic: 'heimdall-x7Qp',
-            url: new URL('https://ntfy.example.net/'),
-          },
-        }),
-      ),
+      applied: appliedSettings(startOf({ config: { delivery: {} } })),
       deliveryConfigured: true,
       passes: {},
       version: '2.0.0',
@@ -373,4 +377,72 @@ test('100 Systems with limits of their own read in well under a second', async (
   expect(performance.now() - from).toBeLessThan(1000);
   expect(conditionLimits.systems).toHaveLength(100);
   expect(conditionLimits.omitted.systems).toBe(20);
+});
+
+const SECTION = {
+  dashboard: 'https://dashboard.example/',
+  token: 'tk_s3cret',
+  topic: 'heimdall-x7Qp',
+  url: 'https://ntfy.example.net/',
+};
+
+test('stored delivery reads who set each part and what is pending, and a secret only as set or not', async () => {
+  await using h = await startHub();
+  await started(h, { delivery: SECTION });
+  const { running } = testDelivery(h.db.sql, { home: h.home, startedAt: STARTED });
+  await h.db.sql.begin((tx) =>
+    changeSettings(tx, running.area, {
+      actor: { id: null, kind: 'cli', name: null },
+      edits: deliveryEdits({ channel: { token: null, topic: 'heimdall-new-Zq8' }, on: false }),
+      now: NOW,
+      operation: 'change_delivery_settings',
+      section: undefined,
+    }),
+  );
+  const { delivery } = await read(h);
+  expect(delivery).toMatchObject({
+    on: true,
+    state: 'current',
+    stored: [
+      { field: 'channel.server', origin: 'imported', value: 'https://ntfy.example.net' },
+      { field: 'channel.token', origin: 'set', value: 'not_set' },
+      { field: 'channel.topic', origin: 'set', value: 'set' },
+      { field: 'dashboard', value: 'https://dashboard.example' },
+      { field: 'on', value: false },
+    ],
+    token: 'set',
+    version: { activeVersion: 1, state: 'pending', storedVersion: 2 },
+  });
+  const text = JSON.stringify(delivery);
+  for (const secret of ['x7Qp', 'Zq8', 'tk_s3cret', 'sealed', 'v1.']) {
+    expect(text).not.toContain(secret);
+  }
+  await running.start();
+  expect((await read(h)).delivery).toMatchObject({ on: false, state: 'off', token: 'not_set' });
+});
+
+test('delivery whose secret this System cannot read says which one', async () => {
+  await using h = await startHub();
+  await started(h, { delivery: SECTION });
+  await rm(secretKeyPath(h.home));
+  await testDelivery(h.db.sql, { home: h.home, startedAt: STARTED }).running.start();
+  expect((await read(h)).delivery).toMatchObject({
+    state: 'cannot_send',
+    unreadable: ['topic', 'token'],
+  });
+});
+
+test('an older Hub that delivers by hub.toml reads its server and whether a token is set', async () => {
+  await using h = await startHub();
+  await started(h, { delivery: SECTION });
+  const older = { server: 'ntfy.example.net', source: 'file', tokenSet: true };
+  await h.db.sql`UPDATE hub_status SET settings = NULL,
+    applied = applied || ${h.db.sql.json({ delivery: older })}::jsonb`;
+  expect((await read(h)).delivery).toMatchObject({
+    server: 'ntfy.example.net',
+    source: 'file',
+    state: 'current',
+    token: 'set',
+    version: { activeVersion: null, state: 'pending' },
+  });
 });
