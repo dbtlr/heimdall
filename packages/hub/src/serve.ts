@@ -191,13 +191,16 @@ const serveUntilStopped = async ({
     const applied = await migrateWhenFree(sql, {
       ...lockTimeout,
       onBlocked: (holders) => log.warn(clean(describeLockWait(holders))),
-      signal,
+      stop: { signal, url: options.database },
     }).catch((error: unknown) =>
       signal.aborted
         ? undefined
         : log.fatal(clean(`Could not prepare the database: ${describeError(error)}`)),
     );
     if (applied === undefined) {
+      await log.info(
+        'Stopped before the Hub finished preparing the database. The next start tries again.',
+      );
       return;
     }
     if (applied.length > 0) {

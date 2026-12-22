@@ -1,5 +1,8 @@
 import type { SQL } from 'bun';
 
+import { cancelOnStop } from './migration-stop.ts';
+import type { Backend, MigrationStop } from './migration-stop.ts';
+
 // One schema change. Versions strictly increase, and an applied migration is
 // never edited: a later change is a new migration. `serve` runs migrations
 // under a 30-second statement timeout; a longer one raises it with SET LOCAL.
@@ -4819,34 +4822,47 @@ export const MIGRATION_LOCK_TIMEOUT_MS = 5000;
 // Brings the database to the latest version in one transaction and answers the
 // versions it applied, oldest first. A lock held by another session, such as a
 // backup's, fails the run with lock_not_available after `lockTimeoutMs`;
-// the advisory lock that serializes Hubs counts too. Tests pass `migrations` to
-// stop at an earlier version, or to add a pending one.
+// the advisory lock that serializes Hubs counts too. A `stop` cancels the
+// transaction at the server and rejects, with nothing applied, unless the
+// transaction finishes before the cancel reaches it. Tests pass `migrations` to stop at an
+// earlier version, or to add a pending one.
 export const migrate = (
   sql: SQL,
   migrations = MIGRATIONS,
-  { lockTimeoutMs = MIGRATION_LOCK_TIMEOUT_MS }: { lockTimeoutMs?: number } = {},
+  {
+    lockTimeoutMs = MIGRATION_LOCK_TIMEOUT_MS,
+    stop,
+  }: { lockTimeoutMs?: number; stop?: MigrationStop | undefined } = {},
 ): Promise<number[]> =>
-  sql.begin(async (tx) => {
-    await tx`SELECT set_config('lock_timeout', ${`${String(lockTimeoutMs)}ms`}, true)`;
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${MIGRATION_LOCK}))`;
-    await tx`
-      CREATE TABLE IF NOT EXISTS schema_migrations (
-        version integer PRIMARY KEY,
-        applied_at timestamptz NOT NULL DEFAULT now()
-      )
-    `;
-    const rows: { version: number }[] = await tx`SELECT version FROM schema_migrations`;
-    const done = new Set(rows.map((row) => row.version));
-    const applied: number[] = [];
-    for (const migration of migrations) {
-      if (done.has(migration.version)) {
-        continue;
+  cancelOnStop(sql, stop, (onBackend) =>
+    sql.begin(async (tx) => {
+      const [backend]: Backend[] = await tx`
+        SELECT pid, extract(epoch FROM backend_start)::text AS started
+        FROM pg_stat_activity WHERE pid = pg_backend_pid()
+      `;
+      onBackend(backend);
+      await tx`SELECT set_config('lock_timeout', ${`${String(lockTimeoutMs)}ms`}, true)`;
+      await tx`SELECT pg_advisory_xact_lock(hashtext(${MIGRATION_LOCK}))`;
+      await tx`
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+          version integer PRIMARY KEY,
+          applied_at timestamptz NOT NULL DEFAULT now()
+        )
+      `;
+      const rows: { version: number }[] = await tx`SELECT version FROM schema_migrations`;
+      const done = new Set(rows.map((row) => row.version));
+      const applied: number[] = [];
+      for (const migration of migrations) {
+        if (done.has(migration.version)) {
+          continue;
+        }
+        stop?.signal.throwIfAborted();
+        // oxlint-disable-next-line no-await-in-loop -- migrations apply in order.
+        await tx.unsafe(migration.sql);
+        // oxlint-disable-next-line no-await-in-loop -- recorded with the migration it follows.
+        await tx`INSERT INTO schema_migrations (version) VALUES (${migration.version})`;
+        applied.push(migration.version);
       }
-      // oxlint-disable-next-line no-await-in-loop -- migrations apply in order.
-      await tx.unsafe(migration.sql);
-      // oxlint-disable-next-line no-await-in-loop -- recorded with the migration it follows.
-      await tx`INSERT INTO schema_migrations (version) VALUES (${migration.version})`;
-      applied.push(migration.version);
-    }
-    return applied;
-  });
+      return applied;
+    }),
+  );

@@ -57,4 +57,6 @@ Each binary checks its log before the first runtime line and about once a day af
 
 On SIGTERM or SIGINT, the Hub closes its database connections and the Collector stops between samples. Each allows up to 10 seconds for shutdown and ends by the signal. Queued samples stay on disk.
 
+If the Hub is still preparing the database, it cancels a migration that is running in PostgreSQL and logs `Stopped before the Hub finished preparing the database. The next start tries again.` The migrations share one transaction, so a cancelled one leaves no partial change. A stop that arrives as the transaction finishes can leave the migrations applied. While that transaction is open, the Hub waits up to 3 seconds for the database to end it, then closes its connections and exits. PostgreSQL can then keep the migration running until it notices the lost connection. Between attempts, while the Hub looks up which session holds a lock, a stop can take the full 10 seconds if the database does not answer.
+
 [Configuration lookup](configuration.md) · [Troubleshoot a Service](../troubleshooting/README.md) · [Reference](README.md)
