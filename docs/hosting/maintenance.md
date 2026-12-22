@@ -4,7 +4,7 @@
 
 1. Back up the Hub database and configuration. Check the [release notes](../../CHANGELOG.md) for migration steps.
 2. [Install the new Hub binary](../getting-started/install.md) on the Hub’s System. Run `heimdall-hub service install` to update its Service definition and restart it.
-3. Check `heimdall-hub service status`. Wait for the new version and a healthy database before you continue. [Migration locks](../troubleshooting/README.md#the-hub-does-not-start) can delay startup.
+3. Check `heimdall-hub service status`. Wait for the new version and a healthy database before you continue. [Migration locks](../troubleshooting/README.md#the-hub-does-not-start) can delay startup. Restarting the Hub while it migrates is safe, but the migrations start over unless they had just finished.
 4. Install the matching dashboard binary. Run `heimdall-dashboard service install` and check `heimdall-dashboard service status`.
 5. On each monitored System, install the new Collector binary. Run `heimdall-collector service install` and check the latest readings.
 

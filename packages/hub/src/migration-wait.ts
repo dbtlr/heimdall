@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import type { SQL } from 'bun';
 
+import type { MigrationStop } from './migration-stop.ts';
 import { MIGRATIONS, migrate } from './migrations.ts';
 
 const LOCK_NOT_AVAILABLE = '55P03';
@@ -118,9 +119,11 @@ export const lockTimeoutOption = (env: Record<string, string | undefined>) => {
 
 // Runs `migrate`, and when another session's lock stalls it, rolls back, reports
 // the holders to `onBlocked` at most once a minute, waits with backoff, and tries
-// again until the migrations apply. Any other error rejects at once. A `signal`
-// that aborts ends the wait with the lock error. `lockTimeoutMs`, `lookupHolders`,
-// `now`, and `sleep` are for tests.
+// again until the migrations apply. Any other error rejects at once. A `stop`
+// ends the backoff, or cancels the migration that is running, and rejects with
+// whatever error that left; the caller tells it from a failure by the signal.
+// If the database does not end the migration within seconds, `sql` is closed.
+// `lockTimeoutMs`, `lookupHolders`, `now`, and `sleep` are for tests.
 export const migrateWhenFree = async (
   sql: SQL,
   {
@@ -129,26 +132,29 @@ export const migrateWhenFree = async (
     migrations = MIGRATIONS,
     now = Date.now,
     onBlocked,
-    signal,
     sleep = async (ms) => {
-      await delay(ms, undefined, signal === undefined ? {} : { signal }).catch(() => {});
+      await delay(ms, undefined, stop === undefined ? {} : { signal: stop.signal }).catch(() => {});
     },
+    stop,
   }: {
     lockTimeoutMs?: number;
     lookupHolders?: (sql: SQL) => Promise<LockHolder[]>;
     migrations?: typeof MIGRATIONS;
     now?: () => number;
     onBlocked: (holders: LockHolder[]) => void | Promise<void>;
-    signal?: AbortSignal;
     sleep?: (ms: number) => Promise<void>;
+    stop?: MigrationStop;
   },
 ): Promise<number[]> => {
-  const stopped = () => signal?.aborted === true;
+  const stopped = () => stop?.signal.aborted === true;
   const mayLog = oncePerInterval(HOLDER_LOG_INTERVAL_MS, now);
   for (let attempt = 0; ; attempt += 1) {
     try {
       // oxlint-disable-next-line no-await-in-loop -- each try follows the failure of the last.
-      return await migrate(sql, migrations, lockTimeoutMs === undefined ? {} : { lockTimeoutMs });
+      return await migrate(sql, migrations, {
+        ...(lockTimeoutMs === undefined ? {} : { lockTimeoutMs }),
+        stop,
+      });
     } catch (error) {
       if (!isLockNotAvailable(error) || stopped()) {
         throw error;

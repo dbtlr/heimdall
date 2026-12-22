@@ -5,7 +5,7 @@ import { openDatabase } from './database.ts';
 import { describeError } from './errors.ts';
 import { describeLockWait, migrateWhenFree } from './migration-wait.ts';
 
-const INTERRUPTED = 'Interrupted while waiting for a database lock.';
+const INTERRUPTED = 'Interrupted while preparing the database.';
 
 // The parts of a Loom action context the commands use.
 type Context = {
@@ -24,8 +24,9 @@ type Context = {
 // against it. A failure is fatal; PostgreSQL's messages name the host and
 // role, never the password, and are shown with control characters escaped. A
 // lock another session holds, such as a backup's, is waited out, printing the
-// holder once a minute, until the command is interrupted; an interrupt then ends
-// it with the signal's exit code.
+// holder once a minute, until the command is interrupted; an interrupt then
+// cancels a migration that is running and ends the command with the signal's
+// exit code.
 export const withDatabase = async <T>(
   url: URL,
   { lockTimeoutMs, out, signal, style }: Context,
@@ -33,8 +34,8 @@ export const withDatabase = async <T>(
 ): Promise<T> => {
   const clean = (message: string) => style.escape(escapeControlCharacters(message));
   const fail = (message: string) => out.fatal(clean(message));
-  // An interrupt ends the wait. Loom resolves the exit code from the signal and
-  // does not report a thrown AbortError.
+  // An interrupt ends the wait or the migration. Loom resolves the exit code
+  // from the signal and does not report a thrown AbortError.
   const interrupted = async (): Promise<never> => {
     await out.warn(INTERRUPTED);
     throw new DOMException(INTERRUPTED, 'AbortError');
@@ -44,7 +45,7 @@ export const withDatabase = async <T>(
     const applied = await migrateWhenFree(sql, {
       ...(lockTimeoutMs === undefined ? {} : { lockTimeoutMs }),
       onBlocked: (holders) => out.warn(clean(describeLockWait(holders))),
-      ...(signal === undefined ? {} : { signal }),
+      ...(signal === undefined ? {} : { stop: { signal, url } }),
     }).catch(async (error: unknown) =>
       signal?.aborted === true
         ? interrupted()
