@@ -42,7 +42,7 @@ heimdall-hub settings set disk.alert 92
 1. Upgrade the Hub and start it with your current `hub.toml`. It imports the section.
 2. Remove `[conditions]` from `hub.toml` when convenient. An unchanged section does no harm.
 3. Change limits with `heimdall-hub settings set` from now on. A provisioner can call the [Condition limits endpoint](docs/reference/http.md#condition-limits-endpoint) with a client that has the `condition_limits` grant.
-4. Before you return to an older Hub, replace `[conditions]`, `[delivery]`, and `[prices]` with the output of `heimdall-hub settings export`, and add the topic and token. An older Hub reads only the file. See [Run an older Hub again](docs/reference/configuration.md#run-an-older-hub-again).
+4. Before you return to an older Hub, replace `[conditions]`, `[delivery]`, and `[prices]` with the output of `heimdall-hub settings export`, and add what the output says it left out, such as the topic and token. An older Hub reads only the file. See [Run an older Hub again](docs/reference/configuration.md#run-an-older-hub-again).
 
 **Validation.** Run `heimdall-hub settings show`. It lists your limits as imported and says that the Hub that started last recorded that it uses the stored version.
 
@@ -129,7 +129,7 @@ heimdall-hub prices source off
 
 - **Agents can read Hub capacity statistics over HTTP** (HMD-344). `GET /api/v1/statistics` on the dashboard returns each statistic's latest reading and level, `/api/v1/statistics/daily` returns the stored daily history a page at a time, and `/api/v1/statistics/passes` returns the refresh passes the Hub keeps for 14 days. The answers hold aggregates only.
 
-- **Agents can ask the dashboard which Systems need attention** (HMD-370). The dashboard serves an MCP server at `/mcp`, where the read-only tool `fleet_health` lists every System with its status, its Last seen, and its open Conditions with the level and reason the Hub set and how fresh the evidence is. Reading needs no token and has the same trust as the pages. `docs/integrations/agents.md` shows how to connect Claude Code, and `docs/reference/http.md` lists tool inputs and limits.
+- **Agents can ask the dashboard which Systems need attention** (HMD-370). The dashboard serves an MCP server at `/mcp`, where the read-only tool `fleet_health` lists paired Systems, each with its status, its Last seen, and its open Conditions with the level and reason the Hub set and how fresh the evidence is. Reading needs no token and has the same trust as the pages. `docs/integrations/agents.md` shows how to connect Claude Code, and `docs/reference/http.md` lists tool inputs and limits.
 
 - **The dashboard can show Daylight from its first frame** (HMD-398). The dashboard still opens in Dusk. A browser that stores `light`, `dark`, or `system` under `heimdall:appearance` gets that theme before the page paints, with no flash on load or reload. Under `system`, the page follows the device’s light or dark setting. The installed app’s title bar now matches the plum header. `docs/reference/dashboard.md` describes the stored values.
 
