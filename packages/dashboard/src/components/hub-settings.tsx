@@ -8,7 +8,7 @@ import { sectionMarks, SETTINGS_SECTIONS, settingsSectionLabel } from '../lib/hu
 import type { SettingsSection } from '../lib/hub-settings.ts';
 import { limitKindOf } from '../lib/limit-kinds.ts';
 import { priceItemOf } from '../lib/price-items.ts';
-import { sizeText } from '../lib/size.ts';
+import { retentionFieldOf } from '../lib/retention-draft.ts';
 import { formatClock, formatDate, formatSpan, formatSpanShort } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import type { HubSettingsPage } from '../server/hub-settings-page.ts';
@@ -18,10 +18,8 @@ import { LimitsSection } from './limits-section.tsx';
 import { SourceLabel } from './patterns/source-label.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
 import { PricesSection } from './prices-section.tsx';
+import { RetentionSection } from './retention-section.tsx';
 
-const NUMBER = new Intl.NumberFormat('en-US');
-const count = (n: number, one: string, many = `${one}s`) =>
-  `${NUMBER.format(n)} ${n === 1 ? one : many}`;
 const ms = (at: string | null) => (at === null ? undefined : Date.parse(at));
 
 function Literal({ children }: { children: ReactNode }) {
@@ -84,45 +82,6 @@ function SettingsCard({
       </header>
       {children}
     </section>
-  );
-}
-
-const days = (setting: { value: number | null }) =>
-  setting.value === null ? <Unknown /> : count(setting.value, 'day');
-
-function RetentionCard({ read }: { read: HubSettingsRead }) {
-  const r = read.retention;
-  const now = Date.parse(read.now);
-  const age = (at: string | null) => {
-    const t = ms(at);
-    return t === undefined ? 'None kept' : `${formatSpanShort(Math.max(0, now - t))} old`;
-  };
-  return (
-    <SettingsCard
-      aside={<span className="text-muted-foreground">Measured now</span>}
-
-      section="retention"
-    >
-      <Facts>
-        <Fact label="Raw Vitals kept" source={r.rawVitalsDays.source}>
-          {days(r.rawVitalsDays)}
-        </Fact>
-        <Fact label="Rollups kept" source={r.rollupDays.source}>
-          {days(r.rollupDays)}
-        </Fact>
-        <Fact label="Job runs kept" source={r.jobRunDays.source}>
-          {days(r.jobRunDays)}
-        </Fact>
-        <Fact label="Ended Service stops kept" source={r.serviceStopDays.source}>
-          {days(r.serviceStopDays)}
-        </Fact>
-        <Fact label="Oldest raw sample">{age(r.oldestSampleAt)}</Fact>
-        <Fact label="Oldest rollup">{age(r.oldestRollupAt)}</Fact>
-        <Fact label="Database size">
-          {sizeText(r.databaseBytes)}, of which the transcript archive {sizeText(r.transcriptBytes)}
-        </Fact>
-      </Facts>
-    </SettingsCard>
   );
 }
 
@@ -290,7 +249,7 @@ function Section({
       return <PricesSection item={item} page={page} />;
     }
     case 'retention': {
-      return <RetentionCard read={read} />;
+      return <RetentionSection item={item} page={page} />;
     }
     case 'passes': {
       return <PassesCard read={read} />;
@@ -369,11 +328,18 @@ export function SettingsLede({
       </>
     );
   }
+  if (section === 'retention' && read.retention.rawVitalsDays.value !== null) {
+    return (
+      <>
+        How long the running Hub, {version}, keeps history. A change here applies without a restart.
+      </>
+    );
+  }
   return (
     <>
       What Hub {version} applied when it started <StartedOn at={started} />.
       {section === undefined &&
-        ' Values come from hub.toml, startup flags, the environment, or built-in defaults. The Hub stores its Condition limits, delivery settings and prices, which can change while it runs.'}
+        ' Values come from hub.toml, startup flags, the environment, or built-in defaults. The Hub stores its Condition limits, delivery settings, prices and retention windows, which can change while it runs.'}
     </>
   );
 }
@@ -385,6 +351,7 @@ const marksOf = (read: HubSettingsRead) =>
     passes: read.passes,
     prices: read.prices.version,
     pricesPass: read.prices.pass,
+    retention: read.retention.version,
   });
 
 // Another section shows its own first row, for the same System.
@@ -488,7 +455,8 @@ export function HubSettingsContent({
   const isItem =
     (section === 'limits' && limitKindOf(item) !== undefined) ||
     (section === 'delivery' && item === CHANNEL) ||
-    (section === 'prices' && priceItemOf(item) !== undefined);
+    (section === 'prices' && priceItemOf(item) !== undefined) ||
+    (section === 'retention' && retentionFieldOf(item) !== undefined);
   return (
     <>
       <div className={cn('lg:hidden', isItem && 'sr-only')}>

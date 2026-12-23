@@ -21,6 +21,7 @@ import { LIMITS_AREA } from '../limit-settings.ts';
 import { issueCode as storeCode, unpairSystem } from '../pairing.ts';
 import { PRICES_AREA } from '../price-settings.ts';
 import type { PriceInputs } from '../price-settings.ts';
+import { RETENTION_AREA } from '../retention-settings.ts';
 import { secretBox, secretKeyPath } from '../secret-box.ts';
 import { lockDelivery } from '../silences.ts';
 import { runningSettings } from '../stored-settings.ts';
@@ -53,6 +54,9 @@ export { BUNDLED_PRICES } from '../prices.ts';
 export { documentPrices, priceEdits, PRICES_AREA } from '../price-settings.ts';
 export type { PriceInputs } from '../price-settings.ts';
 export { syncPrices } from '../price-table.ts';
+export { previewRetention } from '../retention-preview.ts';
+export { documentRetention, RETENTION_AREA } from '../retention-settings.ts';
+export { pruneVitals } from '../retention.ts';
 export { storeReport } from '../store.ts';
 export { refreshSessionInsight } from '../stored-insight.ts';
 export { storeToken } from '../tokens.ts';
@@ -119,6 +123,16 @@ export const testPrices = (
     warn?: (message: string) => void;
   } = {},
 ) => runningSettings({ area: PRICES_AREA, now, section, sql, startedAt, warn });
+
+// The retention windows a Hub uses. They are not loaded until `start`.
+export const testRetention = (
+  sql: SQL,
+  {
+    now = () => NOW,
+    startedAt = NOW,
+    warn = () => {},
+  }: { now?: () => number; startedAt?: number; warn?: (message: string) => void } = {},
+) => runningSettings({ area: RETENTION_AREA, now, section: undefined, sql, startedAt, warn });
 
 // The delivery settings a Hub whose account's home is `home` uses, with `section`
 // as its `[delivery]` and `local` as its files. They are not loaded until `start`.
@@ -191,6 +205,10 @@ export const startHub = async ({
     now: () => clock.now,
     warn: (message) => warnings.push(message),
   });
+  const retention = testRetention(db.sql, {
+    now: () => clock.now,
+    warn: (message) => warnings.push(message),
+  });
   if (section !== undefined) {
     await delivery.start();
   }
@@ -203,6 +221,7 @@ export const startHub = async ({
     onWarn: (message) => warnings.push(message),
     openDelivery: open,
     prices,
+    retention,
     sql: db.sql,
   });
   const logged: string[] = [];
@@ -226,6 +245,7 @@ export const startHub = async ({
     logged,
     openDelivery: open,
     prices,
+    retention,
     warnings,
     [Symbol.asyncDispose]: async () => {
       await db[Symbol.asyncDispose]();

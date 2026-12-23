@@ -127,6 +127,27 @@ test.each([
     '2 price settings changed',
   ],
   [
+    'change_retention',
+    { edits: [{ field: 'rawVitalsDays', previous: null, system: null, value: 7 }], version: 2 },
+    'Raw Vitals window shortened from 14 to 7 days',
+  ],
+  [
+    'change_retention',
+    {
+      edits: [
+        { field: 'rawVitalsDays', previous: 7, system: null, value: 30 },
+        { field: 'rollupDays', previous: 1000, system: null, value: null },
+      ],
+      version: 2,
+    },
+    'Raw Vitals window lengthened from 7 to 30 days and five-minute rollups window shortened from 1,000 to 365 days',
+  ],
+  [
+    'release_setting',
+    { field: 'rawVitalsDays', manager: 'fleet-1', system: null, version: 3 },
+    'Raw Vitals window released from fleet-1',
+  ],
+  [
     'release_setting',
     { field: 'channel', manager: 'fleet-1', system: null, version: 3 },
     'Delivery channel released from fleet-1',

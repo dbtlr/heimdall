@@ -7,11 +7,13 @@ import type {
 } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
+import { isTied, problemsTogether, withTied } from './areas-together.ts';
 import { recordChange, recordRefusal } from './change-records.ts';
 import type { Actor, OperationName } from './change-records.ts';
 import { keyOf, planDocument } from './document-plan.ts';
 import type { DocumentParts, DocumentPlan, PlannedSetting, UnitOf } from './document-plan.ts';
 import { describeError } from './errors.ts';
+import { InvalidSettingsError } from './invalid-settings.ts';
 import { MIGRATION_LOCK } from './migrations.ts';
 import { digest } from './tokens.ts';
 
@@ -36,18 +38,24 @@ export type StoredSetting = SettingEdit & {
 
 export type SettingSetter = { id: string | null; kind: Actor['kind']; name: string | null };
 
+export type AreaName = 'conditions' | 'delivery' | 'prices' | 'retention';
+
 // What a change to an area goes by, whatever it makes of its settings.
 export type SettingsRules = {
   // Why settings do not hold together, as sentences that name no value.
   explain: (problems: readonly LimitProblem[]) => string;
   // What a refusal calls a setting that a manager holds.
   lockName: (setting: Pick<SettingEdit, 'field' | 'system'>) => string;
-  name: 'conditions' | 'delivery' | 'prices';
+  name: AreaName;
   // What `settings` come to as a whole. Throws an `InvalidSettingsError` for
   // ones that do not hold together.
   read: (settings: readonly SettingEdit[]) => unknown;
   // Only for an area that holds secrets.
   secrets?: AreaSecrets;
+  // The fields whose edits make the Hub delete history it would have kept. Only for
+  // an area where a change can. It is a kind of change of its own, so a caller must
+  // say that it may (`Shortening`).
+  shortened?: (edits: readonly SettingEdit[], stored: readonly SettingEdit[]) => string[];
   // A value as a record, an answer, or a command may show it. Only for an area
   // whose values are not all shown as they are.
   shown?: (setting: SettingEdit) => unknown;
@@ -103,16 +111,15 @@ export type SettingsArea<Value> = Omit<SettingsRules, 'read'> & {
 const shownValue = ({ shown }: SettingsRules, setting: SettingEdit) =>
   shown === undefined ? setting.value : shown(setting);
 
-// Settings that do not hold together, and every reason why.
-export class InvalidSettingsError extends Error {
-  override name = 'InvalidSettingsError';
-  readonly problems: readonly LimitProblem[];
-
-  constructor(message: string, problems: readonly LimitProblem[]) {
-    super(message);
-    this.problems = problems;
-  }
-}
+// Holds the rows of `names`, and of every area tied to one, until `tx` ends. A change
+// that needs more than one area takes them all here, so that the order is the same
+// everywhere: by name, as a purge takes them.
+const holdAreas = async (tx: SQL, names: readonly AreaName[]) => {
+  await tx`
+    SELECT 1 FROM hub_settings_areas WHERE area IN ${tx(withTied(names))}
+    ORDER BY area FOR UPDATE
+  `;
+};
 
 // The area's newest stored version, held until `tx` ends so that one change at a
 // time builds on it. It comes after the caller's row in the lock order that
@@ -149,7 +156,7 @@ const setterOf = ({
   actor_name: name,
 }: SettingRow): SettingSetter | null => (kind === null ? null : { id, kind, name });
 
-const readStored = async (sql: SQL, area: string): Promise<StoredSetting[]> => {
+export const readStored = async (sql: SQL, area: string): Promise<StoredSetting[]> => {
   const rows: SettingRow[] = await sql`
     SELECT s.system, s.field, s.value, s.origin, s.set_at, s.manager, s.actor_kind, s.actor_id,
       coalesce(d.name, s.actor_name) AS actor_name
@@ -229,6 +236,36 @@ const checkedImport = async (area: SettingsRules, values: readonly SettingEdit[]
   return edits;
 };
 
+// What is wrong between the areas that `resulting` holds and the ones tied to them,
+// which are read as they are stored.
+const problemsBetween = async (
+  tx: SQL,
+  resulting: ReadonlyMap<AreaName, readonly SettingEdit[]>,
+): Promise<readonly LimitProblem[]> => {
+  const names = [...resulting.keys()];
+  if (!names.some(isTied)) {
+    return [];
+  }
+  const settings = new Map(resulting);
+  for (const name of withTied(names).filter((each) => !resulting.has(each))) {
+    // oxlint-disable-next-line no-await-in-loop -- one transaction, one other area.
+    settings.set(name, await readStored(tx, name));
+  }
+  return problemsTogether((name) => settings.get(name) ?? []);
+};
+
+// Refuses startup values that do not hold together with what a tied area stores.
+const checkImportTied = async (
+  tx: SQL,
+  area: SettingsRules,
+  settings: readonly SettingEdit[],
+): Promise<void> => {
+  const problems = await problemsBetween(tx, new Map([[area.name, settings]]));
+  if (problems.length > 0) {
+    throw new InvalidSettingsError(area.explain(problems), problems);
+  }
+};
+
 // Copies `section` of startup configuration into an area that never imported
 // one, as its version 1, and answers whether it did. The area is held.
 const importHeld = async (
@@ -241,6 +278,7 @@ const importHeld = async (
   }
   const values = area.startup(section);
   const edits = await checkedImport(area, values);
+  await checkImportTied(tx, area, edits);
   const digested =
     area.secrets === undefined ? digestOf(values) : await area.secrets.digest.keep(values);
   await writeStored(tx, area.name, { edits, now, origin: 'imported', setBy: null });
@@ -276,6 +314,7 @@ const readNewestIn = async (
   area: SettingsRules,
   { now, section }: { now: number; section: unknown },
 ): Promise<NewestSettings> => {
+  await holdAreas(tx, [area.name]);
   const { startup_digest: digested, version } = await holdArea(tx, area.name);
   const imported = section !== undefined && (await importHeld(tx, area, { now, section, version }));
   return {
@@ -307,8 +346,36 @@ type StoredChange = { change: ChangeRecord | null; kind: 'stored'; version: numb
 type InvalidChange = { kind: 'invalid'; problems: readonly LimitProblem[]; reason: string };
 type LockedChange = { kind: 'locked'; locked: readonly LockedSetting[]; reason: string };
 type StaleChange = { kind: 'stale'; version: number };
+type WithheldChange = Withheld & { kind: 'withheld' };
 
-export type SettingsChange = InvalidChange | LockedChange | StaleChange | StoredChange;
+export type SettingsChange =
+  | InvalidChange
+  | LockedChange
+  | StaleChange
+  | StoredChange
+  | WithheldChange;
+
+// Why a caller may not make a change that deletes history: it has no permission for
+// one, or it did not review what goes.
+export type Withheld = { code: 'forbidden' | 'review_required'; reason: string };
+
+// What a caller may do with a change that deletes history. One that does not say may
+// not make it.
+export type Shortening = 'allowed' | Withheld;
+
+const NOT_PERMITTED: Withheld = {
+  code: 'forbidden',
+  reason: 'This change shortens a retention window, which needs a permission of its own.',
+};
+
+const withhold = (
+  { shortened }: SettingsRules,
+  shortening: Shortening,
+  { edits, stored }: { edits: readonly SettingEdit[]; stored: readonly SettingEdit[] },
+): WithheldChange | undefined =>
+  shortening === 'allowed' || (shortened?.(edits, stored) ?? []).length === 0
+    ? undefined
+    : { ...shortening, kind: 'withheld' };
 
 // Who makes a change, and what a change record says of it.
 type Change = {
@@ -371,14 +438,19 @@ const problemsOf = async (work: () => Promise<unknown>): Promise<readonly LimitP
 // already.
 type CheckGiven = (stored: readonly StoredSetting[]) => readonly LimitProblem[];
 
-// Whether the whole configuration that `edits` would leave holds together.
+// The settings that `edits` would leave.
+const resultOf = (stored: readonly SettingEdit[], edits: readonly SettingEdit[]): SettingEdit[] => [
+  ...new Map([...stored, ...edits].map((setting) => [keyOf(setting), setting])).values(),
+];
+
+// Whether the whole configuration that `edits` would leave holds together, in the area
+// by itself.
 const problemsAfter = (
   area: SettingsRules,
   { edits, stored }: { edits: readonly SettingEdit[]; stored: readonly SettingEdit[] },
 ) =>
   problemsOf(async () => {
-    const result = new Map([...stored, ...edits].map((setting) => [keyOf(setting), setting]));
-    const settings = [...result.values()];
+    const settings = resultOf(stored, edits);
     area.read(settings);
     await area.secrets?.check(settings, edits);
   });
@@ -440,7 +512,9 @@ const editsDetail = (
 // refuses them. A change that drafts from nothing leaves it out. `check` finds what
 // is wrong with the change as given. Edits that change
 // no value store nothing, so `change` is null. An area that never imported its
-// startup inputs, which `section` holds, does so first.
+// startup inputs, which `section` holds, does so first. An area tied to this one is
+// held and checked too. `shortening` is what the caller may do with edits that delete
+// history.
 export const changeSettings = async (
   tx: SQL,
   area: SettingsRules,
@@ -452,6 +526,7 @@ export const changeSettings = async (
     operation,
     readVersion,
     section,
+    shortening = NOT_PERMITTED,
   }: {
     actor: Actor;
     check?: CheckGiven;
@@ -460,8 +535,10 @@ export const changeSettings = async (
     operation: OperationName;
     readVersion?: number | undefined;
     section: unknown;
+    shortening?: Shortening;
   },
 ): Promise<SettingsChange> => {
+  await holdAreas(tx, [area.name]);
   const { stored, version } = await openArea(tx, area, { now, section });
   if (readVersion !== undefined && readVersion !== version) {
     return { kind: 'stale', version };
@@ -472,7 +549,10 @@ export const changeSettings = async (
   );
   const change = {
     actor,
-    detail: { edits: editsDetail(area, changed, stored) },
+    detail: {
+      edits: editsDetail(area, changed, stored),
+      ...(area.shortened !== undefined && { shortened: area.shortened(changed, stored) }),
+    },
     now,
     operation,
     target: { id: null, kind: 'hub_settings', name: area.title },
@@ -488,6 +568,10 @@ export const changeSettings = async (
   }
   if (changed.length === 0) {
     return { change: null, kind: 'stored', version };
+  }
+  const withheld = withhold(area, shortening, { edits: changed, stored });
+  if (withheld !== undefined) {
+    return withheld;
   }
   const locked = changed.flatMap(({ field, system }) => {
     const manager = held.get(keyOf({ field, system }))?.manager ?? null;
@@ -505,8 +589,12 @@ export const changeSettings = async (
   const unsettled = await problemsOf(async () => {
     ready = (await area.secrets?.settle(changed, { stored })) ?? changed;
   });
-  const problems =
+  const alone =
     unsettled.length > 0 ? unsettled : await problemsAfter(area, { edits: ready, stored });
+  const problems =
+    alone.length > 0
+      ? alone
+      : await problemsBetween(tx, new Map([[area.name, resultOf(stored, ready)]]));
   return (
     (await refuseInvalid(tx, change, { problems, reason: area.explain(problems) })) ??
     storeNext(tx, area.name, {
@@ -527,6 +615,8 @@ export type AreaDocument = {
   check?: CheckGiven;
   document: DocumentParts;
   section: unknown;
+  // What the caller may do with a document that deletes history through this area.
+  shortening?: Shortening;
 };
 
 // What became of one area: its version, and what the document did there.
@@ -539,6 +629,7 @@ export type AppliedArea = {
 export type DocumentChange =
   | InvalidChange
   | LockedChange
+  | WithheldChange
   | {
       areas: Record<SettingsRules['name'], AppliedArea>;
       change: ChangeRecord | null;
@@ -552,6 +643,7 @@ type PlannedArea = {
   problems: readonly LimitProblem[];
   stored: readonly StoredSetting[];
   version: number;
+  withheld: WithheldChange | undefined;
 };
 
 const isChanged = ({ plan: { locks, releases, writes } }: PlannedArea) =>
@@ -570,10 +662,17 @@ export const applyDocument = async (
   { actor, manager, now }: { actor: Actor; manager: string; now: number },
 ): Promise<DocumentChange> => {
   const planned: PlannedArea[] = [];
-  // In the order every other change holds several areas.
-  for (const { area, check = () => [], document, section } of parts.toSorted((a, b) =>
-    a.area.name < b.area.name ? -1 : 1,
-  )) {
+  await holdAreas(
+    tx,
+    parts.map(({ area }) => area.name),
+  );
+  for (const {
+    area,
+    check = () => [],
+    document,
+    section,
+    shortening = NOT_PERMITTED,
+  } of parts.toSorted((a, b) => (a.area.name < b.area.name ? -1 : 1))) {
     // oxlint-disable-next-line no-await-in-loop -- one transaction, a few areas.
     const { stored, version } = await openArea(tx, area, { now, section });
     let ready = document;
@@ -589,7 +688,18 @@ export const applyDocument = async (
       }
     });
     const plan = planDocument(ready, { manager, stored, unitOf: area.unitOf });
-    planned.push({ area, plan, problems: [...given, ...unsettled], stored, version });
+    planned.push({
+      area,
+      plan,
+      problems: [...given, ...unsettled],
+      stored,
+      version,
+      withheld: withhold(area, shortening, { edits: plan.writes, stored }),
+    });
+  }
+  const refusedShortening = planned.find(({ withheld }) => withheld !== undefined)?.withheld;
+  if (refusedShortening !== undefined) {
+    return refusedShortening;
   }
   const changing = planned.filter(isChanged);
   // What the record says of each area the document changes, or would have.
@@ -634,6 +744,16 @@ export const applyDocument = async (
       return { problems, reason: problems.length === 0 ? '' : area.explain(problems) };
     }),
   );
+  if (invalid.every(({ problems }) => problems.length === 0)) {
+    const problems = await problemsBetween(
+      tx,
+      new Map(changing.map(({ area, plan, stored }) => [area.name, resultOf(stored, plan.writes)])),
+    );
+    const tied = changing.find(({ area }) => isTied(area.name));
+    if (problems.length > 0 && tied !== undefined) {
+      invalid.push({ problems, reason: tied.area.explain(problems) });
+    }
+  }
   const refusedWhole = await refuseInvalid(tx, change, {
     problems: invalid.flatMap(({ problems }) => problems),
     reason: unique(invalid).join(' '),
@@ -673,6 +793,7 @@ export const applyDocument = async (
       conditions: appliedTo('conditions'),
       delivery: appliedTo('delivery'),
       prices: appliedTo('prices'),
+      retention: appliedTo('retention'),
     },
     change:
       changing.length === 0 ? null : await recordChange(tx, { ...change, detail: detailOf(1) }),
@@ -765,7 +886,8 @@ const LOAD_LOCK_WAIT_MS = 2000;
 // The settings of one area as this process uses them. `start` imports the
 // startup inputs once and loads the stored settings. `refresh` then takes up a
 // newer stored version, whoever stored it, and never fails: the Hub keeps the
-// last good settings, warns, and records why. The Hub's status row says which
+// last good settings, warns, and records why. It answers whether the settings in
+// use are the newest stored ones. The Hub's status row says which
 // version it uses, for as long as the row is this start's own.
 export const runningSettings = <Value>({
   area,
@@ -879,6 +1001,7 @@ export const runningSettings = <Value>({
   const begin = async () => {
     const { imported, loaded, startupIgnored } = await sql.begin(async (tx) => {
       await tx`SELECT pg_advisory_xact_lock(hashtext(${MIGRATION_LOCK}))`;
+      await holdAreas(tx, [area.name]);
       const { startup_digest: digested, version } = await holdArea(tx, area.name);
       const isFirst = await importHeld(tx, area, { now: now(), section, version });
       return {
@@ -929,16 +1052,18 @@ export const runningSettings = <Value>({
       used ?? {
         why: unstarted ?? running.failure?.reason ?? `The ${area.title} are not loaded yet.`,
       },
-    refresh: (): Promise<void> =>
+    refresh: (): Promise<boolean> =>
       inTurn(async () => {
         try {
           await look();
           failing = false;
+          return running.failure === null;
         } catch (error) {
           if (!failing) {
             warn(`Could not check the stored ${area.title}: ${describeError(error)}`);
           }
           failing = true;
+          return false;
         }
       }),
     section,
@@ -1013,6 +1138,7 @@ export const checkStartupSection = async (
     const values = area.startup(section);
     if (area.secrets === undefined) {
       area.read(values);
+      await checkImportTied(sql, area, values);
     }
   }
 };

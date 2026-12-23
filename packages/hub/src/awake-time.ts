@@ -53,9 +53,9 @@ export const awakeCutoffOf = async (
 // sample that has `spanMs` of samples at or after it, counted from the raw
 // samples, or undefined when it has taken fewer. A span that began before it
 // was awake for `spanMs` or more, at 15 seconds a sample. There are two counts
-// because job overdue's grace can span 90 days, beyond the 14 days raw samples
-// are kept, while Service down needs sample precision. A stray future sample
-// adds at most one sample.
+// because job overdue's grace can span 90 days, beyond the 14 that raw samples are
+// kept for by default, while Service down needs sample precision. A stray future
+// sample adds at most one sample.
 export const sampleCutoffOf = async (
   tx: SQL,
   { spanMs, system }: { spanMs: number; system: string },

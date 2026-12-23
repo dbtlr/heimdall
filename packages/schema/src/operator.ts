@@ -5,6 +5,7 @@ import { DELIVERY_LOCKS, DeliveryFieldSchema, SecretStateSchema } from './delive
 import { DURATION_HELP, parseDuration } from './duration.ts';
 import { OverrideValueSchema, readOverrideField } from './prices.ts';
 import { SYSTEM_NAME } from './report.ts';
+import { RETENTION_FIELDS } from './retention-windows.ts';
 import { SettingOriginSchema } from './setting-origin.ts';
 
 // The operator API's wire contract, which the Hub serves and the dashboard
@@ -31,6 +32,7 @@ export const OperatorErrorCodeSchema = z.enum([
   'locked',
   'name_taken',
   'not_found',
+  'review_required',
   'stale_version',
   'too_many_failed_codes',
   'unauthorized',
@@ -68,6 +70,7 @@ export const CLIENT_GRANTS = [
   'configuration_document',
   'delivery_settings',
   'prices',
+  'retention',
 ] as const;
 export const ClientGrantSchema = z.enum(CLIENT_GRANTS);
 export type ClientGrant = z.infer<typeof ClientGrantSchema>;
@@ -256,7 +259,7 @@ export type ChangeConditionLimitsInput = z.infer<typeof ChangeConditionLimitsInp
 
 // What became of an area's stored version. `active` is whether the running Hub
 // uses it, and `problem` why it does not.
-const AreaStateSchema = z.object({
+export const AreaStateSchema = z.object({
   active: z.boolean(),
   problem: z.string().nullable(),
   version: z.int(),
@@ -284,7 +287,9 @@ export type PricesChanged = z.infer<typeof PricesChangedSchema>;
 // value or conflicting pair, so one System can have several. `system` is null for
 // the fleet default. Either a value is out of its own range, or two limits are too
 // close: `gap`, which is `upper` less `lower`, must be
-// more than `margin`, or may equal it when `inclusive`.
+// more than `margin`, or may equal it when `inclusive`. Or a limit is judged over a
+// `window` of `minutes` that raw Vitals do not stay long enough for: they need
+// `leastDays`.
 const LimitValueSchema = z.object({ field: z.string(), value: z.number() });
 export const LimitProblemSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -303,6 +308,13 @@ export const LimitProblemSchema = z.discriminatedUnion('kind', [
     margin: z.number(),
     system: z.string().nullable(),
     upper: LimitValueSchema,
+  }),
+  z.object({
+    kind: z.literal('window'),
+    leastDays: z.int(),
+    limit: z.string(),
+    minutes: z.number(),
+    system: z.string().nullable(),
   }),
 ]);
 export type LimitProblem = z.infer<typeof LimitProblemSchema>;
@@ -354,6 +366,11 @@ export const DocumentPriceSettingSchema = DocumentSettingSchema.extend({
   value: z.union([z.string(), OverrideValueSchema]).nullable(),
 });
 
+// The same for the retention windows.
+const DocumentRetentionSettingSchema = DocumentSettingSchema.extend({
+  field: z.enum(RETENTION_FIELDS),
+});
+
 const SettingNameSchema = DocumentSettingSchema.pick({ field: true, system: true });
 
 // The answer to applying a configuration document, with a section for each area
@@ -374,6 +391,11 @@ export const DocumentAppliedSchema = z.object({
     released: z.array(SettingNameSchema),
     settings: z.array(DocumentPriceSettingSchema),
   }),
+  // Missing from a Hub too old to store the windows.
+  retention: AreaStateSchema.extend({
+    released: z.array(SettingNameSchema),
+    settings: z.array(DocumentRetentionSettingSchema),
+  }).optional(),
 });
 export type DocumentApplied = z.infer<typeof DocumentAppliedSchema>;
 
@@ -397,6 +419,12 @@ export const ReleaseSettingInputSchema = z.discriminatedUnion('area', [
     area: z.literal('prices'),
     // The source, or one override by its name as a setting.
     field: z.string().refine((name) => name === 'source' || readOverrideField(name) !== undefined),
+    system: z.null(),
+    version: z.int().nonnegative(),
+  }),
+  z.strictObject({
+    area: z.literal('retention'),
+    field: z.enum(RETENTION_FIELDS),
     system: z.null(),
     version: z.int().nonnegative(),
   }),

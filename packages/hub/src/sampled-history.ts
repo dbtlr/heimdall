@@ -14,6 +14,27 @@ type Span = { kind: ConditionKind; subject: string; sample_from: Date; sample_un
 const keyOf = ({ kind, subject }: { kind: ConditionKind; subject: string }) =>
   JSON.stringify([kind, subject]);
 
+// How far back a replay judges samples again. Raw Vitals can be kept for longer, and
+// one late Report would then read months of them. No Condition window is longer.
+const REPLAY_MS = 14 * 86_400_000;
+
+type ReplayCursor = { dirty_from: Date | null; pending_from: Date | null; through: Date };
+
+// The first sample that a replay reads, given the newest one and how long a window it
+// must fill first. Without a cursor, or once a late sample came in, it is a full one.
+export const replayFrom = (
+  cursor: ReplayCursor | undefined,
+  { newest, warmUpMs }: { newest: Date; warmUpMs: number },
+): { from: Date; isFull: boolean } => {
+  const earliest = newest.getTime() - REPLAY_MS;
+  if (cursor === undefined || cursor.dirty_from !== null) {
+    return { from: new Date(earliest), isFull: true };
+  }
+  const { pending_from: pending, through } = cursor;
+  const since = Math.min(through.getTime(), pending?.getTime() ?? through.getTime());
+  return { from: new Date(Math.max(earliest, since - warmUpMs)), isFull: false };
+};
+
 // A sampled span identifies an occurrence even when late readings move its
 // boundaries. The Condition ID, including its subject, owns that span.
 export const trackEpisodeSample = (

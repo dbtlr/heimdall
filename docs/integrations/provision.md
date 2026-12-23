@@ -104,7 +104,7 @@ Store the token with your provisioner’s other secrets, never in its declaratio
 
 ## Apply Hub settings
 
-A **configuration document** states the [Hub settings](../glossary.md#hub-settings) your provisioner wants. It covers Condition limits, [alert delivery](#manage-the-delivery-channel), and [prices](#manage-prices). The Hub applies the whole document or refuses it, and the running Hub needs no restart.
+A **configuration document** states the [Hub settings](../glossary.md#hub-settings) your provisioner wants. It covers Condition limits, [alert delivery](#manage-the-delivery-channel), [prices](#manage-prices), and [retention windows](#manage-retention). The Hub applies the whole document or refuses it, and the running Hub needs no restart.
 
 Choose a part for each limit.
 
@@ -146,6 +146,7 @@ These steps run on the Hub’s System, as the account that runs the Hub. Start t
    Condition limits. Version 2 is stored and pending. The Hub last recorded that it uses version 1.
    Delivery. Version 1 is stored, and the Hub that started last recorded that it uses it.
    Prices. Version 1 is stored, and the Hub that started last recorded that it uses it.
+   Retention. Version 1 is stored, and the Hub that started last recorded that it uses it.
    ```
 
 3. After a few seconds, check that the Hub uses them with `heimdall-hub settings show`.
@@ -221,6 +222,26 @@ A document can set the price source and dated overrides. Each override is a sett
 
 If an operator removed the override, the next run leaves it removed and says `left, because it was cleared`. For a new price from a later day, add another entry and keep the old one, so that earlier requests keep their price. The [reference](../reference/configuration.md#prices-in-a-document) gives each key.
 
+### Manage retention
+
+A document can set how long the Hub keeps raw Vitals and five-minute rollups, in days.
+
+1. Add the windows to your document. This one locks the first and gives the second a starting value.
+
+   ```toml
+   [managed.retention]
+   rawVitalsDays = 30
+
+   [initial.retention]
+   rollupDays = 730
+   ```
+
+2. Apply the document as [above](#apply-hub-settings).
+
+**A document that shortens a window deletes history, so the Hub refuses all of it.** To allow it on the Hub’s System, add `--shorten-retention`. Preview it first on [**Hub settings**](../dashboard/change-retention.md#keep-history-for-less-time). A client cannot do it. Applying the same document again shortens nothing, so later runs need no option.
+
+Raw Vitals must stay at least one day longer than the longest Condition window. If the document changes both, the Hub checks the result as a whole.
+
 ### Apply it from another System
 
 A client with the `configuration_document` [grant](clients.md#create-a-client) sends the same document to the Hub as JSON. The client’s name is the manager. A client named `deploy-agent` and `--manager deploy-agent` are one manager, so either can change what the other locked. Use the `client.header` file from [Check the token](clients.md#check-the-token), and replace the address with your Hub’s.
@@ -231,7 +252,7 @@ curl -sS -X PUT -H @client.header -H 'content-type: application/json' \
   http://127.0.0.1:8080/api/v1/operator/configuration-document
 ```
 
-This excerpt from an HTTP 200 response omits `change`, `delivery`, `prices`, and the second setting. `active` is true once the running Hub uses the result.
+This excerpt from an HTTP 200 response omits `change`, `delivery`, `prices`, `retention`, and the second setting. `active` is true once the running Hub uses the result.
 
 ```json
 {

@@ -92,6 +92,8 @@ export const pricesNotices = (version: Version) =>
         ? 'The price source or overrides that the Hub was started with changed after it imported them, and the change has no effect. The prices below are the ones the Hub stores.'
         : text,
   }));
+export const retentionNotices = (version: Version) =>
+  settingsNotices(version, { called: 'windows', section: '[retention]' });
 export const deliveryNotices = (version: Version) =>
   settingsNotices(version, { called: 'settings', section: '[delivery]' });
 
@@ -106,12 +108,14 @@ export const sectionMarks = ({
   passes,
   prices,
   pricesPass,
+  retention,
 }: {
   delivery: Pick<HubSettingsRead['delivery'], 'state' | 'version'>;
   limits: HubSettingsRead['conditionLimits']['version'];
   passes: readonly Pick<HubSettingsPass, 'state'>[];
   prices: HubSettingsRead['prices']['version'];
   pricesPass: HubSettingsPass['state'];
+  retention: HubSettingsRead['retention']['version'];
 }): Partial<Record<SettingsSection, SectionMark>> => {
   const look = { mark: 'warning', word: 'Needs a look' } as const;
   return {
@@ -122,6 +126,7 @@ export const sectionMarks = ({
       : {}),
     ...(limitsNotices(limits).length > 0 ? { limits: look } : {}),
     ...(pricesPass === 'warning' || pricesNotices(prices).length > 0 ? { prices: look } : {}),
+    ...(retentionNotices(retention).length > 0 ? { retention: look } : {}),
     ...(passes.some((p) => p.state === 'warning') ? { passes: look } : {}),
   };
 };

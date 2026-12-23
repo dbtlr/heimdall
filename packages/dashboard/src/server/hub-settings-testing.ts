@@ -11,8 +11,10 @@ import {
   testDelivery,
   testLimits,
   testPrices,
+  testRetention,
 } from '@heimdall/hub/testing';
 import type { Hub, PriceInputs } from '@heimdall/hub/testing';
+import { BUILTIN_RETENTION } from '@heimdall/schema';
 
 // Hubs that recorded what they applied, for the Hub settings read and the
 // `hub_settings` MCP tool's tests.
@@ -40,6 +42,7 @@ export const startOf = (change: Partial<Start> = {}): Start => ({
     'insight-reader': undefined,
     port: '8080',
   },
+  windows: BUILTIN_RETENTION,
   ...change,
 });
 
@@ -86,6 +89,7 @@ export const started = async (
       startedAt: STARTED,
     }).running.start();
     await testPrices(h.db.sql, { section: prices, startedAt: STARTED }).start();
+    await testRetention(h.db.sql, { startedAt: STARTED }).start();
   }
   await recordListening(h.db.sql, heardAt);
   return limits;

@@ -22,11 +22,14 @@ import {
   DeliveryTestedSchema,
   DocumentAppliedSchema,
   FleetHealthReadSchema,
+  HubSettingsReadSchema,
   OPERATOR_PATH,
   PairingCodeIssuedSchema,
   PairingCodeWithdrawnSchema,
   PricesChangedSchema,
   PricesReadSchema,
+  RetentionChangedSchema,
+  RetentionPreviewSchema,
   SilenceClearedSchema,
   SilenceSetSchema,
   SystemUnpairedSchema,
@@ -390,6 +393,41 @@ test('a client with the condition_limits grant changes limits, and a refusal nam
   expect(await failureOf(set(1, 95, null, 'disk.alert'))).toMatchObject({
     code: 'stale_version',
     storedVersion: 2,
+  });
+});
+
+test('a client previews and lengthens retention, and none can shorten it', async () => {
+  await using h = await startHub();
+  await using hub = serveHub((request) => h.hub.fetch(request));
+  await h.db.sql`
+    INSERT INTO hub_status (version, started_at, delivery_configured, last_runs)
+    VALUES ('test', ${new Date(NOW)}, false, '{}')`;
+  await h.retention.start();
+  const agent = await createAgent(h, 'agent', ['retention']);
+  await using mcp = await connectAs(h, hub.url, agent.token);
+  const keep = (value: number, version: number) =>
+    call(mcp.client, 'change_retention', { edits: [{ field: 'rawVitalsDays', value }], version });
+
+  const seen = await call(mcp.client, 'preview_retention', { rawVitalsDays: 7 });
+  expect(RetentionPreviewSchema.parse(seen.structuredContent)).toMatchObject({
+    rawVitals: { days: 7, samples: 0 },
+    shortens: true,
+    version: 1,
+  });
+  const longer = await keep(30, 1);
+  expect(RetentionChangedSchema.parse(longer.structuredContent).retention).toEqual({
+    active: true,
+    problem: null,
+    version: 2,
+  });
+  expect(await failureOf(keep(7, 2))).toMatchObject({ code: 'forbidden' });
+
+  const read = await call(mcp.client, 'hub_settings', {});
+  expect(HubSettingsReadSchema.parse(read.structuredContent).retention).toMatchObject({
+    rawVitalsDays: { source: 'stored', value: 30 },
+    rollupDays: { source: 'builtin', value: 365 },
+    stored: [{ field: 'rawVitalsDays', manager: null, setBy: { name: 'agent' }, value: 30 }],
+    version: { state: 'active', storedVersion: 2 },
   });
 });
 

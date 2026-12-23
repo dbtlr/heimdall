@@ -17,6 +17,7 @@ import { operatorSession } from '../../lib/operator.ts';
 import type { Sent } from '../../lib/operator.ts';
 import { OperatorControl, OperatorProvider } from '../operator.tsx';
 import { Confirmation, useConfirmation } from '../patterns/confirmation.tsx';
+import { AskBar } from '../patterns/list-inspector.tsx';
 import { codeExpiry, codeLeft, ShownOnce } from '../patterns/shown-once.tsx';
 import { TextField } from '../patterns/text-field.tsx';
 import { BUTTON_LOOKS } from './button-look.ts';
@@ -210,6 +211,76 @@ test('a confirmed change closes the question and moves focus off the row it remo
   expect(groups()).toEqual([]);
   expect(button('Unpair server-2')).toBeUndefined();
   expect(document.activeElement?.textContent).toBe('Systems');
+});
+
+// A question whose buttons stand in a bar of their own, and which hands a refusal on.
+function Shorten({
+  confirm,
+  settlesMs = 0,
+}: {
+  confirm: () => Promise<Sent<null>>;
+  settlesMs?: number;
+}) {
+  const asked = useConfirmation();
+  const [foot, setFoot] = useState<HTMLDivElement | null>(null);
+  const [refusal, setRefusal] = useState('');
+  return (
+    <>
+      <button {...asked.trigger}>Keep 7 days…</button>
+      <p id="refusal">{refusal}</p>
+      <Confirmation
+        asked={asked}
+        changes={['40 samples']}
+        changesTitle="Deleted"
+        confirm="Delete and keep 7 days"
+        foot={foot}
+        lead={<p>Nothing brings them back.</p>}
+        onConfirm={confirm}
+        onRefused={(sent) => setRefusal(sent.kind)}
+        settlesMs={settlesMs}
+        title="Keep 7 days?"
+      />
+      <div id="bar">
+        <AskBar ref={setFoot} />
+      </div>
+    </>
+  );
+}
+
+test('a question can put its buttons in an inspector’s foot, and hand a refusal to the feature', async () => {
+  show(<Shorten confirm={() => Promise.resolve(REFUSED)} />);
+  const pointer = user();
+  await pointer.click(button('Keep 7 days…')!);
+  await settle();
+  const group = document.querySelector('[role="group"]')!;
+  expect(group.textContent).toBe('Keep 7 days?Nothing brings them back.Deleted40 samples');
+  expect(document.querySelector('#bar')?.textContent).toBe('Delete and keep 7 daysCancel');
+
+  // Escape is heard from the buttons as well, though they stand elsewhere.
+  button('Delete and keep 7 days')?.focus();
+  await pointer.keyboard('{Escape}');
+  await settle();
+  expect(groups()).toEqual([]);
+  expect(document.activeElement?.textContent).toBe('Keep 7 days…');
+
+  await pointer.click(button('Keep 7 days…')!);
+  await settle();
+  await pointer.click(button('Delete and keep 7 days')!);
+  await settle();
+  expect(groups()).toEqual([]);
+  expect(document.querySelector('#refusal')?.textContent).toBe('refused');
+});
+
+test('a press that comes with the question does not answer it', async () => {
+  const confirm = mock(() => Promise.resolve(REFUSED));
+  show(<Shorten confirm={confirm} settlesMs={60_000} />);
+  const pointer = user();
+  await pointer.click(button('Keep 7 days…')!);
+  await settle();
+  await pointer.click(button('Delete and keep 7 days')!);
+  await settle();
+  expect(confirm).not.toHaveBeenCalled();
+  expect(groups()).toEqual(['Keep 7 days?']);
 });
 
 test('a value shown once takes focus, and Copy says so without showing the value again', async () => {

@@ -93,6 +93,28 @@ describe('a refusal', () => {
       'On server-2, warning time 120 min is longer than its own warning window of 100 min.',
     );
   });
+
+  test('of a window that outlasts raw Vitals says how long they must stay, and marks the window', () => {
+    const { config } = refused('cpu', [fleet('cpu.warningWindowMinutes', 18_720)]);
+    const problems = [
+      {
+        kind: 'window' as const,
+        leastDays: 14,
+        limit: 'cpu.warningWindowMinutes',
+        minutes: 18_720,
+        system: null,
+      },
+    ];
+    expect(refusalHeadline(problems, config)).toBe(
+      'The fleet CPU warning window of 18,720 min needs raw Vitals kept for 14 days or more.',
+    );
+    expect(refusalExplanation('cpu', problems, { config, view })).toBe(
+      'The Hub judges a window from raw Vitals, which must stay a day longer. Nothing in this change took effect, and your draft is kept. Shorten the window, or first keep raw Vitals for longer under Retention and storage.',
+    );
+    expect([...refusalMarks(problems, config, () => true)]).toEqual([
+      [' cpu.warningWindowMinutes', 'Needs raw Vitals kept for 14 days'],
+    ]);
+  });
 });
 
 test('a fleet draft says how many Systems it reaches, by value', () => {

@@ -45,6 +45,7 @@ const READ_TOOLS = [
   'hub_refresh_passes',
   'hub_settings',
   'model_prices',
+  'preview_retention',
   'session_costs',
 ];
 const CHANGE_TOOLS = [
@@ -57,6 +58,7 @@ const CHANGE_TOOLS = [
   'change_condition_limits',
   'change_delivery_settings',
   'change_prices',
+  'change_retention',
   'apply_configuration_document',
 ];
 const TOOL_NAMES = [...READ_TOOLS, ...CHANGE_TOOLS];
@@ -142,6 +144,11 @@ test('the server offers tools that say whether they change anything, and no reso
   const { tools } = await mcp.client.listTools();
 
   expect(tools.map(({ name }) => name)).toEqual(TOOL_NAMES);
+  const vitals = tools.find(({ name }) => name === 'system_vitals');
+  expect(vitals?.inputSchema.properties?.range).toMatchObject({
+    description:
+      'Window width, by default 12h. A window that ends before now must start within the rollups’ retention window, which hub_settings gives as rollupDays.',
+  });
   for (const tool of tools) {
     const changes = CHANGE_TOOLS.includes(tool.name);
     // Only the test message leaves the Hub, and it takes nothing away.
@@ -233,22 +240,29 @@ test.each([
   expect(mcp.errors).toEqual([]);
 });
 
-test.each(READ_TOOLS)('%s returns a tool error when the database cannot be read', async (name) => {
-  const down = new Error('connection refused');
-  await using mcp = await connect(() => Promise.reject(down));
+// The Hub works this one out, so the database is not the dashboard's to read.
+const FROM_DATABASE = READ_TOOLS.filter((name) => name !== 'preview_retention');
+test.each(FROM_DATABASE)(
+  '%s returns a tool error when the database cannot be read',
+  async (name) => {
+    const down = new Error('connection refused');
+    await using mcp = await connect(() => Promise.reject(down));
 
-  const args = name.startsWith('hub_') || name === 'model_prices' ? {} : { system: 'laptop-1' };
-  const result = await mcp.client.callTool({
-    arguments:
-      name === 'hub_refresh_passes' ? { from: '2026-12-12T12:00Z', to: '2026-12-12T13:00Z' } : args,
-    name,
-  });
+    const args = name.startsWith('hub_') || name === 'model_prices' ? {} : { system: 'laptop-1' };
+    const result = await mcp.client.callTool({
+      arguments:
+        name === 'hub_refresh_passes'
+          ? { from: '2026-12-12T12:00Z', to: '2026-12-12T13:00Z' }
+          : args,
+      name,
+    });
 
-  expect(result.isError).toBe(true);
-  expect(result.structuredContent).toBeUndefined();
-  expect(textOf(result)).toBe('The dashboard cannot answer right now; try again later.');
-  expect(mcp.errors).toEqual([down]);
-});
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toBeUndefined();
+    expect(textOf(result)).toBe('The dashboard cannot answer right now; try again later.');
+    expect(mcp.errors).toEqual([down]);
+  },
+);
 
 test('the /mcp route answers an MCP client, and answers GET with 405', async () => {
   const handlers = Route.options.server?.handlers;

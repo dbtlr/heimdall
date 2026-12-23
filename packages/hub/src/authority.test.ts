@@ -17,7 +17,7 @@ const SETS = Array.from({ length: 2 ** CLIENT_GRANTS.length }, (_, set) =>
 );
 
 test('a client may make exactly the changes its grants name, and none that is for devices only', () => {
-  expect(SETS).toHaveLength(256);
+  expect(SETS).toHaveLength(512);
   for (const grants of SETS) {
     expect(CLIENT_GRANTS.filter((grant) => mayPerform(client(grants), grant))).toEqual(grants);
     expect(mayPerform(client(grants), null)).toBe(false);

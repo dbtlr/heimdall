@@ -64,6 +64,14 @@ test('a limit somebody cleared says who and when, and a named System only narrow
   expect(await readHubSettingsPage(h.db.sql, { now: NOW, system: 'nowhere-1' })).toBeUndefined();
 });
 
+test('a database of an older Hub, which counts no rows, still shows its windows', async () => {
+  await using h = await startHub({ fresh: true });
+  await h.db.sql`DROP TABLE kept_vitals CASCADE`;
+  const page = await readHubSettingsPage(h.db.sql, { hasReach: true, now: NOW, system: undefined });
+  expect(page?.reach).toBeUndefined();
+  expect(page?.read.retention.rawVitalsDays).toBeDefined();
+});
+
 test('the page holds every System that sets its own, past the cap of an agent’s answer, in under a second', async () => {
   await using h = await startHub();
   const limits = await started(h);

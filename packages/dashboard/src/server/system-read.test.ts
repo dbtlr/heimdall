@@ -598,7 +598,7 @@ test.each([
   ['system_vitals', { range: '2d', system }, 'range'],
   ['system_vitals', { system, until: '2026-02-30T10:00Z' }, 'until'],
   ['system_vitals', { system, until: '2026-01-01' }, 'until'],
-  ['system_vitals', { range: '1y', system, until: iso(-1) }, 'year'],
+  ['system_vitals', { range: '1y', system, until: iso(-1) }, 'more than 365 days ago'],
   ['system_jobs', { range: '24h', system }, 'range'],
   ['system_jobs', { job: 9, system }, 'job'],
   ['system_services', { service: 'gone', system }, 'Service named "gone" on System "laptop-1"'],

@@ -214,6 +214,7 @@ test('while a message is being sent its record reads unknown, no lock is held, a
     await h.db.sql`
     SELECT a.pid FROM pg_stat_activity a
     WHERE a.datname = current_database() AND a.pid <> pg_backend_pid()
+      AND a.backend_type = 'client backend'
       AND (a.xact_start IS NOT NULL OR EXISTS (
         SELECT 1 FROM pg_locks l WHERE l.pid = a.pid AND l.locktype = 'advisory'))
   `,

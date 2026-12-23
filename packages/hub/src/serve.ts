@@ -1,5 +1,6 @@
 import { once } from 'node:events';
 
+import { BUILTIN_RETENTION } from '@heimdall/schema';
 import { every, keepLogRotated, listenOrFail, runtimeLog, servicePaths } from '@heimdall/service';
 import type { RuntimeLog } from '@heimdall/service';
 import { escapeControlCharacters } from '@loomcli/core';
@@ -28,7 +29,9 @@ import { pricePass } from './price-pass.ts';
 import { PRICES_AREA, readPriceInputs } from './price-settings.ts';
 import type { PriceInputs } from './price-settings.ts';
 import { projectionNotes, projectTranscripts } from './projection.ts';
-import { pruneApprovals, pruneJobRuns, pruneServiceStops, pruneVitals } from './retention.ts';
+import { prunePass } from './prune-pass.ts';
+import { RETENTION_AREA, storedWindows } from './retention-settings.ts';
+import { PRUNE_BUDGET_MS } from './retention.ts';
 import { collectScale, refreshWithHistory } from './scale-history.ts';
 import { secretBox, secretKeyPath } from './secret-box.ts';
 import { REFRESH_BUDGET_MS } from './stored-insight.ts';
@@ -72,7 +75,8 @@ const SETTINGS_INTERVAL_MS = 2000;
 // Sessions after REFRESH_BUDGET_MS and overshoots by at most one statement.
 // A prices run's budget covers its FETCH_TIMEOUT_MS fetch and one
 // STATEMENT_TIMEOUT_MS for each of the five statements applying it runs: the
-// lock, the clock, the two reads, and the write. The other passes have no
+// lock, the clock, the two reads, and the write. A prune stops taking batches after
+// PRUNE_BUDGET_MS and overshoots by at most one statement, as a refresh does. The other passes have no
 // time cap of their own, so their budget is one statement's timeout; the
 // dashboard never calls a pass that is still running overdue, and waits two
 // intervals after a run finishes.
@@ -82,7 +86,7 @@ export const PASS_SCHEDULES = {
   listening: { budgetMs: STATEMENT_TIMEOUT_MS, intervalMs: LISTENING_INTERVAL_MS },
   parse: { budgetMs: STATEMENT_TIMEOUT_MS, intervalMs: PROJECT_INTERVAL_MS },
   prices: { budgetMs: FETCH_TIMEOUT_MS + 5 * STATEMENT_TIMEOUT_MS, intervalMs: PRICES_INTERVAL_MS },
-  prune: { budgetMs: STATEMENT_TIMEOUT_MS, intervalMs: PRUNE_INTERVAL_MS },
+  prune: { budgetMs: PRUNE_BUDGET_MS + STATEMENT_TIMEOUT_MS, intervalMs: PRUNE_INTERVAL_MS },
   refresh: { budgetMs: REFRESH_BUDGET_MS + STATEMENT_TIMEOUT_MS, intervalMs: PROJECT_INTERVAL_MS },
   scale: { budgetMs: STATEMENT_TIMEOUT_MS, intervalMs: 3_600_000 },
   upstreams: { budgetMs: STATEMENT_TIMEOUT_MS, intervalMs: UPSTREAM_PASS_INTERVAL_MS },
@@ -221,6 +225,7 @@ const serveUntilStopped = async ({
     const limits = runningSettings({ ...running, area: LIMITS_AREA, section: conditions });
     const delivery = runningSettings({ ...running, area, section: deliverySection });
     const prices = runningSettings({ ...running, area: PRICES_AREA, section: priceInputs });
+    const retention = runningSettings({ ...running, area: RETENTION_AREA, section: undefined });
     const open = (settings: Parameters<typeof openDelivery>[0]) =>
       openDelivery(settings, { box, local });
     const hub = createHub({
@@ -233,6 +238,7 @@ const serveUntilStopped = async ({
       onWarn: warn,
       openDelivery: open,
       prices,
+      retention,
       sql,
     });
     const server = listenOrFail({
@@ -271,6 +277,7 @@ const serveUntilStopped = async ({
           ...start,
           listening: server.url.host,
           options,
+          windows: await storedWindows(sql).catch(() => BUILTIN_RETENTION),
         }),
         // Until the delivery settings are loaded, which says it.
         deliveryConfigured: deliverySection !== undefined,
@@ -327,6 +334,11 @@ const serveUntilStopped = async ({
           'The price source and overrides of startup configuration have no effect, and differ from what the Hub imported. Change the stored prices instead, and remove them from hub.toml, the flags, and the variables.',
         );
       }
+      // A Hub without windows prunes no Vitals. Each prune tries again, and fails with
+      // the reason until it has some.
+      await retention.start().catch((error: unknown) => {
+        warn(`Could not load the retention windows: ${describeError(error)}`);
+      });
       const exposure = await box.exposure();
       if (exposure !== undefined) {
         await log.warn(clean(exposure));
@@ -351,6 +363,7 @@ const serveUntilStopped = async ({
           await limits.refresh();
           await delivery.refresh();
           await prices.refresh();
+          await retention.refresh();
         },
       });
       stopPruning = every({
@@ -362,14 +375,7 @@ const serveUntilStopped = async ({
             ),
           );
         },
-        task: () =>
-          status.pass('prune', async () => {
-            const now = Date.now();
-            await pruneVitals(sql, now);
-            await pruneServiceStops(sql, now);
-            await pruneJobRuns(sql, now);
-            await pruneApprovals(sql, now);
-          }),
+        task: prunePass({ now: Date.now, retention, signal, sql, status }).run,
       });
       stopJudging = every({
         intervalMs: PASS_SCHEDULES.conditions.intervalMs,

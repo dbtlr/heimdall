@@ -70,7 +70,7 @@ _Avoid_: Pairing code (it admits a Collector), invitation, login code, password
 
 _Avoid_: user, integration, API key (its token is the credential, not the client), device (a browser)
 
-**grant**: Permission for one client to make one kind of change. The eight grants cover silencing Systems, testing alert delivery, issuing and withdrawing Pairing codes, unpairing Systems, applying a configuration document, changing Condition limits, changing the delivery channel, and changing prices.
+**grant**: Permission for one client to make one kind of change. Nine grants cover ordinary changes: silencing Systems, testing alert delivery, issuing and withdrawing Pairing codes, unpairing Systems, applying a configuration document, changing Condition limits, changing the delivery channel, changing prices, and changing retention windows. Three more cover deletions: shortening a retention window, purging a System’s monitoring history, and purging its transcripts. No grant includes another.
 
 _Avoid_: role, scope, permission level
 
@@ -80,7 +80,7 @@ _Avoid_: record (what a provisioner installed), audit log, Activity (the history
 
 ### Hub settings
 
-**Hub setting**: One everyday choice that the Hub keeps in its database and can change while it runs, such as a Condition limit, the delivery channel, or a price override. A limit for the fleet and the same limit for one System are separate settings. Where the Hub is clear from the context, **setting** is enough.
+**Hub setting**: One everyday choice that the Hub keeps in its database and can change while it runs, such as a Condition limit, the delivery channel, a price override, or a retention window. A limit for the fleet and the same limit for one System are separate settings. Where the Hub is clear from the context, **setting** is enough.
 
 _Avoid_: startup configuration (it needs a restart), config, preference, option
 
@@ -95,6 +95,14 @@ _Avoid_: source alone (a transcript source), upstream (where software publishes 
 **delivery channel**: The ntfy server, topic, and optional access token that the Hub sends its messages through. Whether delivery is on, and the dashboard address in a message’s links, are separate settings.
 
 _Avoid_: channel alone (a version’s release channel), destination, webhook
+
+**retention window**: How long the Hub keeps one kind of history before it prunes it. Two windows are Hub settings: raw Vitals and five-minute rollups. The others are fixed. The **cutoff** is the moment a window reaches back to. History strictly older than the cutoff is pruned.
+
+_Avoid_: TTL, expiry (a code or a token expires), archive period (transcripts have none)
+
+**shortening**: A change that makes a retention window shorter than its stored value, or than the built-in default where none is stored, so that a prune deletes more. It is its own kind of change with its own grant.
+
+_Avoid_: reduction, cleanup, purge (it covers one System)
 
 **configuration document**: The Hub settings that a provisioner wants, written in one document that the Hub applies whole or refuses whole. Its initial part gives starting values, and its managed part gives values to lock.
 
@@ -199,6 +207,22 @@ _Avoid_: heartbeat (the mechanism, not the fact), uptime (a Vital)
 **Activity**: The dashboard history of changes across the fleet or on one System. It places changes such as Condition transitions and Service stops alongside Vitals and Sessions.
 
 _Avoid_: Timeline (retired), Compare (retired), event feed, event log (a Report is never an event)
+
+**monitoring history**: Everything that a System’s Reports left on the Hub. It includes Vitals and their rollups, Harness processes and installs, records, installed versions and updates, Conditions with their deliveries, job runs, and Service stops. Transcripts and Session facts are not part of it.
+
+_Avoid_: telemetry, data alone, history alone (where the transcripts could be meant)
+
+**prune**: The Hub’s hourly deletion of history past its retention window.
+
+_Avoid_: purge (an operator’s deletion of one System), cleanup, expiry
+
+**purge**: An operator’s permanent deletion of what the Hub holds for one unpaired System: its monitoring history, its transcripts, or both. A Service can be purged too, from the local CLI.
+
+_Avoid_: prune (it follows a window), unpair (it keeps the history), delete a System
+
+**preview**: What a shortening or a purge would delete and keep, worked out by the Hub at a stated time. It changes nothing.
+
+_Avoid_: dry run, estimate (its counts are exact at that time), draft (a change that is not stored yet)
 
 ### Agent work
 

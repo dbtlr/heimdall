@@ -21,7 +21,7 @@ const windowFields = { from: TIME, range: RANGE, to: TIME };
 export const SYSTEM_MAX_DISKS = 64;
 export const SystemVitalsQuerySchema = z.strictObject({
   range: RANGE.optional().describe(
-    'Window width, by default 12h. The window must start within the last year.',
+    'Window width, by default 12h. A window that ends before now must start within the rollups’ retention window, which hub_settings gives as rollupDays.',
   ),
   system: SYSTEM,
   until: z

@@ -74,6 +74,7 @@ describe('appliedSettings', () => {
       'insight-reader': undefined,
       port: '8080',
     },
+    windows: { rawVitalsDays: 30, rollupDays: 365 },
   };
 
   test('records built-in defaults and the database by its source alone', () => {
@@ -89,7 +90,7 @@ describe('appliedSettings', () => {
     expect(applied.configFile).toEqual({ valuesRead: false });
     expect(applied.retention).toEqual({
       jobRunDays: 90,
-      rawVitalsDays: 14,
+      rawVitalsDays: 30,
       rollupDays: 365,
       serviceStopDays: 90,
     });

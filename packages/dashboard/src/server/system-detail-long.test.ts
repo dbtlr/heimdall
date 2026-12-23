@@ -436,6 +436,14 @@ describe('readBucket and parseBucketInput', () => {
       },
       flat(NOW - 2 * DAY + HOUR),
     ]);
+    // The samples that rollup was made from are still there.
+    await h.db.sql`
+      INSERT INTO vitals_samples (system, t, cpu_busy_percent, memory_total_bytes,
+        memory_used_bytes, load_1, load_5, load_15, uptime_seconds, disks, collector_cpu_percent,
+        collector_rss_bytes)
+      SELECT 'server-1', ${new Date(NOW - 2 * DAY + HOUR)}::timestamptz + n * interval '1 second',
+        1, 1, 1, 1, 1, 1, 1, '[]', 0, 0
+      FROM generate_series(0, 19) n`;
     const daySec = offset(day);
     await addProcess(h.db.sql, {
       cpuCores: 1,

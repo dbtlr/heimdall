@@ -341,7 +341,10 @@ test('pruning removes process samples after 14 days and their rollups after a ye
     t: NOW - 400 * DAY,
   });
 
-  const pruned = await pruneVitals(h.db.sql, NOW);
+  const { pruned } = await pruneVitals(h.db.sql, {
+    now: NOW,
+    windows: () => ({ rawVitalsDays: 14, rollupDays: 365 }),
+  });
 
   expect(pruned).toMatchObject({ processRollups: 1, processSamples: 2 });
   expect(await samplesOf(h, 'laptop-1')).toEqual([]);

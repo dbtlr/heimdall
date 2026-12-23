@@ -404,6 +404,29 @@ test('late historical episodes preserve a later live occurrence, and clock rollb
   });
 });
 
+test('a full replay goes back 14 days at most, however long raw Vitals are kept', async () => {
+  await using h = await startHub();
+  const day = 24 * 60 * MINUTE;
+  const past = (days: number) => {
+    const at = NOW - days * day;
+    const rows = [...readings(at, 2), ...readings(at + 3 * MINUTE, 2, 0.1)];
+    return rows.map((row) =>
+      Object.assign(row, { uptimeSeconds: row.uptimeSeconds + 30 * 86_400 }),
+    );
+  };
+  await send(h, readings(NOW, 1, 0.1));
+  await evaluate(h, shortLimits());
+  await send(h, past(20));
+  await send(h, past(10));
+  await evaluate(h, shortLimits());
+  const raised: { raised_at: Date }[] = await h.db.sql`
+    SELECT raised_at FROM conditions WHERE kind = 'hot_process'`;
+  const since: { sample_from: Date }[] = await h.db.sql`
+    SELECT sample_from FROM load_episode_samples`;
+  expect(raised).toHaveLength(1);
+  expect(since[0]!.sample_from.getTime()).toBeGreaterThan(NOW - 11 * day);
+});
+
 test('per-System core limits, unpair/re-pair rejudgment, and missing Vitals preserve cursor and condition invariants', async () => {
   await using h = await startHub();
   await send(h, readings(NOW, 1));

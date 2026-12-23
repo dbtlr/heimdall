@@ -21,7 +21,7 @@ export type HubRequest = {
   authorization: string | undefined;
   body?: { bytes: Uint8Array<ArrayBuffer> | string; type: string | null } | undefined;
   method: string;
-  // The path below the operator API's base path.
+  // The path below the operator API's base path, and its query from `?` on, if any.
   path: string;
 };
 

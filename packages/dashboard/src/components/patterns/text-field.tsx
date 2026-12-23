@@ -11,7 +11,8 @@ import { StatusLabel } from './status-label.tsx';
 // hydrates would put a named value, such as a code, in the URL. `unit` follows the
 // value inside the field. A dashed edge marks a `isDraft` value, which is not
 // applied, and `fact` says what is true whatever is typed: it stays above an error.
-// `isRefused` marks a field whose error stands beside it, not under it. A field for
+// `isInline` puts the label before the field and `fact` after it, for a short value
+// that reads as part of a sentence. `isRefused` marks a field whose error stands beside it, not under it. A field for
 // a secret leaves out `value`: it keeps its own text, which then never reaches the
 // markup, and a new `key` empties it.
 export function TextField({
@@ -21,6 +22,7 @@ export function TextField({
   hint,
   inputClassName,
   isDraft = false,
+  isInline = false,
   isRefused = false,
   label,
   onChange,
@@ -37,6 +39,7 @@ export function TextField({
   hint?: ReactNode;
   inputClassName?: string;
   isDraft?: boolean;
+  isInline?: boolean;
   isRefused?: boolean;
   label: ReactNode;
   onChange: (value: string) => void;
@@ -57,9 +60,9 @@ export function TextField({
       {...(value !== undefined && { value })}
     />
   );
-  return (
-    <Field {...(className !== undefined && { className })} {...(isInvalid && { invalid: true })}>
-      <FieldLabel>{label}</FieldLabel>
+  const labelled = (
+    <>
+      <FieldLabel {...(isInline && { className: 'pb-0 text-foreground' })}>{label}</FieldLabel>
       {unit === undefined ? (
         control
       ) : (
@@ -70,7 +73,23 @@ export function TextField({
           </FieldDescription>
         </div>
       )}
-      {fact !== undefined && <FieldDescription>{fact}</FieldDescription>}
+    </>
+  );
+  return (
+    <Field {...(className !== undefined && { className })} {...(isInvalid && { invalid: true })}>
+      {isInline ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex items-center gap-2">{labelled}</div>
+          {fact !== undefined && (
+            <FieldDescription className="pt-0 text-[13px]">{fact}</FieldDescription>
+          )}
+        </div>
+      ) : (
+        <>
+          {labelled}
+          {fact !== undefined && <FieldDescription>{fact}</FieldDescription>}
+        </>
+      )}
       {hint !== undefined && !isInvalid && <FieldDescription>{hint}</FieldDescription>}
       <div aria-live="polite">
         {error !== undefined && (

@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   NOW,
   parseConditionLimits,
+  pruneVitals,
   push,
   report,
   startHub,
@@ -422,6 +423,31 @@ describe('readSystemDetail', () => {
       cores: null,
       t: Math.floor((NOW - 10_000) / BUCKET) * BUCKET,
     });
+  });
+
+  test('charts a Harness process over 7 days from its rollup where its readings were pruned', async () => {
+    await using h = await startHub();
+    await hear(h, 'server-1');
+    const old = -3 * (DAY / SECOND);
+    const start = { cpuCores: 1, readings: 'both', system: 'server-1' } as const;
+    await addProcess(h.db.sql, { ...start, end: old + 300, pid: 10, start: old });
+    await addProcess(h.db.sql, { ...start, end: -600, pid: 12, start: -1200 });
+    const before = (await detail(h, 'server-1', '7d')).processes;
+    expect(before.map(({ pid }) => pid)).toEqual([10, 12]);
+
+    await pruneVitals(h.db.sql, {
+      now: NOW,
+      windows: () => ({ rawVitalsDays: 2, rollupDays: 90 }),
+    });
+
+    const { processes } = await detail(h, 'server-1', '7d');
+    expect(processes.map(({ pid }) => pid)).toEqual([10, 12]);
+    expect(processes[0]?.points[0]).toEqual({
+      cores: expect.closeTo(0.95, 5),
+      t: NOW + old * SECOND,
+    });
+    // A bucket that still has its readings is measured from them.
+    expect(processes[1]).toEqual(before[1]);
   });
 
   test('stacks Sessions by source with stretches and costs, and includes Conditions open during the range', async () => {

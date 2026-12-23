@@ -62,7 +62,7 @@ Every chart shares one time axis. Pressing or dragging across a chart moves the 
 
 ### Short ranges
 
-The CPU and memory charts use five-minute rollups. A single sample can differ from the average on the line.
+The CPU and memory charts use five-minute rollups. A single sample can differ from the average on the line. The Harness process chart uses single readings. Where the [raw Vitals window](configuration.md#retention-windows) has ended, it averages each process over the five-minute rollup instead.
 
 The memory list comes from the most recent sample that includes the list, at most two minutes before the selection and from the same boot. If no such sample exists, the section is absent. Shared memory pages can appear in several processes, so adding the rows overstates memory use.
 
@@ -70,7 +70,7 @@ The System’s Session chart distinguishes a clear process match, several possib
 
 ### Long ranges
 
-The Hub keeps raw Vitals for 14 days. Long ranges use rollups throughout the chart. Buckets start at local clock boundaries, so the first bucket can start before the selected range. A change to daylight saving time can change the length of a local day.
+The Hub keeps raw Vitals for the [raw Vitals window](configuration.md#retention-windows), 14 days by default. Long ranges use rollups throughout the chart. Buckets start at local clock boundaries, so the first bucket can start before the selected range. A change to daylight saving time can change the length of a local day.
 
 - CPU, memory, and one-minute load show the average and the low-to-high range.
 - Agent bars show daily list-price cost by Harness. A three-hour selection distinguishes the cost in the bucket from the day’s cost.

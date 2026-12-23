@@ -27,10 +27,11 @@ import type { LocalSecrets } from './delivery-config.ts';
 import type { Send } from './delivery.ts';
 import { isSameManager } from './document-plan.ts';
 import type { DocumentParts } from './document-plan.ts';
+import { InvalidSettingsError } from './invalid-settings.ts';
 import { ntfySender, SendError } from './ntfy.ts';
 import { EnteredSecret } from './secret-box.ts';
 import type { SecretBox } from './secret-box.ts';
-import { digestOf, InvalidSettingsError } from './stored-settings.ts';
+import { digestOf } from './stored-settings.ts';
 import type { SettingEdit, SettingsArea } from './stored-settings.ts';
 
 // Alert delivery as Hub settings: the delivery channel, whether delivery is on,

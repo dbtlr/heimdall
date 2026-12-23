@@ -197,6 +197,11 @@ test('only the cookie names the caller, and nothing else of the browser’s requ
   await d.send(['GET', '/self?next=1'], { cookie: `${SECURE}=${token}; theme=dark` });
   const last = d.reached.at(-1);
   expect(new URL(last?.url ?? '').search).toBe('');
+  // Only a preview's question is in its query.
+  await d.send(['GET', '/retention-preview?rawVitalsDays=7']);
+  expect(new URL(d.reached.at(-1)?.url ?? '').search).toBe('?rawVitalsDays=7');
+  const odd = await d.send(['GET', '/retention-preview?rawVitalsDays=%2F7']);
+  expect(odd.status).toBe(404);
   expect(last?.headers.get('cookie')).toBeNull();
   expect(d.reached.every((request) => !request.headers.has('x-other'))).toBe(true);
 });

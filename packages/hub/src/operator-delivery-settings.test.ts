@@ -401,6 +401,7 @@ test('a document whose delivery part is not valid changes neither area, and leav
     { version: 1 },
     { version: 1 },
     { version: 1 },
+    { version: 1 },
   ]);
   expect(
     await h.db
@@ -576,9 +577,10 @@ test('a pass takes its settings once it keeps changes waiting, so none comes in 
     running: {
       ...h.delivery,
       refresh: async () => {
-        await h.delivery.refresh();
+        const isNewest = await h.delivery.refresh();
         off = send(h, h.desk, { on: false, version: 1 });
         state = await answeredOrWaiting(h, off);
+        return isNewest;
       },
     },
     sql: h.db.sql,

@@ -2,6 +2,7 @@ import {
   ChangeConditionLimitsInputSchema,
   ChangeDeliverySettingsInputSchema,
   ChangePricesInputSchema,
+  ChangeRetentionInputSchema,
   ClearSilenceInputSchema,
   CollectorUsageQuerySchema,
   CollectorUsageReadSchema,
@@ -28,6 +29,9 @@ import {
   PricesChangedSchema,
   PricesQuerySchema,
   PricesReadSchema,
+  RetentionChangedSchema,
+  RetentionPreviewQuerySchema,
+  RetentionPreviewSchema,
   SessionCostsQuerySchema,
   SessionCostsReadSchema,
   SetSilenceInputSchema,
@@ -198,6 +202,26 @@ const CHANGE_PRICES_DESCRIPTION = [
   'client token with the prices grant in the MCP connection’s Authorization header. An error is JSON with',
   'error and code. After hub_unreachable or unavailable the outcome is unknown: read model_prices first.',
 ].join(' ');
+const PREVIEW_RETENTION_DESCRIPTION = [
+  'What the next prune would delete if raw Vitals or five-minute rollups were kept for these many days,',
+  'exact at reviewedAt: the rows of each kind older than the cutoff, from how many Systems, and how many',
+  'Sessions would lose the link to the process that ran them. A window you leave out keeps its stored',
+  'length. shortens says whether the change would delete history that is kept now, and problems why the Hub',
+  'would refuse it, such as a Condition limit that needs raw Vitals for longer. Read-only: it changes',
+  'nothing, and needs no token. hub_settings has the windows in use.',
+].join(' ');
+const CHANGE_RETENTION_DESCRIPTION = [
+  'Keep raw Vitals, five-minute rollups or both for longer, all of the edits or none. First read',
+  'hub_settings: pass its retention.version.storedVersion as version. A null value clears a window, so the',
+  'built-in default applies again. Nothing pruned earlier comes back. The Hub refuses any client that',
+  'shortens a window, which deletes history: the error is forbidden, and an operator can do it on Hub',
+  'settings after reviewing what goes. The running Hub uses the change, without a restart, once',
+  'retention.active is true. The error invalid_settings changed nothing: problems names each value or limit',
+  'at fault. The error stale_version means that somebody changed the windows since, and locked that a',
+  "manager holds one. Needs a client token with the retention grant in the MCP connection's Authorization",
+  'header. An error is JSON with error and code. After hub_unreachable or unavailable the outcome is',
+  'unknown: read hub_settings before trying again.',
+].join(' ');
 const APPLY_DOCUMENT_DESCRIPTION = [
   'Apply a configuration document of Hub settings under your own client name, its manager: all of it',
   'or none. An initial value applies where nothing was ever stored, or over your own earlier initial',
@@ -205,7 +229,7 @@ const APPLY_DOCUMENT_DESCRIPTION = [
   'else can change it. The document states everything you manage: a setting you managed before and leave',
   'out is released and keeps its value, so leaving out managed releases all of yours. A delivery channel',
   'is given whole and has one lock; give a secret as {"localFile": true} to keep it out of your transcript.',
-  'To change one limit without locking it, use change_condition_limits. The answer gives each setting as it is now, with left',
+  'To change one limit without locking it, use change_condition_limits. A document that shortens a retention window is refused whole. The answer gives each setting as it is now, with left',
   'saying why the document did not change it. The error locked means that another manager holds a setting',
   'you manage, and invalid_settings that settings do not hold together; both changed nothing. Needs a client token with',
   "the configuration_document grant in the MCP connection's Authorization header. An error is JSON with",
@@ -407,7 +431,7 @@ const server = (
     {
       annotations,
       description:
-        'What the running Hub applied when it started and where each value came from: stored (a Hub setting), builtin, file (hub.toml), flag, environment or unknown. Alert delivery as the Hub uses it and as it is stored, with who set or manages each part and each secret only as set, local_file or not_set. Timer passes, retention and storage. Condition limits from built-in to fleet default to each System that sets its own (up to 100, omitted counted): limits holds what the Hub judges by, stored what its database holds with each origin, and version whether the stored version is active or pending. Never database URLs, topics, tokens or paths.',
+        'What the running Hub applied when it started and where each value came from: stored (a Hub setting), builtin, file (hub.toml), flag, environment or unknown. Alert delivery as the Hub uses it and as it is stored, with who set or manages each part and each secret only as set, local_file or not_set. Timer passes and storage. Retention windows as the Hub uses them and as they are stored, with who set or manages each. Condition limits from built-in to fleet default to each System that sets its own (up to 100, omitted counted): limits holds what the Hub judges by, stored what its database holds with each origin, and version whether the stored version is active or pending. Never database URLs, topics, tokens or paths.',
       inputSchema: HubSettingsQuerySchema,
       outputSchema: HubSettingsReadSchema,
       title: 'Hub settings',
@@ -424,6 +448,25 @@ const server = (
       title: 'Model prices',
     },
     (query) => answer(query, readPrices),
+  );
+  mcp.registerTool(
+    'preview_retention',
+    {
+      annotations,
+      description: PREVIEW_RETENTION_DESCRIPTION,
+      inputSchema: RetentionPreviewQuerySchema,
+      outputSchema: RetentionPreviewSchema,
+      title: 'Preview retention windows',
+    },
+    (query) => {
+      const search = new URLSearchParams(
+        Object.entries(query).map(([name, days]) => [name, String(days)]),
+      ).toString();
+      return change(
+        { method: 'GET', path: `/retention-preview${search === '' ? '' : `?${search}`}` },
+        RetentionPreviewSchema,
+      );
+    },
   );
   mcp.registerTool(
     'session_costs',
@@ -611,6 +654,26 @@ const server = (
     (input) => {
       const body = { bytes: JSON.stringify(input), type: 'application/json' };
       return change({ body, method: 'PUT', path: '/prices' }, PricesChangedSchema);
+    },
+  );
+  mcp.registerTool(
+    'change_retention',
+    {
+      // It replaces windows. A repeat is refused, since the version has moved on.
+      annotations: {
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+        readOnlyHint: false,
+      },
+      description: CHANGE_RETENTION_DESCRIPTION,
+      inputSchema: ChangeRetentionInputSchema.omit({ reviewedAt: true }),
+      outputSchema: RetentionChangedSchema,
+      title: 'Lengthen retention windows',
+    },
+    (input) => {
+      const body = { bytes: JSON.stringify(input), type: 'application/json' };
+      return change({ body, method: 'PUT', path: '/retention' }, RetentionChangedSchema);
     },
   );
   mcp.registerTool(

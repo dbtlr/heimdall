@@ -13,6 +13,8 @@ export type SettingRefusal<Draft> =
   // was made of.
   | { error: string; kind: 'lost'; sent: Draft }
   | { error: string; kind: 'other' }
+  // The preview of a deletion was too old to confirm.
+  | { error: string; kind: 'review' }
   // Somebody else stored `version` after the page was read.
   | { kind: 'stale'; version: number };
 
@@ -35,6 +37,9 @@ export const refusalOf = <Draft>(
   }
   if (sent.code === 'locked' && locked !== undefined) {
     return { kind: 'locked', locked: locked.locked };
+  }
+  if (sent.code === 'review_required') {
+    return { error: sent.error, kind: 'review' };
   }
   if (sent.code === 'stale_version' && stale !== undefined) {
     return { kind: 'stale', version: stale.storedVersion };

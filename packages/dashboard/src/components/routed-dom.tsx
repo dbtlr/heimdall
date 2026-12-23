@@ -41,6 +41,7 @@ export const approvedAs =
         'change_condition_limits',
         'change_delivery_settings',
         'change_prices',
+        'change_retention',
         'test_delivery',
         'release_setting',
       ],

@@ -2,7 +2,7 @@
 
 The Hub decides when a System needs attention. A **note** gives you information. A **warning** calls for action this week. An **alert** calls for action now. Only alerts can [send a push](alerts.md).
 
-The Hub keeps raw Vitals for 14 days and five-minute summaries for a year. It prunes expired samples about once an hour. These limits are separate from [transcript retention](../sessions/archive.md).
+The Hub judges CPU, memory, and process limits from raw Vitals, which it keeps for 14 days unless you [change that](../dashboard/change-retention.md). A limit’s window must end at least one day before they do. Transcripts are kept [apart from this](../sessions/archive.md). When a Report arrives late, the Hub judges up to the last 14 days again, or less if it keeps raw Vitals for less.
 
 The Hub stores these limits in its database and applies a change while it runs. Collectors continue to report the same measurements. Start with [the default installation](../getting-started/README.md).
 

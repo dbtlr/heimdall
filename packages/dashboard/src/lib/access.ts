@@ -1,10 +1,16 @@
-import { CLIENT_GRANTS, readOverrideField } from '@heimdall/schema';
-import type { ClientGrant } from '@heimdall/schema';
+import {
+  BUILTIN_RETENTION,
+  CLIENT_GRANTS,
+  readOverrideField,
+  RETENTION_FIELDS,
+} from '@heimdall/schema';
+import type { ClientGrant, RetentionField } from '@heimdall/schema';
 
 import type { AccessChange, ChangeCursor, Issuer } from '../server/access-types.ts';
 import { capitalized, FIELD_NAMES } from './delivery-words.ts';
 import { listNames } from './phrase.ts';
 import { priceSettingText } from './price-words.ts';
+import { daysText, WINDOW_WORDS } from './retention-draft.ts';
 import { formatDated, formatDateYear, formatSpanShort, localMonth, silenceLeft } from './time.ts';
 
 // The words of the Access page and of approving a browser.
@@ -79,6 +85,11 @@ export const GRANT_WORDS: Record<ClientGrant, { does: string; hint: string; labe
     does: 'change prices',
     hint: 'The price source and each dated override.',
     label: 'Change prices',
+  },
+  retention: {
+    does: 'lengthen retention windows',
+    hint: 'How long raw Vitals and rollups are kept. It cannot shorten one, which deletes history.',
+    label: 'Lengthen retention windows',
   },
   silence: {
     does: 'silence Systems',
@@ -180,11 +191,33 @@ const pricesChanged = (detail: AccessChange['detail']): string => {
   return `${capitalized(priceSettingText(only.field, 'price override'))} ${did}`;
 };
 
-// A released setting, in words where it is one of delivery or prices.
+const windowName = (field: RetentionField) => `${WINDOW_WORDS[field].name} window`;
+
+// Each retention window that changed, from what to what. One without a value has the
+// built-in length.
+const retentionChanged = (detail: AccessChange['detail']): string => {
+  const edits = editsIn(detail);
+  const changed = RETENTION_FIELDS.flatMap((field) => {
+    const edit = edits.find((each) => each.field === field);
+    const daysOf = (value: unknown) =>
+      typeof value === 'number' ? value : BUILTIN_RETENTION[field];
+    const [was, days] = [daysOf(edit?.previous), daysOf(edit?.value)];
+    if (edit === undefined || days === was) {
+      return edit === undefined ? [] : [`${windowName(field)} kept at ${daysText(days)}`];
+    }
+    const did = days < was ? 'shortened' : 'lengthened';
+    return [`${windowName(field)} ${did} from ${was.toLocaleString('en-US')} to ${daysText(days)}`];
+  });
+  return capitalized(LIST.format(changed));
+};
+
+// A released setting, in words where it is one of delivery, prices, or retention.
 const RELEASED: Record<string, string> = {
   channel: 'Delivery channel',
   dashboard: 'Dashboard address for alert delivery',
   on: 'On or off setting of alert delivery',
+  rawVitalsDays: capitalized(windowName('rawVitalsDays')),
+  rollupDays: capitalized(windowName('rollupDays')),
 };
 const releasedName = (detail: AccessChange['detail']): string => {
   const field = textIn(detail, 'field') ?? 'A setting';
@@ -204,6 +237,7 @@ const DID: Record<string, (name: string, change: AccessChange) => string> = {
   },
   change_delivery_settings: (_, { detail }) => deliveryChanged(detail),
   change_prices: (_, { detail }) => pricesChanged(detail),
+  change_retention: (_, { detail }) => retentionChanged(detail),
   clear_silence: (name) => `Silence on ${name} cleared`,
   create_client: (name) => `Client ${name} added`,
   issue_approval_code: () => 'Approval code issued',
@@ -246,6 +280,7 @@ const TRIED: Record<string, string> = {
   change_condition_limits: 'change Condition limits',
   change_delivery_settings: 'change alert delivery',
   change_prices: 'change prices',
+  change_retention: 'change retention',
   clear_silence: 'clear a silence',
   create_client: 'add a client',
   issue_approval_code: 'issue an approval code',

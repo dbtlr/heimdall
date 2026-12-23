@@ -44,15 +44,16 @@ const memory = {
 
 const ASKING: Access = { kind: 'asking' };
 
-type Operator = { access: Access; send: OperatorSession['send'] };
+type Operator = Pick<OperatorSession, 'read' | 'send'> & { access: Access };
 
 const OperatorContext = createContext<Operator>({
   access: { kind: 'reader', revoked: false },
+  read: () => Promise.resolve(undefined),
   send: () => Promise.reject(new Error('Render an OperatorProvider above this.')),
 });
 
-// Who this browser is to the Hub, and `send`, which asks for a change. Both are
-// shared by the whole page.
+// Who this browser is to the Hub, `read` for what the Hub works out itself, and `send`,
+// which asks for a change. The whole page shares them.
 export const useOperator = (): Operator => useContext(OperatorContext);
 
 // The inline script that shows the controls this browser could use last before
@@ -101,7 +102,10 @@ export function OperatorProvider({
         : undefined,
     [isUnreachable, session],
   );
-  const operator = useMemo(() => ({ access, send: session.send }), [access, session]);
+  const operator = useMemo(
+    () => ({ access, read: session.read, send: session.send }),
+    [access, session],
+  );
   return <OperatorContext value={operator}>{children}</OperatorContext>;
 }
 

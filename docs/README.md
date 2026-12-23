@@ -10,6 +10,7 @@
 | Connect a remote Collector without exposing the dashboard | [Host Heimdall on a private network](hosting/README.md) |
 | Add a machine to a running Hub | [Pair a new System](collectors/pair.md) |
 | Monitor a laptop that sleeps | [Configure a Collector](collectors/README.md) |
+| Keep Vitals for longer, or free some space | [Change how long history is kept](dashboard/change-retention.md) |
 | Change when a disk or CPU warning appears | [Change a Condition limit](dashboard/change-a-limit.md) on the dashboard, or [set it on the Hub’s System](hub/README.md) |
 | Receive alerts, change where they go, or pause them during maintenance | [Set up ntfy delivery](hub/alerts.md) |
 

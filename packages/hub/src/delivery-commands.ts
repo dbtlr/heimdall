@@ -264,6 +264,9 @@ export const deliverySetAction: ActionHandler<typeof deliverySet> = async (conte
     case 'invalid': {
       return out.fatal(clean(`${nothing} ${result.reason}`));
     }
+    case 'withheld': {
+      return out.fatal(`${nothing} ${result.reason}`);
+    }
     case 'locked': {
       return out.fatal(clean(`${nothing} ${result.reason} ${LOCKED_ADVICE}`));
     }

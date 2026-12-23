@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ConditionLimitSetSchema, LimitFieldSchema } from './conditions.ts';
 import { DELIVERY_SECRETS, DeliveryFieldSchema, SecretStateSchema } from './delivery-settings.ts';
 import { FleetHealthReadSchema } from './fleet-health-read.ts';
+import { RETENTION_FIELDS } from './retention-windows.ts';
 import { SettingOriginSchema } from './setting-origin.ts';
 
 // What the Hub recorded it applied when it started, and the answer of the
@@ -57,10 +58,12 @@ export const HubAppliedSchema = z.object({
   // stores its price settings.
   priceOverrides: z.object({ models: COUNT.nullable(), source: RecordedSourceSchema }).optional(),
   priceSource: z.object({ source: RecordedSourceSchema, value: PriceSourceValueSchema }).optional(),
+  // The two windows are Hub settings. The Hub records them here too, because a dashboard
+  // of 0.19 reads a record without them as none at all.
   retention: z.object({
     jobRunDays: z.number(),
-    rawVitalsDays: z.number(),
-    rollupDays: z.number(),
+    rawVitalsDays: z.number().optional(),
+    rollupDays: z.number().optional(),
     serviceStopDays: z.number(),
   }),
 });
@@ -115,6 +118,12 @@ export const StoredDeliverySchema = StoredSettingSchema.extend({
   value: z.union([SecretStateSchema, z.string(), z.boolean()]).nullable(),
 });
 export type StoredDelivery = z.infer<typeof StoredDeliverySchema>;
+// One retention window.
+export const StoredRetentionSchema = StoredSettingSchema.extend({
+  field: z.enum(RETENTION_FIELDS),
+  value: z.number().nullable(),
+});
+export type StoredRetention = z.infer<typeof StoredRetentionSchema>;
 
 export const HubSettingsSystemLimitsSchema = z.strictObject({
   // The limits the Hub judges this System by, its own fields merged over the
@@ -238,7 +247,11 @@ export const HubSettingsReadSchema = z.strictObject({
     rawVitalsDays: Days,
     rollupDays: Days,
     serviceStopDays: Days,
+    // What is stored of the two windows that can change. The days above are the
+    // ones the running Hub uses.
+    stored: z.array(StoredRetentionSchema),
     transcriptBytes: BYTES,
+    version: SettingsVersionSchema,
   }),
   startup: z.strictObject({
     configFile: z.strictObject({ valuesRead: Flag }),

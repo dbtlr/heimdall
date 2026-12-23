@@ -5,6 +5,7 @@ import { roleClassOf } from '../lib/cost-roles.ts';
 import type { CpuBucket } from './fleet-overview-types.ts';
 import { BUCKET_MS, projectOf, toBucket } from './fleet-overview.ts';
 import type { BucketRow } from './fleet-overview.ts';
+import { stillHasRaw } from './retention.ts';
 import type {
   EffectiveRole,
   LaunchTree,
@@ -243,16 +244,6 @@ const spanOf = (
   return all.length === 0 ? undefined : { endedAt: Math.max(...all), startedAt: Math.min(...all) };
 };
 
-// Whether System `system` still holds raw Vitals samples back to the bucket
-// that holds `from`. Samples are pruned from the oldest, so a Session that
-// starts before the oldest one reads rollups for all of it.
-const hasRawFrom = async (sql: SQL, system: string, from: number, widthMs: number) => {
-  const [oldest]: { t: Date | null }[] = await sql`
-    SELECT min(t) AS t FROM vitals_samples WHERE system = ${system}
-  `;
-  return oldest?.t != null && oldest.t.getTime() <= bucketAt(from, widthMs);
-};
-
 // System `system`'s CPU busy over [from, to] in `widthMs` buckets from its raw
 // samples, or, when those no longer reach back to `from`, from its 5-minute
 // rollups binned to `widthMs` where that is wider. Answers the width the
@@ -262,7 +253,7 @@ const readCpu = async (
   { from, system, to, widthMs }: { from: number; system: string; to: number; widthMs: number },
 ): Promise<{ bucketMs: number; cpu: CpuBucket[]; raw: boolean }> => {
   const toAt = new Date(to);
-  if (await hasRawFrom(sql, system, from, widthMs)) {
+  if (await stillHasRaw(sql, { from: bucketAt(from, widthMs), system })) {
     const rows: BucketRow[] = await sql`
       SELECT system, date_bin(make_interval(secs => ${widthMs / 1000}), t,
                               timestamptz '1970-01-01 00:00:00+00') AS bucket,

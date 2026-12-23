@@ -111,7 +111,7 @@ const changePrices = async (
       });
     }),
   );
-  if (result.kind === 'invalid') {
+  if (result.kind === 'invalid' || result.kind === 'withheld') {
     out.fatal(clean(`Nothing changed. ${result.reason}`));
   } else if (result.kind === 'locked') {
     out.fatal(clean(`Nothing changed. ${result.reason} ${LOCKED_ADVICE}`));

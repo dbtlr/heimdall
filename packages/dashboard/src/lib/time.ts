@@ -167,9 +167,10 @@ export const formatAhead = (t: number, now: number, timeZone: string): string =>
 // `when`, the clock time or the weekday and clock time relative to `now`,
 // dated from a week before, or `ahead`, the same for a time after `now`, dated
 // beyond the coming week, or `dated`, Today or the date before the clock time,
-// or `date` alone.
+// or `date` alone, with its year if `now` is given and falls in another.
 export type TimeFormat =
-  | { format: 'clock' | 'clockSeconds' | 'date' | 'weekday' }
+  | { format: 'clock' | 'clockSeconds' | 'weekday' }
+  | { format: 'date'; now?: number }
   | { format: 'ahead' | 'dated' | 'when'; now: number };
 
 // `t` written as `spec` says, in `timeZone`.
@@ -182,7 +183,10 @@ export const formatTime = (t: number, timeZone: string, spec: TimeFormat): strin
       return formatClockSeconds(t, timeZone);
     }
     case 'date': {
-      return formatDate(t, timeZone);
+      const isThisYear =
+        spec.now === undefined ||
+        localMonth(t, timeZone).year === localMonth(spec.now, timeZone).year;
+      return (isThisYear ? formatDate : formatDateYear)(t, timeZone);
     }
     case 'weekday': {
       return formatWeekday(t, timeZone);

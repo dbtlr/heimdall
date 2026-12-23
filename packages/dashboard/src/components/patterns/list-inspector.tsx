@@ -93,6 +93,7 @@ const useKeyboardInset = () => {
     const follow = () => {
       const inset = keyboardInset({
         height: viewport.height,
+        isTyping: document.activeElement?.matches('input, textarea') === true,
         offsetTop: viewport.offsetTop,
         pageHeight: globalThis.innerHeight,
         scale: viewport.scale,
@@ -279,11 +280,19 @@ export function RestBar({
   );
 }
 
+// The foot of an inspector while it asks a question: an empty bar that a `Confirmation`
+// puts its buttons in, by `foot`.
+export const AskBar = ({ ref }: { ref: (foot: HTMLDivElement | null) => void }) => (
+  <div className={cn(BAR, 'border-t')} ref={ref} />
+);
+
 // The foot of an inspector while it edits: why the last attempt was refused, how
 // much is not applied, the way out and the one button that sends it. `blocked` is
-// why nothing can be sent now.
+// why nothing can be sent now, and `working` what it does while it is held, if not
+// waiting for the Hub to store it.
 export function EditBar({
   apply,
+  applyRef,
   blocked,
   canApply,
   draft,
@@ -292,8 +301,11 @@ export function EditBar({
   onClose,
   onDiscard,
   outcome,
+  working = 'Waiting for the Hub…',
 }: {
   apply: string;
+  // The apply button, for a question it opens to give focus back to.
+  applyRef?: RefObject<HTMLButtonElement | null>;
   blocked: string | undefined;
   canApply: boolean;
   draft: string | undefined;
@@ -302,6 +314,7 @@ export function EditBar({
   onClose: () => void;
   onDiscard: () => void;
   outcome: Outcome | undefined;
+  working?: string;
 }) {
   const reason = useId();
   const isHeld = isPending || blocked !== undefined || !canApply;
@@ -311,7 +324,7 @@ export function EditBar({
       <OutcomeLine
         // Out of the layout while it is empty, and still there for a screen reader.
         className="empty:m-0"
-        outcome={isPending ? { kind: 'working', text: 'Waiting for the Hub…' } : outcome}
+        outcome={isPending ? { kind: 'working', text: working } : outcome}
       />
       {blocked !== undefined && (
         <p className="text-[13px] text-muted-foreground" id={reason}>
@@ -343,6 +356,7 @@ export function EditBar({
               onApply();
             }
           }}
+          ref={applyRef}
           type="button"
         >
           {apply}
