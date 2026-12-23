@@ -1,1 +1,0 @@
-- **Agents can investigate one System through MCP** (HMD-371). Use `system_vitals` to find peaks and gaps, `system_services` to check whether a Service is up after a restart, and `system_jobs` to check run outcomes and missed times. The [agent guide](docs/integrations/agents.md#investigate-one-system) explains how to narrow a result and recognize missing evidence.

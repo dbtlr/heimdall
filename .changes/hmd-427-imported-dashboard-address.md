@@ -1,1 +1,0 @@
-- **An imported dashboard address never shows the ntfy topic** (HMD-427). If `dashboard` under `[delivery]` in `hub.toml` holds the topic in its path, the one-time import leaves the topic out and says so. Check that the address in alert messages still opens the dashboard.

@@ -1,1 +1,0 @@
-- **Steadier dashboard while fonts load** (HMD-316). On a 390 px phone screen, a late font could move the Activity time axis up by 128 px. The dashboard now requests Inter earlier and uses a fallback with similar text measurements.

@@ -10,6 +10,243 @@ From the release after v0.10.1, sections group entries as Breaking Changes, Feat
 
 This file holds released sections only. Pending entries live in [`.changes/`](.changes/README.md) until a release cut compiles them ([Releasing](docs/releasing.md)).
 
+## v0.19.0 - 2026-12-23
+
+### Breaking Changes
+
+- **Change Condition limits while the Hub runs** (HMD-382). The Hub now keeps Condition limits in its database. A change applies without a restart, and a restart never undoes it. Use the new `heimdall-hub settings set`, the operator API, or the MCP tool `change_condition_limits`. A client needs the new grant `condition_limits`. Several limits can change in one step. If one System's own limit conflicts, nothing changes and the refusal names that System.
+- **See who set each Condition limit, and whether the Hub uses it** (HMD-382). **Hub settings**, the `hub_settings` MCP tool, and `heimdall-hub settings show` give each stored limit's origin. They say when a stored change is still pending and why.
+- **`[conditions]` in `hub.toml` is read only once** (HMD-382). The first start after this upgrade imports it, so every limit stays as it was. Later edits to the section have no effect. The Hub logs a warning about them and shows a notice on **Hub settings**.
+
+### Migration
+
+**Affected surface.** The `[conditions]` section of `hub.toml`, and any provisioner or script that edits it to change a limit.
+
+**Why.** A limit changed in the running Hub must survive a restart, so an older file cannot overwrite it.
+
+**Before and after.** Before, you edited `hub.toml` and restarted the Hub.
+
+```toml
+[conditions.disk]
+alert = 92
+```
+
+Now you store the limit, and the running Hub uses it within seconds.
+
+```sh
+heimdall-hub settings set disk.alert 92
+```
+
+**Steps.**
+
+1. Upgrade the Hub and start it with your current `hub.toml`. It imports the section.
+2. Remove `[conditions]` from `hub.toml` when convenient. An unchanged section does no harm.
+3. Change limits with `heimdall-hub settings set` from now on. A provisioner can call the [Condition limits endpoint](docs/reference/http.md#condition-limits-endpoint) with a client that has the `condition_limits` grant.
+4. Before you return to an older Hub, replace `[conditions]`, `[delivery]`, and `[prices]` with the output of `heimdall-hub settings export`, and add what the output says it left out, such as the topic and token. An older Hub reads only the file. See [Run an older Hub again](docs/reference/configuration.md#run-an-older-hub-again).
+
+**Validation.** Run `heimdall-hub settings show`. It lists your limits as imported and says that the Hub that started last recorded that it uses the stored version.
+
+- **Set up and change alert delivery while the Hub runs** (HMD-385). The ntfy server, topic, access token, and dashboard address are now stored settings. Change them on **Hub settings**, with the new `heimdall-hub delivery set`, through the operator API, or with the MCP tool `change_delivery_settings`. A client needs the new grant `delivery_settings`. Delivery turns on, off, or to a new server without a restart. See [Send alerts through ntfy](docs/hub/alerts.md).
+- **The topic and access token go in and never come out** (HMD-385). The Hub stores them encrypted, with a key in a file on its own System. Every read says only whether each is set. If you change the server, you must enter both again, so neither reaches a server it was not entered for.
+- **Turn delivery off and keep the channel** (HMD-385). Turning it on again needs no typing.
+- **Let a provisioner manage the delivery channel** (HMD-385). A configuration document can set the server, topic, and token under one lock, and leave the dashboard address and Condition limits to you. It can take a secret from a file on the Hub's System instead of holding it. A document that covers limits and delivery now applies whole or not at all.
+- **`[delivery]` in `hub.toml` is read only once** (HMD-385). The first start after this upgrade imports it, so alerts keep going to the same topic. Later edits to the section have no effect. The Hub logs a warning about them and shows a notice on **Hub settings**.
+- **`heimdall-hub delivery test` uses the stored settings** (HMD-385). It says which version it used, and it needs the database.
+
+### Migration
+
+**Affected surface.** The `[delivery]` section of `hub.toml`, any provisioner or script that edits it, and the Hub account's state directory.
+
+**Why.** A channel changed in the running Hub must survive a restart, so an older file cannot overwrite it. A copy of the database must not reveal the topic or the token.
+
+**Before and after.** Before, you edited `hub.toml` and restarted the Hub.
+
+```toml
+[delivery]
+url = "https://ntfy.example"
+topic = "replace-with-your-topic"
+token = "replace-with-your-token"
+dashboard = "https://dashboard.example"
+```
+
+Now you store the change, and the running Hub uses it within seconds. This command asks for the token without showing it.
+
+```sh
+heimdall-hub delivery set --token-from -
+```
+
+**Steps.**
+
+1. If `url` in `[delivery]` has a query, such as `?auth=`, remove it and put the credential in `token`. The Hub refuses to import a query.
+2. Upgrade the Hub and start it with your current `hub.toml`. It imports the section and creates `~/.local/state/heimdall/hub-secrets.key`.
+3. Keep that key file with the Hub's state. If you restore the database without it, enter the topic and token again.
+4. Run `heimdall-hub delivery test` as the account that runs the Hub.
+5. Remove `[delivery]` from `hub.toml`. **The topic and token stay in that file as plain text until you do.** Keep them elsewhere if you may return to an older Hub, which delivers only by the file. An older Hub does not start if the file has `[delivery_secrets]`, so remove that section before you [run an older Hub again](docs/reference/configuration.md#run-an-older-hub-again).
+6. Change delivery with `heimdall-hub delivery set` from now on. A provisioner can use a [configuration document](docs/integrations/provision.md#manage-the-delivery-channel).
+
+**Validation.** Run `heimdall-hub settings show`. Under **Delivery**, it lists the server, says that the topic is set, and says that the Hub that started last recorded that it uses the stored version.
+
+- **Change model prices while the Hub runs** (HMD-386). The price source and each dated override are now stored settings. Change them on **Hub settings**, with the new `heimdall-hub prices source` and `heimdall-hub prices override`, through the operator API, or with the MCP tool `change_prices`. A client needs the new grant `prices`. See [Correct a model price](docs/sessions/prices.md).
+- **See which price applies on each day** (HMD-386). Each model on **Hub settings › Prices** shows its history by day, prompt tier, and source, and a new override is drawn on it before you apply it. A model that no source prices says so. Agents read the same with `model_prices`.
+- **Know when costs have caught up** (HMD-386). A price change is active within seconds, once the running Hub loads it. The page and `model_prices` count apart from that how many Sessions’ stored totals are still being recalculated.
+- **Follow a new price list without waiting a day** (HMD-386). The Hub fetches within seconds of a price change, such as another list or a removed override. Turning fetching off keeps the prices it has. **Last fetch** is now when a list was last applied, and it survives a restart.
+- **Let a provisioner set or lock prices** (HMD-386). A configuration document takes a price source and overrides. An operator’s edit or removal of an initial override stays when the document is applied again.
+- **`[prices]` in `hub.toml` and the overrides file are read only once** (HMD-386). The first start after this upgrade imports them with their flags and variables, so every estimate keeps its price. Until that start, a command that changes prices is refused. Later edits have no effect. The Hub logs a warning about them and shows a notice on **Hub settings**.
+- **`heimdall-hub prices update` uses the stored settings** (HMD-386). It ignores a changed `--price-source` or `--price-overrides` and says so.
+
+### Migration
+
+**Affected surface.** `[prices] source` and `[prices] overrides` in `hub.toml`, the JSON file that `overrides` names, `--price-source`, `--price-overrides`, `HEIMDALL_PRICE_SOURCE`, `HEIMDALL_PRICE_OVERRIDES`, and any provisioner or script that edits them.
+
+**Why.** A price changed in the running Hub must survive a restart, so an older file cannot overwrite it.
+
+**Before and after.** Before, you edited the JSON file and ran `heimdall-hub prices update`, or edited `hub.toml` and restarted the Hub. Now you store the change, and the running Hub uses it within seconds.
+
+```sh
+heimdall-hub prices override example-model --from 2026-10-01 --input 2 --output 10 --context-window 200000
+heimdall-hub prices source off
+```
+
+**Steps.**
+
+1. Check that the Hub can read the overrides file. If the file is missing or not valid, the first start after the upgrade stops and names it.
+2. Upgrade the Hub and start it with your current `hub.toml`, flags, and variables. It imports the price source and every override.
+3. Run `heimdall-hub settings show`. Under **Prices**, it lists each imported setting.
+4. Remove `[prices]`, the flags, and the variables. Keep the file only if you may return to an older Hub. `heimdall-hub settings export --overrides` prints a current one.
+5. Change prices on **Hub settings** or with `heimdall-hub prices` from now on. A provisioner can use a [configuration document](docs/integrations/provision.md#manage-prices).
+
+**Validation.** On **Hub settings › Prices**, the price source and the overrides read **Imported**, and the models show the prices you expect.
+
+### Features
+
+- **The Hub records archive growth and refresh pressure** (HMD-341). It keeps individual refresh passes for 14 days and daily summaries for a year. These aggregate measurements survive transcript deletion and System purge until they expire.
+
+- **The Hub records nightly scale levels** (HMD-342). A Session with 10,000 requests reaches warning and one with 30,000 reaches alert. Missing samples preserve the last known level. These levels have no effect on System health or push delivery.
+
+- **Doctor shows Hub capacity and its history** (HMD-343). Open Doctor from More or the desktop footer to see nightly measurements, warning and alert limits, and when levels changed. Missed checks leave gaps and preserve the last known level.
+
+- **The Collector can archive Antigravity CLI Sessions** (HMD-360). Add `harness = "antigravity"` under `[[sessions.sources]]` to see them on the dashboard with their originating System. For a separate profile, set `dir` to the directory containing `brain/`.
+
+- **Agents can read Hub capacity statistics over HTTP** (HMD-344). `GET /api/v1/statistics` on the dashboard returns each statistic's latest reading and level, `/api/v1/statistics/daily` returns the stored daily history a page at a time, and `/api/v1/statistics/passes` returns the refresh passes the Hub keeps for 14 days. The answers hold aggregates only.
+
+- **Agents can ask the dashboard which Systems need attention** (HMD-370). The dashboard serves an MCP server at `/mcp`, where the read-only tool `fleet_health` lists paired Systems, each with its status, its Last seen, and its open Conditions with the level and reason the Hub set and how fresh the evidence is. Reading needs no token and has the same trust as the pages. `docs/integrations/agents.md` shows how to connect Claude Code, and `docs/reference/http.md` lists tool inputs and limits.
+
+- **The dashboard can show Daylight from its first frame** (HMD-398). A browser that stores `light`, `dark`, or `system` under `heimdall:appearance` gets that theme before the page paints, with no flash on load or reload. Under `system`, the page follows the device’s light or dark setting. The installed app’s title bar now matches the plum header. `docs/reference/dashboard.md` describes the stored values.
+
+- **Services filters are easier to adjust in Daylight and Dusk** (HMD-399). Choose filters and press **Show** to apply them. **Cancel** or Escape discards the draft. Remove individual filters above the list, or use **Clear all** when two or more are active. Each Service row now shows **View checks** beside its status, and long System names and versions wrap on phones. Range, breakdown and Session Trace choices share a compact design with 44 px tap targets.
+- **The phone tab bar matches Daylight** (HMD-399). In Daylight, the bottom navigation now uses the page's warm white surface under a fine rule, and the current tab is bolder with a heavier icon. Dusk keeps the plum bar.
+
+- **Agents can investigate one System through MCP** (HMD-371). Use `system_vitals` to find peaks and gaps, `system_services` to check whether a Service is up after a restart, and `system_jobs` to check run outcomes and missed times. The [agent guide](docs/integrations/agents.md#investigate-one-system) explains how to narrow a result and recognize missing evidence.
+
+- **Agents can check Hub statistics and Session costs over MCP** (HMD-372). Ask for Doctor’s latest readings, gaps in daily history, or refresh passes. Estimate list-price cost by project, System, model, or Harness and see how many requests lack a price.
+
+- **View runs opens one job and keeps its failures findable** (HMD-401). Selecting a job on **Jobs**, a job on Home, **View runs** on a System's **Records** tab, or **View runs** on a Job failing or Job overdue Condition opens that job on that System at the top of **Jobs**. It shows the job's status, its last 14 runs newest first with start, outcome, duration and exit status, and when it is next due. After a retry passes, the job reads **Recovered**, and the earlier failure stays in the list with a striped mark. An overdue job shows its deadline and its last success. A link to a job that is gone says so and offers the same job on other Systems.
+
+- **Fleet leads the dashboard from 1024 px** (HMD-403). The landing page shows each count against its whole, then open alerts and warnings with a link to their runs, checks, or Condition, then a row per paired System with six hours of CPU, memory, disk, Services, jobs, and active projects. Agent work, **Latest runs**, and **Disk outlook** follow in their own frames, and each capped list counts what it leaves out and links to all of it. Phones and narrower windows keep the **Home** briefing.
+- **Desktop navigation follows Fleet, Services, Jobs, Agents, Maintenance, and Activity** (HMD-403). **Jobs** has its own place in the top bar, and the Services and Jobs sub-tabs are gone. Below 1024 px the bottom tabs carry navigation, with **Jobs** under **More**. A `/systems` bookmark opens the landing page and keeps `?unpaired`.
+
+- **Choose System, Light, or Dark under More** (HMD-404). The dashboard now follows the device's light or dark setting by default. **Appearance** in **More** keeps **Light** or **Dark** in this browser, and the choice applies before the first frame, on reload, and after **Update**. From 1024 px, **More** is a button with three dots at the end of the top bar. It opens **Appearance**, the running dashboard version with **Reload** or **Update**, and pages such as **Hub status** and **Doctor**. Below 1024 px the **More** tab holds the same groups under **Jobs**, **Maintenance**, and **Jump to**. A browser that blocks storage follows the device, and a choice made there lasts for the open page only.
+
+- **Agents combines running work, spend, model comparison and Sessions** (HMD-408). While a Session runs, a strip shows it with its lifetime cost and its requests per five minutes over the last hour. Bins before the Session began stay empty. **List-price cost** opens on **Spend over time**, with the chart beside one row per project, System, model or Harness. Rows past the fifth add up in one row, so the list matches the period's total. **Compare models** puts each model's bars on one scale. A row's selection narrows only the Sessions list and stays in the address, with the view, sort and page, so Back from a Session restores them. **Cost by role** keeps the review seats behind **Review by seat**. The Sessions list keeps running Sessions first, offers **Latest start** and **Cost** at every width, and shows each Session's last request.
+
+- **Project and Session pages keep the Agents period and selection** (HMD-409). A project opened from Agents keeps the Agents period, breakdown, selection and sort, and its **Agents** link returns to them. A Session opened from Agents or a project shows its lifetime cost and, below it, its share of that period, which matches the Agents row for a Session that crosses the period's start. Its title links back to Agents and the project on the same period. Selecting a request in **Trace** selects it in **Timeline** and **Cost** too. **Cost** marks it on the running cost, and a reload keeps it. **Timeline**, **Cost** and **Trace** use the compact view selector. A Session amount with no priced request reads **No list price**. On a phone, a project's Session shows its last request, dated when it falls on another day than the start. The Session header dates its end the same way. The Session chart and the role split share one hatch for an unknown review seat.
+
+- **Fleet compares every System's CPU and agent Sessions over six hours** (HMD-405). **Trends** beside **Systems** keeps the same Systems, counts, and exceptions, and draws each System's CPU over its Session bars on one shared axis. Hatching marks missing Reports, and a moon marks only the sleep since a System was last heard from. A pinned moment runs across every lane, lists the Sessions running then, and links to the nearby changes in Activity. The view and pin stay in the address, so Back and a refresh keep them.
+- **Home's System tiles show the same six hours of CPU as Fleet** (HMD-405). The phone tile's trace moved from 24 hours to six, so every CPU trace on the landing page covers one window.
+
+- **A System's CPU and memory share one chart, and its Harnesses each get a lane** (HMD-406). CPU busy, with its low–high band, and memory used overlay on one 0–100% scale with each resource's own limit, and the reading beside them keeps memory in GiB. **Separate** restores a chart each. Harness processes start in a labelled lane per Harness on one scale in cores, and **Overlay** draws them together with a dash pattern per Harness. Each group keeps its own choice in the address. Dragging across the charts moves every reading, the arrow keys step a bucket, and **Inspect** names the sample time. Hatching marks missing Reports and only the time since a sleeping System was last heard from counts as sleep, on the wide page and on the phone's Vitals and Sessions tabs.
+
+- **Activity keeps its range, filters and pin through Service and Condition pages** (HMD-407). A Condition or Service opened from Activity leads back to the same view, and a refresh or shared link keeps it. A stop opens its Service with that stop's Vitals window. Each line's time, subject and System are separate targets, and the time's accessible name includes its day. The pinned card dates an alert or sample on another day than the pin.
+- **Activity lanes break where Reports are missing** (HMD-407). Hatching marks missing Reports, and only the sleep since a System was last heard from is shaded with a moon. Tick rules run across every lane, and each lane names its window.
+- **Activity filters are removable and the System selector is labeled** (HMD-407). Each applied kind or System filter has its own remove button, two add **Clear all**, and a System with nothing to show keeps its zero count.
+- **Condition pages show what became of their alerts** (HMD-407). **Delivery** lists the pushes and recoveries that span the occurrence, an active silence, and failed Hub delivery with a link to Hub status. The reading no longer outweighs the title, and section headings are 16 px.
+- **Service availability labels the summary and the daily history separately** (HMD-407). The percentage and stop counts cover up to 90 days. The daily strip shows 30 days on a phone and 90 on wider screens.
+
+- **The header no longer calls the fleet all clear** (HMD-410). With no alert or warning open, it says **No alerts or warnings**, so it never disagrees with Home when a Service is unknown. Home's verdict says whether the fleet is healthy.
+- **Maintenance names each System and shows versions as literals** (HMD-410). Each card's System is a link, and up-to-date cards are no longer faded. Installed and available versions appear in monospace, with the available one labeled **Update**. A Service update links to its Service page. **Security update** and **Reboot pending** are neutral facts, and a failed package check says how long ago it failed.
+- **A Service page shows the same evidence at every width and keeps the Services filters** (HMD-410). A phone shows the same checks, record, versions and failed upstream check as the wide side panel. **‹ Services** returns to the filters the Service was opened from.
+- **Hub status states each part in words, and Doctor returns to the selected measurement** (HMD-410). Each Hub part reads **Current**, **Needs a look**, or **Unknown** beside its mark, and the phone's **‹ More** is a 44 px target. **‹ All measurements** returns focus to the measurement's row in the same range. On a phone, Hub status now marks the **More** tab.
+
+- **A failed refresh keeps the page you are reading** (HMD-411). When the dashboard can’t reach its server, the page keeps its readings, header counts, navigation and open panels. A line above it says **Couldn’t refresh this page**, gives the time of the oldest readings on the page, and offers **Retry**, also when only the header’s counts failed to refresh. The next refresh that succeeds removes the line, and so does a page opened once the server answers again. A **Retry** from the keyboard leaves focus on the page’s title. Another System, range or item opened while the server can’t be read shows **Couldn’t load this page** rather than the previous page’s readings, and so does the landing page when the window crosses 1024 px.
+- **The bridge keeper marks pages with nothing to show** (HMD-411). A new fleet shows **Welcome to Heimdall** with the pairing guide. A fleet with only unpaired history links to that history in **Activity**. While no paired System has reported, **Fleet** and **Home** show **Waiting for the first Report**, with what to check, and each paired System that has not reported shows it on its own page. Failing alert delivery stays in a line beside the drawing, with a link to **Hub status**. An unknown address shows **Page not found** with a way to the overview. A page whose first read fails shows **Couldn’t load this page** with **Try again**, troubleshooting and the error details, inside the usual navigation. A **Try again** from the keyboard leaves focus on the title of the page that replaces it.
+
+- **See what the running Hub applied, and where each value came from** (HMD-375). **Hub settings** under **More** shows delivery, Condition limits from built-in to fleet default to each System, prices, retention and storage, timer passes, and startup values. **Startup** labels name the source: built-in, hub.toml, flag, environment, or unknown for an older Hub. Stored settings show their origin. The `hub_settings` MCP tool answers the same, but lists at most 100 Systems' own limits and counts the rest in `omitted.systems`. Neither shows a database URL, an ntfy topic or token, or a file path.
+
+- **Collectors shows each pairing and whether its Reports arrive** (HMD-373). A new page under **More** groups Systems by what they need next: stale, awaiting their first accepted Report, reporting, likely asleep, or unpaired with history kept. It lists every Pairing code waiting by System and expiry, never the code, and shows a replacement code on the System it replaces. The Hub now records each pairing's first accepted Report, which is unknown for pairings it heard from before this release. Agents can read the same facts with the `collectors` MCP tool.
+
+- **Collectors graphs each Collector's own CPU and resident memory** (HMD-374). Under a selected Collector's facts, **Collector process** charts its process CPU, in percent of all the System's cores, and its resident memory over the System page's ranges. Each lane shows the bucket average, the highest sample, the latest sample, and **No Reports** where none arrived, so it never reads as the whole System's Vitals. Agents can read the same measurements with the `collector_usage` MCP tool.
+
+- **A browser can change what the Hub holds only after you approve it** (HMD-376). `heimdall-hub access approve` prints a one-use approval code, `access devices` lists the approved browsers, and `access revoke` ends one at once. All three work while the Hub and the dashboard are stopped, so losing every device never locks you out. The Hub records who made each change. Reading the dashboard still needs no login. On the dashboard, **Approve** under **More** makes a browser an approved device, and the new **Access** page approves another, renames or revokes one, and lists recent changes in plain words. See [Manage the browsers that can change Hub state](docs/hosting/approve-devices.md).
+- **The dashboard forwards changes to the Hub** (HMD-376). It finds the Hub from `hub.toml`, or from the new `HEIMDALL_HUB_URL`. Set that variable if you also set `HEIMDALL_DATABASE_URL` for the dashboard, or if the Hub takes its address from a flag or a variable.
+
+- **Each agent or provisioner can have its own token, and changes only what you grant it** (HMD-377). A new client can only read. An approved device creates it, sets its grants one by one, replaces its token, or revokes it, and each applies to the client's next change. The Hub records which client asked for a change, including one it refused. `heimdall-hub access clients` lists clients, and `access revoke-client` ends one while the Hub and the dashboard are stopped. On the dashboard, **Clients** under **More › Access** does this. See [Give an agent or provisioner its own identity](docs/integrations/clients.md).
+
+- **Approved browsers and granted clients can silence a System's alerts** (HMD-378). In an approved browser, a System's page has **Silence alerts**, then **Change end** and **Clear silence** while the silence holds. A client you grant only `silence` can make the same changes through the operator API. A coding agent uses the new MCP tools `set_silence` and `clear_silence`, and a provisioner calls the Hub directly. A silence holds alert messages only, so Conditions and health stay as they are, and the next pass after it ends sends what is still true. `heimdall-hub silence` works as before. See [Pause delivery during maintenance](docs/hub/alerts.md#pause-delivery-during-maintenance).
+- **Each silence shows who set it and when** (HMD-378). The System page says it to every browser. The Hub records every silence set or cleared, including from the command line. The `fleet_health` MCP tool gives a silence as `silence`, with its `id`, end, setter, and start. A silence from before this release has an unknown setter.
+
+- **Approved browsers and granted clients can test alert delivery** (HMD-379). In an approved browser, the **Delivery** card of **Hub settings** has **Send test message**. A client you grant only `delivery_test` can send the same test through the operator API. A coding agent uses the new MCP tool `test_delivery`, and a provisioner calls the Hub directly. Each test sends one real, low-priority message through the channel the running Hub uses. The answer says whether ntfy accepted it, refused it, or may have received it, and what to check, without the topic or the token. An accepted message ends the delivery failure on **Hub status**, and a failed test never causes one. See [Test delivery again](docs/hub/alerts.md#test-delivery-again).
+- **`heimdall-hub delivery test` leaves a change record** (HMD-379). Its result reads as before. It now records each test like the other callers, and sends nothing while another test is being sent.
+- **A failed send never logs the ntfy server's full address** (HMD-379). A redirect now logs its status, and a certificate for another host name logs its error without the address, which can hold a credential.
+
+- **Approved browsers and granted clients can issue and withdraw a Pairing code** (HMD-380). On **Collectors**, an approved browser issues a code for a new System or a replacement for a paired one, copies its command, and withdraws a code that waits. The page shows the code once and says when a Collector uses it. A client you grant only `pairing_codes` can do both too. A coding agent uses the new MCP tools `issue_pairing_code` and `withdraw_pairing_code`, and a provisioner calls the Hub directly. The Hub shows a code once and still issues every one itself. A Collector pairs as before, whatever its version. See [Pair a new System with the Hub](docs/collectors/pair.md).
+- **You can withdraw one Pairing code and leave the Collector connected** (HMD-380). `heimdall-hub pair <system> --withdraw` ends the code that waits for a System, and a paired System keeps its token. A late request never ends a newer code or a working token. `heimdall-hub pair` otherwise works as before, and the Hub now records each code issued or withdrawn. The `collectors` MCP tool gives each waiting code's `id`.
+
+- **Approved browsers and granted clients can unpair a System and keep its history** (HMD-381). On **Collectors**, an approved browser unpairs a System after it reads what changes and what stays, and then finds the System with its history on the same page. A client you grant only `unpair` can unpair one too. A coding agent uses the new MCP tool `unpair_system`. Unpairing ends the System's token, its waiting Pairing code, its silence, and its open alert deliveries at once. A late request never ends a newer pairing. The Collector keeps running until you uninstall it on the System, and only `heimdall-hub purge` deletes history. See [Retire a System](docs/hosting/maintenance.md#retire-a-system).
+- **The Hub records each unpairing** (HMD-381). `heimdall-hub unpair` works as before and now leaves a change record. It waits for an alert message that is already being sent, so none about the System follows. The `collectors` MCP tool gives each pairing's `pairingId`.
+
+- **Let a provisioner set Condition limits without overwriting your edits** (HMD-383). A provisioner applies a configuration document with `heimdall-hub settings apply FILE --manager NAME`, the operator API, or the MCP tool `apply_configuration_document`. An initial value is a starting point: once you change the limit, applying the document again leaves your value. The answer says what became of each limit and whether the running Hub uses it. A client needs the new grant `configuration_document`. See [Apply Hub settings](docs/integrations/provision.md#apply-hub-settings).
+- **Lock a limit so that only its provisioner changes it** (HMD-383). A managed value is locked under the provisioner's name. The operator API, `heimdall-hub settings set`, and the MCP tools refuse to change it and name who holds it. A lock covers one limit for the fleet or for one System, so the rest stays editable. `heimdall-hub settings show` and the `hub_settings` MCP tool name each limit's manager.
+- **Release a lock and keep the value** (HMD-383). Use `heimdall-hub settings release`, or the operator API from an approved browser. A provisioner releases a limit by leaving it out of its next document. If that document still manages the limit, it locks it again.
+
+- **Change Condition limits on Hub settings** (HMD-384). An approved browser changes limits for the fleet and for single Systems, several in one step. Disk and clock offset limits are drawn on a scale with the draft beside the limit in use, so a conflict such as an 88% alert over one System's 84% warning shows before you apply it. See [Change a Condition limit](docs/dashboard/change-a-limit.md).
+- **Keep your draft when the Hub refuses a change** (HMD-384). The refusal names the System and both limits and suggests values that work. If somebody else changed the limits first, it says who, when, and what they were.
+- **See who set or locked each limit** (HMD-384). Each value names the device, client, or provisioner behind it. An approved browser can release a provisioner's lock in place. A stored change reads as pending until the running Hub uses it.
+- **Hub settings opens one section at a time from 1024 px** (HMD-384). The navigation beside it opens the others. Existing addresses still work.
+
+### Fixes
+
+- **Session-archive reads look up only the rows they need** (HMD-340). The Session page's tree, the jump index's projects, the latest statistics behind Doctor and the statistics API, and the refresh pass's range expansion no longer read every Session or the whole statistics history, and finding a transcript request's generations no longer scans every generation; each now probes an existing index. At 10,000 Sessions and 10 million requests, the Session page's read drops from about 96 ms to 19 ms, and expanding 500 stale ranges from about 420 ms to 20 ms.
+
+- **Jobs and System history load faster** (HMD-361). On a six-System benchmark with 338,532 job runs, the median Jobs read fell from 1.28 seconds to 34 ms. The dashboard looks up recent Conditions, processes and disk trends more efficiently, and the Hub reads less history when checking whether a job is overdue. Agents querying `insight.sessions` and `insight.vitals_sessions` get faster repository and process lookups.
+
+- **The Hub drops two indexes that wider ones already cover** (HMD-362). `harness_processes_by_cwd` and `projected_requests_by_session` each lead another index on the same table, which now serves their reads. At 10,000 Sessions and 10 million requests, reads return the same results within their usual timing, and inserting requests is about a quarter faster.
+
+- **Heimdall uses the bridge and star in browser tabs and on home screens** (HMD-363). The dashboard icons now match the artwork on dbtlr.com.
+
+- **Agents page role split stays sub-second with large crossing Sessions** (HMD-354). While a crossing Session's stored intervals are current, its role split now classifies only the conversations that made requests in the cut five-minute edge bins (and when stale or unstored, only those in the requested window) instead of scanning every request of the Session, and whole-Session role totals probe per span instead of scanning all Sessions and role totals. On a 10,000-Session / 10M-request benchmark with linked processes and a 2.24M-request crossing Session, the 30-day Agents read dropped from 3.68 s median (3.90 s p90) to 725 ms median (757 ms p90), and Today's role split dropped from 27 ms to 3.7 ms.
+
+- **Services shows a status word beside each mark** (HMD-397). You can distinguish a failed check, a restart and missing evidence without relying on color. Linked process labels are easier to read, and Antigravity has a distinct color from unknown Harnesses.
+
+- **Steadier dashboard while fonts load** (HMD-316). On a 390 px phone screen, a late font could move the Activity time axis up by 128 px. The dashboard now requests Inter earlier and uses a fallback with similar text measurements.
+
+- **Home no longer shifts when Inter loads beside an idle Session** (HMD-399). On a phone, “The latest ended … ago” now starts its own line, so a two-digit age no longer changes how the sentence wraps as the font arrives.
+
+- **Heimdall runs on Loom 0.21** (HMD-414). The Hub, Collector, and dashboard read the same configuration files and take the same commands as on Loom 0.20. Help pages now separate an option's facts with semicolons, as in `(required; env: HEIMDALL_DATABASE_URL; config: database.url)`; the rest of their output is unchanged.
+
+- **System detail shows an overdue job before its first run** (HMD-357). The job's Records row and its Jobs card on the System page now show the warning mark and say "No run recorded yet. Overdue.", matching Home and Jobs. Before, they showed only that no run was recorded.
+
+- **Doctor shows incomplete coverage after a lost refresh observation** (HMD-416). If PostgreSQL is unavailable before the Hub can reserve an observation ID, the Hub remembers the gap through a restart. Keep the [Hub’s local state](docs/hosting/maintenance.md#upgrade-the-binaries) when upgrading.
+
+- **A System tile colors its CPU trace only for a CPU Condition** (HMD-359). On Home and Systems, a failing or overdue job no longer turns the CPU trace red or orange. The trace takes a level's color only for an open High CPU Condition, and its screen-reader label names that level. The tile's mark, status line, and border still show the job.
+
+- **Home no longer calls the fleet healthy while a Service is unknown** (HMD-358). When a Service has no confirmed up check and no alert or warning is open, Home says, for example, "No alerts or warnings, but 1 of 1 Services is unknown." The card's edge is muted instead of green, and the unknown count appears beside Services up. Beside an open alert or warning, the same count joins the supporting line. Unknown raises no Condition. A sleeping System's Services count as up only on last known passing checks that arrived within two hours of Last seen.
+
+- **Recovered restarts no longer count as Services needing attention** (HMD-356). The Services badge counts only down Services, and a recovered Service reads Up on current checks with its restart noted beside it, no longer sorted ahead of other Services. A Service on a sleeping System reads "Last known up" when the checks it last held all passed and arrived within two hours of Last seen. On the Services page and in Home's figures alike, any other Service without current passing checks reads Unknown.
+
+- **Keep your place when filtering the dashboard** (HMD-412). Removing filters on Services and Activity keeps keyboard focus on the remaining filters or returns it to the filter controls. On phones, focused controls scroll above the tab bar. Screen readers announce the day and time of each Activity marker.
+
+- **Forgetting one job no longer hides another job's missed times** (HMD-417). The **Jobs** page and the `system_jobs` MCP tool keep the history of a System's other jobs while the Hub's run history holds any run from that System.
+
+- **Refresh pass windows are exact** (HMD-419). `GET /api/v1/statistics/passes` and `hub_refresh_passes` honor fractional digits in `from` and `to`, so a window never returns a pass that finished just before `from`. `skippedOrdinals` counts only ordinals that no stored pass has, so a pass that finished outside the window, as can happen after a clock step, is not counted as lost.
+
+- **The Hub stops promptly while it applies migrations** (HMD-418). Stopping or restarting the Hub during a migration now asks PostgreSQL to cancel it. Before, the Hub used its whole 10-second shutdown and left the migration running, so the next start waited for its lock. A cancelled migration leaves no partial change, and the next start applies it. If the database does not answer within 3 seconds, the Hub exits anyway and the migration can keep running.
+
+- **The import of a dashboard address leaves out the ntfy topic** (HMD-427). If `dashboard` under `[delivery]` in `hub.toml` holds the topic in its path, the one-time import leaves the topic out and says so. It misses a topic beside an encoded slash (`%2F`), so correct that address in `hub.toml` before you upgrade. Check that the address in alert messages still opens the dashboard.
+
+- **Agents stays fast after a price change** (HMD-428). Only Sessions that used a changed model and were active on or after the first day a changed price applies are recalculated, whether you change a price or the daily fetch does. Until a Session is recalculated, pages show its stored costs at the earlier price instead of pricing its requests again. Before, every price change slowed Agents until every Session was recalculated.
+
+- **Pricing takes the same time however many prices the Hub has** (HMD-429). With about 200 overrides or fetched prices, recalculating a Session took up to nine times longer.
+
 ## v0.18.0 - 2026-11-26
 
 ### Features

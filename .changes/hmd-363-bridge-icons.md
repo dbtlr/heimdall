@@ -1,1 +1,0 @@
-- **Heimdall uses the bridge and star in browser tabs and on home screens** (HMD-363). The dashboard icons now match the artwork on dbtlr.com.

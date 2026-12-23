@@ -1,1 +1,0 @@
-- **Doctor shows incomplete coverage after a lost refresh observation** (HMD-416). If PostgreSQL is unavailable before the Hub can reserve an observation ID, the Hub remembers the gap through a restart. Keep the [Hub’s local state](docs/hosting/maintenance.md#upgrade-the-binaries) when upgrading.

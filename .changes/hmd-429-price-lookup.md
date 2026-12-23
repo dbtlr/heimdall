@@ -1,1 +1,0 @@
-- **Pricing takes the same time however many prices the Hub has** (HMD-429). With about 200 overrides or fetched prices, recalculating a Session took up to nine times longer.

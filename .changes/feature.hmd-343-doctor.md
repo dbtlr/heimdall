@@ -1,1 +1,0 @@
-- **Doctor shows Hub capacity and its history** (HMD-343). Open Doctor from More or the desktop footer to see nightly measurements, warning and alert limits, and when levels changed. Missed checks leave gaps and preserve the last known level.
