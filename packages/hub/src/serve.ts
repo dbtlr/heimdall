@@ -12,7 +12,7 @@ import { openDatabase, STATEMENT_TIMEOUT_MS } from './database.ts';
 import { parseLocalSecrets } from './delivery-config.ts';
 import type { LocalSecrets } from './delivery-config.ts';
 import { deliveryPass } from './delivery-pass.ts';
-import { deliveryArea, openDelivery } from './delivery-settings.ts';
+import { deliveryArea, importNotice, openDelivery } from './delivery-settings.ts';
 import { describeError } from './errors.ts';
 import { evaluateConditions } from './evaluate-conditions.ts';
 import { describeAdded, describeSuspect } from './fetched-prices.ts';
@@ -302,6 +302,10 @@ const serveUntilStopped = async ({
         await log.info(
           'Imported the [delivery] section of hub.toml into the database. The Hub does not read that section again. The topic and token stay in the file until you remove them.',
         );
+        const notice = importNotice(deliverySection);
+        if (notice !== undefined) {
+          await log.warn(notice);
+        }
       }
       if (deliveryLoaded?.startupIgnored === true) {
         await log.warn(

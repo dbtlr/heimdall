@@ -18,9 +18,8 @@ import {
 } from './delivery-test.ts';
 import { describeError } from './errors.ts';
 import {
-  DELIVERY,
   deliveryFor,
-  importedText,
+  deliveryImportedText,
   LOCKED_ADVICE,
   requireStartupValues,
 } from './settings-commands.ts';
@@ -77,7 +76,7 @@ export const deliveryTestAction: ActionHandler<typeof deliveryTest> = async ({
     },
   );
   if (imported) {
-    await out.warn(importedText(DELIVERY));
+    await out.warn(deliveryImportedText(provided.config.delivery));
   }
   if (opened.kind !== 'ready') {
     return out.fatal(clean(noChannel(opened, version)));
@@ -210,7 +209,7 @@ export const deliverySetAction: ActionHandler<typeof deliverySet> = async (conte
           return { delivery, imported: newest.imported, version: newest.version };
         });
   if (asked?.imported === true) {
-    await out.warn(importedText(DELIVERY));
+    await out.warn(deliveryImportedText(provided.config.delivery));
   }
   const typed = async (name: 'token' | 'topic', what: string) => {
     const from = options[`${name}-from`];
@@ -255,7 +254,7 @@ export const deliverySetAction: ActionHandler<typeof deliverySet> = async (conte
   );
   // The import stands even when the change is refused, so it is said first.
   if (imported) {
-    await out.warn(importedText(DELIVERY));
+    await out.warn(deliveryImportedText(provided.config.delivery));
   }
   if (madeKey !== undefined) {
     await out.warn(clean(madeKey));

@@ -211,7 +211,7 @@ The Hub encrypts the topic and the token with AES-256-GCM before it stores them.
 
 The Hub reads `[delivery]` once and imports it at its first start on a version that stores delivery. A command that finds the section first imports it instead. Without the section, the Hub imports delivery as not set up. After that the section has no effect, as for [`[conditions]`](#where-conditions-in-hubtoml-applies). If its values change, the Hub logs a warning without them and shows a notice on **Hub settings**.
 
-`url` becomes the server, and `topic`, `token`, and `dashboard` keep their names. A user name and password in `url` move into the encrypted access token. The Hub refuses to import a `url` with a query. **The secrets stay in `hub.toml` as plain text until you remove the section.**
+`url` becomes the server, without the topic if its path holds one, and `topic`, `token`, and `dashboard` keep their names. A user name and password in `url` move into the encrypted access token. The Hub refuses to import a `url` with a query. If the path of `dashboard` holds the topic, the import leaves the topic out, because every reader of the settings sees that address. The Hub or the command that imports it says so. Check that the address still opens the dashboard. **The secrets stay in `hub.toml` as plain text until you remove the section.**
 
 ### Secrets in local files
 

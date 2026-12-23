@@ -242,6 +242,56 @@ test('settings apply manages the channel, delivery set names the manager, and se
   }
 });
 
+test.each([
+  ['serve', TOPIC],
+  ['settings show', `%${TOPIC.charCodeAt(0).toString(16)}${TOPIC.slice(1)}`],
+])(
+  'an import by %s leaves the topic out of the dashboard address, and says so',
+  async (command, written) => {
+    using ntfy = stubNtfy();
+    const lines = deliverySection(ntfy.server).filter((line) => !line.startsWith('dashboard'));
+    await using hub = await account([...lines, `dashboard = "https://ntfy.example/${written}"`]);
+
+    const { stderr, stdout } = await hub.run(command.split(' '), { whileServing: async () => {} });
+
+    expect(`${stdout}${stderr}`).toContain('The dashboard address held the topic');
+    const stored = await hub.db.sql`SELECT value FROM hub_settings WHERE field = 'dashboard'`;
+    expect(stored).toEqual([{ value: 'https://ntfy.example/' }]);
+    // The section is still the one that was imported.
+    const again = await hub.run(['serve'], { whileServing: async () => {} });
+    expect(again.stderr).not.toContain('has no effect');
+    await hub.run(['settings', 'export']);
+    const said = hub.said.join('\n');
+    expect(said).not.toContain(TOPIC);
+    expect(said).not.toContain(written);
+  },
+);
+
+test('settings show still works once the imported section has lost its secret lines', async () => {
+  using ntfy = stubNtfy();
+  await using hub = await account(deliverySection(ntfy.server));
+  await hub.run(['serve'], { whileServing: async () => {} });
+  await hub.configure(deliverySection(ntfy.server).filter((line) => !line.startsWith('topic')));
+
+  const { code, stdout } = await hub.run(['settings', 'show']);
+
+  expect(code).toBe(0);
+  expect(stdout).toContain('dashboard = https://dashboard.example');
+});
+
+test('settings show imports no [delivery] section when [conditions] is not valid', async () => {
+  using ntfy = stubNtfy();
+  await using hub = await account([
+    ...deliverySection(ntfy.server),
+    '[conditions.disk]',
+    'warning = 5',
+  ]);
+
+  expect((await hub.run(['settings', 'show'])).code).not.toBe(0);
+
+  expect(await hub.db.sql`SELECT field FROM hub_settings`).toEqual([]);
+});
+
 test('a changed [delivery] section has no effect, and serve warns without its values', async () => {
   using ntfy = stubNtfy();
   using elsewhere = stubNtfy();
