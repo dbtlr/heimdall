@@ -1,1 +1,0 @@
-- **The Collector can archive Antigravity CLI Sessions** (HMD-360). Add `harness = "antigravity"` under `[[sessions.sources]]` to see them on the dashboard with their originating System. For a separate profile, set `dir` to the directory containing `brain/`.

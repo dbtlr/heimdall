@@ -1,1 +1,0 @@
-- **Forgetting one job no longer hides another job's missed times** (HMD-417). The **Jobs** page and the `system_jobs` MCP tool keep the history of a System's other jobs while the Hub's run history holds any run from that System.

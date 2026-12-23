@@ -1,1 +1,0 @@
-- **Heimdall runs on Loom 0.21** (HMD-414). The Hub, Collector, and dashboard read the same configuration files and take the same commands as on Loom 0.20. Help pages now separate an option's facts with semicolons, as in `(required; env: HEIMDALL_DATABASE_URL; config: database.url)`; the rest of their output is unchanged.

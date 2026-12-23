@@ -1,1 +1,0 @@
-- **Agents can read Hub capacity statistics over HTTP** (HMD-344). `GET /api/v1/statistics` on the dashboard returns each statistic's latest reading and level, `/api/v1/statistics/daily` returns the stored daily history a page at a time, and `/api/v1/statistics/passes` returns the refresh passes the Hub keeps for 14 days. The answers hold aggregates only.
