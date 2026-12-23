@@ -28,15 +28,25 @@ test('concurrent migrations apply each version once', async () => {
   expect([...first, ...second].toSorted((a, b) => a - b)).toEqual(MIGRATIONS.map((m) => m.version));
 });
 
-test('a write to the fetched price table marks every Session total for recalculation', async () => {
+test('a write to the fetched price table marks its models from their first day, and one that changes nothing marks none', async () => {
   await using db = await migratedDatabase();
   await db.sql`DELETE FROM stale_ranges`;
   await db.sql`
     INSERT INTO fetched_model_prices (model, valid_from, input_per_mtok, output_per_mtok, context_window)
     VALUES ('m', '2026-01-01T00:00:00Z', 1, 2, 1000), ('n', '2026-01-01T00:00:00Z', 1, 2, 1000)
   `;
-  expect(await db.sql`SELECT totals, stretches FROM stale_ranges`).toEqual([
-    { stretches: false, totals: true },
+  await db.sql`DELETE FROM fetched_model_prices WHERE model = 'absent'`;
+  expect(
+    await db.sql`SELECT models, repriced, since, stretches, totals, until FROM stale_ranges`,
+  ).toEqual([
+    {
+      models: ['m', 'n'],
+      repriced: true,
+      since: new Date('2026-01-01T00:00:00Z'),
+      stretches: false,
+      totals: false,
+      until: null,
+    },
   ]);
 });
 

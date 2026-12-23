@@ -5023,6 +5023,281 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 75,
   },
+  {
+    // A price change recalculates only the Sessions it can affect, and no read
+    // waits for that (HMD-428). A write to a price table marks the models it
+    // changed, from the first day a changed price applies. The next expansion
+    // turns that into the Sessions whose stored totals name one of the models. A
+    // Session whose totals are stale is marked too, since its stored models can be
+    // out of date. Such a mark is `repriced` without `totals`: the stored totals
+    // are right but for the earlier price, so session_totals_current holds and
+    // reads keep using them, where they would otherwise price the whole archive
+    // request by request. The refresh recalculates either mark. TRUNCATE names no
+    // rows, so it marks every Session.
+    //
+    // Pricing a request takes the same time however many prices there are
+    // (HMD-429). insight.requests works out a request's model once and not once
+    // for every price, and the price tables spread their few rows over enough
+    // pages that the planner finds the index cheaper than a scan once a table
+    // holds more than a few dozen prices. CLUSTER rewrites the rows that are
+    // there, and fires no trigger.
+    sql: `
+      ALTER TABLE stale_ranges ADD COLUMN models text[];
+
+      CREATE OR REPLACE FUNCTION mark_priced_sessions_stale() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        IF TG_OP = 'TRUNCATE' THEN
+          INSERT INTO stale_ranges (stretches, totals, repriced) VALUES (false, false, true);
+        END IF;
+        IF TG_OP IN ('DELETE', 'UPDATE') THEN
+          INSERT INTO stale_ranges (since, stretches, totals, repriced, models)
+          SELECT min(valid_from), false, false, true, array_agg(DISTINCT model ORDER BY model)
+          FROM before_change HAVING count(*) > 0;
+        END IF;
+        IF TG_OP IN ('INSERT', 'UPDATE') THEN
+          INSERT INTO stale_ranges (since, stretches, totals, repriced, models)
+          SELECT min(valid_from), false, false, true, array_agg(DISTINCT model ORDER BY model)
+          FROM after_change HAVING count(*) > 0;
+        END IF;
+        RETURN NULL;
+      END
+      $$;
+      DROP TRIGGER mark_stale_on_price_change ON model_prices;
+      DROP TRIGGER mark_stale_on_fetched_price_change ON fetched_model_prices;
+      CREATE TRIGGER mark_stale_on_price_insert AFTER INSERT ON model_prices
+        REFERENCING NEW TABLE AS after_change
+        FOR EACH STATEMENT EXECUTE FUNCTION mark_priced_sessions_stale();
+      CREATE TRIGGER mark_stale_on_price_update AFTER UPDATE ON model_prices
+        REFERENCING OLD TABLE AS before_change NEW TABLE AS after_change
+        FOR EACH STATEMENT EXECUTE FUNCTION mark_priced_sessions_stale();
+      CREATE TRIGGER mark_stale_on_price_delete AFTER DELETE ON model_prices
+        REFERENCING OLD TABLE AS before_change
+        FOR EACH STATEMENT EXECUTE FUNCTION mark_priced_sessions_stale();
+      CREATE TRIGGER mark_stale_on_price_truncate AFTER TRUNCATE ON model_prices
+        FOR EACH STATEMENT EXECUTE FUNCTION mark_priced_sessions_stale();
+      CREATE TRIGGER mark_stale_on_fetched_price_insert AFTER INSERT ON fetched_model_prices
+        REFERENCING NEW TABLE AS after_change
+        FOR EACH STATEMENT EXECUTE FUNCTION mark_priced_sessions_stale();
+      CREATE TRIGGER mark_stale_on_fetched_price_update AFTER UPDATE ON fetched_model_prices
+        REFERENCING OLD TABLE AS before_change NEW TABLE AS after_change
+        FOR EACH STATEMENT EXECUTE FUNCTION mark_priced_sessions_stale();
+      CREATE TRIGGER mark_stale_on_fetched_price_delete AFTER DELETE ON fetched_model_prices
+        REFERENCING OLD TABLE AS before_change
+        FOR EACH STATEMENT EXECUTE FUNCTION mark_priced_sessions_stale();
+      CREATE TRIGGER mark_stale_on_fetched_price_truncate AFTER TRUNCATE ON fetched_model_prices
+        FOR EACH STATEMENT EXECUTE FUNCTION mark_priced_sessions_stale();
+
+      CREATE OR REPLACE FUNCTION expand_stale_ranges() RETURNS void
+      LANGUAGE sql AS $$
+        WITH ranges AS (
+          DELETE FROM stale_ranges RETURNING *
+        ), covered AS (
+          SELECT s.harness, s.system, s.source, s.session_id,
+                 bool_or(s.stretches) AS stretches, bool_or(s.totals) AS totals,
+                 bool_or(s.repriced) AS repriced
+          FROM ranges r
+          CROSS JOIN LATERAL (
+            SELECT x.harness, x.system, x.source, x.session_id, r.stretches, r.totals, r.repriced, r.models
+            FROM projected_sessions x
+            WHERE (r.since IS NOT NULL OR r.until IS NOT NULL)
+              AND (r.since IS NULL OR r.until IS NULL OR r.since <= r.until + interval '20 minutes')
+              AND x.first_request_at IS NOT NULL
+              AND tstzrange(x.first_request_at, x.last_request_at, '[]')
+                  && tstzrange(r.since - interval '10 minutes', r.until + interval '10 minutes', '[]')
+              AND (r.system IS NULL OR x.system = r.system)
+              AND (r.harness IS NULL OR x.harness = r.harness)
+            UNION ALL
+            SELECT x.harness, x.system, x.source, x.session_id, r.stretches, r.totals, r.repriced, r.models
+            FROM projected_sessions x
+            WHERE NOT ((r.since IS NOT NULL OR r.until IS NOT NULL)
+                       AND (r.since IS NULL OR r.until IS NULL
+                            OR r.since <= r.until + interval '20 minutes'))
+              AND (r.system IS NULL OR x.system = r.system)
+              AND (r.harness IS NULL OR x.harness = r.harness)
+              AND (r.since IS NULL OR x.last_request_at >= r.since - interval '10 minutes')
+              AND (r.until IS NULL OR x.first_request_at <= r.until + interval '10 minutes')
+          ) s
+          WHERE s.models IS NULL
+             OR EXISTS (
+               SELECT 1 FROM stored_session_model_totals m
+               WHERE (m.harness, m.system, m.source, m.session_id)
+                   = (s.harness, s.system, s.source, s.session_id)
+                 AND regexp_replace(m.model, '-[0-9]{8}$', '') = ANY (s.models)
+             )
+             OR EXISTS (
+               SELECT 1 FROM stale_sessions w
+               WHERE (w.harness, w.system, w.source, w.session_id)
+                   = (s.harness, s.system, s.source, s.session_id) AND w.totals
+             )
+          GROUP BY s.harness, s.system, s.source, s.session_id
+        )
+        INSERT INTO stale_sessions (harness, system, source, session_id, stretches, totals, repriced)
+        SELECT harness, system, source, session_id, stretches, totals, repriced FROM covered
+        ON CONFLICT (harness, system, source, session_id) DO UPDATE
+        SET stretches = stale_sessions.stretches OR excluded.stretches,
+            totals = stale_sessions.totals OR excluded.totals,
+            repriced = stale_sessions.repriced OR excluded.repriced,
+            attempts = 0
+        WHERE (excluded.stretches AND NOT stale_sessions.stretches)
+           OR (excluded.totals AND NOT stale_sessions.totals)
+           OR (excluded.repriced AND NOT stale_sessions.repriced)
+           OR stale_sessions.attempts > 0
+      $$;
+
+      CREATE OR REPLACE FUNCTION refresh_stale_session(
+        key_harness text, key_system text, key_source text, key_session_id text
+      ) RETURNS boolean
+      LANGUAGE plpgsql AS $$
+      DECLARE
+        stale record;
+        key bigint;
+      BEGIN
+        SELECT x.stretches, x.totals OR x.repriced AS totals INTO stale FROM stale_sessions x
+        WHERE (x.harness, x.system, x.source, x.session_id)
+            = (key_harness, key_system, key_source, key_session_id)
+        FOR UPDATE SKIP LOCKED;
+        IF NOT FOUND THEN
+          RETURN false;
+        END IF;
+        DELETE FROM stale_sessions x
+        WHERE (x.harness, x.system, x.source, x.session_id)
+            = (key_harness, key_system, key_source, key_session_id);
+        SELECT k.id INTO key FROM session_keys k
+        WHERE (k.harness, k.system, k.source, k.session_id)
+            = (key_harness, key_system, key_source, key_session_id);
+        IF key IS NULL THEN
+          -- A Session with nothing to store, such as one a transcript delete
+          -- left no generation, gets no key.
+          IF NOT EXISTS (
+            SELECT 1 FROM computed_session_totals c
+            WHERE (c.harness, c.system, c.source, c.session_id)
+                = (key_harness, key_system, key_source, key_session_id)
+          ) THEN
+            RETURN true;
+          END IF;
+          key := session_key(key_harness, key_system, key_source, key_session_id);
+        END IF;
+
+        IF stale.stretches THEN
+          DELETE FROM stored_session_stretches s WHERE s.session_key = key;
+          INSERT INTO stored_session_stretches
+          SELECT c.harness, c.system, c.source, c.session_id, c.started_at, c.ended_at,
+                 c.requests, c.link, c.process_id, c.pid, c.candidates, key
+          FROM computed_session_stretches c
+          WHERE (c.harness, c.system, c.source, c.session_id)
+              = (key_harness, key_system, key_source, key_session_id);
+        END IF;
+        IF stale.totals THEN
+          DELETE FROM stored_session_totals s WHERE s.session_key = key;
+          INSERT INTO stored_session_totals
+          SELECT c.harness, c.system, c.source, c.session_id, c.requests, c.input_tokens,
+                 c.output_tokens, c.reasoning_tokens, c.cache_read_tokens, c.cache_write_tokens,
+                 c.cache_write_5m_tokens, c.cache_write_1h_tokens, c.cost_usd, c.priced_cost_usd,
+                 c.unpriced_requests, key
+          FROM computed_session_totals c
+          WHERE (c.harness, c.system, c.source, c.session_id)
+              = (key_harness, key_system, key_source, key_session_id);
+          DELETE FROM stored_session_model_totals s WHERE s.session_key = key;
+          INSERT INTO stored_session_model_totals
+          SELECT c.harness, c.system, c.source, c.session_id, c.model, c.requests,
+                 c.priced_cost_usd, c.unpriced_requests, key
+          FROM computed_session_model_totals c
+          WHERE (c.harness, c.system, c.source, c.session_id)
+              = (key_harness, key_system, key_source, key_session_id);
+          -- Each statement reads its own snapshot, so a parser switch between
+          -- the two can give a split to a Session the totals left out.
+          INSERT INTO stored_session_role_totals
+          SELECT c.*, key
+          FROM stored_session_totals t
+          CROSS JOIN LATERAL computed_session_role_totals(t.harness, t.system, t.source, t.session_id) c
+          WHERE t.session_key = key;
+          INSERT INTO stored_session_request_intervals
+          SELECT t.harness, t.system, t.source, t.session_id, b.*, key
+          FROM stored_session_totals t
+          CROSS JOIN LATERAL computed_session_request_intervals(t.harness, t.system, t.source, t.session_id) b
+          WHERE t.session_key = key;
+          INSERT INTO stored_session_bursts
+          SELECT t.harness, t.system, t.source, t.session_id, r.*, key
+          FROM stored_session_totals t
+          CROSS JOIN LATERAL computed_session_bursts(t.harness, t.system, t.source, t.session_id) r
+          WHERE t.session_key = key;
+          INSERT INTO stored_session_tool_totals
+          SELECT t.harness, t.system, t.source, t.session_id, c.*, key
+          FROM stored_session_totals t
+          CROSS JOIN LATERAL computed_session_tool_totals(t.harness, t.system, t.source, t.session_id) c
+          WHERE t.session_key = key;
+          PERFORM store_session_summary(key);
+        END IF;
+        RETURN true;
+      END
+      $$;
+
+      CREATE OR REPLACE VIEW insight.requests WITH (security_barrier = true) AS
+      SELECT r.harness, r.system, r.source, r.session_id, r.agent_id, r.request_id, r.at, r.model,
+             r.input_tokens, r.output_tokens, r.reasoning_tokens, r.cache_read_tokens,
+             r.cache_write_tokens, r.cache_write_5m_tokens, r.cache_write_1h_tokens,
+             r.input_tokens + r.cache_read_tokens + r.cache_write_tokens AS context_tokens,
+             r.stop_reason, r.skill, g.path, r.generation, r.byte_offset, r.parser_version,
+             CASE WHEN price.model IS NULL THEN NULL ELSE
+               price_tokens(r.input_tokens, price.input_per_mtok)
+               + price_tokens(r.output_tokens, price.output_per_mtok)
+               + price_tokens(r.cache_read_tokens, price.cache_read_per_mtok)
+               + price_tokens(GREATEST(r.cache_write_tokens - COALESCE(r.cache_write_1h_tokens, 0), 0),
+                              price.cache_write_5m_per_mtok)
+               + price_tokens(COALESCE(r.cache_write_1h_tokens, 0), price.cache_write_1h_per_mtok)
+             END AS cost_usd,
+             COALESCE(r.context_window, price.context_window) AS context_window,
+             (r.input_tokens + r.cache_read_tokens + r.cache_write_tokens)::numeric * 100
+               / COALESCE(r.context_window, price.context_window) AS context_fill_percent,
+             CASE WHEN price.model IS NULL THEN NULL ELSE
+               price_tokens(r.input_tokens, price.input_per_mtok)
+             END AS input_cost_usd,
+             CASE WHEN price.model IS NULL THEN NULL ELSE
+               price_tokens(r.output_tokens, price.output_per_mtok)
+             END AS output_cost_usd,
+             CASE WHEN price.model IS NULL THEN NULL ELSE
+               price_tokens(r.cache_read_tokens, price.cache_read_per_mtok)
+             END AS cache_read_cost_usd,
+             CASE WHEN price.model IS NULL THEN NULL ELSE
+               price_tokens(GREATEST(r.cache_write_tokens - COALESCE(r.cache_write_1h_tokens, 0), 0),
+                            price.cache_write_5m_per_mtok)
+               + price_tokens(COALESCE(r.cache_write_1h_tokens, 0), price.cache_write_1h_per_mtok)
+             END AS cache_write_cost_usd
+      FROM projected_requests r
+      JOIN current_parsers c ON c.harness = r.harness AND c.version = r.parser_version
+      JOIN transcript_generations g ON g.id = r.generation
+      LEFT JOIN LATERAL (
+        SELECT p.*
+        FROM (
+          SELECT m.model, m.valid_from, m.input_per_mtok, m.output_per_mtok, m.cache_read_per_mtok,
+                 m.cache_write_5m_per_mtok, m.cache_write_1h_per_mtok, m.context_window,
+                 m.min_prompt_tokens, CASE WHEN m.source = 'configured' THEN 0 ELSE 2 END AS rank
+          FROM model_prices m
+          UNION ALL
+          SELECT f.model, f.valid_from, f.input_per_mtok, f.output_per_mtok, f.cache_read_per_mtok,
+                 f.cache_write_5m_per_mtok, f.cache_write_1h_per_mtok, f.context_window,
+                 f.min_prompt_tokens, 1 AS rank
+          FROM fetched_model_prices f
+        ) p
+        WHERE p.model = (SELECT regexp_replace(r.model, '-[0-9]{8}$', '')) AND p.valid_from <= r.at
+          AND p.min_prompt_tokens <= r.input_tokens + r.cache_read_tokens + r.cache_write_tokens
+        ORDER BY p.min_prompt_tokens DESC, p.rank, p.valid_from DESC
+        LIMIT 1
+      ) price ON true
+      WHERE NOT EXISTS (
+        SELECT 1 FROM rederiving_sessions x
+        WHERE x.harness = r.harness AND x.system = r.system AND x.source = r.source
+          AND x.session_id = r.session_id
+      );
+
+      ALTER TABLE model_prices SET (fillfactor = 10);
+      ALTER TABLE fetched_model_prices SET (fillfactor = 10);
+      CLUSTER model_prices USING model_prices_pkey;
+      CLUSTER fetched_model_prices USING fetched_model_prices_pkey;
+    `,
+    version: 76,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

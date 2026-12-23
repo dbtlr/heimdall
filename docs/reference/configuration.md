@@ -295,7 +295,7 @@ An overrides file that is missing or not valid stops only the start that would i
 
 ### When a price applies
 
-A price change is active once the running Hub has loaded it, at the times in [this table](#when-a-change-applies). Stored Session totals are recalculated afterwards in the background. **Hub settings** and [`model_prices`](http.md#model-prices) report that progress apart from whether the change is active.
+A price change is active once the running Hub has loaded it, at the times in [this table](#when-a-change-applies). Stored Session totals are recalculated afterwards in the background, only for Sessions that used a changed model and were active on or after the first day a changed price applies. A Session that was already waiting for new totals and was active since that day counts too. Until a Session is recalculated, its stored costs keep the earlier price. **Hub settings** and [`model_prices`](http.md#model-prices) report that progress apart from whether the change is active.
 
 The Hub fetches when it starts, about once a day after that, and after each price change, such as a change to another list or a removed override. That fetch starts within seconds, or once a fetch under way ends, at most 30 seconds later. A failed fetch is tried again after an hour. A list that arrives after the source changed is discarded.
 

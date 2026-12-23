@@ -238,7 +238,7 @@ test('Session costs reject unknown zones, arbitrary history, empty names and inc
   expect(mcp.errors).toEqual([]);
 });
 
-test('a repeated local hour has two buckets and a price change can reach them before stored totals', async () => {
+test('a repeated local hour has two buckets, and a price change reaches them and the totals together', async () => {
   await using h = await startHub();
   const { sql } = h.db;
   const late = Date.UTC(2026, 9, 25, 22, 58);
@@ -258,11 +258,11 @@ test('a repeated local hour has two buckets and a price change can reach them be
   const before = await costs(mcp.client, input);
   expect(before.period.from).toBe('2026-10-24T22:00:00.000Z');
   expect(before.buckets).toHaveLength(25);
-  expect(before.buckets.slice(2, 4).map((bucket) => bucket.pricedCostUsd)).toEqual([10, 10]);
+  expect(before.buckets.slice(2, 4).map((bucket) => bucket.pricedCostUsd)).toEqual([1, 1]);
   expect(before.totals.costUsd).toBe(2);
   expect(before.breakdown.rows).toMatchObject([{ costUsd: 2, key: 'claude-code' }]);
   await refreshSessionInsight(sql, { budgetMs: Number.POSITIVE_INFINITY });
   const after = await costs(mcp.client, input);
   expect(after.totals.costUsd).toBe(20);
-  expect(after.buckets).toEqual(before.buckets);
+  expect(after.buckets.slice(2, 4).map((bucket) => bucket.pricedCostUsd)).toEqual([10, 10]);
 });
