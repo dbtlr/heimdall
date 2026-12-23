@@ -267,6 +267,31 @@ test.each([
   },
 );
 
+test('settings show still works once the imported section has lost its secret lines', async () => {
+  using ntfy = stubNtfy();
+  await using hub = await account(deliverySection(ntfy.server));
+  await hub.run(['serve'], { whileServing: async () => {} });
+  await hub.configure(deliverySection(ntfy.server).filter((line) => !line.startsWith('topic')));
+
+  const { code, stdout } = await hub.run(['settings', 'show']);
+
+  expect(code).toBe(0);
+  expect(stdout).toContain('dashboard = https://dashboard.example');
+});
+
+test('settings show imports no [delivery] section when [conditions] is not valid', async () => {
+  using ntfy = stubNtfy();
+  await using hub = await account([
+    ...deliverySection(ntfy.server),
+    '[conditions.disk]',
+    'warning = 5',
+  ]);
+
+  expect((await hub.run(['settings', 'show'])).code).not.toBe(0);
+
+  expect(await hub.db.sql`SELECT field FROM hub_settings`).toEqual([]);
+});
+
 test('a changed [delivery] section has no effect, and serve warns without its values', async () => {
   using ntfy = stubNtfy();
   using elsewhere = stubNtfy();

@@ -190,18 +190,21 @@ export const settingsShowAction: ActionHandler<typeof settingsShow> = async ({
     { out, signal, style },
     async (sql) => {
       const { area, section } = deliveryFor(host.home, provided.config);
+      // First, so an invalid [conditions] section stops the command before it imports
+      // [delivery], which is said only once.
+      const limitsRead = {
+        ...(await readNewestSettings(sql, LIMITS_AREA, {
+          now,
+          section: provided.config.conditions,
+        })),
+        state: await readSettingsVersion(sql, LIMITS_AREA.name),
+      };
       return {
         delivery: {
           ...(await readNewestSettings(sql, area, { now, section })),
           state: await readSettingsVersion(sql, area.name),
         },
-        limits: {
-          ...(await readNewestSettings(sql, LIMITS_AREA, {
-            now,
-            section: provided.config.conditions,
-          })),
-          state: await readSettingsVersion(sql, LIMITS_AREA.name),
-        },
+        limits: limitsRead,
         prices: {
           ...(await readNewestSettings(sql, PRICES_AREA, { now, section: undefined })),
           state: await readSettingsVersion(sql, PRICES_AREA.name),
@@ -209,14 +212,11 @@ export const settingsShowAction: ActionHandler<typeof settingsShow> = async ({
       };
     },
   );
-  for (const { imported, text } of [
-    { imported: limits.imported, text: importedText(LIMITS) },
-    { imported: delivery.imported, text: deliveryImportedText(provided.config.delivery) },
-  ]) {
-    if (imported) {
-      // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
-      await out.warn(text);
-    }
+  if (limits.imported) {
+    await out.warn(importedText(LIMITS));
+  }
+  if (delivery.imported) {
+    await out.warn(deliveryImportedText(provided.config.delivery));
   }
   const lines = [`Condition limits. ${versionText(notImported(LIMITS), limits.state)}`];
   if (limits.state.version > 0) {
