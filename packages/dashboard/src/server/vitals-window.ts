@@ -2,6 +2,7 @@ import type { ConditionLimitSet } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
 import { vitalsBuckets } from '../lib/vitals-window.ts';
+import { hasRawFrom } from './retention.ts';
 import type { VitalsPoint, VitalsWindow } from './vitals-window-types.ts';
 
 type Reading = {
@@ -56,8 +57,8 @@ const readRollups = (sql: SQL, { from, system, to, widthMs }: Read): Promise<Rea
 
 // The System's CPU, memory, and load from `from` to `to`, averaged in buckets
 // wide enough that the window draws a bounded number of points, from raw
-// samples while the window is short and within their retention, else from the
-// 5-minute rollups. `to` is held to `now`. The caller passes the limits the Hub
+// samples while the window is short and the System still has them back to its start,
+// else from the 5-minute rollups. `to` is held to `now`. The caller passes the limits the Hub
 // judges the System by and its platform, which it reads for itself. Read-only.
 export const readVitalsBuckets = async (
   sql: SQL,
@@ -78,7 +79,10 @@ export const readVitalsBuckets = async (
   },
 ): Promise<Omit<VitalsWindow, 'points'> & { rows: Reading[] }> => {
   const end = Math.min(to, now);
-  const { bucketMs, source } = vitalsBuckets({ from, to: end }, now);
+  const { bucketMs, source } = vitalsBuckets(
+    { from, to: end },
+    await hasRawFrom(sql, { from, now, system }),
+  );
   const rows = await (source === 'samples' ? readSamples : readRollups)(sql, {
     from,
     system,

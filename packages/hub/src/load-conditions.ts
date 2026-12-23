@@ -7,7 +7,7 @@ import { recordHistoricalLoad } from './load-history.ts';
 import { feedRules, reasonFor, rulesFor, selectedRule } from './load-windows.ts';
 import type { Kind, Level, Reading } from './load-windows.ts';
 import { CARRIER_MAX_AGE_MS, holdersAt } from './memory-holders.ts';
-import { trackEpisodeSample } from './sampled-history.ts';
+import { replayFrom, trackEpisodeSample } from './sampled-history.ts';
 import { pairedSystems, whenPaired } from './tokens.ts';
 
 const KINDS: Kind[] = ['high_cpu', 'high_memory'];
@@ -163,23 +163,16 @@ const judgeSystem = (sql: SQL, system: string, clock: () => number, limits: Cond
       CARRIER_MAX_AGE_MS,
       ...rules.map((rule) => rule.window.minutes * 60_000),
     );
-    const after =
-      cursor === undefined || cursor.dirty_from !== null
-        ? null
-        : new Date(
-            Math.min(
-              cursor.through.getTime(),
-              cursor.pending_from?.getTime() ?? cursor.through.getTime(),
-            ) -
-              largestWindow -
-              SAMPLE_INTERVAL_MS,
-          );
+    const { from } = replayFrom(cursor, {
+      newest: newest.t,
+      warmUpMs: largestWindow + SAMPLE_INTERVAL_MS,
+    });
     const rows: Reading[] = await tx`
       SELECT t, cpu_busy_percent, memory_total_bytes, memory_used_bytes,
              memory_pressure, collector_platform, uptime_seconds,
              processes->'topByMemory' AS top_by_memory
       FROM vitals_samples
-      WHERE system = ${system} AND (${after}::timestamptz IS NULL OR t >= ${after})
+      WHERE system = ${system} AND t >= ${from}
         AND t <= ${newest.t}
       ORDER BY t
     `;

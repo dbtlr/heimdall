@@ -11,16 +11,12 @@ import type { ChartLine, ChartPoint, PlotView } from './condition-detail.ts';
 import type { Window } from './time.ts';
 
 const MINUTE_MS = 60_000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
 
 // The width of the Hub's rollups.
 export const ROLLUP_MS = 5 * MINUTE_MS;
 
 // The Vitals shown before and after the moment they surround.
 export const AROUND_MS = 30 * MINUTE_MS;
-
-// The Hub keeps raw samples this long; older Vitals are 5-minute rollups.
-export const RAW_RETENTION_MS = 14 * DAY_MS;
 
 // The most averaged points a window draws, however long it is, so its read
 // returns no more rows and its charts draw no more points.
@@ -35,14 +31,14 @@ export const aroundSpan = ({ from, to }: Window, now: number): Window => ({
 
 // How a window's Vitals are read: averaged over `bucketMs`, the narrowest width
 // that draws the window in at most MAX_POINTS points, from raw samples while the
-// window starts within their retention and the width is under a rollup's, else
-// from the 5-minute rollups, averaged wider for a long window.
+// System `hasRaw` ones back to its start and the width is under a rollup's, else from the 5-minute rollups, averaged wider for a
+// long window.
 export const vitalsBuckets = (
   { from, to }: Window,
-  now: number,
+  hasRaw: boolean,
 ): Pick<VitalsWindow, 'bucketMs' | 'source'> => {
   const widthMs = bucketFor(to - from, MAX_POINTS);
-  return from >= now - RAW_RETENTION_MS && widthMs < ROLLUP_MS
+  return hasRaw && widthMs < ROLLUP_MS
     ? { bucketMs: widthMs, source: 'samples' }
     : { bucketMs: Math.max(ROLLUP_MS, widthMs), source: 'rollups' };
 };

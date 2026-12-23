@@ -17,7 +17,7 @@ export type UsageBucket = {
   rssHigh: number;
 };
 
-// The Collector's newest raw sample, which the Hub keeps 14 days.
+// The Collector's newest raw sample, while the Hub keeps it.
 export type UsageSample = { t: number; cpuPercent: number; rssBytes: number };
 
 export type CollectorUsage = {

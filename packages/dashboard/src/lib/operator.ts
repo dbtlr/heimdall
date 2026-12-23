@@ -241,9 +241,17 @@ export const operatorSession = (host: OperatorHost) => {
     return sent;
   };
 
+  // Reads what the Hub works out itself, which needs no credential: its answer, or
+  // undefined when it gave none.
+  const read = async <T>(path: string, answers: z.ZodType<T>): Promise<T | undefined> => {
+    const answer = await answerTo(host, path, { method: 'GET' });
+    return answer?.response.ok === true ? answers.safeParse(answer.body).data : undefined;
+  };
+
   return {
     access: () => access,
     ask,
+    read,
     send,
     subscribe: (listener: () => void) => {
       listeners.add(listener);

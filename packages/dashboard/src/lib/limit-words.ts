@@ -141,6 +141,10 @@ export const refusalHeadline = (problems: readonly LimitProblem[], config: Limit
   if (first === undefined) {
     return 'The limits would not hold together.';
   }
+  if (first.kind === 'window' && isKnownField(first.limit)) {
+    const { leastDays, limit, minutes, system } = first;
+    return `${capitalized(limitName(system, limit))} of ${limitText(limit, minutes)} needs raw Vitals kept for ${String(leastDays)} days or more.`;
+  }
   if (!isGap(first)) {
     return first.kind === 'value' && isKnownField(first.field)
       ? `${capitalized(limitName(first.system, first.field))} is not a value the Hub takes.`
@@ -182,7 +186,9 @@ export const refusalExplanation = (
   const kept = 'Nothing in this change took effect, and your draft is kept.';
   const first = problems.find((each) => isGap(each));
   if (first === undefined) {
-    return kept;
+    return problems.some((each) => each.kind === 'window')
+      ? `The Hub judges a window from raw Vitals, which must stay a day longer. ${kept} Shorten the window, or first keep raw Vitals for longer under Retention and storage.`
+      : kept;
   }
   const fixes = [first.lower, first.upper].flatMap(({ field }) => {
     const system = holderOf(config, first.system, field);
@@ -226,6 +232,15 @@ export const refusalMarks = (
     if (problem.kind === 'value') {
       if (isKnownField(problem.field)) {
         mark(problem.system, problem.field, fieldSpec(problem.field).spec.range);
+      }
+    } else if (problem.kind === 'window') {
+      if (isKnownField(problem.limit)) {
+        const holder = holderOf(config, problem.system, problem.limit);
+        mark(
+          isShown(holder) ? holder : problem.system,
+          problem.limit,
+          `Needs raw Vitals kept for ${String(problem.leastDays)} days`,
+        );
       }
     } else if (isGap(problem)) {
       const { gap, lower, system, upper } = problem;

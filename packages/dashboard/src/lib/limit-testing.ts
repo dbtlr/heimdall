@@ -191,7 +191,16 @@ export const pageOf = (
       rawVitalsDays: { source: 'builtin', value: 14 },
       rollupDays: { source: 'builtin', value: 365 },
       serviceStopDays: { source: 'builtin', value: 90 },
+      stored: [],
       transcriptBytes: 1,
+      version: {
+        activeSince: null,
+        activeVersion: 1,
+        problem: null,
+        startupIgnored: false,
+        state: 'active',
+        storedVersion: 1,
+      },
     },
     startup: {
       configFile: { valuesRead: false },
@@ -207,6 +216,7 @@ export const pageOf = (
     cleared,
     paired,
     prices: NO_PRICES,
+    reach: undefined,
     read,
     systems: [...new Set([...paired, ...names])].toSorted(),
   };

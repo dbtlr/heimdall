@@ -90,8 +90,8 @@ function Heading({ children }: { children: ReactNode }) {
 // The panel that inspects one bucket of a long range: its CPU, memory, and
 // load averages with their lows and highs from the 5-minute rollups in it, a
 // reboot in it, its agent cost and Sessions, the Harness processes that ran
-// then, and the Conditions open then. Past the 14 days raw samples are kept,
-// it says the top processes and memory holders are gone with them.
+// then, and the Conditions open then. Where the raw samples are pruned, it
+// says the top processes and memory holders are gone with them.
 export function BucketInspector({
   bucket,
   failed,
@@ -233,7 +233,7 @@ export function BucketInspector({
             <p className="mt-3.5 text-xs text-muted-foreground">
               Top CPU processes and memory holders{' '}
               <span className="inline-block rounded-sm border border-dashed border-status-serious px-1 whitespace-nowrap text-status-serious">
-                not kept past 14 d
+                no longer kept
               </span>
             </p>
           )}

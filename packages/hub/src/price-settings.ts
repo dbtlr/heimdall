@@ -22,12 +22,12 @@ import type { StartInputs } from './applied-settings.ts';
 import { SERVE_INPUTS } from './configuration.ts';
 import type { ServeInput } from './configuration.ts';
 import type { DocumentParts } from './document-plan.ts';
+import { InvalidSettingsError } from './invalid-settings.ts';
 import { LITELLM_PRICE_LIST, parsePriceSource } from './price-list.ts';
 import type { PriceSource } from './price-list.ts';
 import { loadPriceOverrides, writePrices } from './price-table.ts';
 import { BUNDLED_PRICES } from './prices.ts';
 import type { PriceEntry } from './prices.ts';
-import { InvalidSettingsError } from './stored-settings.ts';
 import type { SettingEdit, SettingsArea, StoredSetting } from './stored-settings.ts';
 
 // Prices as Hub settings, all of them for the fleet: the price source, and each

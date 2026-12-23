@@ -1,4 +1,5 @@
 import {
+  BUILTIN_RETENTION,
   ConditionLimitSetSchema,
   HUB_SETTINGS_MAX_SYSTEMS,
   LimitFieldSchema,
@@ -13,6 +14,7 @@ import type {
   HubSettingsQuery,
   HubSettingsRead,
   HubSettingsSystemLimits,
+  RetentionField,
   SettingSourceRead,
   StoredDelivery,
   StoredLimit,
@@ -31,6 +33,8 @@ import {
   readRuntime,
 } from './hub-status.ts';
 import { priceSourceOf, readApplied, readRunningPrices, readStoredPrices } from './prices.ts';
+import { readRetention } from './retention.ts';
+import type { Retention } from './retention.ts';
 import { iso, provenance, versionOf } from './setting-rows.ts';
 import type { StoredRow } from './setting-rows.ts';
 import { readSnapshot } from './snapshot.ts';
@@ -94,6 +98,17 @@ const builtin = <T>(applied: HubApplied | undefined, pick: (a: HubApplied) => T)
   applied === undefined
     ? { source: 'unknown' as const, value: null }
     : { source: 'builtin' as const, value: pick(applied) };
+
+// The window the running Hub uses, or unknown when it recorded none. One that is as it
+// is stored came from there; a cleared or absent one is built in.
+const windowOf = ({ active, stored }: Retention, name: RetentionField) => {
+  if (active === undefined) {
+    return { source: 'unknown' as const, value: null };
+  }
+  const isStored = stored.some(({ field, value }) => field === name && value === active[name]);
+  const isBuiltin = !isStored && active[name] === BUILTIN_RETENTION[name];
+  return { source: isBuiltin ? ('builtin' as const) : ('stored' as const), value: active[name] };
+};
 
 // The newest stored version of the Condition limits and every value it holds,
 // by System, with the fleet default under ''. A cleared value is none. The same for
@@ -246,6 +261,7 @@ export const readHubSettings = async (
     const delivery = await readDelivery(tx, now);
     const models = await readPriceModels(tx);
     const oldest = await readOldestKept(tx);
+    const retention = await readRetention(tx);
     const [sizes]: { database: string; transcripts: string }[] = await tx`
       SELECT pg_database_size(current_database())::text AS database,
         coalesce(pg_total_relation_size(to_regclass('transcript_chunks')), 0)::text AS transcripts`;
@@ -405,10 +421,12 @@ export const readHubSettings = async (
         jobRunDays: builtin(applied, (a) => a.retention.jobRunDays),
         oldestRollupAt: iso(oldest.rollup),
         oldestSampleAt: iso(oldest.raw),
-        rawVitalsDays: builtin(applied, (a) => a.retention.rawVitalsDays),
-        rollupDays: builtin(applied, (a) => a.retention.rollupDays),
+        rawVitalsDays: windowOf(retention, 'rawVitalsDays'),
+        rollupDays: windowOf(retention, 'rollupDays'),
         serviceStopDays: builtin(applied, (a) => a.retention.serviceStopDays),
+        stored: retention.stored,
         transcriptBytes: Number(sizes?.transcripts ?? 0),
+        version: versionOf(retention.version, retention.running),
       },
       startup: {
         configFile: { valuesRead: applied?.configFile.valuesRead ?? null },

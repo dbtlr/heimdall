@@ -2,6 +2,7 @@ import {
   ChangeConditionLimitsInputSchema,
   ChangeDeliverySettingsInputSchema,
   ChangePricesInputSchema,
+  ChangeRetentionInputSchema,
   ClientGrantSchema,
   ConfigurationDocumentSchema,
   IssuePairingCodeInputSchema,
@@ -9,6 +10,7 @@ import {
   OPERATOR_ID,
   OPERATOR_PATH,
   ReleaseSettingInputSchema,
+  RetentionPreviewQuerySchema,
 } from '@heimdall/schema';
 import type {
   AreaState,
@@ -18,6 +20,7 @@ import type {
   OperatorErrorCode,
   OperatorSelf,
   PairingCodeIssued,
+  RetentionWindows,
 } from '@heimdall/schema';
 import { readCapped } from '@heimdall/service';
 import type { SQL } from 'bun';
@@ -62,11 +65,19 @@ import { endPairing, issueCode, showCode, withdrawCode } from './pairing.ts';
 import { documentPrices, priceEdits } from './price-settings.ts';
 import type { PriceSettings } from './price-settings.ts';
 import { bearerToken, parseJson } from './request.ts';
+import { previewRetention } from './retention-preview.ts';
+import { documentRetention, retentionEdits } from './retention-settings.ts';
 import { SecretKeyError } from './secret-box.ts';
 import { clearSilence, lockDelivery, setSilence } from './silences.ts';
 import type { SetSilence } from './silences.ts';
 import { applyDocument, changeSettings, releaseSetting } from './stored-settings.ts';
-import type { DocumentChange, RunningSettingsOf, SettingsChange } from './stored-settings.ts';
+import type {
+  DocumentChange,
+  RunningSettingsOf,
+  SettingsChange,
+  Shortening,
+  Withheld,
+} from './stored-settings.ts';
 
 // The operator API: who may change Hub state, decided here alone
 // (docs/reference/http.md#operator-api).
@@ -86,6 +97,7 @@ const STATUS: Record<OperatorErrorCode, number> = {
   locked: 409,
   name_taken: 409,
   not_found: 404,
+  review_required: 409,
   stale_version: 409,
   too_many_failed_codes: 429,
   unauthorized: 401,
@@ -208,6 +220,7 @@ export type RunningAreas = {
   delivery: RunningSettingsOf<DeliverySettings>;
   limits: RunningSettingsOf<ConditionLimits>;
   prices: RunningSettingsOf<PriceSettings>;
+  retention: RunningSettingsOf<RetentionWindows>;
 };
 
 type Run = (
@@ -282,11 +295,40 @@ const settingsRefusal = (
       const { locked, reason } = result;
       return refused({ code: 'locked', error: reason, fields: { locked } });
     }
+    case 'withheld': {
+      return refused({ code: result.code, error: result.reason });
+    }
     default: {
       const { problems, reason } = result;
       return refused({ code: 'invalid_settings', error: reason, fields: { problems } });
     }
   }
+};
+
+// How long a preview of a deletion stands for what its reader confirms.
+const REVIEW_MS = 10 * 60_000;
+
+const NO_SHORTENING: Withheld = {
+  code: 'forbidden',
+  reason: 'This client cannot shorten a retention window, so nothing changed.',
+};
+const REVIEW_FIRST: Withheld = {
+  code: 'review_required',
+  reason:
+    'This change deletes history, and its preview is missing, too old, or later than the Hub’s clock. Review what goes, then confirm.',
+};
+
+// Whether `actor` may shorten a retention window: an approved device that reviewed at
+// `reviewedAt` what goes. No client has a grant for it yet.
+const shorteningOf = (
+  { kind }: OperatorCaller,
+  { now, reviewedAt }: { now: number; reviewedAt?: string | undefined },
+): Shortening => {
+  if (kind !== 'device') {
+    return NO_SHORTENING;
+  }
+  const age = reviewedAt === undefined ? Number.NaN : now - Date.parse(reviewedAt);
+  return age >= 0 && age <= REVIEW_MS ? 'allowed' : REVIEW_FIRST;
 };
 
 // Has the running Hub take up the stored `version` of an area, and answers
@@ -644,6 +686,33 @@ const OPERATIONS: readonly Operation[] = [
     ),
   },
   {
+    grant: 'retention',
+    lock: limitRowWaits,
+    method: 'PUT',
+    name: 'change_retention',
+    path: /^\/retention$/u,
+    read: taking(
+      ChangeRetentionInputSchema,
+      ({ edits, reviewedAt, version: readVersion }) =>
+        async (tx, { actor, now, retention }) => {
+          const result = await changeSettings(tx, retention.area, {
+            actor,
+            edits: retentionEdits(edits),
+            now,
+            operation: 'change_retention',
+            readVersion,
+            section: retention.section,
+            shortening: shorteningOf(actor, { now, reviewedAt }),
+          });
+          return result.kind === 'stored'
+            ? activating(result.change, async () => ({
+                retention: await activate(retention, result.version),
+              }))
+            : settingsRefusal(result);
+        },
+    ),
+  },
+  {
     grant: CLIENTS_ONLY,
     // Any document: whether it changes delivery is known only once it is planned, and
     // this lock comes first.
@@ -654,7 +723,7 @@ const OPERATIONS: readonly Operation[] = [
     read: taking(
       ConfigurationDocumentSchema,
       (document) =>
-        async (tx, { actor, delivery, limits, now, prices }) => {
+        async (tx, { actor, delivery, limits, now, prices, retention }) => {
           const manager = actor.name;
           const result = await applyDocument(
             tx,
@@ -666,6 +735,12 @@ const OPERATIONS: readonly Operation[] = [
                 section: delivery.section,
               },
               { ...documentPrices(document), area: prices.area, section: prices.section },
+              {
+                area: retention.area,
+                document: documentRetention(document),
+                section: retention.section,
+                shortening: shorteningOf(actor, { now }),
+              },
             ],
             { actor, manager, now },
           );
@@ -681,6 +756,10 @@ const OPERATIONS: readonly Operation[] = [
             delivery: { ...areas.delivery, ...(await activate(delivery, areas.delivery.version)) },
             manager,
             prices: { ...areas.prices, ...(await activate(prices, areas.prices.version)) },
+            retention: {
+              ...areas.retention,
+              ...(await activate(retention, areas.retention.version)),
+            },
           }));
         },
     ),
@@ -694,8 +773,8 @@ const OPERATIONS: readonly Operation[] = [
     read: taking(
       ReleaseSettingInputSchema,
       ({ area: name, field, system, version: readVersion }) =>
-        async (tx, { actor, delivery, limits, now, prices }) => {
-          const running = { conditions: limits, delivery, prices }[name];
+        async (tx, { actor, delivery, limits, now, prices, retention }) => {
+          const running = { conditions: limits, delivery, prices, retention }[name];
           const result = await releaseSetting(tx, running.area, {
             actor,
             field,
@@ -761,6 +840,7 @@ export const createOperator = ({
   onWarn,
   openDelivery,
   prices,
+  retention,
   sql,
 }: OperatorDependencies) => {
   const failures = failureCap({
@@ -827,7 +907,16 @@ export const createOperator = ({
       const late = denial(held, operation);
       return held === undefined || late !== undefined
         ? refused(late ?? UNAUTHORIZED)
-        : run(tx, { actor: held.actor, delivery, id, limits, now: now(), openDelivery, prices });
+        : run(tx, {
+            actor: held.actor,
+            delivery,
+            id,
+            limits,
+            now: now(),
+            openDelivery,
+            prices,
+            retention,
+          });
     });
     if (outcome.kind === 'refused') {
       return deny(caller.actor, operation.name, outcome.refusal);
@@ -887,7 +976,22 @@ export const createOperator = ({
       : refuse(NAME_REFUSALS[result.kind]);
   };
 
+  // `GET /retention-preview`: what two windows would delete. A read, so it needs no
+  // credential.
+  const preview = async (request: Request) => {
+    const given = [...new URL(request.url).searchParams].map(
+      ([name, value]) => [name, /^\d{1,5}$/u.test(value) ? Number(value) : value] as const,
+    );
+    const { data: windows } = RetentionPreviewQuerySchema.safeParse(Object.fromEntries(given));
+    return windows === undefined
+      ? refuse(INVALID_REQUEST)
+      : ok(await previewRetention(sql, { now: now(), windows }));
+  };
+
   const route = async (request: Request, path: string) => {
+    if (path === '/retention-preview' && request.method === 'GET') {
+      return preview(request);
+    }
     if (path === '/self' && request.method === 'GET') {
       return self(request);
     }

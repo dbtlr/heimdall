@@ -1,17 +1,10 @@
-import type { HubApplied, SettingSource } from '@heimdall/schema';
+import type { HubApplied, RetentionWindows, SettingSource } from '@heimdall/schema';
 
 import { BUILTIN_LIMITS, parseConditionSection } from './condition-limits.ts';
 import type { ConditionOverrides } from './condition-limits.ts';
 import { SERVE_INPUTS } from './configuration.ts';
 import type { ServeInput } from './configuration.ts';
-import {
-  JOB_RUN_RETENTION_DAYS,
-  RAW_RETENTION_MS,
-  ROLLUP_RETENTION_MS,
-  SERVICE_STOP_RETENTION_DAYS,
-} from './retention.ts';
-
-const DAY_MS = 86_400_000;
+import { JOB_RUN_RETENTION_DAYS, SERVICE_STOP_RETENTION_DAYS } from './retention.ts';
 
 // How `serve` was started: the words after the program, its environment, and
 // the configuration file's values as Loom parsed them.
@@ -63,13 +56,15 @@ export const conditionOverrides = (section: unknown): ConditionOverrides => {
 
 // What `serve` applied as it started listening, and where each value came
 // from. It holds the database's source but not its URL. Delivery and prices are Hub
-// settings, so nothing of them is here.
+// settings, so nothing of them is here. `windows` are Hub settings too, as stored when
+// it started, and are here for an older dashboard.
 export const appliedSettings = ({
   argv,
   config,
   env,
   listening,
   options,
+  windows,
 }: StartInputs & {
   listening: string;
   options: {
@@ -77,6 +72,7 @@ export const appliedSettings = ({
     'insight-reader': string | undefined;
     port: number | string;
   };
+  windows: RetentionWindows;
 }): HubApplied => {
   const start = { argv, config, env };
   const source = (input: ServeInput) => sourceOf(input, start);
@@ -98,9 +94,8 @@ export const appliedSettings = ({
     port: { source: source(SERVE_INPUTS.port), value: String(options.port) },
     retention: {
       jobRunDays: JOB_RUN_RETENTION_DAYS,
-      rawVitalsDays: RAW_RETENTION_MS / DAY_MS,
-      rollupDays: ROLLUP_RETENTION_MS / DAY_MS,
       serviceStopDays: SERVICE_STOP_RETENTION_DAYS,
+      ...windows,
     },
   };
 };

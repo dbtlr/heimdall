@@ -211,6 +211,7 @@ test('a client’s silence holds a push and a recovery through a Hub restart, an
     onWarn: () => undefined,
     openDelivery: h.openDelivery,
     prices: h.prices,
+    retention: h.retention,
     sql: h.db.sql,
   });
   await pass(31);

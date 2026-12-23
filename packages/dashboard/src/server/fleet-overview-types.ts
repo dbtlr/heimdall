@@ -12,7 +12,7 @@ import type { Disk } from './system-detail-types.ts';
 
 // The System page's ranges. Up to 7 d its charts draw the Hub's 5-minute
 // rollups as they are; the long ranges re-bin them into wider buckets, since
-// the raw samples behind the inspector are kept only 14 days.
+// the raw samples behind the inspector are kept for days, not months.
 export const RANGES = SYSTEM_RANGES;
 export type Range = (typeof RANGES)[number];
 
@@ -48,10 +48,6 @@ export const RANGE_BUCKET_MS: Record<Range, number> = {
   '6h': 5 * 60_000,
   '7d': 5 * 60_000,
 };
-
-// How long the Hub keeps raw Vitals samples, with the processes and memory
-// holders they carry, and raw Harness process readings.
-export const RAW_KEPT_MS = 14 * DAY_MS;
 
 // A System not heard from for longer than this is quiet: asleep, if it sleeps,
 // and its newest Vitals are no longer shown as current.

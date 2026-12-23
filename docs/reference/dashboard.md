@@ -189,6 +189,21 @@ A model shows its history by UTC day, with one lane for each source in each prom
 
 An [approved browser](../hosting/approve-devices.md) can [add, change, and remove overrides](../sessions/prices.md#add-a-dated-override) and choose the source. If somebody removes an override that this browser has a draft of, the model lists the draft with **Take it out**. The labels are those of a [Condition limit](#condition-limits). **Prices** says **Needs a look** while a stored change is pending, a fetch needs one, or the startup inputs have values without effect.
 
+### Retention and storage
+
+**Retention and storage** lists the two [retention windows](configuration.md#retention-windows), the windows that are fixed, and the size of the database. `item` opens a window: `raw` or `rollups`. From 1024 px it opens beside the list, which shows **Raw Vitals** without an `item`. Below 1024 px it opens as a page.
+
+Each bar counts what is held from one day of raw Vitals or one week of rollups, back from now. A long window draws one bar for each 4 or 13 weeks. A bar that a cutoff falls in is split there.
+
+| Bar | Meaning |
+| --- | --- |
+| Solid | Kept |
+| Hatched with a dashed edge | A draft would delete it |
+| Hatched with a solid edge | It is past the active window, and the next prune deletes it |
+| Empty | Nothing is kept from that time. With a dashed edge, a draft would make room for it. |
+
+An [approved browser](../hosting/approve-devices.md) can [change a window](../dashboard/change-retention.md). The Hub counts what a shorter one would delete. The counts can be confirmed for 10 minutes. The labels are those of a [Condition limit](#condition-limits). **Retention and storage** says **Needs a look** while a stored change is pending.
+
 ### Condition limits
 
 **Condition limits** lists six kinds. `item` opens one: `disk`, `cpu`, `memory`, `clock`, `process`, or `updates`. From 1024 px it opens beside the list, which shows **Disk** without an `item`. Below 1024 px it opens as a page. `system=<name>` shows the limits of one System beside the fleet default.
@@ -287,6 +302,7 @@ The browser keeps the names of the [operations](http.md#approval-endpoints) it c
 | **Change price source** | In the [price source](#prices), unless a manager holds it or a change of prices is still pending |
 | **Add an override** | In each model under **Prices** that an override can name, unless a change of prices is still pending |
 | **Change** | Beside each override that no manager holds, unless a change of prices is still pending. The form also has **Remove this override**. |
+| **Change** | In each [retention window](#retention-and-storage) that no manager holds, unless a change to it is still pending |
 | **Price another model** | Below the list of models under **Prices** |
 | **Release** | Beside each managed setting, for an approved device |
 | **Send test message** | On the **Delivery** card of **Hub settings** while delivery is on, or beside the outcome of a change to it |

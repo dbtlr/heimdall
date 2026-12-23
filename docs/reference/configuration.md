@@ -2,7 +2,7 @@
 
 For a setting with several sources, the first available value wins. The order is command flag, environment variable, configuration file, then default.
 
-The Hub records what `serve` applied and where each value came from as it starts listening. **Hub settings** on the dashboard and the [`hub_settings`](http.md#hub-settings) MCP tool show that record. The Hub decides each source from how it was started: a flag on its command line, a non-empty variable, or a key present in the file. It never infers a source from the value. [Condition limits](#condition-settings), [delivery settings](#delivery-settings), and [prices](#price-settings) are not among them, because the Hub stores those in its database. The record holds no database URL, ntfy topic or token, or file path.
+The Hub records what `serve` applied and where each value came from as it starts listening. **Hub settings** on the dashboard and the [`hub_settings`](http.md#hub-settings) MCP tool show that record. The Hub decides each source from how it was started: a flag on its command line, a non-empty variable, or a key present in the file. It never infers a source from the value. [Condition limits](#condition-settings), [delivery settings](#delivery-settings), [prices](#price-settings), and [retention windows](#retention-windows) are not among them, because the Hub stores those in its database. The record holds no database URL, ntfy topic or token, or file path.
 
 ## File lookup
 
@@ -51,7 +51,7 @@ A limit is named by its kind and field, such as `disk.alert`. The fleet default 
 
 The Hub reads the values of `[conditions]` once. It imports them at its first start on a version that stores limits, so an upgrade changes no limit. If a `settings` command runs before that start and finds the section, the command imports them instead. After the import, the section has no effect.
 
-The Hub can have the section in a file that a command did not read. Before the import, a command that finds no section therefore leaves the import to the Hub. `settings show` and `settings export` say that nothing is stored yet, and `settings set` and `settings apply` refuse. Start the Hub once, or name its file with `--config`.
+The Hub can have the section in a file that a command did not read. Before the import, a command that finds no section therefore leaves the import to the Hub. `settings show` and `settings export` say that nothing is stored yet, and `settings set` and `settings apply` refuse. That includes a change to a [retention window](#retention-windows), which is checked against the limits. Start the Hub once, or name its file with `--config`.
 
 | In `hub.toml` after the import | What the Hub does |
 | --- | --- |
@@ -76,17 +76,18 @@ These commands use the database setting and work while the Hub is stopped.
 
 | Command | Result |
 | --- | --- |
-| `heimdall-hub settings show` | Lists each stored limit, delivery setting, and price setting with its origin, and says whether the Hub that started last recorded that it uses the stored versions. The topic and token are only set or not set. |
-| `heimdall-hub settings export` | Prints the stored settings as `[conditions]`, `[delivery]`, and `[prices]` tables on standard output. It leaves out the topic, the token, and the price overrides, and says so in comments. |
+| `heimdall-hub settings show` | Lists each stored limit, delivery setting, price setting, and retention window with its origin, and says whether the Hub that started last recorded that it uses the stored versions. The topic and token are only set or not set. |
+| `heimdall-hub settings export` | Prints the stored settings as `[conditions]`, `[delivery]`, and `[prices]` tables on standard output. It leaves out the topic, the token, the price overrides, and the retention windows, which an older Hub has no key for, and says so in comments. |
 | `heimdall-hub settings export --overrides` | Prints the stored price overrides alone, as [JSON](#price-overrides-as-json) |
 | `heimdall-hub settings set <limit> <value>` | Stores one limit for the fleet, or for one System with `--system <name>` |
 | `heimdall-hub settings set <limit> --clear` | Clears it, so a System inherits again and the fleet default is the built-in one |
-| `heimdall-hub settings apply <file> --manager <name>` | Applies a [configuration document](#configuration-document) under that name |
-| `heimdall-hub settings release <setting>` | Ends a manager’s lock on one limit, on `delivery.channel`, `delivery.dashboard`, or `delivery.on`, on `prices.source`, or on one price override as `settings show` names it, after a confirmation. `--system <name>` names one System’s own limit, and `--yes` skips the question. |
+| `heimdall-hub settings set <window> <days>`, or `--clear` | Stores or clears one [retention window](#retention-windows), such as `retention.rawVitalsDays`. It takes no `--system`. A shortening shows the preview and asks first, and `--yes` skips the question. |
+| `heimdall-hub settings apply <file> --manager <name>` | Applies a [configuration document](#configuration-document) under that name. One that shortens a retention window is refused without `--shorten-retention`. |
+| `heimdall-hub settings release <setting>` | Ends a manager’s lock on one limit, on `delivery.channel`, `delivery.dashboard`, or `delivery.on`, on `prices.source`, on one price override as `settings show` names it, or on `retention.rawVitalsDays` or `retention.rollupDays`, after a confirmation. `--system <name>` names one System’s own limit, and `--yes` skips the question. |
 | `heimdall-hub delivery set` | [Changes delivery settings](#change-delivery-from-the-command-line) |
 | `heimdall-hub prices source`, `heimdall-hub prices override` | [Change prices](#change-prices-from-the-command-line) |
 
-`settings set` and `settings release` exit with 1 and change nothing if the stored limits do not allow the change. Without a terminal, `settings release` needs `--yes`.
+`settings set` and `settings release` exit with 1 and change nothing if the stored limits do not allow the change. Without a terminal, `settings release` and a shortening with `settings set` need `--yes`.
 
 ### Configuration document
 
@@ -100,6 +101,7 @@ A configuration document holds up to two parts, `initial` and `managed`. It need
 | `[managed.conditions.systems.<name>.<kind>]` | Locked values of one System |
 | `[initial.delivery]`, `[managed.delivery]` | Starting or locked [delivery settings](#delivery-in-a-document) |
 | `[initial.prices]`, `[managed.prices]` | Starting or locked [prices](#prices-in-a-document) |
+| `[initial.retention]`, `[managed.retention]` | Starting or locked [retention windows](#retention-windows), as `rawVitalsDays` and `rollupDays` |
 
 `conditions` takes the same kinds and [fields](#limits-and-their-defaults) as the section in `hub.toml`. To turn `settings export` output into a document, copy only its `[conditions]` tables and put `initial.` or `managed.` before `conditions` in each table name. Delivery and prices have other keys in a document. Write them as [Delivery in a document](#delivery-in-a-document) and [Prices in a document](#prices-in-a-document) show.
 
@@ -165,9 +167,33 @@ output = 10
 
 An older Hub ignores the stored settings and reads `[conditions]` and `[delivery]` as before. To keep your current settings, replace those sections of `hub.toml` with the output of `heimdall-hub settings export` before you downgrade. Add the topic and the token yourself, since the output leaves them out and an older Hub refuses `[delivery]` without a topic. If the ntfy server’s address has a path, the output leaves out `url` too, because the Hub never shows that path. Add the full address as `url` by hand. The stored settings stay in the database and apply again after the next upgrade.
 
+**An older Hub deletes history that a longer retention window kept.** It prunes raw Vitals after 14 days and rollups after 365 as soon as it starts, and it has no setting for either. Back up the database first if you need that history.
+
 **Remove [`[delivery_secrets]`](#secrets-in-local-files) from `hub.toml` too.** An older Hub refuses a file that has this section and does not start. Write the topic and the token in `[delivery]` instead.
 
 An older Hub also reads `[prices]`. Save the output of `heimdall-hub settings export --overrides` as a file, and name that file as `overrides` in the exported `[prices]` table.
+
+### Retention windows
+
+The Hub keeps each kind of history for a number of days and prunes older rows about once an hour. Two windows are [Hub settings](../glossary.md#hub-settings), for the whole fleet.
+
+| Setting | Keeps | Default | Range |
+| --- | --- | --- | --- |
+| `retention.rawVitalsDays` | Vitals samples and Harness process readings | 14 | 2 to 90 |
+| `retention.rollupDays` | Five-minute rollups of Vitals, disk use, and Harness processes | 365 | 90 to 3,650 |
+
+Both are whole days of 24 hours. `rollupDays` cannot be less than `rawVitalsDays`. `rawVitalsDays` must exceed the longest Condition window by at least one day. A row exactly at the cutoff stays until the next prune.
+
+[Shortening a window](../architecture.md#shorten-a-retention-window) needs more than an ordinary change.
+
+| From | Shorten a window |
+| --- | --- |
+| An approved browser | Review what goes, then confirm |
+| The local CLI | `heimdall-hub settings set retention.rawVitalsDays 7` shows the preview and asks. Without a terminal, add `--yes`. |
+| The local CLI, with a document | Add `--shorten-retention` to `heimdall-hub settings apply` |
+| A client | Give it the `shorten_retention` [grant](http.md#grants) |
+
+These rules are fixed. Job runs stay 90 days, and each job’s latest 14 always stay. Ended Service stops stay 90 days, change records 365 days, individual refresh passes 14 days, and daily capacity readings 365 days. The Hub never prunes a transcript.
 
 ### Limits and their defaults
 
@@ -187,7 +213,7 @@ The recovery margin must be positive and smaller than the note level and each ga
 | `warningMinutes` | 120 | 30 | 120 |
 | `warningWindowMinutes` | 240 | 60 | 240 |
 
-A dash means the field does not apply. A duration must fit its window. Durations and windows range from 0.25 through 18,720 minutes. The note duration must be shorter than the warning duration. Its window cannot exceed the warning window.
+A dash means the field does not apply. A duration must fit its window. Durations and windows range from 0.25 through 18,720 minutes, and must end at least one day inside the [raw Vitals window](#retention-windows). The note duration must be shorter than the warning duration. Its window cannot exceed the warning window.
 
 The `updates` kind has `securityWarningDays` (default 3) and `rebootWarningDays` (default 7). Both accept positive values up to 3,650 days. These [age thresholds](conditions.md#updates) are separate from the Collector’s check interval.
 

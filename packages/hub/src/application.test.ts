@@ -605,9 +605,20 @@ test('serve prunes old Vitals and ended Service stops as it starts, and says not
   `;
   await using config = await hubConfig(db);
 
-  const { code, stderr, stdout } = await invoke(serveArgs(config));
+  const kept = async () =>
+    Number((await db.sql`SELECT count(*)::int AS n FROM vitals_samples`)[0].n);
+  const { code, stderr, stdout } = await invoke(serveArgs(config), {
+    // A Hub that stops leaves what is left to prune to its next start.
+    whileServing: async () => {
+      // oxlint-disable-next-line no-await-in-loop -- as below.
+      while ((await kept()) > 0) {
+        // oxlint-disable-next-line no-await-in-loop -- polls until it pruned; the run ends by itself.
+        await Bun.sleep(5);
+      }
+    },
+  });
 
-  expect((await db.sql`SELECT count(*)::int AS n FROM vitals_samples`)[0].n).toBe(0);
+  expect(await kept()).toBe(0);
   const stops: { service: string }[] =
     await db.sql`SELECT service FROM service_stops ORDER BY service`;
   expect(stops.map((row) => row.service)).toEqual(['ongoing', 'recent']);

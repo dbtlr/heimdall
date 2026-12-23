@@ -16,14 +16,7 @@ import { readConditionLimits } from './condition-limits.ts';
 import { readConditionTransitions } from './condition-transitions.ts';
 import { readDiskTrends } from './disk-trends.ts';
 import { edgeArray } from './edge-array.ts';
-import {
-  isLongRange,
-  isRange,
-  RANGE_BUCKET_MS,
-  RANGE_MS,
-  RANGES,
-  RAW_KEPT_MS,
-} from './fleet-overview-types.ts';
+import { isLongRange, isRange, RANGE_BUCKET_MS, RANGE_MS, RANGES } from './fleet-overview-types.ts';
 import type { Link, LongRange, Range } from './fleet-overview-types.ts';
 import {
   bucketStart,
@@ -49,6 +42,7 @@ import {
 } from './hub-rows.ts';
 import type { ChecksRow, RecordRow, RunRow } from './hub-rows.ts';
 import { readMemoryHolders } from './memory-holders.ts';
+import { hasRawFrom } from './retention.ts';
 import { readRollupBuckets } from './rollup-buckets.ts';
 import { readServices } from './services.ts';
 import type { Silence } from './silences-types.ts';
@@ -434,8 +428,8 @@ const processOverlap = (sql: SQL, from: Date, to: Date) => sql`
 // cumulative CPU time across the bucket over the time the bucket has covered,
 // its whole width but for the newest, which ends at `now`. A process that ran
 // part of a bucket averages over all of it. The long ranges read only these
-// rollups, over the whole range: they are kept a year, where the raw readings
-// end at 14 days, and one source per range keeps a bucket from mixing the two.
+// rollups, over the whole range: they are kept for longer than the raw readings,
+// and one source per range keeps a bucket from mixing the two.
 const readProcessRollups = (
   sql: SQL,
   { edges, name, now }: { edges: readonly number[]; name: string; now: number },
@@ -531,7 +525,8 @@ const readSystemDetailSnapshot = async (
       ? readProcessRollups(sql, { edges: edges.buckets, name, now })
       : // Cores per bucket from the first and last reading in it: CPU time is
         // cumulative, so its rise over the time between is the cores kept
-        // busy. Rollups keep no reading times, and raw readings outlast 7 d.
+        // busy. A bucket whose readings were pruned has its rollup, which keeps
+        // no reading times, so its rise is over the whole bucket.
         sql`
       SELECT p.id::float8 AS process_id, p.harness, p.pid, p.cwd, p.repository, r.bucket,
              CASE WHEN r.last_t > r.first_t
@@ -545,6 +540,16 @@ const readSystemDetailSnapshot = async (
         FROM harness_process_samples x
         WHERE x.process = p.id AND x.t >= ${firstBucket} AND x.t < ${toAt}
         GROUP BY 1
+        UNION ALL
+        SELECT u.bucket, u.bucket,
+               u.bucket + CASE WHEN u.samples > 1 THEN interval '5 minutes' ELSE interval '0' END,
+               u.cpu_micros_min, u.cpu_micros_max
+        FROM harness_process_rollups u
+        WHERE u.process = p.id AND u.bucket >= ${firstBucket} AND u.bucket < ${toAt}
+          AND NOT EXISTS (
+            SELECT 1 FROM harness_process_samples x
+            WHERE x.process = p.id AND x.t >= u.bucket AND x.t < u.bucket + interval '5 minutes'
+          )
       ) r
       WHERE p.system = ${name}
         AND ${processOverlap(sql, firstBucket, toAt)}
@@ -910,8 +915,8 @@ const spread = (average: number | null, low: number | null, high: number | null)
 // The bucket of a long `range` that holds `at`, or the newest when `at` is
 // undefined, as the inspector shows it: its Vitals from the 5-minute rollups
 // in it, any reboot, its agent cost and Sessions, its Harness processes, and
-// the Conditions open in it. A pin there never reads a raw sample: past 14
-// days the nearest one could be days away. Undefined for a name that is no
+// the Conditions open in it. A pin there never reads a raw sample: once they are
+// pruned the nearest one could be days away. Undefined for a name that is no
 // System. Read-only.
 export const readBucket = (
   sql: SQL,
@@ -1055,7 +1060,7 @@ export const readBucket = (
       })),
       rebootedAt: reboots[0],
       rollups: row?.rollups ?? 0,
-      samplesPruned: t < now - RAW_KEPT_MS,
+      samplesPruned: !(await hasRawFrom(tx, { from: t, now, system: name })),
       sessions,
       t,
     };

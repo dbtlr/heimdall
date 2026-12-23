@@ -4,6 +4,9 @@ import type { SQL } from 'bun';
 
 import { readHubSettings } from './hub-settings.ts';
 import { readPrices } from './prices.ts';
+import { readRetentionReach } from './retention.ts';
+import type { RetentionReach } from './retention.ts';
+import { readSnapshot } from './snapshot.ts';
 
 // A limit somebody cleared: who and when. The settings answer leaves it out, since
 // a cleared limit holds nothing.
@@ -20,6 +23,8 @@ export type HubSettingsPage = {
   // answer: a draft of the fleet default is judged against each. `system` only
   // narrows what the page shows.
   read: HubSettingsRead;
+  // What the Hub holds of the two windows' history, for the section that draws it.
+  reach: RetentionReach | undefined;
   // Every System the limits picker offers: each paired System and each that
   // has limits of its own.
   systems: string[];
@@ -61,10 +66,21 @@ const readCleared = async (sql: SQL): Promise<ClearedLimit[]> => {
 
 // What the Hub settings page shows at `now`. Undefined when `system` names one
 // that is neither paired nor given limits of its own. `model` is one to read the
-// prices of although no Session used it.
+// prices of although no Session used it, and `hasReach` whether it draws how far back
+// the kept history goes.
 export const readHubSettingsPage = async (
   sql: SQL,
-  { model, now, system }: { model?: string | undefined; now: number; system: string | undefined },
+  {
+    hasReach = false,
+    model,
+    now,
+    system,
+  }: {
+    hasReach?: boolean;
+    model?: string | undefined;
+    now: number;
+    system: string | undefined;
+  },
 ): Promise<HubSettingsPage | undefined> => {
   const read = await readHubSettings(sql, {
     maxSystems: Number.POSITIVE_INFINITY,
@@ -88,6 +104,9 @@ export const readHubSettingsPage = async (
           now,
           query: model === undefined ? {} : { model },
         }),
+        reach: hasReach
+          ? await readSnapshot(sql, (tx) => readRetentionReach(tx, { now }))
+          : undefined,
         read: { ...read, system: system ?? null },
         systems,
       };

@@ -17,14 +17,22 @@ export const Route = createFileRoute('/hub_/settings/$section')({
     }
   },
   component: HubSettingsSection,
-  loader: keepReadings(async ({ deps }: { deps: { model?: string; system?: string } }) => {
-    const page = await getHubSettings({ data: deps });
-    if (page === undefined) {
-      // oxlint-disable-next-line typescript/only-throw-error -- the router's notFound is thrown by design.
-      throw notFound();
-    }
-    return page;
-  }),
+  loader: keepReadings(
+    async ({
+      deps,
+      params: { section },
+    }: {
+      deps: { model?: string; system?: string };
+      params: { section: string };
+    }) => {
+      const page = await getHubSettings({ data: { ...deps, section } });
+      if (page === undefined) {
+        // oxlint-disable-next-line typescript/only-throw-error -- the router's notFound is thrown by design.
+        throw notFound();
+      }
+      return page;
+    },
+  ),
   // Which row is open changes nothing that is read, but for a model that no row has.
   loaderDeps: ({ search: { item, system } }) => {
     const model = unlistedModel(item);

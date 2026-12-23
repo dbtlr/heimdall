@@ -1,10 +1,10 @@
 ---
-description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, to silence a System's alerts, to test alert delivery, to issue Pairing codes, to unpair a System, to change Condition limits, to change alert delivery, to change model prices, and to apply a configuration document."
+description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, to silence a System's alerts, to test alert delivery, to issue Pairing codes, to unpair a System, to change Condition limits, to change alert delivery, to change model prices, to lengthen retention windows, and to apply a configuration document."
 ---
 
 # Let an agent read fleet health and Session costs
 
-Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each read uses one snapshot. An agent that you [grant it](#give-the-agent-its-own-identity) can also silence a System’s alerts, test alert delivery, issue a Pairing code, unpair a System, change Condition limits, change alert delivery, change model prices, or apply a configuration document. The agent needs no database role and no push to parse.
+Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each read uses one snapshot. An agent that you [grant it](#give-the-agent-its-own-identity) can also silence a System’s alerts, test alert delivery, issue a Pairing code, unpair a System, change Condition limits, change alert delivery, change model prices, lengthen retention windows, or apply a configuration document. The agent needs no database role and no push to parse.
 
 The dashboard serves a Model Context Protocol (MCP) server at `/mcp`. The agent's Harness starts each request, and the dashboard reads the Hub's database to answer.
 
@@ -18,7 +18,7 @@ flowchart TD
     H -->|Sends the test message| N[ntfy]
 ```
 
-Every tool only reads, except `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, `unpair_system`, `change_condition_limits`, `change_delivery_settings`, `change_prices`, and `apply_configuration_document`. The Hub decides whether the agent may use those ten. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
+Every tool only reads, except `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, `unpair_system`, `change_condition_limits`, `change_delivery_settings`, `change_prices`, `change_retention`, and `apply_configuration_document`. The Hub decides whether the agent may use those eleven. It also answers `preview_retention`, which only reads. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
 
 ## Before you start
 
@@ -54,6 +54,7 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
       { "name": "hub_refresh_passes" },
       { "name": "hub_settings" },
       { "name": "model_prices" },
+      { "name": "preview_retention" },
       { "name": "session_costs" },
       { "name": "set_silence" },
       { "name": "clear_silence" },
@@ -64,6 +65,7 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
       { "name": "change_condition_limits" },
       { "name": "change_delivery_settings" },
       { "name": "change_prices" },
+      { "name": "change_retention" },
       { "name": "apply_configuration_document" }
     ]
   },
@@ -112,9 +114,9 @@ Another Harness takes the same address in its own MCP configuration. Choose the 
 
 ## Give the agent its own identity
 
-Reading needs no token, so skip this section unless the agent should silence alerts, test their delivery, issue Pairing codes, unpair Systems, change Condition limits, change alert delivery, change prices, or apply a configuration document. The read tools ignore the token. Creating a client needs a browser that is an [approved device](../hosting/approve-devices.md).
+Reading needs no token, so skip this section unless the agent should silence alerts, test their delivery, issue Pairing codes, unpair Systems, change Condition limits, change alert delivery, change prices, lengthen retention windows, or apply a configuration document. The read tools ignore the token. Creating a client needs a browser that is an [approved device](../hosting/approve-devices.md).
 
-1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it only what it needs from `silence`, `delivery_test`, `pairing_codes`, `unpair`, `condition_limits`, `delivery_settings`, `prices`, and `configuration_document`.
+1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it only what it needs from `silence`, `delivery_test`, `pairing_codes`, `unpair`, `condition_limits`, `delivery_settings`, `prices`, `retention`, and `configuration_document`.
 2. **On the agent’s System**, put the token in the `HEIMDALL_CLIENT_TOKEN` environment variable of the account that runs the Harness.
 3. If you already added the server, remove it.
 
@@ -307,6 +309,20 @@ First [give the agent its own identity](#give-the-agent-its-own-identity) with t
 `version` is `version.storedVersion` from `model_prices`. To correct an override that is there, use `change` with every price it should have. If `prices.active` is true in the answer, the Hub already prices by the change. Costs in `session_costs` can still use earlier prices until `recalculation.waiting` in `model_prices` is 0.
 
 The errors are those of [Condition limits](#change-condition-limits), with `prices` as the grant. `invalid_settings` names each override in `field` and the key at fault in `part`.
+
+## Change retention
+
+An agent can keep history for longer. First [give it its own identity](#give-the-agent-its-own-identity) with the `retention` grant. **No agent can shorten a window**, because that deletes history. An operator [confirms it](../dashboard/change-retention.md#keep-history-for-less-time) in an approved browser.
+
+| Ask the agent | Tool | Example arguments |
+| --- | --- | --- |
+| How long are raw Vitals kept, and who set that? | `hub_settings` | `{}` |
+| What would go if I kept them for 7 days? | `preview_retention` | `{"rawVitalsDays":7}` |
+| Keep them for 30 days | `change_retention` | `{"version":1,"edits":[{"field":"rawVitalsDays","value":30}]}` |
+
+`version` is `retention.version.storedVersion` from `hub_settings`, or `version` from the preview. If `retention.active` is true in the answer, the Hub already uses the window.
+
+The errors are those of [Condition limits](#change-condition-limits), with `retention` as the grant. A window that would become shorter answers `forbidden`, and so does a configuration document that shortens one. A problem of the kind `window` names the limit that needs raw Vitals for longer.
 
 ## Investigate one System
 

@@ -1,7 +1,8 @@
 // Runs the workspace test suite in four parallel shards against one shared
 // PostgreSQL server, keeping packages/dashboard/lint-fixtures out of bun test
 // discovery. Any CLI arguments forward straight to `bun test`.
-import { readdir, stat } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { stopTestServer, testServerUrl } from '../packages/hub/src/testing/postgres.ts';
@@ -85,26 +86,35 @@ const parseCounts = (output: string): Counts => {
   };
 };
 
-const runShard = async (shard: Shard, env: Record<string, string | undefined>) => {
+// How long one shard may take: well past its usual two minutes, and short of the limit
+// that would cancel a hosted run without its output.
+const SHARD_LIMIT_MS = 6 * 60_000;
+
+// Output goes to files, since a pipe stays open for as long as any process that a test
+// left behind holds it, and SIGKILL ends a shard that handles or never gets to SIGTERM.
+// So a test that hangs is named by what its shard printed before it.
+const runShard = async (shard: Shard, env: Record<string, string | undefined>, logs: string) => {
   const started = performance.now();
+  const stdout = Bun.file(join(logs, `${shard.name}.out`));
+  const stderr = Bun.file(join(logs, `${shard.name}.err`));
   const child = Bun.spawn([process.execPath, 'test', ...shard.targets], {
     cwd: ROOT,
     env,
-    stderr: 'pipe',
-    stdout: 'pipe',
+    killSignal: 'SIGKILL',
+    stderr,
+    stdout,
+    timeout: SHARD_LIMIT_MS,
   });
-  const [code, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ]);
-  const output = `${stdout}${stderr}`;
+  const code = await child.exited;
+  const elapsedMs = performance.now() - started;
+  const output = `${await stdout.text()}${await stderr.text()}`;
+  const ended = elapsedMs < SHARD_LIMIT_MS ? '' : '\nThe shard ran out of time and was stopped.\n';
   return {
     code,
     counts: parseCounts(output),
-    elapsedMs: performance.now() - started,
+    elapsedMs,
     name: shard.name,
-    output,
+    output: `${output}${ended}`,
   };
 };
 
@@ -122,8 +132,10 @@ if (forwardArgs.length > 0) {
 const ownServer = (process.env.HEIMDALL_TEST_DATABASE_URL ?? '') === '';
 const started = performance.now();
 let serverUrl = process.env.HEIMDALL_TEST_DATABASE_URL;
+const logs = await mkdtemp(join(tmpdir(), 'heimdall-tests-'));
 
 const cleanup = async () => {
+  await rm(logs, { force: true, recursive: true });
   if (!ownServer) {
     return;
   }
@@ -152,7 +164,7 @@ try {
   }
   const shards = await buildShards();
   const env = { ...process.env, HEIMDALL_TEST_DATABASE_URL: serverUrl };
-  const results = await Promise.all(shards.map((shard) => runShard(shard, env)));
+  const results = await Promise.all(shards.map((shard) => runShard(shard, env, logs)));
 
   const totals: Counts = { expects: 0, fail: 0, files: 0, pass: 0, skip: 0 };
   let failed = false;

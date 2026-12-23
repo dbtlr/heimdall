@@ -4,10 +4,24 @@ import { sample } from '@heimdall/schema/testing';
 import type { SQL } from 'bun';
 
 import { recordRefusal } from './change-records.ts';
+import { MIGRATIONS } from './migrations.ts';
+import { purgeSystem } from './purge.ts';
 import { pruneApprovals, pruneServiceStops, pruneVitals } from './retention.ts';
-import { approveDevice, issueApproval, NOW, push, report, startHub } from './testing/hub.ts';
+import {
+  approveDevice,
+  issueApproval,
+  NOW,
+  push,
+  report,
+  startHub,
+  timeline,
+  unpair,
+} from './testing/hub.ts';
 
 const DAY = 86_400_000;
+const BUILTIN = { rawVitalsDays: 14, rollupDays: 365 };
+const prune = (sql: SQL, options: Partial<Parameters<typeof pruneVitals>[1]> = {}) =>
+  pruneVitals(sql, { now: NOW, windows: () => BUILTIN, ...options });
 
 const store = async (h: Awaited<ReturnType<typeof startHub>>, times: number[]) => {
   const response = await push(h.hub, report('laptop-1', times), { token: 'laptop-token' });
@@ -35,7 +49,7 @@ test('pruning deletes raw samples older than 14 days and keeps the rest', async 
   const cutoff = NOW - 14 * DAY;
   await store(h, [cutoff - DAY, cutoff - 1, cutoff, cutoff + 1, NOW]);
 
-  const pruned = await pruneVitals(h.db.sql, NOW);
+  const { pruned } = await prune(h.db.sql);
 
   expect(pruned.samples).toBe(2);
   expect(await sampleTimes(h.db.sql)).toEqual([cutoff, cutoff + 1, NOW]);
@@ -45,7 +59,7 @@ test('pruning leaves the rollups of samples it deletes within the year', async (
   await using h = await startHub();
   await store(h, [NOW - 20 * DAY, NOW]);
 
-  await pruneVitals(h.db.sql, NOW);
+  await prune(h.db.sql);
 
   expect(await sampleTimes(h.db.sql)).toEqual([NOW]);
   expect(await vitalsBuckets(h.db.sql)).toEqual([NOW - 20 * DAY, NOW]);
@@ -59,7 +73,7 @@ test('pruning deletes Vitals and disk rollups older than a year and keeps the re
   // bucket before, and a sample at it starts the bucket the prune keeps.
   await store(h, [cutoff - 2 * DAY, cutoff - 1, cutoff, cutoff + DAY, NOW]);
 
-  const pruned = await pruneVitals(h.db.sql, NOW);
+  const { pruned } = await prune(h.db.sql);
 
   expect(pruned.vitalsRollups).toBe(2);
   expect(pruned.diskRollups).toBe(2 * sample(NOW).disks.length);
@@ -70,13 +84,66 @@ test('pruning deletes Vitals and disk rollups older than a year and keeps the re
 test('pruning an empty database deletes nothing', async () => {
   await using h = await startHub();
 
-  expect(await pruneVitals(h.db.sql, NOW)).toEqual({
-    diskRollups: 0,
-    processRollups: 0,
-    processSamples: 0,
-    samples: 0,
-    vitalsRollups: 0,
+  expect(await prune(h.db.sql)).toEqual({
+    finished: true,
+    pruned: { diskRollups: 0, processRollups: 0, processSamples: 0, samples: 0, vitalsRollups: 0 },
   });
+});
+
+test('pruning goes by the windows it is given', async () => {
+  await using h = await startHub();
+  const [raw, rollup] = [NOW - 7 * DAY, NOW - 90 * DAY];
+  await store(h, [rollup - 1, rollup, raw - 1, raw, NOW]);
+
+  await prune(h.db.sql, { windows: () => ({ rawVitalsDays: 7, rollupDays: 90 }) });
+
+  expect(await sampleTimes(h.db.sql)).toEqual([raw, NOW]);
+  expect(await vitalsBuckets(h.db.sql)).toEqual([rollup, raw - 5 * 60_000, raw, NOW]);
+});
+
+test('small batches delete the same rows, of every System, as one statement would', async () => {
+  await using h = await startHub();
+  const cutoff = NOW - 14 * DAY;
+  const old = Array.from({ length: 7 }, (_, index) => cutoff - 1 - (6 - index) * 60_000);
+  await store(h, [...old, cutoff, NOW]);
+  await push(h.hub, report('server-1', [...old, NOW]), { token: 'server-token' });
+
+  const { finished, pruned } = await prune(h.db.sql, { batchRows: 3 });
+
+  expect([finished, pruned.samples]).toEqual([true, 14]);
+  expect(await sampleTimes(h.db.sql)).toEqual([cutoff, NOW, NOW]);
+});
+
+test('a pass that runs out of time says so, and the next one goes on from there', async () => {
+  await using h = await startHub();
+  const cutoff = NOW - 14 * DAY;
+  await store(h, [cutoff - 3, cutoff - 2, cutoff - 1, cutoff]);
+  let clock = 0;
+  const elapsed = () => {
+    clock += 1;
+    return clock;
+  };
+
+  const cut = await prune(h.db.sql, { batchRows: 1, budgetMs: 3, elapsed });
+  expect(cut).toMatchObject({ finished: false, pruned: { samples: 2 } });
+  expect(await sampleTimes(h.db.sql)).toEqual([cutoff - 1, cutoff]);
+
+  expect(await prune(h.db.sql)).toMatchObject({ finished: true, pruned: { samples: 1 } });
+});
+
+test('a window made longer while a pass runs keeps what is left', async () => {
+  await using h = await startHub();
+  const cutoff = NOW - 7 * DAY;
+  await store(h, [cutoff - 3, cutoff - 2, cutoff - 1, cutoff]);
+  let reads = 0;
+  const windows = () => {
+    reads += 1;
+    return { rawVitalsDays: reads < 3 ? 7 : 14, rollupDays: 365 };
+  };
+
+  await prune(h.db.sql, { batchRows: 1, windows });
+
+  expect(await sampleTimes(h.db.sql)).toEqual([cutoff - 2, cutoff - 1, cutoff]);
 });
 
 test('pruning Service stops deletes only ended stops strictly older than 90 days', async () => {
@@ -129,4 +196,55 @@ test('pruning deletes change records older than a year and expired approval code
   ]);
   expect(await h.db.sql`SELECT id FROM approval_codes`).toHaveLength(0);
   expect(await h.db.sql`SELECT name FROM approved_devices`).toEqual([{ name: 'iPhone' }]);
+});
+
+// What the kept counts say of each table, and how many rows it has.
+const counted = async (sql: SQL) => {
+  const rows: { kind: string; kept: number; rows: number }[] = await sql`
+    SELECT kind, sum(rows)::int AS kept, CASE kind
+        WHEN 'vitals_samples' THEN (SELECT count(*) FROM vitals_samples)
+        WHEN 'vitals_rollups' THEN (SELECT count(*) FROM vitals_rollups)
+        WHEN 'disk_rollups' THEN (SELECT count(*) FROM disk_rollups)
+        WHEN 'harness_process_samples' THEN (SELECT count(*) FROM harness_process_samples)
+        ELSE (SELECT count(*) FROM harness_process_rollups)
+      END::int AS rows
+    FROM kept_vitals GROUP BY kind ORDER BY kind`;
+  return rows;
+};
+
+test('the kept counts follow every row that a Report stores, a repeat adds none, and a prune or a purge takes', async () => {
+  await using h = await startHub();
+  const { sql } = h.db;
+  const old = NOW - 20 * DAY;
+  await store(h, [old, old + 15_000, NOW]);
+  await store(h, [old, NOW]);
+  await timeline(NOW).addProcess(sql, { end: 600, pid: 1, readings: 'both', start: -600 });
+  const before = await counted(sql);
+  expect(before).toHaveLength(5);
+  expect(before.filter(({ kept, rows }) => kept !== rows)).toEqual([]);
+
+  await prune(sql, { batchRows: 1 });
+  const after = await counted(sql);
+  expect(after.find(({ kind }) => kind === 'vitals_samples')).toMatchObject({ kept: 1, rows: 1 });
+  expect(after.filter(({ kept, rows }) => kept !== rows)).toEqual([]);
+  expect(await sql`SELECT FROM kept_vitals WHERE rows <= 0`).toHaveLength(0);
+
+  await unpair(sql, 'laptop-1');
+  await purgeSystem(sql, { system: 'laptop-1', transcripts: false });
+  expect(await counted(sql)).toEqual([]);
+});
+
+test('an upgrade counts what is already there', async () => {
+  await using h = await startHub({ fresh: true });
+  const { sql } = h.db;
+  await store(h, [NOW - DAY, NOW]);
+  const kept = () => sql`SELECT * FROM kept_vitals ORDER BY system, kind, since`;
+  const before = await kept();
+  const { sql: upgrade } = MIGRATIONS.find(({ version }) => version === 78)!;
+  await sql.unsafe(`
+    DROP TABLE kept_vitals;
+    DROP FUNCTION count_kept_samples, count_kept_rollups, count_kept_process_samples,
+      count_kept_process_rollups CASCADE;`);
+  await sql.begin((tx) => tx.unsafe(upgrade));
+  expect([...(await kept())]).toEqual([...before]);
 });

@@ -44,6 +44,7 @@ const settings = (change: Partial<HubSettingsRead> = {}): HubSettingsPage => ({
   cleared: [],
   paired: ['laptop-1', 'server-1'],
   prices: NO_PRICES,
+  reach: undefined,
   read: {
     conditionLimits: {
       builtin: LIMITS,
@@ -135,7 +136,16 @@ const settings = (change: Partial<HubSettingsRead> = {}): HubSettingsPage => ({
       rawVitalsDays: { source: 'builtin', value: 14 },
       rollupDays: { source: 'builtin', value: 365 },
       serviceStopDays: { source: 'builtin', value: 90 },
+      stored: [],
       transcriptBytes: 3_300_000_000,
+      version: {
+        activeSince: null,
+        activeVersion: 1,
+        problem: null,
+        startupIgnored: false,
+        state: 'active',
+        storedVersion: 1,
+      },
     },
     startup: {
       configFile: { valuesRead: true },

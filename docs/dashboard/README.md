@@ -14,6 +14,7 @@ Start on the landing page to see which Systems need attention and what work is r
 | Have Collectors stopped reporting? | [Check Hub intake and processing](check-the-hub.md) |
 | Did a new System pair and send its first Report? | [Check a Collector's pairing](check-the-hub.md#check-a-collectors-pairing) |
 | How do I change when a warning or an alert appears? | [Change a Condition limit](change-a-limit.md) |
+| How do I keep history for longer, or for less time? | [Change how long history is kept](change-retention.md) |
 | Can the Hub keep up with the archive? | [Read Doctor](check-the-hub.md#check-capacity-in-doctor) |
 
 ## Read the fleet verdict

@@ -11,7 +11,7 @@ import {
 } from './hot-process-windows.ts';
 import type { ProcessReading, ProcessWindow } from './hot-process-windows.ts';
 import type { Level } from './load-windows.ts';
-import { recordSampledEpisodes, trackEpisodeSample } from './sampled-history.ts';
+import { recordSampledEpisodes, replayFrom, trackEpisodeSample } from './sampled-history.ts';
 import type { SampledEpisode } from './sampled-history.ts';
 import { storableJson } from './storable.ts';
 import { pairedSystems, whenPaired } from './tokens.ts';
@@ -233,27 +233,20 @@ const judgeSystem = (sql: SQL, system: string, clock: () => number, limits: Cond
     }
     const largestWindow =
       Math.max(selectedLimits.noteWindowMinutes, selectedLimits.warningWindowMinutes) * 60_000;
-    const after =
-      cursor === undefined || cursor.dirty_from !== null
-        ? null
-        : new Date(
-            Math.min(
-              cursor.through.getTime(),
-              cursor.pending_from?.getTime() ?? cursor.through.getTime(),
-            ) -
-              largestWindow -
-              SAMPLE_INTERVAL_MS,
-          );
-    // A full replay reads fourteen days. A generic plan estimates a much
+    const { from, isFull } = replayFrom(cursor, {
+      newest: newest.t,
+      warmUpMs: largestWindow + SAMPLE_INTERVAL_MS,
+    });
+    // A full replay reads up to fourteen days. A generic plan estimates a much
     // shorter window, losing the parallel scan after repeated evaluations.
-    if (after === null) {
+    if (isFull) {
       await tx`SET LOCAL plan_cache_mode = force_custom_plan`;
     }
     // Cast before the gather so the workers can serialize the censuses.
     // Bun decodes both json and jsonb as objects.
     const rows: ProcessReading[] = await tx`
       SELECT t, uptime_seconds, processes::json AS processes FROM vitals_samples
-      WHERE system = ${system} AND (${after}::timestamptz IS NULL OR t >= ${after}) AND t <= ${newest.t}
+      WHERE system = ${system} AND t >= ${from} AND t <= ${newest.t}
       ORDER BY t
     `;
     const latest = rows.at(-1);

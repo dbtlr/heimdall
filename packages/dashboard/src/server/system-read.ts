@@ -22,12 +22,15 @@ import { findGaps, laneStatus } from './fleet-overview.ts';
 import { byCheck } from './hub-rows.ts';
 import { readJobEvidence, readRunCounts } from './jobs.ts';
 import { instantOf } from './read-answer.ts';
+import { readRetention } from './retention.ts';
 import { readStopWindow } from './service-stops.ts';
 import { currentChecks, latestServiceEvidence, serviceSubjects } from './services.ts';
 import { readSnapshot } from './snapshot.ts';
 import type { JobRun } from './system-detail-types.ts';
 import { readLatestSample, readSystemRow } from './system-detail.ts';
 import { readVitalsBuckets } from './vitals-window.ts';
+
+const DAY_MS = 86_400_000;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -60,18 +63,21 @@ const onSystem =
 
 // The window a query asks for: `range` wide, by default 12 hours, ending at
 // `until` or `now`, never past `now`; a string explains a refused query.
-const windowOf = (
+const windowOf = async (
+  tx: SQL,
   { range = '12h', until }: { range?: SystemVitalsQuery['range']; until?: string | undefined },
   now: number,
-): { from: number; to: number } | string => {
+): Promise<{ from: number; to: number } | string> => {
   const end = until === undefined ? now : instantOf(until)?.getTime();
   if (end === undefined) {
     return 'Give until as an ISO 8601 date and time, such as 2026-10-24T07:40:05Z.';
   }
   const to = Math.min(now, end);
   const from = to - RANGE_MS[range];
-  if (from < now - RANGE_MS['1y']) {
-    return 'The window starts more than a year ago, before the Vitals the Hub keeps.';
+  const { rollupDays } = (await readRetention(tx)).windows;
+  // The widest range ending now is always one to ask for, however little is kept.
+  if (from < now - Math.max(rollupDays * DAY_MS, RANGE_MS[range])) {
+    return `The window starts more than ${rollupDays.toLocaleString('en-US')} days ago, before the Vitals the Hub keeps.`;
   }
   return { from, to };
 };
@@ -79,7 +85,7 @@ const windowOf = (
 export const readSystemVitals = onSystem<SystemVitalsQuery, SystemVitalsRead>(
   async (tx, row, now, query) => {
     const { system, range = '12h' } = query;
-    const window = windowOf(query, now);
+    const window = await windowOf(tx, query, now);
     if (typeof window === 'string') {
       return window;
     }
@@ -138,7 +144,7 @@ export const readSystemVitals = onSystem<SystemVitalsQuery, SystemVitalsRead>(
 export const readCollectorUsage = onSystem<CollectorUsageQuery, CollectorUsageRead>(
   async (tx, row, now, query) => {
     const { system, range = '12h' } = query;
-    const window = windowOf(query, now);
+    const window = await windowOf(tx, query, now);
     if (typeof window === 'string') {
       return window;
     }

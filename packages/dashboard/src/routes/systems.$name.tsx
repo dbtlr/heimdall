@@ -40,7 +40,7 @@ import { getBucket, getSample, getSystemDetail } from '../server/system-detail-f
 import type { BucketInspection, SampleInspection } from '../server/system-detail-types.ts';
 
 // What the inspector shows: the sample nearest the pinned time up to 7 d, and
-// over 30 d and 1 y the bucket holding it, since raw samples end at 14 days.
+// over 30 d and 1 y the bucket holding it, where most raw samples are gone.
 type Inspected = { bucket: BucketInspection | null; sample: SampleInspection | null };
 
 const NOTHING: Inspected = { bucket: null, sample: null };

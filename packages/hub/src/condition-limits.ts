@@ -4,9 +4,8 @@ import type { SQL } from 'bun';
 import { z } from 'zod';
 
 import { describeIssue } from './config-issue.ts';
+import { InvalidSettingsError } from './invalid-settings.ts';
 import { MIGRATION_LOCK } from './migrations.ts';
-import { RAW_RETENTION_MS } from './retention.ts';
-import { InvalidSettingsError } from './stored-settings.ts';
 
 // Clock skew limits in seconds, either direction.
 export const CLOCK_LIMITS = { alert: 300, hysteresis: 5, note: 30, warning: 120 };
@@ -47,12 +46,8 @@ const partialDisk = z.strictObject({
   warning: percentage.optional(),
 });
 
-// Leave one day of raw retention for the predecessor that bounds an interval.
-const minutes = z
-  .number()
-  .finite()
-  .min(0.25)
-  .max(RAW_RETENTION_MS / 60_000 - 1440);
+// At most 13 days. A shorter raw Vitals window allows less (window-rule.ts).
+const minutes = z.number().finite().min(0.25).max(18_720);
 const partialMemory = z.strictObject({
   percent: percentage.positive().optional(),
   warningMinutes: minutes.optional(),

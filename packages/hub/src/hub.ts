@@ -28,7 +28,7 @@ import { HUB_VERSION } from './version.ts';
 
 export type HubDependencies = Pick<
   OperatorDependencies,
-  'delivery' | 'limits' | 'openDelivery' | 'prices'
+  'delivery' | 'limits' | 'openDelivery' | 'prices' | 'retention'
 > & {
   // A monotonic clock in milliseconds that times the failure caps'
   // window, so a wall clock stepped back or forward cannot stretch or end a

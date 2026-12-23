@@ -24,7 +24,7 @@ The Hub records who made each change, what it was, its target, when, and the out
 
 ## Who sets a Hub setting
 
-[Hub settings](glossary.md#hub-settings) cover three areas: Condition limits, the delivery channel, and prices. An approved device, a granted client, a provisioner, and the local CLI all change them under the same Hub rules. The running Hub applies a change without a restart, and a restart never undoes one.
+[Hub settings](glossary.md#hub-settings) cover four areas: Condition limits, the delivery channel, prices, and the [retention windows](#what-deletes-history). An approved device, a granted client, a provisioner, and the local CLI all change them under the same Hub rules. The running Hub applies a change without a restart, and a restart never undoes one.
 
 ### Where a setting lives
 
@@ -32,17 +32,17 @@ The Hub’s database is the one home of every Hub setting. It holds each setting
 
 Startup configuration keeps the database URL, the host, the port, the insight reader, and references to secrets. These stay on the Hub’s System.
 
-Every reader of a Hub setting reads the stored settings. None takes a Hub setting from startup configuration. The running Hub’s delivery pass, Condition passes, price fetch, and delivery test use the active version. A command from the local CLI, such as a delivery test or a price update, uses the newest stored version, because it can run while the Hub is stopped. If the area’s startup inputs were never imported, the command imports them first, except for [prices](#what-an-upgrade-keeps).
+Every reader of a Hub setting reads the stored settings. None takes a Hub setting from startup configuration. The running Hub’s delivery pass, Condition passes, price fetch, prune, and delivery test use the active version. A command from the local CLI, such as a delivery test or a price update, uses the newest stored version, because it can run while the Hub is stopped. If the area’s startup inputs were never imported, the command imports them first, except for [prices](#what-an-upgrade-keeps).
 
 Delivery and price fetching can turn on or off while the Hub runs. Whether delivery is on, and the dashboard address in a message’s links, are settings of their own in the delivery area. They are outside the delivery channel, so turning delivery off keeps the stored delivery channel.
 
 ### What makes a change valid
 
-One change can edit several settings. The Hub validates the whole configuration that would result, for the fleet default and every System together, in the transaction that stores it. It stores all of the change or none of it. If a new fleet default conflicts with a limit that one System sets for itself, the refusal names that System.
+One change can edit several settings. The Hub validates the whole configuration that would result, for the fleet default and every System together, in the transaction that stores it. It stores all of the change or none of it. If a new fleet default conflicts with a limit that one System sets for itself, the refusal names that System. The rule crosses areas where one depends on another: a Condition limit is judged from raw Vitals, so its window must end at least one day before their retention does. The Hub refuses a change to either one that breaks this, and names the System and the limit.
 
 A change drafted from the stored settings names the version they were read at. If a newer version is stored by then, the Hub refuses the change and the caller keeps its draft. No edit silently overwrites another. A configuration document names no version. It states what its manager wants whatever is stored, and the rules for initial and managed values decide what it changes.
 
-Each kind of change has its own grant: applying a configuration document, changing Condition limits, changing the delivery channel, and changing prices. The first covers every setting that a document names, so it needs none of the others. The Hub [enforces and records](#who-may-change-hub-state) these changes like any other, and the dashboard and its MCP tools forward them.
+Each kind of change has its own grant: applying a configuration document, changing Condition limits, changing the delivery channel, changing prices, and changing retention windows. The first covers every setting that a document names, so it needs none of the others, with one exception: a document that [shortens a retention window](#shorten-a-retention-window) needs that grant too. The Hub [enforces and records](#who-may-change-hub-state) these changes like any other, and the dashboard and its MCP tools forward them.
 
 ### When a change takes effect
 
@@ -65,9 +65,39 @@ A document states its manager’s whole managed set. A setting that the manager 
 
 ### What an upgrade keeps
 
-An upgrade leaves every value in effect as it was, with one exception: a server or dashboard address that holds the ntfy topic in its path is imported without it. Every reader of the settings sees the dashboard address, and ntfy takes a message at its root. The Hub imports each area’s startup inputs once, as values that can be edited. It does so at the first start after the upgrade, or before the first change to that area if a change comes sooner, so a change made early loses none of them. Prices are the exception: only the Hub’s start imports them, because they can come from its own flags and variables, which a command in another shell cannot see, so a price change before that start is refused. That import never runs again. Startup sets no Hub setting in that area afterwards, even if an operator clears every stored value. The Hub still accepts the old inputs. If they change, a log warning and a notice on **Hub settings** say that the change has no effect. A provisioner that writes those inputs keeps its imported values and makes later changes with a configuration document.
+An upgrade leaves every value in effect as it was, with one exception: a server or dashboard address that holds the ntfy topic in its path is imported without it. Every reader of the settings sees the dashboard address, and ntfy takes a message at its root. The Hub imports each area’s startup inputs once, as values that can be edited. It does so at the first start after the upgrade, or before the first change to that area if a change comes sooner, so a change made early loses none of them. Prices are the exception: only the Hub’s start imports them, because they can come from its own flags and variables, which a command in another shell cannot see, so a price change before that start is refused. An area’s import never runs again. Retention windows never had startup inputs, so they have no import. Because they are checked against the Condition limits, a change to a window waits for the import of those, or brings it about. Startup sets no Hub setting in that area afterwards, even if an operator clears every stored value. The Hub still accepts the old inputs. If they change, a log warning and a notice on **Hub settings** say that the change has no effect. A provisioner that writes those inputs keeps its imported values and makes later changes with a configuration document.
 
-Migrations for Hub settings only add. An older Hub on the upgraded database works from its startup configuration and leaves the stored settings untouched. They apply again after the next upgrade. `heimdall-hub settings export` prints the stored settings as TOML, without the secrets.
+Migrations for Hub settings only add. An older Hub on the upgraded database works from its startup configuration and leaves the stored settings untouched. They apply again after the next upgrade. An older Hub also prunes by the fixed windows it was built with, 14 and 365 days, so running one deletes what a longer stored window kept. `heimdall-hub settings export` prints the stored settings as TOML, without the secrets.
+
+## What deletes history
+
+The Hub prunes what has outlived its [retention window](glossary.md#hub-settings), about once an hour. An operator can also [purge](glossary.md#health-and-history) an unpaired System, or, from the local CLI, one Service. Nothing deletes a transcript on its own, and no deletion instructs a Collector.
+
+A deletion cannot be undone. A shortened window and a System’s purge can therefore each be previewed, an approved device must review the preview first, and no permission for an ordinary change allows either. The Hub works out every preview, with the same rules that the deletion follows, so the two cannot disagree. A preview is a read and needs no credential.
+
+### Shorten a retention window
+
+Two windows are Hub settings, for the whole fleet. One covers raw Vitals, with the Harness process readings on the same time axis. The other covers the five-minute rollups made from them, disk use included. Rollups are kept at least as long as raw Vitals. Job runs, Service stops, change records, and Hub capacity history have fixed rules of their own.
+
+A change that makes a window shorter than it was is a separate kind of change, however it is asked for: a new value, a cleared one, or a configuration document. The comparison is with the stored value, or with the built-in default where none is stored, so the first change on a Hub can be a shortening too. An approved device or the local CLI can make it. A client needs the grant for exactly that, and needs nothing else to shorten a window through the operator API. Neither the grant for retention windows nor the one for configuration documents includes it. One request that shortens a window and lengthens the other needs both grants. A document needs its own grant as well.
+
+An approved device confirms what it reviewed. Its change names the stored version and the time of the preview. The Hub refuses it if a newer version is stored, or if the preview is more than 10 minutes old or later than the Hub’s clock.
+
+The change deletes nothing itself. The next prune does, by the windows active at that moment, so restoring the longer window first keeps the data. A longer window never brings back what was pruned. Sessions keep their requests, costs, and project, but one can lose its link to the process that ran it, and the preview counts those. If the running Hub has no windows, or cannot confirm that it has the newest stored ones, it prunes no Vitals, records the pass as failed, and tries again at the next one.
+
+Every reader of Vitals follows the active windows and none assumes a length. Where no running Hub has recorded an active version, a reader goes by the stored windows, or the built-in ones where none are stored.
+
+### Purge a System
+
+A purge covers one unpaired System by name. Its scope is the monitoring history, the transcripts with the Session facts derived from them, or both. Transcripts are included only if they are named, and each scope has its own grant. The System’s own Hub settings, and any locks on them, go with the monitoring history, and the preview names them. A purge of the transcripts alone leaves them.
+
+A later purge can still delete the transcripts that an earlier one kept. A System whose monitoring history was purged is known by the transcripts it left, whichever release purged it. If no change record says when, no date is shown.
+
+The Hub checks twice that the caller has the grant, that the System is unpaired, that no Pairing code is waiting for its name, and that it holds nothing that was not there when the caller reviewed it. What a prune removed meanwhile is no reason to refuse. The first check comes before the answer, and a request that fails it is refused and starts nothing. The second is in the transaction that deletes. A purge that fails there has already started, so it deletes nothing and ends as `failed`.
+
+A purge can outlast a request, so the answer says that it started. Every purge of a System leaves a change record, from the local CLI too. The record says `unknown` until the purge ends. The transaction that deletes everything also records `applied`, so the record is true whatever stops the Hub. A purge that did not commit deleted nothing. The Hub records it as `failed`, at its next start at the latest.
+
+A purge that keeps Sessions keeps their costs and their project. The Hub finds a Session’s repository through the Harness processes seen in its directory, so before it deletes those it stores each directory’s repository. Those links go with the transcripts.
 
 ## What stays private
 
@@ -83,6 +113,6 @@ Process observation excludes command-line arguments and environment variables. T
 
 ## What survives
 
-The Hub keeps captured transcripts as written until explicit deletion. The Hub can rebuild parsed Session facts from the archive. List-price estimates also depend on dated price history. After deletion, derive Session facts and totals only from surviving transcripts. Independent observations such as aggregate Hub capacity history survive. Change records survive a System’s purge. A System’s own Hub settings, and any locks on them, survive unpairing and go with its purge.
+The Hub keeps captured transcripts as written until explicit deletion. The Hub can rebuild parsed Session facts from the archive. List-price estimates also depend on dated price history. After deletion, derive Session facts and totals only from surviving transcripts. Independent observations such as aggregate Hub capacity history survive. Change records survive a System’s purge. A System’s own Hub settings, and any locks on them, survive unpairing and go with a [purge of its monitoring history](#purge-a-system).
 
 [Principles](principles.md) · [Glossary](glossary.md)

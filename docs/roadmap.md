@@ -24,7 +24,7 @@ The first end-to-end path sent Vitals from a macOS Collector to a remote Hub. Th
 
 ## M2: Fleet rollout
 
-Release binaries, [user Services](reference/services.md), and [Pairing](collectors/pair.md) made the same deployment possible on Linux and macOS. The Hub retains raw Vitals for 14 days and five-minute summaries for a year. The Collector queues roughly a day of samples during an outage.
+Release binaries, [user Services](reference/services.md), and [Pairing](collectors/pair.md) made the same deployment possible on Linux and macOS. The Hub retains raw Vitals for days and five-minute summaries for longer, both for [as long as you choose](dashboard/change-retention.md). The Collector queues roughly a day of samples during an outage.
 
 ## M3: Session archive
 

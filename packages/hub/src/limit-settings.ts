@@ -11,6 +11,7 @@ import {
 import type { ConditionLimits, LimitOverrides } from './condition-limits.ts';
 import type { DocumentParts } from './document-plan.ts';
 import type { SettingEdit, SettingsArea } from './stored-settings.ts';
+import { explainWindows } from './window-rule.ts';
 
 // Condition limits as Hub settings. A field is a limit such as `disk.alert`.
 
@@ -50,9 +51,9 @@ const settingsIn = (system: string | null, overrides: LimitOverrides): SettingEd
 // The first problem of a refused change as one sentence, without the values:
 // they are in the problem itself.
 const explain = (problems: readonly LimitProblem[]): string => {
-  const [first] = problems;
+  const first = problems.find((each) => each.kind !== 'window');
   if (first === undefined) {
-    return 'The Condition limits would not be valid.';
+    return explainWindows(problems) ?? 'The Condition limits would not be valid.';
   }
   const whose = first.system === null ? 'the fleet default' : first.system;
   if (first.kind === 'value') {

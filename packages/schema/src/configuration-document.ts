@@ -4,6 +4,7 @@ import { ConditionLimitSetSchema } from './conditions.ts';
 import { DeliveryDocumentSchema } from './delivery-settings.ts';
 import { overrideField, PricesDocumentSchema } from './prices.ts';
 import { SYSTEM_NAME } from './report.ts';
+import { RetentionDocumentSchema } from './retention-windows.ts';
 
 // A configuration document: the Hub settings a provisioner wants
 // (docs/reference/configuration.md#configuration-document). Each part holds one
@@ -27,6 +28,7 @@ const PartSchema = z.strictObject({
   conditions: ConditionsSchema.optional(),
   delivery: DeliveryDocumentSchema.optional(),
   prices: PricesDocumentSchema.optional(),
+  retention: RetentionDocumentSchema.optional(),
 });
 
 // The key of every value below `value`, such as `conditions.disk.alert`.

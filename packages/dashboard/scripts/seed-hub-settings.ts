@@ -8,6 +8,7 @@ import {
   testLimits,
   testPrices,
 } from '@heimdall/hub/testing';
+import { BUILTIN_RETENTION } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
 // The `[conditions]` section the sample Hub reads from hub.toml: a fleet
@@ -111,6 +112,7 @@ export const seedHubSettings = async (sql: SQL, now: number) => {
         'insight-reader': undefined,
         port: '8080',
       },
+      windows: BUILTIN_RETENTION,
     }),
     deliveryConfigured: true,
     passes: PASS_SCHEDULES,

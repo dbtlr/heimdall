@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode, RefObject } from 'react';
+import { createPortal } from 'react-dom';
 
 import type { Sent } from '../../lib/operator.ts';
 import { cn } from '../../lib/utils.ts';
@@ -79,10 +80,18 @@ export const useConfirmation = () => {
 
 type Asked = ReturnType<typeof useConfirmation>;
 
-function Facts({ items, title }: { items: readonly ReactNode[]; title: string }) {
+function Facts({
+  heading: Heading,
+  items,
+  title,
+}: {
+  heading: 'h3' | 'h4';
+  items: readonly ReactNode[];
+  title: ReactNode;
+}) {
   return (
     <div>
-      <h4 className="font-semibold">{title}</h4>
+      <Heading className="font-semibold">{title}</Heading>
       <ul className="mt-1 list-disc space-y-1 pl-4 marker:text-muted-foreground">
         {items.map((item, index) => (
           // oxlint-disable-next-line react/no-array-index-key -- a fixed list of sentences.
@@ -95,44 +104,93 @@ function Facts({ items, title }: { items: readonly ReactNode[]; title: string })
   );
 }
 
+// What a change takes and what stays, side by side where there is room. `isNarrow` puts
+// one above the other from 1024 px until `xl` too, where an inspector shares the page
+// with its list and a menu.
+export function FactLists({
+  changes,
+  changesTitle,
+  heading = 'h4',
+  isNarrow,
+  stays,
+}: {
+  changes?: readonly ReactNode[] | undefined;
+  changesTitle: ReactNode;
+  heading?: 'h3' | 'h4';
+  isNarrow: boolean;
+  stays?: readonly ReactNode[] | undefined;
+}) {
+  return (
+    <div
+      className={cn(
+        'grid gap-x-4 gap-y-3 sm:auto-cols-fr sm:grid-flow-col',
+        isNarrow && 'lg:max-xl:grid-flow-row',
+      )}
+    >
+      {changes !== undefined && <Facts heading={heading} items={changes} title={changesTitle} />}
+      {stays !== undefined && <Facts heading={heading} items={stays} title="What stays" />}
+    </div>
+  );
+}
+
 // Asks once, in place, before a destructive change: the subject in the title,
 // what changes and what stays, one red button and Cancel. A change that loses
 // nothing is not `isDestructive`, and its button is not red. Opening it moves
 // focus to the title, and Escape or Cancel gives it back to the trigger. It
 // waits for the change with both buttons held, closes once it is made, and
 // otherwise stays with the reason under the buttons. `returnTo` takes focus
-// after a change that removes the trigger.
+// after a change that removes the trigger. `lead` stands above the lists and
+// `changesTitle` heads the first one. `FactLists` says what `isNarrow` does. With `foot`,
+// the buttons and what came of the change stand in that element instead of under the
+// question, such as the pinned foot of an inspector. `settlesMs` ignores a confirming press that comes too soon after the
+// question to be an answer to it, such as the second of a double tap. `onRefused`
+// takes over a change that was not made, or may not have been, and closes the question.
 export function Confirmation<T>({
   asked,
   changes,
+  changesTitle = 'What changes',
   children,
   className,
   confirm,
+  foot,
   isDestructive = true,
+  isNarrow = false,
+  lead,
   onConfirm,
   onDone,
+  onRefused,
   returnTo,
+  settlesMs = 0,
   stays,
   title,
 }: {
   asked: Asked;
   changes?: readonly ReactNode[];
+  changesTitle?: ReactNode;
   children?: ReactNode;
   className?: string;
   confirm: ReactNode;
+  // Null until the page has it.
+  foot?: HTMLElement | null;
   isDestructive?: boolean;
+  isNarrow?: boolean;
+  lead?: ReactNode;
   onConfirm: () => Promise<Sent<T>>;
   onDone?: (answer: T) => void;
+  onRefused?: (sent: Exclude<Sent<T>, { kind: 'done' }>) => void;
   returnTo?: RefObject<HTMLElement | null>;
+  settlesMs?: number;
   stays?: readonly ReactNode[];
   title: ReactNode;
 }) {
   const [isPending, setPending] = useState(false);
   const [sent, setSent] = useState<Sent<T>>();
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const askedAt = useRef(0);
   const { isOpen } = asked;
   useEffect(() => {
     if (isOpen) {
+      askedAt.current = performance.now();
       titleRef.current?.focus();
     } else {
       // Not on opening: an answer that brings a question back has set it by then.
@@ -149,7 +207,7 @@ export function Confirmation<T>({
     }
   };
   const run = async () => {
-    if (isPending) {
+    if (isPending || performance.now() - askedAt.current < settlesMs) {
       return;
     }
     setPending(true);
@@ -159,11 +217,48 @@ export function Confirmation<T>({
     if (result.kind === 'done') {
       asked.close(returnTo);
       onDone?.(result.answer);
+    } else if (onRefused !== undefined) {
+      asked.close(returnTo);
+      onRefused(result);
     } else {
       asked.open();
       setSent(result);
     }
   };
+  const answers = (
+    <div>
+      <div className={cn('flex flex-wrap gap-2', foot !== undefined && 'items-stretch')}>
+        <button
+          aria-disabled={isPending}
+          className={cn(
+            BUTTON_LOOKS[isDestructive ? 'danger' : 'primary'],
+            'wrap-anywhere',
+            foot !== undefined && 'min-w-0 max-sm:flex-1',
+          )}
+          onClick={() => {
+            void run();
+          }}
+          type="button"
+        >
+          {confirm}
+        </button>
+        <button
+          aria-disabled={isPending}
+          className={BUTTON_LOOKS.quiet}
+          onClick={cancel}
+          type="button"
+        >
+          Cancel
+        </button>
+      </div>
+      <OutcomeLine
+        className="not-empty:pt-2"
+        outcome={
+          isPending ? { kind: 'working', text: 'Waiting for the Hub…' } : sent && outcomeOf(sent)
+        }
+      />
+    </div>
+  );
   return (
     <div
       aria-labelledby={`${asked.id}-title`}
@@ -184,43 +279,19 @@ export function Confirmation<T>({
       >
         {title}
       </h3>
+      {lead}
       {(changes !== undefined || stays !== undefined) && (
-        <div className="grid gap-x-4 gap-y-3 sm:auto-cols-fr sm:grid-flow-col">
-          {changes !== undefined && <Facts items={changes} title="What changes" />}
-          {stays !== undefined && <Facts items={stays} title="What stays" />}
-        </div>
+        <FactLists
+          changes={changes}
+          changesTitle={changesTitle}
+          isNarrow={isNarrow}
+          stays={stays}
+        />
       )}
       {children !== undefined && (
         <div className={cn(changes !== undefined && 'text-muted-foreground')}>{children}</div>
       )}
-      <div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            aria-disabled={isPending}
-            className={cn(BUTTON_LOOKS[isDestructive ? 'danger' : 'primary'], 'wrap-anywhere')}
-            onClick={() => {
-              void run();
-            }}
-            type="button"
-          >
-            {confirm}
-          </button>
-          <button
-            aria-disabled={isPending}
-            className={BUTTON_LOOKS.quiet}
-            onClick={cancel}
-            type="button"
-          >
-            Cancel
-          </button>
-        </div>
-        <OutcomeLine
-          className="not-empty:pt-2"
-          outcome={
-            isPending ? { kind: 'working', text: 'Waiting for the Hub…' } : sent && outcomeOf(sent)
-          }
-        />
-      </div>
+      {foot === undefined ? answers : foot !== null && createPortal(answers, foot)}
     </div>
   );
 }

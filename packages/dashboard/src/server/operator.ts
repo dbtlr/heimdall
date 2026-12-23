@@ -27,6 +27,10 @@ const refuse = (status: number, body: OperatorError) => answer({ body, retryAfte
 const METHODS = new Set(['DELETE', 'GET', 'POST', 'PUT']);
 // A path the Hub could route, so nothing encoded in it can leave the base path.
 const PATH = /^(?:\/[A-Za-z0-9_-]+)+$/u;
+// The one read whose question is in its query, of plain names and values. Nothing else
+// of an address goes on.
+const ASKS = '/retention-preview';
+const QUERY = /^(?:\?[A-Za-z0-9_=&-]{0,200})?$/u;
 
 // Gives the browser's cookie its full age again when a page asks who it is and
 // the Hub knows it. One the Hub refuses stays: browsers share cookies across the
@@ -56,8 +60,10 @@ export const operatorHandler =
   ({ callHub, onError }: Input) =>
   async (request: Request): Promise<Response> => {
     const { method } = request;
-    const path = new URL(request.url).pathname.slice(OPERATOR_PATH.length);
-    if (!METHODS.has(method) || !PATH.test(path)) {
+    const { pathname, search } = new URL(request.url);
+    const path = pathname.slice(OPERATOR_PATH.length);
+    const query = method === 'GET' && path === ASKS ? search : '';
+    if (!METHODS.has(method) || !PATH.test(path) || !QUERY.test(query)) {
       return refuse(404, {
         code: 'unknown_operation',
         error: 'The dashboard forwards no such operation.',
@@ -82,7 +88,7 @@ export const operatorHandler =
           ? { bytes: new Uint8Array(sent), type: request.headers.get('content-type') }
           : undefined,
       method,
-      path,
+      path: `${path}${query}`,
     });
     const { body, status } = answered;
     if (path === '/devices' && method === 'POST' && status === 200 && origin !== undefined) {

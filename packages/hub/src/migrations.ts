@@ -5298,6 +5298,226 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 76,
   },
+  {
+    // Retention windows as the fourth area of Hub settings. They never had startup
+    // inputs, so the area begins as imported: a change can come before the first start.
+    // An older Hub ignores it and prunes by its own fixed windows (HMD-387).
+    sql: `INSERT INTO hub_settings_areas (area, version) VALUES ('retention', 1);`,
+    version: 77,
+  },
+  {
+    // How many rows of Vitals each System has, by hour for raw ones and by UTC day for
+    // rollups, as each statement leaves them. A retention window can keep tens of
+    // millions, which take seconds to count, and the retention preview and Hub settings
+    // count all of them (HMD-387). One System's Reports take turns, so no two wait for
+    // one row, and each statement takes its rows in order. They go with their System, so
+    // that an older Hub, which does not know them, can still purge it.
+    sql: `
+      SET LOCAL statement_timeout = '10min';
+
+      CREATE TABLE kept_vitals (
+        system text NOT NULL REFERENCES systems (name) ON DELETE CASCADE,
+        kind text NOT NULL,
+        since timestamptz NOT NULL,
+        rows bigint NOT NULL,
+        PRIMARY KEY (system, kind, since)
+      ) WITH (fillfactor = 70);
+
+      CREATE FUNCTION count_kept_samples() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO kept_vitals AS k (system, kind, since, rows)
+        SELECT r.system, TG_TABLE_NAME, date_bin('1 hour', r.t, timestamptz '2000-01-01 00:00:00+00'),
+               CASE TG_OP WHEN 'INSERT' THEN count(*) ELSE -count(*) END
+        FROM changed r
+        GROUP BY 1, 3 ORDER BY 1, 3
+        ON CONFLICT (system, kind, since) DO UPDATE SET rows = k.rows + excluded.rows;
+        RETURN NULL;
+      END
+      $$;
+      CREATE FUNCTION count_kept_rollups() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO kept_vitals AS k (system, kind, since, rows)
+        SELECT r.system, TG_TABLE_NAME, date_bin('1 day', r.bucket, timestamptz '2000-01-01 00:00:00+00'),
+               CASE TG_OP WHEN 'INSERT' THEN count(*) ELSE -count(*) END
+        FROM changed r
+        GROUP BY 1, 3 ORDER BY 1, 3
+        ON CONFLICT (system, kind, since) DO UPDATE SET rows = k.rows + excluded.rows;
+        RETURN NULL;
+      END
+      $$;
+      CREATE FUNCTION count_kept_process_samples() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO kept_vitals AS k (system, kind, since, rows)
+        SELECT p.system, TG_TABLE_NAME, date_bin('1 hour', r.t, timestamptz '2000-01-01 00:00:00+00'),
+               CASE TG_OP WHEN 'INSERT' THEN count(*) ELSE -count(*) END
+        FROM changed r JOIN harness_processes p ON p.id = r.process
+        GROUP BY 1, 3 ORDER BY 1, 3
+        ON CONFLICT (system, kind, since) DO UPDATE SET rows = k.rows + excluded.rows;
+        RETURN NULL;
+      END
+      $$;
+      CREATE FUNCTION count_kept_process_rollups() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO kept_vitals AS k (system, kind, since, rows)
+        SELECT p.system, TG_TABLE_NAME, date_bin('1 day', r.bucket, timestamptz '2000-01-01 00:00:00+00'),
+               CASE TG_OP WHEN 'INSERT' THEN count(*) ELSE -count(*) END
+        FROM changed r JOIN harness_processes p ON p.id = r.process
+        GROUP BY 1, 3 ORDER BY 1, 3
+        ON CONFLICT (system, kind, since) DO UPDATE SET rows = k.rows + excluded.rows;
+        RETURN NULL;
+      END
+      $$;
+
+      CREATE TRIGGER count_kept_on_insert AFTER INSERT ON vitals_samples
+        REFERENCING NEW TABLE AS changed
+        FOR EACH STATEMENT EXECUTE FUNCTION count_kept_samples();
+      CREATE TRIGGER count_kept_on_delete AFTER DELETE ON vitals_samples
+        REFERENCING OLD TABLE AS changed
+        FOR EACH STATEMENT EXECUTE FUNCTION count_kept_samples();
+      CREATE TRIGGER count_kept_on_insert AFTER INSERT ON vitals_rollups
+        REFERENCING NEW TABLE AS changed
+        FOR EACH STATEMENT EXECUTE FUNCTION count_kept_rollups();
+      CREATE TRIGGER count_kept_on_delete AFTER DELETE ON vitals_rollups
+        REFERENCING OLD TABLE AS changed
+        FOR EACH STATEMENT EXECUTE FUNCTION count_kept_rollups();
+      CREATE TRIGGER count_kept_on_insert AFTER INSERT ON disk_rollups
+        REFERENCING NEW TABLE AS changed
+        FOR EACH STATEMENT EXECUTE FUNCTION count_kept_rollups();
+      CREATE TRIGGER count_kept_on_delete AFTER DELETE ON disk_rollups
+        REFERENCING OLD TABLE AS changed
+        FOR EACH STATEMENT EXECUTE FUNCTION count_kept_rollups();
+      CREATE TRIGGER count_kept_on_insert AFTER INSERT ON harness_process_samples
+        REFERENCING NEW TABLE AS changed
+        FOR EACH STATEMENT EXECUTE FUNCTION count_kept_process_samples();
+      CREATE TRIGGER count_kept_on_delete AFTER DELETE ON harness_process_samples
+        REFERENCING OLD TABLE AS changed
+        FOR EACH STATEMENT EXECUTE FUNCTION count_kept_process_samples();
+      CREATE TRIGGER count_kept_on_insert AFTER INSERT ON harness_process_rollups
+        REFERENCING NEW TABLE AS changed
+        FOR EACH STATEMENT EXECUTE FUNCTION count_kept_process_rollups();
+      CREATE TRIGGER count_kept_on_delete AFTER DELETE ON harness_process_rollups
+        REFERENCING OLD TABLE AS changed
+        FOR EACH STATEMENT EXECUTE FUNCTION count_kept_process_rollups();
+
+      INSERT INTO kept_vitals
+      SELECT r.system, 'vitals_samples', date_bin('1 hour', r.t, timestamptz '2000-01-01 00:00:00+00'), count(*)
+      FROM vitals_samples r GROUP BY 1, 3;
+      INSERT INTO kept_vitals
+      SELECT r.system, 'vitals_rollups', date_bin('1 day', r.bucket, timestamptz '2000-01-01 00:00:00+00'), count(*)
+      FROM vitals_rollups r GROUP BY 1, 3;
+      INSERT INTO kept_vitals
+      SELECT r.system, 'disk_rollups', date_bin('1 day', r.bucket, timestamptz '2000-01-01 00:00:00+00'), count(*)
+      FROM disk_rollups r GROUP BY 1, 3;
+      INSERT INTO kept_vitals
+      SELECT p.system, 'harness_process_samples', date_bin('1 hour', r.t, timestamptz '2000-01-01 00:00:00+00'), count(*)
+      FROM harness_process_samples r JOIN harness_processes p ON p.id = r.process GROUP BY 1, 3;
+      INSERT INTO kept_vitals
+      SELECT p.system, 'harness_process_rollups', date_bin('1 day', r.bucket, timestamptz '2000-01-01 00:00:00+00'), count(*)
+      FROM harness_process_rollups r JOIN harness_processes p ON p.id = r.process GROUP BY 1, 3;
+    `,
+    version: 78,
+  },
+  {
+    // The same links between requests and processes, found by two reads. Vitals bound
+    // how far back a missed end reaches, and a retention window can leave none before a
+    // Session (HMD-387). One read then went over every process its System ever ran,
+    // for each request. Only the missed ends need to be looked for that far back.
+    sql: `
+      CREATE INDEX harness_processes_by_missed_end
+        ON harness_processes (system, harness) WHERE end_missed;
+
+      CREATE OR REPLACE VIEW insight.request_links WITH (security_barrier = true) AS
+      SELECT r.harness, r.system, r.source, r.session_id, r.agent_id, r.request_id, r.at, r.model,
+             CASE WHEN near.candidates > 1 THEN 'ambiguous'
+                  WHEN k.process_id IS NOT NULL THEN 'linked'
+                  ELSE 'unmatched' END AS link,
+             k.process_id, k.pid, near.candidates,
+             stretch.first_at AS stretch_started_at, stretch.last_at AS stretch_ended_at
+      FROM insight.requests r
+      CROSS JOIN LATERAL (
+        SELECT x.first_cwd, x.last_cwd FROM insight.sessions x
+        WHERE x.harness = r.harness AND x.system = r.system AND x.source = r.source
+          AND x.session_id = r.session_id
+        OFFSET 0
+      ) s
+      CROSS JOIN LATERAL (
+        SELECT min(x.at) AS first_at, max(x.at) AS last_at FROM projected_requests x
+        WHERE x.harness = r.harness AND x.system = r.system AND x.source = r.source
+          AND x.session_id = r.session_id AND x.parser_version = r.parser_version
+      ) requests
+      CROSS JOIN LATERAL (
+        SELECT array_agg(w.id) AS ids, array_agg(w.window_from) AS froms,
+               array_agg(w.may_until) AS mays
+        FROM (
+          SELECT p.id, p.window_from, p.may_until, p.cwd FROM harness_process_windows p
+          WHERE NOT p.end_missed AND p.system = r.system AND p.harness = r.harness
+            AND p.span && tstzrange(requests.first_at, requests.last_at + interval '2 seconds', '[]')
+          UNION ALL
+          SELECT p.id, p.window_from, p.may_until, p.cwd FROM harness_process_windows p
+          WHERE p.end_missed AND p.system = r.system AND p.harness = r.harness
+            AND upper(p.span) >= COALESCE((
+              SELECT max(v.bucket) FROM vitals_rollups v
+              WHERE v.system = r.system AND v.bucket < requests.first_at - interval '5 minutes'
+            ), '-infinity')
+        ) w
+        WHERE (w.cwd IS NULL OR w.cwd IN (s.first_cwd, s.last_cwd))
+          AND w.window_from <= requests.last_at AND requests.first_at <= w.may_until
+      ) procs
+      CROSS JOIN LATERAL (
+        SELECT count(*) FILTER (WHERE w.window_from <= r.at AND r.at <= w.may_until) AS candidates,
+               min(w.id) FILTER (WHERE w.window_from <= r.at AND r.at <= w.may_until) AS only_id,
+               max(w.window_from) FILTER (WHERE w.window_from <= r.at) AS opened,
+               max(w.may_until) FILTER (WHERE w.may_until < r.at) AS closed,
+               min(w.window_from) FILTER (WHERE w.window_from > r.at) AS opens,
+               min(w.may_until) FILTER (WHERE w.may_until >= r.at) AS closes
+        FROM unnest(procs.ids, procs.froms, procs.mays) AS w (id, window_from, may_until)
+      ) near
+      CROSS JOIN LATERAL (
+        SELECT (
+                 SELECT x.at FROM projected_requests x
+                 WHERE x.harness = r.harness AND x.system = r.system AND x.source = r.source
+                   AND x.session_id = r.session_id AND x.parser_version = r.parser_version
+                   AND x.at >= COALESCE(near.opened, '-infinity')
+                   AND x.at > COALESCE(near.closed, '-infinity')
+                 ORDER BY x.at LIMIT 1
+               ) AS first_at,
+               (
+                 SELECT x.at FROM projected_requests x
+                 WHERE x.harness = r.harness AND x.system = r.system AND x.source = r.source
+                   AND x.session_id = r.session_id AND x.parser_version = r.parser_version
+                   AND x.at < COALESCE(near.opens, 'infinity')
+                   AND x.at <= COALESCE(near.closes, 'infinity')
+                 ORDER BY x.at DESC LIMIT 1
+               ) AS last_at
+        OFFSET 0
+      ) stretch
+      LEFT JOIN LATERAL (
+        SELECT w.id AS process_id, w.pid FROM harness_process_windows w
+        WHERE near.candidates = 1 AND w.id = near.only_id
+          AND w.cwd IN (s.first_cwd, s.last_cwd)
+          AND stretch.last_at <= w.ran_until
+          AND (w.last_seen_at BETWEEN stretch.first_at AND stretch.last_at
+               OR EXISTS (
+                 SELECT 1 FROM harness_process_samples x
+                 WHERE x.process = w.id AND x.t BETWEEN stretch.first_at AND stretch.last_at
+               )
+               OR EXISTS (
+                 SELECT 1 FROM harness_process_rollups x
+                 WHERE x.process = w.id AND x.bucket >= stretch.first_at
+                   AND x.bucket + interval '5 minutes' <= stretch.last_at
+               ))
+        OFFSET 0
+      ) k ON true;
+
+      -- A stretch is read from its first request, so a filter on \`started_at\`
+      -- reaches the requests' time index.
+    `,
+    version: 79,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

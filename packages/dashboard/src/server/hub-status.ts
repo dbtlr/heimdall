@@ -13,6 +13,7 @@ import type { Moment, Phrase } from '../lib/phrase.ts';
 import { offsetText, sizeText } from '../lib/size.ts';
 import { formatSpanShort } from '../lib/time.ts';
 import type { HubCheck, HubLink, HubRuntime, HubStatus, HubTable } from './hub-status-types.ts';
+import { readRetention } from './retention.ts';
 import { readSnapshot } from './snapshot.ts';
 
 // The gap in the Hub's listening record that counts as an outage, as the Hub
@@ -739,6 +740,7 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
     );
 
     const kept = await readOldestKept(tx);
+    const { windows } = await readRetention(tx);
     const prune = pass('prune', 'Prune');
     const age = (at: Date | null | undefined) =>
       at == null ? 'none' : formatSpanShort(Math.max(0, now - at.getTime()));
@@ -746,7 +748,15 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
       'Retention',
       prune.state,
       [`Oldest raw sample ${age(kept.raw)} · oldest rollup ${age(kept.rollup)}`],
-      joinPhrases([prune.phrase, ['raw Vitals kept 14 days, rollups 365 days']], ' · '),
+      joinPhrases(
+        [
+          prune.phrase,
+          [
+            `raw Vitals kept ${count(windows.rawVitalsDays, 'day')}, rollups ${count(windows.rollupDays, 'day')}`,
+          ],
+        ],
+        ' · ',
+      ),
     );
 
     const shown = tablesBySize.slice(0, TABLES_SHOWN);

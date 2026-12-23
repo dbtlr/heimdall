@@ -87,6 +87,7 @@ test('a fresh database is empty, and a healthy running Hub reports All well with
   );
   expect(row(status, 'Session insight').text).toBe('Read through · 0 failed');
   expect(row(status, 'Conditions').text).toBe('Condition evaluation ran 12 s ago');
+  expect(row(status, 'Retention').detail).toContain('raw Vitals kept 14 days, rollups 365 days');
   expect(JSON.stringify(status)).not.toMatch(/\d{4}-\d\d-\d\dT|UTC/u);
 
   const storage = tableOf(status, 'Storage');

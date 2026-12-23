@@ -5,6 +5,7 @@ import {
   readDisplayName,
   readOverrideField,
   RECORD_NAME,
+  RETENTION_FIELDS,
   SOURCE_NAME,
   SYSTEM_NAME,
 } from '@heimdall/schema';
@@ -466,7 +467,7 @@ const prices = new Command('prices', {
 
 export const settingsShow = new Command('show', {
   description:
-    'Show the stored Condition limits, delivery settings, and prices, where each came from, and whether the Hub that started last recorded that it uses them. A topic or token is only set or not.',
+    'Show the stored Condition limits, delivery settings, prices, and retention windows, where each came from, and whether the Hub that started last recorded that it uses them. A topic or token is only set or not.',
   uses: [configValues],
 })
   .option('database', database)
@@ -474,7 +475,7 @@ export const settingsShow = new Command('show', {
 
 export const settingsExport = new Command('export', {
   description:
-    'Print the stored settings as the [conditions], [delivery], and [prices] tables of hub.toml, which an older Hub reads. The topic and token are left out.',
+    'Print the stored settings as the [conditions], [delivery], and [prices] tables of hub.toml, which an older Hub reads. The topic, the token, and the retention windows are left out.',
   uses: [configValues],
 })
   .option('overrides', {
@@ -485,26 +486,41 @@ export const settingsExport = new Command('export', {
   .option('database', database)
   .action(settingsExportAction);
 
-// One Condition limit, as `settings set` takes it.
-const limit = {
-  description: 'The limit, as its kind and field, such as disk.alert.',
+// The names of the two retention windows on the command line.
+const RETENTION_NAMES = RETENTION_FIELDS.map((field) => `retention.${field}`);
+const retentionField = (raw: string) =>
+  RETENTION_FIELDS.find((each) => raw === `retention.${each}`);
+
+// One Condition limit or retention window, as `settings set` takes it.
+const settable = {
+  description:
+    'The limit, as its kind and field, such as disk.alert, or a retention window, such as retention.rawVitalsDays.',
   required: true,
   validate: createValidator({
-    parse: (raw) =>
-      LIMIT_FIELDS.includes(raw)
-        ? { value: raw }
-        : { issues: [{ message: `Use one of ${LIMIT_FIELDS.join(', ')}.` }] },
+    parse: (raw) => {
+      const field = retentionField(raw);
+      if (field !== undefined) {
+        return { value: { area: 'retention' as const, field } };
+      }
+      return LIMIT_FIELDS.includes(raw)
+        ? { value: { area: 'conditions' as const, field: raw } }
+        : {
+            issues: [
+              { message: `Use one of ${[...LIMIT_FIELDS, ...RETENTION_NAMES].join(', ')}.` },
+            ],
+          };
+    },
   }),
 } as const;
 
 export const settingsSet = new Command('set', {
   description:
-    'Store one Condition limit, such as disk.alert 92, for the fleet or with --system for one System. The running Hub uses it within seconds.',
+    'Store one Condition limit, such as disk.alert 92, for the fleet or with --system for one System, or one retention window in days, such as retention.rawVitalsDays 30. The running Hub uses it within seconds. A shorter window deletes history, so it shows what goes and asks first.',
   uses: [configValues],
 })
-  .argument('limit', limit)
+  .argument('setting', settable)
   .argument('value', {
-    description: 'The new value, in the unit of the limit.',
+    description: 'The new value, in the unit of the limit, or whole days for a retention window.',
     required: false,
     validate: createValidator({
       parse: (raw) => {
@@ -522,7 +538,11 @@ export const settingsSet = new Command('set', {
   })
   .option('clear', {
     description:
-      'Clear the limit, so a System inherits the fleet default and the fleet default is the built-in limit.',
+      'Clear it, so a System inherits the fleet default, and the fleet default or a retention window is the built-in one.',
+    type: 'boolean',
+  })
+  .option('yes', {
+    description: 'Shorten a retention window without asking, for use in a script.',
     type: 'boolean',
   })
   .option('database', database)
@@ -552,14 +572,19 @@ export const settingsApply = new Command('apply', {
       },
     }),
   })
+  .option('shorten-retention', {
+    description:
+      'Let the document shorten a retention window, which deletes history. Without it, such a document is refused.',
+    type: 'boolean',
+  })
   .option('database', database)
   .action(settingsApplyAction);
 
-// What `settings release` takes: a limit, or a setting of delivery or prices by
-// its area, as `settings show` names it.
+// What `settings release` takes: a limit, or a setting of delivery, prices, or retention
+// by its area, as `settings show` names it.
 const OVERRIDE_EXAMPLE = `prices.${overrideField({ model: 'example-model', validFrom: '2026-07-01' })}`;
 const lockable = {
-  description: `The setting, such as disk.alert, ${DELIVERY_LOCKS.map((field) => `delivery.${field}`).join(', ')}, prices.source, or ${OVERRIDE_EXAMPLE}.`,
+  description: `The setting, such as disk.alert, ${DELIVERY_LOCKS.map((field) => `delivery.${field}`).join(', ')}, prices.source, ${RETENTION_NAMES.join(', ')}, or ${OVERRIDE_EXAMPLE}.`,
   required: true,
   validate: createValidator({
     parse: (raw) => {
@@ -571,12 +596,16 @@ const lockable = {
       if (price === 'source' || readOverrideField(price) !== undefined) {
         return { value: { area: 'prices' as const, field: price } };
       }
+      const window = retentionField(raw);
+      if (window !== undefined) {
+        return { value: { area: 'retention' as const, field: window } };
+      }
       return LIMIT_FIELDS.includes(raw)
         ? { value: { area: 'conditions' as const, field: raw } }
         : {
             issues: [
               {
-                message: `Use a limit such as disk.alert, one of ${DELIVERY_LOCKS.map((each) => `delivery.${each}`).join(', ')}, prices.source, or an override such as ${OVERRIDE_EXAMPLE}.`,
+                message: `Use a limit such as disk.alert, one of ${DELIVERY_LOCKS.map((each) => `delivery.${each}`).join(', ')}, prices.source, ${RETENTION_NAMES.join(', ')}, or an override such as ${OVERRIDE_EXAMPLE}.`,
               },
             ],
           };
@@ -586,7 +615,7 @@ const lockable = {
 
 export const settingsRelease = new Command('release', {
   description:
-    "End a manager's lock on one setting: a Condition limit, for the fleet or with --system for one System, the delivery channel, or a price. The setting keeps its value, and anyone with permission can change it again.",
+    "End a manager's lock on one setting: a Condition limit, for the fleet or with --system for one System, the delivery channel, a price, or a retention window. The setting keeps its value, and anyone with permission can change it again.",
   uses: [configValues],
 })
   .argument('setting', lockable)
