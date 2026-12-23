@@ -26,6 +26,6 @@ heimdall-hub settings set disk.alert 92
 1. Upgrade the Hub and start it with your current `hub.toml`. It imports the section.
 2. Remove `[conditions]` from `hub.toml` when convenient. An unchanged section does no harm.
 3. Change limits with `heimdall-hub settings set` from now on. A provisioner can call the [Condition limits endpoint](docs/reference/http.md#condition-limits-endpoint) with a client that has the `condition_limits` grant.
-4. Before you return to an older Hub, replace `[conditions]` with the output of `heimdall-hub settings export`. An older Hub reads only the file.
+4. Before you return to an older Hub, replace `[conditions]`, `[delivery]`, and `[prices]` with the output of `heimdall-hub settings export`, and add the topic and token. An older Hub reads only the file. See [Run an older Hub again](docs/reference/configuration.md#run-an-older-hub-again).
 
 **Validation.** Run `heimdall-hub settings show`. It lists your limits as imported and says that the Hub that started last recorded that it uses the stored version.

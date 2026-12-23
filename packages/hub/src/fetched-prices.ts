@@ -2,7 +2,7 @@ import type { SQL } from 'bun';
 
 import { MIGRATION_LOCK } from './migrations.ts';
 import type { Fetch } from './outbound-http.ts';
-import { fetchPriceList } from './price-list.ts';
+import { fetchPriceList, LITELLM_PRICE_LIST } from './price-list.ts';
 import type { ListedEntry, ListedModel, SkippedModel } from './price-list.ts';
 
 // What a fetch adds to `fetched_model_prices`: dated entries, tier by tier, never changing or deleting an
@@ -38,7 +38,12 @@ type InForce = { contextWindow: number; minPromptTokens: number; prices: Prices;
 // 0 for its base.
 export type AddedPrices = { from: string; model: string; tiers: number[] };
 
-export type AppliedPrices = { added: AddedPrices[]; skipped: SkippedModel[] };
+export type AppliedPrices = {
+  added: AddedPrices[];
+  skipped: SkippedModel[];
+  // The stored source changed while the list was on its way, so none of it applied.
+  sourceChanged?: true;
+};
 
 // An entry to write, as `fetched_model_prices` holds it.
 type FetchedRow = {
@@ -224,6 +229,14 @@ export const startFetch = async (sql: SQL): Promise<FetchStart> => {
   return { number: row.number };
 };
 
+// Whether `from` is the price source that the Hub stores now.
+const isStoredSource = async (tx: SQL, from: URL): Promise<boolean> => {
+  const [row]: { value: unknown }[] = await tx`
+    SELECT value FROM hub_settings WHERE area = 'prices' AND system = '' AND field = 'source'
+  `;
+  return (row?.value ?? LITELLM_PRICE_LIST) === from.href;
+};
+
 // Adds the entries `models`, read from the price list, call for, in one
 // transaction that holds the lock migrations and price loads take, and says
 // what it added and which models it skipped as likely unit errors. "Today" is
@@ -231,22 +244,32 @@ export const startFetch = async (sql: SQL): Promise<FetchStart> => {
 // waited for the lock past midnight dates its entries the day it reads the
 // prices in force, not the day it started. When it adds nothing it writes no
 // price, so a fetch that changes no price marks no totals stale.
-// `start` is what `startFetch` gave the fetch of `models` before it waited on
+// `number` is what `startFetch` gave the fetch of `models` before it waited on
 // the network. Under the lock, a fetch that started before the last applied one
 // applies nothing, so overlapping fetches that apply out of order never leave
-// an older list standing over a newer one.
-export const applyFetchedPrices = (sql: SQL, models: readonly ListedModel[], start: FetchStart) =>
+// an older list standing over a newer one. Neither does a fetch from `from` once
+// another source, or off, is stored.
+export const applyFetchedPrices = (
+  sql: SQL,
+  models: readonly ListedModel[],
+  { from, number }: FetchStart & { from?: URL },
+) =>
   sql.begin(async (tx): Promise<AppliedPrices> => {
     await tx`SELECT pg_advisory_xact_lock(hashtext(${MIGRATION_LOCK}))`;
+    if (from !== undefined && !(await isStoredSource(tx, from))) {
+      return { added: [], skipped: [], sourceChanged: true };
+    }
     const [last]: { superseded: boolean }[] = await tx`
-      SELECT last_fetch > ${start.number}::bigint AS superseded FROM fetched_price_applies
+      SELECT last_fetch > ${number}::bigint AS superseded FROM fetched_price_applies
     `;
     if (last?.superseded === true) {
       return { added: [], skipped: [] };
     }
     await tx`
-      INSERT INTO fetched_price_applies (last_fetch) VALUES (${start.number}::bigint)
-      ON CONFLICT (only_row) DO UPDATE SET last_fetch = EXCLUDED.last_fetch
+      INSERT INTO fetched_price_applies (last_fetch, applied_at)
+      VALUES (${number}::bigint, clock_timestamp())
+      ON CONFLICT (only_row) DO UPDATE
+      SET last_fetch = EXCLUDED.last_fetch, applied_at = EXCLUDED.applied_at
     `;
     const [clock]: { today: string }[] =
       await tx`SELECT to_char((clock_timestamp() AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS today`;
@@ -346,8 +369,8 @@ export const updateFetchedPrices = async ({
   // Taken before the network wait, outside the lock, and compared under it.
   const start = await startFetch(sql);
   const list = await fetchPriceList({ fetch, source, ...(signal === undefined ? {} : { signal }) });
-  const { added, skipped } = await applyFetchedPrices(sql, list.models, start);
-  return { added, skipped: [...list.skipped, ...skipped] };
+  const applied = await applyFetchedPrices(sql, list.models, { ...start, from: source });
+  return { ...applied, skipped: [...list.skipped, ...applied.skipped] };
 };
 
 // "Added fetched prices for gpt-6.2-sol from 2020-01-01: every prompt, and
@@ -369,18 +392,22 @@ export const describeSuspect = ({ model, reason }: SkippedModel) =>
 
 const DAY_MS = 86_400_000;
 
-// Runs `fetch` unless it last succeeded within a day, by `now`, so a pass that
-// runs hourly fetches once a day and tries a failed fetch again on its next run.
-// A clock that went back since the last success makes it due, so it never stalls.
-export const dailyFetch = ({ fetch, now }: { fetch: () => Promise<void>; now: () => number }) => {
-  let succeededAt: number | undefined;
-  return async () => {
-    const elapsed = succeededAt === undefined ? undefined : now() - succeededAt;
+// Runs `fetch` unless one for the same `key`, compared by identity, last succeeded
+// within a day, by `now`. So a pass that runs hourly fetches once a day, tries a
+// failed fetch again on its next run, and never waits for a new key. A clock
+// that went back since the last success makes it due, so it never stalls. `fetch`
+// answers whether its list counts.
+export const dailyFetch = ({ now }: { now: () => number }) => {
+  let succeeded: { at: number; key: unknown } | undefined;
+  return async (key: unknown, fetch: () => Promise<boolean>) => {
+    const elapsed =
+      succeeded !== undefined && succeeded.key === key ? now() - succeeded.at : undefined;
     if (elapsed !== undefined && elapsed >= 0 && elapsed < DAY_MS) {
       return;
     }
-    const startedAt = now();
-    await fetch();
-    succeededAt = startedAt;
+    const at = now();
+    if (await fetch()) {
+      succeeded = { at, key };
+    }
   };
 };

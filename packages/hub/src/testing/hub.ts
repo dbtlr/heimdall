@@ -19,6 +19,8 @@ import { deliveryArea, openDelivery } from '../delivery-settings.ts';
 import { createHub } from '../hub.ts';
 import { LIMITS_AREA } from '../limit-settings.ts';
 import { issueCode as storeCode, unpairSystem } from '../pairing.ts';
+import { PRICES_AREA } from '../price-settings.ts';
+import type { PriceInputs } from '../price-settings.ts';
 import { secretBox, secretKeyPath } from '../secret-box.ts';
 import { lockDelivery } from '../silences.ts';
 import { runningSettings } from '../stored-settings.ts';
@@ -48,6 +50,8 @@ export { secretBox, secretKeyPath } from '../secret-box.ts';
 export { applyDocument, changeSettings, runningSettings } from '../stored-settings.ts';
 export { migrate } from '../migrations.ts';
 export { BUNDLED_PRICES } from '../prices.ts';
+export { documentPrices, priceEdits, PRICES_AREA } from '../price-settings.ts';
+export type { PriceInputs } from '../price-settings.ts';
 export { syncPrices } from '../price-table.ts';
 export { storeReport } from '../store.ts';
 export { refreshSessionInsight } from '../stored-insight.ts';
@@ -98,6 +102,23 @@ export const testLimits = (
     warn?: (message: string) => void;
   } = {},
 ) => runningSettings({ area: LIMITS_AREA, now, section, sql, startedAt, warn });
+
+// The price settings a Hub uses, with `section` as what startup configuration says
+// of prices. They are not loaded until `start`.
+export const testPrices = (
+  sql: SQL,
+  {
+    now = () => NOW,
+    section,
+    startedAt = NOW,
+    warn = () => {},
+  }: {
+    now?: () => number;
+    section?: PriceInputs;
+    startedAt?: number;
+    warn?: (message: string) => void;
+  } = {},
+) => runningSettings({ area: PRICES_AREA, now, section, sql, startedAt, warn });
 
 // The delivery settings a Hub whose account's home is `home` uses, with `section`
 // as its `[delivery]` and `local` as its files. They are not loaded until `start`.
@@ -166,6 +187,10 @@ export const startHub = async ({
     section,
     warn: (message) => warnings.push(message),
   });
+  const prices = testPrices(db.sql, {
+    now: () => clock.now,
+    warn: (message) => warnings.push(message),
+  });
   if (section !== undefined) {
     await delivery.start();
   }
@@ -177,6 +202,7 @@ export const startHub = async ({
     onError: (error) => errors.push(error),
     onWarn: (message) => warnings.push(message),
     openDelivery: open,
+    prices,
     sql: db.sql,
   });
   const logged: string[] = [];
@@ -199,6 +225,7 @@ export const startHub = async ({
     limits,
     logged,
     openDelivery: open,
+    prices,
     warnings,
     [Symbol.asyncDispose]: async () => {
       await db[Symbol.asyncDispose]();

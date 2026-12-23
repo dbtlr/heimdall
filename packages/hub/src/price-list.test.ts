@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import type { Fetch } from './outbound-http.ts';
 import { fetchPriceList, parsePriceSource, readPriceList } from './price-list.ts';
+import { BROKEN_ANSWERS, rawServer } from './testing/broken-answers.ts';
 
 const HAIKU = {
   cache_creation_input_token_cost: 1.25e-7,
@@ -212,6 +213,22 @@ const failureOf = async (promise: Promise<unknown>) => {
   }
 };
 
+const QUERY_KEY = 'list-query-key';
+
+// All that a rejected promise threw: its message, its stack, and any cause.
+const thrownBy = async (promise: Promise<unknown>) => {
+  try {
+    await promise;
+    return '';
+  } catch (error) {
+    return Bun.inspect(error);
+  }
+};
+
+// Bun's message for a certificate that names another host.
+const wrongHost: Fetch = (url) =>
+  Promise.reject(new Error(`ERR_TLS_CERT_ALTNAME_INVALID fetching "${url.href}".`));
+
 describe('fetching the price list', () => {
   test('reads a served list without Authorization or Cookie headers', async () => {
     const seen: (string | null)[][] = [];
@@ -348,6 +365,29 @@ describe('fetching the price list', () => {
     expect(await failureOf(fetchPriceList({ fetch, source: closed.url }))).toContain(
       'Could not fetch the price list',
     );
+  });
+
+  test('never quotes the query of the address when the fetch fails, before or after a redirect', async () => {
+    for (const [name, answer] of Object.entries(BROKEN_ANSWERS)) {
+      using server = rawServer(() => answer);
+      const failing = new URL(`/prices.json?key=${QUERY_KEY}`, server.url);
+      // oxlint-disable-next-line no-await-in-loop -- one failure at a time.
+      await using moved = serving(() => Response.redirect(failing.href, 302));
+      for (const source of [failing, moved.url]) {
+        // oxlint-disable-next-line no-await-in-loop -- one failure at a time.
+        const failure = await thrownBy(fetchPriceList({ fetch, source }));
+        expect([name, failure]).toEqual([
+          name,
+          expect.stringContaining(`Could not fetch the price list from ${source.host}: `),
+        ]);
+        expect([name, failure.includes(QUERY_KEY)]).toEqual([name, false]);
+      }
+    }
+
+    const source = new URL(`https://prices.example/prices.json?key=${QUERY_KEY}`);
+    const failure = await thrownBy(fetchPriceList({ fetch: wrongHost, source }));
+    expect(failure).toContain('from prices.example: ERR_TLS_CERT_ALTNAME_INVALID.');
+    expect(failure.includes(QUERY_KEY)).toBe(false);
   });
 
   test('enforces maxBytes at the exact byte boundary', async () => {

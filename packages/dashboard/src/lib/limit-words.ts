@@ -115,7 +115,10 @@ const conflictHeadline = (problem: GapProblem, config: LimitConfig): string => {
   const { gap, inclusive, lower, system, upper } = problem;
   const [low, high] = [fieldSpec(lower.field).spec, fieldSpec(upper.field).spec];
   const [one, two] = [limitText(lower.field, lower.value), limitText(upper.field, upper.value)];
-  const isOwn = system !== null && holderOf(config, system, lower.field) === system;
+  // "its own" stands before the limit named last: the window of a time, or the lower
+  // of two levels.
+  const last = isTiming(lower.field) ? upper : lower;
+  const isOwn = system !== null && holderOf(config, system, last.field) === system;
   const own = isOwn ? 'own ' : '';
   // A System's own limit is its own, and the fleet default has only its own.
   const its = isOwn || system === null ? 'its' : 'the';

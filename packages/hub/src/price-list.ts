@@ -1,35 +1,30 @@
+import { readPriceSource } from '@heimdall/schema';
+
 import { describeError } from './errors.ts';
-import { followRedirects, hasCredentials, readCapped } from './outbound-http.ts';
+import { followRedirects, hasCredentials, readCapped, withoutAddress } from './outbound-http.ts';
 import type { Fetch } from './outbound-http.ts';
 import { checkPriceEntry } from './price-table.ts';
 import type { PriceEntry } from './prices.ts';
 import { rounded } from './prices.ts';
-import { HUB_VERSION } from './version.ts';
-
 // Reading LiteLLM's public price list: a JSON object keyed by model, each entry priced per token. The
 // Hub reads the Anthropic and OpenAI models in chat and responses modes at
 // standard prices, and ignores batch, flex, and priority prices and cache-write
 // TTLs no Harness reports.
+import { HUB_VERSION } from './version.ts';
 
-export const LITELLM_PRICE_LIST =
-  'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
+export { LITELLM_PRICE_LIST } from '@heimdall/schema';
 
 // Where the Hub fetches the list from, or `off`, which stops the fetch.
 export type PriceSource = { kind: 'off' } | { kind: 'list'; url: URL };
 
-// The price source `text` names: `off`, or an `https://` URL, or an `http://`
-// one for a list served nearby. Undefined for anything else, a URL with a user
-// name or password included, since a fetch sends no credentials.
+// The price source `text` names: `off`, `litellm`, or the address of a list. A
+// fetch sends no credentials, so an address with a user name or password is none.
 export const parsePriceSource = (text: string): PriceSource | undefined => {
-  if (text === 'off') {
-    return { kind: 'off' };
+  const source = readPriceSource(text);
+  if (source === undefined) {
+    return undefined;
   }
-  const url = URL.parse(text);
-  return url !== null &&
-    !hasCredentials(url) &&
-    (url.protocol === 'https:' || url.protocol === 'http:')
-    ? { kind: 'list', url }
-    : undefined;
+  return source === 'off' ? { kind: 'off' } : { kind: 'list', url: new URL(source) };
 };
 
 // One tier the list gives a model, as an entry of the price table without its
@@ -290,9 +285,10 @@ export const fetchPriceList = async ({
     }
     ({ text } = body);
   } catch (error) {
-    throw new Error(`Could not fetch the price list from ${source.host}: ${describeError(error)}`, {
-      cause: error,
-    });
+    // oxlint-disable-next-line preserve-caught-error -- it can hold the address, whose query can be a key.
+    throw new Error(
+      `Could not fetch the price list from ${source.host}: ${withoutAddress(describeError(error))}`,
+    );
   }
   return readPriceList(text);
 };

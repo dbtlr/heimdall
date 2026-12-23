@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+import { cn } from '../../lib/utils.ts';
 import { DateTime, InZone } from '../date-time.tsx';
 import type { Outcome } from './outcome-line.tsx';
 import { StatusLabel } from './status-label.tsx';
@@ -79,6 +80,21 @@ export const activeOutcome = ({
     </>
   ),
 });
+
+// What somebody else changed under an open draft: who, when, from what, and that the
+// draft is kept. Keep it rendered while the form is open, with no `children` until
+// then: a screen reader hears only what changes inside it. Empty, it takes no room.
+export const DraftNotice = ({
+  children,
+  className,
+}: {
+  children?: ReactNode;
+  className?: string;
+}) => (
+  <p className={cn('empty:m-0', className)} role="status">
+    {children}
+  </p>
+);
 
 // Why the Hub did not make a change, or may have. `text` follows "Not applied."
 export const refusedOutcome = (text: ReactNode): Outcome => ({

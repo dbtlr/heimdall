@@ -29,6 +29,7 @@ Reading needs no client.
    | **Unpair Systems** | `unpair` | Unpair any System, which cuts its Collector off and keeps its history |
    | **Change Condition limits** | `condition_limits` | Change the limits the Hub judges Conditions by, for the fleet and for any System. Loose limits can keep an alert from being raised. |
    | **Change alert delivery** | `delivery_settings` | Send alerts to another ntfy server or topic, or turn delivery off. **The next alerts go where this client says.** It can never read the topic or token. |
+   | **Change prices** | `prices` | Change where the Hub fetches list prices from, and add, change, or remove dated overrides. Wrong prices change every cost estimate. |
    | **Apply a configuration document** | `configuration_document` | Set and **lock** any Hub setting that a document can name, under this client’s name. It needs none of the other grants. |
 
 5. Select **Save grants**. Nothing changes until **Grants saved** shows. A save changes only the boxes you changed, so it keeps what another device set meanwhile.

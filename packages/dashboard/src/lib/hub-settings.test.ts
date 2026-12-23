@@ -191,6 +191,7 @@ describe('sectionMarks', () => {
       delivery: { state: 'failing', version: ACTIVE },
       limits: ACTIVE,
       passes: [{ state: 'ok' }, { state: 'warning' }],
+      prices: ACTIVE,
       pricesPass: 'ok',
     });
     expect(marks).toEqual({
@@ -202,6 +203,7 @@ describe('sectionMarks', () => {
         delivery: { state: 'current', version: ACTIVE },
         limits: ACTIVE,
         passes: [{ state: 'ok' }],
+        prices: ACTIVE,
         pricesPass: 'warning',
       }),
     ).toEqual({ prices: { mark: 'warning', word: 'Needs a look' } });

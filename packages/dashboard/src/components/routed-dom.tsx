@@ -40,6 +40,7 @@ export const approvedAs =
         'revoke_client',
         'change_condition_limits',
         'change_delivery_settings',
+        'change_prices',
         'test_delivery',
         'release_setting',
       ],

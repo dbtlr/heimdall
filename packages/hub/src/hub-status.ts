@@ -17,7 +17,7 @@ export type HubPass =
 // How serve runs a pass: `every` starts the next run `intervalMs` after the
 // previous one finished, and `budgetMs` is the longest one run is meant to
 // take. The dashboard judges a pass overdue from both. A pass
-// its configuration turns `off` never runs.
+// a setting turns `off` never runs.
 export type PassSchedule = { intervalMs: number; budgetMs: number; off?: true };
 
 // What `last_runs` holds for one pass, its times in epoch milliseconds: its
@@ -101,6 +101,14 @@ export const hubStatusRecorder = ({
         return succeeded;
       });
     },
+    // Starts the record of a pass over, for one that a changed setting turned off
+    // or on again.
+    reset: (name: HubPass, { budgetMs, intervalMs, off }: PassSchedule) =>
+      store(name, () => ({
+        budget_ms: budgetMs,
+        interval_ms: intervalMs,
+        ...(off === undefined ? {} : { off }),
+      })),
     start: ({
       applied,
       deliveryConfigured,

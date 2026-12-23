@@ -33,7 +33,7 @@ heimdall-hub delivery set --token-from -
 2. Upgrade the Hub and start it with your current `hub.toml`. It imports the section and creates `~/.local/state/heimdall/hub-secrets.key`.
 3. Keep that key file with the Hub's state. If you restore the database without it, enter the topic and token again.
 4. Run `heimdall-hub delivery test` as the account that runs the Hub.
-5. Remove `[delivery]` from `hub.toml`. **The topic and token stay in that file as plain text until you do.** Keep them elsewhere if you may return to an older Hub, which delivers only by the file.
+5. Remove `[delivery]` from `hub.toml`. **The topic and token stay in that file as plain text until you do.** Keep them elsewhere if you may return to an older Hub, which delivers only by the file. An older Hub does not start if the file has `[delivery_secrets]`, so remove that section before you [run an older Hub again](docs/reference/configuration.md#run-an-older-hub-again).
 6. Change delivery with `heimdall-hub delivery set` from now on. A provisioner can use a [configuration document](docs/integrations/provision.md#manage-the-delivery-channel).
 
 **Validation.** Run `heimdall-hub settings show`. Under **Delivery**, it lists the server, says that the topic is set, and says that the Hub that started last recorded that it uses the stored version.

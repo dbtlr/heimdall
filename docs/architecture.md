@@ -32,7 +32,7 @@ The Hub’s database is the one home of every Hub setting. It holds each setting
 
 Startup configuration keeps the database URL, the host, the port, the insight reader, and references to secrets. These stay on the Hub’s System.
 
-Every reader of a Hub setting reads the stored settings. None takes a Hub setting from startup configuration. The running Hub’s delivery pass, Condition passes, price fetch, and delivery test use the active version. A command from the local CLI, such as a delivery test or a price update, uses the newest stored version, because it can run while the Hub is stopped. If the area’s startup inputs were never imported, the command imports them first.
+Every reader of a Hub setting reads the stored settings. None takes a Hub setting from startup configuration. The running Hub’s delivery pass, Condition passes, price fetch, and delivery test use the active version. A command from the local CLI, such as a delivery test or a price update, uses the newest stored version, because it can run while the Hub is stopped. If the area’s startup inputs were never imported, the command imports them first, except for [prices](#what-an-upgrade-keeps).
 
 Delivery and price fetching can turn on or off while the Hub runs. Whether delivery is on, and the dashboard address in a message’s links, are settings of their own in the delivery area. They are outside the delivery channel, so turning delivery off keeps the stored delivery channel.
 
@@ -46,9 +46,9 @@ Each kind of change has its own grant: applying a configuration document, changi
 
 ### When a change takes effect
 
-A stored change is pending until the running Hub loads it and records that version as the one it runs. Then the change is active. Storing a value is no evidence that the Hub uses it, so a pending change always reads as pending. If the Hub could not load it, the reading says why.
+A stored change is pending until the running Hub loads that version, or a later one, and records it as the one it runs. Then the change is active. Storing a value is no evidence that the Hub uses it, so a pending change always reads as pending. If the Hub could not load it, the reading says why.
 
-A change through the operator API is active before its answer returns. The running Hub picks up a change from the local CLI within seconds. New limits govern later judgments only. Past Condition transitions stay as they were.
+A change through the operator API is active before its answer returns, unless the Hub cannot load or record the version: the answer then says `active: false` and gives the problem. The running Hub picks up a change from the local CLI within seconds. New limits govern later judgments only. Past Condition transitions stay as they were.
 
 ### What a provisioner can set
 
@@ -65,7 +65,7 @@ A document states its manager’s whole managed set. A setting that the manager 
 
 ### What an upgrade keeps
 
-An upgrade leaves every value in effect as it was. The Hub imports each area’s startup inputs once, as values that can be edited. It does so at the first start after the upgrade, or before the first change to that area if a change comes sooner, so a change made early loses none of them. That import never runs again. Startup sets no Hub setting in that area afterwards, even if an operator clears every stored value. The Hub still accepts the old inputs. If they change, a log warning and a notice on **Hub settings** say that the change has no effect. A provisioner that writes those inputs keeps its imported values and makes later changes with a configuration document.
+An upgrade leaves every value in effect as it was. The Hub imports each area’s startup inputs once, as values that can be edited. It does so at the first start after the upgrade, or before the first change to that area if a change comes sooner, so a change made early loses none of them. Prices are the exception: only the Hub’s start imports them, because they can come from its own flags and variables, which a command in another shell cannot see, so a price change before that start is refused. That import never runs again. Startup sets no Hub setting in that area afterwards, even if an operator clears every stored value. The Hub still accepts the old inputs. If they change, a log warning and a notice on **Hub settings** say that the change has no effect. A provisioner that writes those inputs keeps its imported values and makes later changes with a configuration document.
 
 Migrations for Hub settings only add. An older Hub on the upgraded database works from its startup configuration and leaves the stored settings untouched. They apply again after the next upgrade. `heimdall-hub settings export` prints the stored settings as TOML, without the secrets.
 
@@ -76,6 +76,8 @@ The dashboard trusts a [private network](hosting/README.md) that only the operat
 The Hub stores only hashes of the tokens and codes it issues. One appears only in the answer that issues it, never in a read, log, error, or diagnostic.
 
 The [delivery channel](glossary.md#hub-settings)’s topic and access token are the exception, because the Hub must send them to ntfy. The Hub stores them encrypted, with a key that stays on its own System and never enters the database. The database alone, or a backup of it, cannot reveal them. They can be entered but never read back, and rotating one is an ordinary change that replaces it. A change to the server must enter the topic and the access token again, so a stored secret is never sent to a server that it was not entered for. A read says only whether each one is set, and no read, log, error, or diagnostic shows its value. A provisioner can instead keep a secret in a file on the Hub’s System. Startup configuration names that file, and a configuration document can say only that the channel uses it. No client can point the Hub at a file of its choosing. The Hub reads the file when it sends and never stores the secret.
+
+The database and its backups hold the query of a price list’s address as typed, while reads and change records show `?…` in its place. Logs name only the list’s host. `heimdall-hub settings export` leaves the query out and adds a comment that says to add it.
 
 Process observation excludes command-line arguments and environment variables. Transcript capture requires explicit selection of a source and can include secrets. Ordinary dashboard, API and [insight reader](insight-reader.md) results expose facts about work without exposing the conversations.
 

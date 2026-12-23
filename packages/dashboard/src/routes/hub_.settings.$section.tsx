@@ -5,6 +5,7 @@ import { HubSettingsContent } from '../components/hub-settings.tsx';
 import { settingsSectionOf } from '../lib/hub-settings.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { unlistedModel } from '../lib/price-items.ts';
 import { getHubSettings } from '../server/hub-settings-fn.ts';
 import { settingsSearch } from '../server/hub-settings-search.ts';
 
@@ -16,7 +17,7 @@ export const Route = createFileRoute('/hub_/settings/$section')({
     }
   },
   component: HubSettingsSection,
-  loader: keepReadings(async ({ deps }: { deps: { system?: string } }) => {
+  loader: keepReadings(async ({ deps }: { deps: { model?: string; system?: string } }) => {
     const page = await getHubSettings({ data: deps });
     if (page === undefined) {
       // oxlint-disable-next-line typescript/only-throw-error -- the router's notFound is thrown by design.
@@ -24,8 +25,11 @@ export const Route = createFileRoute('/hub_/settings/$section')({
     }
     return page;
   }),
-  // Which row is open changes nothing that is read.
-  loaderDeps: ({ search: { system } }) => (system === undefined ? {} : { system }),
+  // Which row is open changes nothing that is read, but for a model that no row has.
+  loaderDeps: ({ search: { item, system } }) => {
+    const model = unlistedModel(item);
+    return { ...(model !== undefined && { model }), ...(system !== undefined && { system }) };
+  },
   validateSearch: settingsSearch,
 });
 

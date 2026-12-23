@@ -21,6 +21,11 @@ const refused = (kind: 'clock' | 'cpu' | 'disk', edits: LimitEdit[], from = view
   const config = withEdits(from.stored, edits);
   return { config, problems: limitConflicts(kind, config), view: from };
 };
+// What is said of server-2 once it sets one CPU time of its own.
+const ownTimeHeadline = (field: string, value: number) => {
+  const { config, problems } = refused('cpu', [{ field, system: 'server-2', value }]);
+  return refusalHeadline(problems, config);
+};
 
 describe('a refusal', () => {
   test('names the System and both limits, and suggests a value for each that works', () => {
@@ -77,6 +82,15 @@ describe('a refusal', () => {
     );
     expect(conflictText(problems[0]!)).toBe(
       'The warning time, 300 min, is longer than the warning window, 240 min.',
+    );
+  });
+
+  test('of times calls a window its own only where the System sets the window', () => {
+    expect(ownTimeHeadline('cpu.warningMinutes', 300)).toBe(
+      'On server-2, warning time 300 min is longer than the warning window of 240 min.',
+    );
+    expect(ownTimeHeadline('cpu.warningWindowMinutes', 100)).toBe(
+      'On server-2, warning time 120 min is longer than its own warning window of 100 min.',
     );
   });
 });

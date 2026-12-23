@@ -142,6 +142,15 @@ test('non-2xx status, network errors, and wrong JSON shapes fail cleanly without
   });
 });
 
+test('a request that fails never quotes the address it was sent to, which can be signed', async () => {
+  const quoted =
+    'ZlibError fetching "https://objects.example/asset?signature=SIGNED99". For more information, pass `verbose: true`.';
+  const failed = await list('npm:left-pad', () => Promise.reject(new Error(quoted)));
+  expect(failed.kind === 'failed' ? failed.reason : '').toBe(
+    'Could not reach registry.npmjs.org: ZlibError. For more information, pass `verbose: true`.',
+  );
+});
+
 test('OCI lists tags directly or via anonymous token challenge and Link pagination', async () => {
   const tags = 'https://registry-1.docker.io/v2/library/nginx/tags/list';
   const { fetch, sent } = stubFetch({

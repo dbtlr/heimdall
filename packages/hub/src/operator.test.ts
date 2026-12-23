@@ -82,6 +82,7 @@ test('an approved device issues a code that a second browser redeems, and each c
       'unpair_system',
       'change_condition_limits',
       'change_delivery_settings',
+      'change_prices',
       'release_setting',
     ],
   });

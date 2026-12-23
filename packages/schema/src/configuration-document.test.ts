@@ -35,3 +35,13 @@ test.each([
 ])('a document with %s is refused', (_, document) => {
   expect(problems(document)).toHaveLength(1);
 });
+
+test('a price override is one setting by its model, day and tier, whatever its place in a list', () => {
+  const entry = { contextWindow: 1, input: 1, model: 'm', output: 1, validFrom: '2026-01-01' };
+  const initial = { prices: { overrides: [entry] } };
+  const tier = { prices: { overrides: [{ ...entry, promptOver: 200_000 }] } };
+  expect(problems({ initial, managed: tier })).toBeUndefined();
+  expect(
+    problems({ initial, managed: { prices: { overrides: [...tier.prices.overrides, entry] } } }),
+  ).toEqual(['Give prices.override.m@2026-01-01 in one part, not both.']);
+});

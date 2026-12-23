@@ -75,9 +75,10 @@ const topicText = (
 };
 
 // Where the next alert goes and what it says, in the Hub's own words. Only a value
-// that could be sent changes it; one that could not leaves the active one.
+// that could be sent changes it; one that could not, or that a manager has locked
+// since, leaves the active one.
 export function NextAlert({
-  drafting: { drafted, input, isSetup, problems, toEnter },
+  drafting: { drafted, input, isSetup, locked, problems, toEnter },
   isEditing,
   read,
 }: {
@@ -88,6 +89,7 @@ export function NextAlert({
   const isDrafted = (field: DeliveryDrafting['drafted'][number]) =>
     isEditing &&
     drafted.includes(field) &&
+    !locked.includes(field) &&
     !problems.some((each) => each.kind === 'value' && each.field === field);
   const server = isDrafted('channel.server') ? input.channel?.server : undefined;
   const dashboard = isDrafted('dashboard') ? input.dashboard : undefined;

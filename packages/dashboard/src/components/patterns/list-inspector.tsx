@@ -1,5 +1,5 @@
 import { ChevronRight } from 'lucide-react';
-import { useEffect, useId } from 'react';
+import { createContext, useContext, useEffect, useId } from 'react';
 import type { ComponentProps, ReactElement, ReactNode, RefObject } from 'react';
 
 import { keyboardInset } from '../../lib/keyboard-inset.ts';
@@ -120,6 +120,12 @@ const useKeyboardInset = () => {
   }, []);
 };
 
+const HeadingContext = createContext<RefObject<HTMLHeadingElement | null>>({ current: null });
+
+// The title of the inspector around a control, which takes the focus of one that
+// removes itself and leaves nothing in its place.
+export const useInspectorHeading = () => useContext(HeadingContext);
+
 // The inspector: one card with its title pinned at the top and `bar` pinned at
 // the bottom, and only `children` between them scrolling. Below 1024 px it is a
 // page: `back` leads to the list, and `bar` sits above the tab bar. `action` is
@@ -159,7 +165,7 @@ export function Inspector({
         <div className="flex flex-none items-center gap-2 max-lg:hidden">{action}</div>
       </header>
       <div className="max-lg:mb-4 max-lg:rounded-xl max-lg:border max-lg:border-t-[3px] max-lg:border-t-select max-lg:card-surface max-lg:[&_:is(a,button,input,select)]:scroll-mb-[calc(var(--keyboard-inset,0px)+11rem)] max-lg:[&_h3[tabindex]]:scroll-mb-96 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain">
-        {children}
+        <HeadingContext value={heading}>{children}</HeadingContext>
       </div>
       <div className="relative z-10 max-lg:sticky max-lg:bottom-[var(--keyboard-inset,var(--tab-space))] max-lg:-mx-3.5 max-lg:mt-auto max-lg:bg-background max-lg:shadow-[0_4px_0_var(--background)] sm:max-lg:-mx-[22px] lg:flex-none">
         {bar}
@@ -303,7 +309,8 @@ export function EditBar({
   return (
     <div className={cn(BAR, 'space-y-2.5 border-t')}>
       <OutcomeLine
-        className="empty:hidden"
+        // Out of the layout while it is empty, and still there for a screen reader.
+        className="empty:m-0"
         outcome={isPending ? { kind: 'working', text: 'Waiting for the Hub…' } : outcome}
       />
       {blocked !== undefined && (

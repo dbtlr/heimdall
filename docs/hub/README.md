@@ -50,7 +50,12 @@ The laptop inherits the fleet’s note level and recovery margin. At 95% used, t
 
 The gap between adjacent levels must exceed `hysteresis`, the recovery margin. That is why the alert goes up first. A warning of 85 beside an alert of 90 and a margin of 5 is refused, and nothing changes. The Hub checks a new fleet default against every System’s own limits too, and the refusal names the System in conflict. To change several limits in one step, use the operator API or an agent.
 
-To let the laptop inherit a limit again, clear it with `heimdall-hub settings set disk.alert --clear --system laptop-1`.
+To let the laptop inherit both limits again, clear the warning first. The inherited alert of 90 is too close to a warning of 85, so the Hub refuses to clear the alert alone.
+
+```sh
+heimdall-hub settings set disk.warning --clear --system laptop-1
+heimdall-hub settings set disk.alert --clear --system laptop-1
+```
 
 ## Release a managed limit
 

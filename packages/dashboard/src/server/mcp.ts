@@ -1,6 +1,7 @@
 import {
   ChangeConditionLimitsInputSchema,
   ChangeDeliverySettingsInputSchema,
+  ChangePricesInputSchema,
   ClearSilenceInputSchema,
   CollectorUsageQuerySchema,
   CollectorUsageReadSchema,
@@ -24,6 +25,9 @@ import {
   IssuePairingCodeInputSchema,
   PairingCodeIssuedSchema,
   PairingCodeWithdrawnSchema,
+  PricesChangedSchema,
+  PricesQuerySchema,
+  PricesReadSchema,
   SessionCostsQuerySchema,
   SessionCostsReadSchema,
   SetSilenceInputSchema,
@@ -57,6 +61,7 @@ import { NO_ANSWER } from './hub-call.ts';
 import type { Body, CallHub, HubRequest } from './hub-call.ts';
 import { field } from './hub-rows.ts';
 import { readHubSettings } from './hub-settings.ts';
+import { readPrices } from './prices.ts';
 import { UNAVAILABLE } from './read-answer.ts';
 import { readSessionCosts } from './session-costs.ts';
 import { readHubRefreshPasses, readHubStatistics, readHubStatisticsDaily } from './statistics.ts';
@@ -175,6 +180,24 @@ const CHANGE_DELIVERY_SETTINGS_DESCRIPTION = [
   'outcome is unknown: read hub_settings before trying again.',
 ].join(' ');
 
+const MODEL_PRICES_DESCRIPTION = [
+  'The list prices the Hub costs requests at, in dollars per million tokens: the price source, every',
+  'dated override with who set or manages it, and for each model that Sessions used the price in use',
+  'today in each prompt tier, with where it came from: override, fetched or bundled. A model without a',
+  'current price is unpriced, never free. Pass model for all its dated prices. version says whether the',
+  'stored change is active; recalculation says, apart from that, how many Sessions still have totals at',
+  'earlier prices. Read-only. At most 50 models and 200 overrides, counting what was omitted.',
+].join(' ');
+const CHANGE_PRICES_DESCRIPTION = [
+  'Change where the Hub fetches list prices from, or its dated price overrides, in one change that is',
+  'made whole or not at all. An override applies to one model from a UTC day on, for every prompt or for',
+  'prompts over promptOver tokens, and wins over fetched and bundled prices in that tier. Give version',
+  'from model_prices; stale_version means somebody changed prices since. invalid_settings names each',
+  'setting and part at fault, and locked who manages one. The answer is active once the Hub uses the',
+  'prices; stored Session totals follow later. A change is at most 16 KiB, so split a long list. Needs a',
+  'client token with the prices grant in the MCP connection’s Authorization header. An error is JSON with',
+  'error and code. After hub_unreachable or unavailable the outcome is unknown: read model_prices first.',
+].join(' ');
 const APPLY_DOCUMENT_DESCRIPTION = [
   'Apply a configuration document of Hub settings under your own client name, its manager: all of it',
   'or none. An initial value applies where nothing was ever stored, or over your own earlier initial',
@@ -384,12 +407,23 @@ const server = (
     {
       annotations,
       description:
-        'What the running Hub applied when it started and where each value came from: builtin, file (hub.toml), flag, environment or unknown. Alert delivery as the Hub uses it and as it is stored, with who set or manages each part and each secret only as set, local_file or not_set. Timer passes, retention and storage. Condition limits from built-in to fleet default to each System that sets its own (up to 100, omitted counted): limits holds what the Hub judges by, stored what its database holds with each origin, and version whether the stored version is active or pending. Never database URLs, topics, tokens or paths.',
+        'What the running Hub applied when it started and where each value came from: stored (a Hub setting), builtin, file (hub.toml), flag, environment or unknown. Alert delivery as the Hub uses it and as it is stored, with who set or manages each part and each secret only as set, local_file or not_set. Timer passes, retention and storage. Condition limits from built-in to fleet default to each System that sets its own (up to 100, omitted counted): limits holds what the Hub judges by, stored what its database holds with each origin, and version whether the stored version is active or pending. Never database URLs, topics, tokens or paths.',
       inputSchema: HubSettingsQuerySchema,
       outputSchema: HubSettingsReadSchema,
       title: 'Hub settings',
     },
     (query) => answer(query, readHubSettings),
+  );
+  mcp.registerTool(
+    'model_prices',
+    {
+      annotations,
+      description: MODEL_PRICES_DESCRIPTION,
+      inputSchema: PricesQuerySchema,
+      outputSchema: PricesReadSchema,
+      title: 'Model prices',
+    },
+    (query) => answer(query, readPrices),
   );
   mcp.registerTool(
     'session_costs',
@@ -557,6 +591,26 @@ const server = (
         { body, method: 'PUT', path: '/delivery-settings' },
         DeliverySettingsChangedSchema,
       );
+    },
+  );
+  mcp.registerTool(
+    'change_prices',
+    {
+      // It replaces or removes an override. A repeat is refused as stale.
+      annotations: {
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+        readOnlyHint: false,
+      },
+      description: CHANGE_PRICES_DESCRIPTION,
+      inputSchema: ChangePricesInputSchema,
+      outputSchema: PricesChangedSchema,
+      title: 'Change prices',
+    },
+    (input) => {
+      const body = { bytes: JSON.stringify(input), type: 'application/json' };
+      return change({ body, method: 'PUT', path: '/prices' }, PricesChangedSchema);
     },
   );
   mcp.registerTool(

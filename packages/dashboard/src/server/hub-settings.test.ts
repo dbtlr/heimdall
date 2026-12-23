@@ -70,10 +70,10 @@ test('a Hub on built-in defaults reads every value as Built-in, and every System
     settings.conditionLimits.fleet.limits?.disk,
   );
   expect(settings.retention.rawVitalsDays).toEqual({ source: 'builtin', value: 14 });
-  expect(settings.prices.source).toEqual({ source: 'builtin', value: { kind: 'off' } });
-  expect(settings.passes.find((p) => p.pass === 'prices')).toMatchObject({
-    off: true,
-    state: 'ok',
+  expect(settings.prices).toMatchObject({
+    overrides: { models: 0, source: 'stored' },
+    source: { source: 'stored', value: { kind: 'off' } },
+    version: { state: 'active', storedVersion: 1 },
   });
 });
 
@@ -82,29 +82,20 @@ test('file-managed values, a flag over the file and a variable read with their o
   await started(h, {
     start: startOf({
       argv: ['serve', '--port', '9000'],
-      config: { host: '0.0.0.0', port: 8081, prices: { overrides: '/srv/prices.json' } },
-      env: {
-        HEIMDALL_DATABASE_URL: SECRET_URL,
-        HEIMDALL_PRICE_SOURCE: 'https://prices.example/l.json',
-      },
+      config: { host: '0.0.0.0', port: 8081 },
+      env: { HEIMDALL_DATABASE_URL: SECRET_URL, HEIMDALL_INSIGHT_READER: 'insight' },
       options: {
         host: '0.0.0.0',
-        'insight-reader': undefined,
+        'insight-reader': 'insight',
         port: '9000',
-        'price-source': { kind: 'list', url: new URL('https://prices.example/l.json?key=k1') },
       },
-      priceOverrideModels: 3,
     }),
   });
   const settings = await read(h);
   expect(settings.startup.host).toEqual({ source: 'file', value: '0.0.0.0' });
   expect(settings.startup.port).toEqual({ source: 'flag', value: '9000' });
   expect(settings.startup.configFile).toEqual({ valuesRead: true });
-  expect(settings.prices.source).toEqual({
-    source: 'environment',
-    value: { kind: 'list', url: 'https://prices.example/l.json' },
-  });
-  expect(settings.prices.overrides).toEqual({ models: 3, source: 'file' });
+  expect(settings.startup.insightReader).toEqual({ source: 'environment', value: 'insight' });
 });
 
 test('a fleet default and a System that sets its own read apart from what is inherited', async () => {

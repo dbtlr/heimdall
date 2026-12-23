@@ -4,7 +4,6 @@ import { BUILTIN_LIMITS, parseConditionSection } from './condition-limits.ts';
 import type { ConditionOverrides } from './condition-limits.ts';
 import { SERVE_INPUTS } from './configuration.ts';
 import type { ServeInput } from './configuration.ts';
-import type { PriceSource } from './price-list.ts';
 import {
   JOB_RUN_RETENTION_DAYS,
   RAW_RETENTION_MS,
@@ -56,14 +55,6 @@ export const sourceOf = (input: ServeInput, start: StartInputs): SettingSource =
   return fileHas(start.config, input.file) ? 'file' : 'builtin';
 };
 
-// A price source a reader may see: a list's scheme, host, and path, never its
-// query or fragment, which could carry a key. The Hub refuses a URL with a
-// user name or password before it gets here.
-export const publicPriceSource = (source: PriceSource): HubApplied['priceSource']['value'] =>
-  source.kind === 'off'
-    ? { kind: 'off' }
-    : { kind: 'list', url: `${source.url.origin}${source.url.pathname}` };
-
 // What the `[conditions]` section sets for the fleet default and each System.
 export const conditionOverrides = (section: unknown): ConditionOverrides => {
   const { systems, ...fleet } = parseConditionSection(section);
@@ -71,25 +62,21 @@ export const conditionOverrides = (section: unknown): ConditionOverrides => {
 };
 
 // What `serve` applied as it started listening, and where each value came
-// from. It holds the database's source but not its URL, and how many models the
-// overrides file prices but not its path. Delivery is a Hub setting, so nothing
-// of it is here.
+// from. It holds the database's source but not its URL. Delivery and prices are Hub
+// settings, so nothing of them is here.
 export const appliedSettings = ({
   argv,
   config,
   env,
   listening,
   options,
-  priceOverrideModels,
 }: StartInputs & {
   listening: string;
   options: {
     host: string;
     'insight-reader': string | undefined;
     port: number | string;
-    'price-source': PriceSource;
   };
-  priceOverrideModels: number | undefined;
 }): HubApplied => {
   const start = { argv, config, env };
   const source = (input: ServeInput) => sourceOf(input, start);
@@ -109,14 +96,6 @@ export const appliedSettings = ({
     },
     listening,
     port: { source: source(SERVE_INPUTS.port), value: String(options.port) },
-    priceOverrides: {
-      models: priceOverrideModels ?? null,
-      source: source(SERVE_INPUTS['price-overrides']),
-    },
-    priceSource: {
-      source: source(SERVE_INPUTS['price-source']),
-      value: publicPriceSource(options['price-source']),
-    },
     retention: {
       jobRunDays: JOB_RUN_RETENTION_DAYS,
       rawVitalsDays: RAW_RETENTION_MS / DAY_MS,

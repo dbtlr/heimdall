@@ -1,6 +1,7 @@
 import type { DeliveryChannel } from './delivery-config.ts';
 import type { Message, Send } from './delivery.ts';
 import { describeError } from './errors.ts';
+import { withoutAddress } from './outbound-http.ts';
 
 export const SEND_TIMEOUT_MS = 10_000;
 
@@ -92,10 +93,6 @@ export const unansweredVerdict = (error: unknown): Verdict => {
         : 'The connection ended before the ntfy server answered, so the message may or may not have arrived; check the device, then the ntfy server.',
   };
 };
-
-// Bun quotes the whole address in some errors, and an address can hold a
-// credential.
-export const withoutAddress = (message: string) => message.replaceAll(/ fetching "[^"]*"/gu, '');
 
 // A user name and password that an imported address held are kept as the header
 // they make. A token has no space, so it never reads as one.

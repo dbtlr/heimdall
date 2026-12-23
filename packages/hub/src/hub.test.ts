@@ -259,6 +259,7 @@ test('the health check gives up with 503 on a database that hangs', async () => 
     onError: (error) => h.errors.push(error),
     onWarn: (message) => h.warnings.push(message),
     openDelivery: h.openDelivery,
+    prices: h.prices,
     sql,
   });
 

@@ -173,6 +173,22 @@ The page shows the server and the dashboard address in use. It shows only whethe
 
 **Delivery** says **Needs a look** while a stored change is pending or `[delivery]` in `hub.toml` has values without effect.
 
+### Prices
+
+**Prices** lists the price source and each model that Sessions used, most requests first. `item` opens one: `source`, `other` to price a model that is not listed, or `model~` and the model’s id. From 1024 px it opens beside the list, which shows the source without an `item`. Below 1024 px it opens as a page.
+
+| In the list | Meaning |
+| --- | --- |
+| **Price list current** | The latest fetch succeeded. **Fetching off** and **Price list needs a look** take its place. It says nothing of a price change. |
+| **Active** | The latest stored change is in use. It shows while totals are recalculating. |
+| **Session totals recalculating** | How many Sessions’ stored totals already follow the latest price. Other pages can show costs at earlier prices until it finishes. |
+| **Unpriced** | No source has a price for the model today |
+| **Fetched**, **Bundled** | Where the price comes from when nothing overrides it |
+
+A model shows its history by UTC day, with one lane for each source in each prompt tier. A bar with a solid foot is the price in use. An outlined bar is outranked by a source above it. A dashed bar is a draft. The history covers at least 45 days and every override. A line under it counts prices that ended earlier.
+
+An [approved browser](../hosting/approve-devices.md) can [add, change, and remove overrides](../sessions/prices.md#add-a-dated-override) and choose the source. If somebody removes an override that this browser has a draft of, the model lists the draft with **Take it out**. The labels are those of a [Condition limit](#condition-limits). **Prices** says **Needs a look** while a stored change is pending, a fetch needs one, or the startup inputs have values without effect.
+
 ### Condition limits
 
 **Condition limits** lists six kinds. `item` opens one: `disk`, `cpu`, `memory`, `clock`, `process`, or `updates`. From 1024 px it opens beside the list, which shows **Disk** without an `item`. Below 1024 px it opens as a page. `system=<name>` shows the limits of one System beside the fleet default.
@@ -183,7 +199,7 @@ A stored limit shows its [origin](../glossary.md#hub-settings) instead of a sour
 | --- | --- |
 | **Set by** a name | A device, a client, or the local CLI set it on that date. |
 | **Initial value from** a name | A manager’s configuration document gave it, and nobody has edited it. |
-| **Imported** | It came from `hub.toml` during an upgrade. |
+| **Imported** | It came from startup configuration during an upgrade. That is `hub.toml`, or for prices also a flag or an environment variable. |
 | **Managed by** a name | That manager has locked it. It has no field. |
 | **Stored** | A pending change has replaced the origin of the value in use. |
 | A dashed label, **not applied** | This browser has a draft. Only this browser sees it. |
@@ -268,6 +284,10 @@ The browser keeps the names of the [operations](http.md#approval-endpoints) it c
 | **Change** and the name of a kind of limit | In that kind of [Condition limit](#condition-limits), unless no limit of that kind can be edited, for the fleet or on any paired System, or a change is still pending. With one System chosen, only its own limits count. |
 | **Set up delivery**, **Change channel**, or **Change dashboard address** | In the [ntfy channel](#delivery), unless every value is managed or a change is still pending |
 | **Turn delivery off**, **Turn delivery on** | In the ntfy channel, unless a manager holds whether delivery is on |
+| **Change price source** | In the [price source](#prices), unless a manager holds it or a change of prices is still pending |
+| **Add an override** | In each model under **Prices** that an override can name, unless a change of prices is still pending |
+| **Change** | Beside each override that no manager holds, unless a change of prices is still pending. The form also has **Remove this override**. |
+| **Price another model** | Below the list of models under **Prices** |
 | **Release** | Beside each managed setting, for an approved device |
 | **Send test message** | On the **Delivery** card of **Hub settings** while delivery is on, or beside the outcome of a change to it |
 

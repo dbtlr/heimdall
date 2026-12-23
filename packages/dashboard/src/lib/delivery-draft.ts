@@ -112,6 +112,25 @@ export const typeSecret = (
   keep({ base: draft?.base ?? read.stored, secrets, typed: draft?.typed ?? {} });
 };
 
+// Takes one field out of the draft whatever is stored, such as one that a manager has
+// locked since, which has no field to take it back in.
+export const takeOut = (field: DeliveryField) => {
+  const { draft } = deliveryTask();
+  if (draft === undefined) {
+    return;
+  }
+  const secrets = { ...draft.secrets };
+  const typed = { ...draft.typed };
+  if (field === 'channel.topic') {
+    delete secrets.topic;
+  } else if (field === 'channel.token') {
+    delete secrets.token;
+  } else if (field !== 'on') {
+    delete typed[field];
+  }
+  keep({ ...draft, secrets, typed });
+};
+
 const isEmpty = ({ secrets, typed }: DeliveryDraft) =>
   Object.keys(secrets).length + Object.keys(typed).length === 0;
 
@@ -193,6 +212,8 @@ export type DeliveryDrafting = {
   problems: readonly LimitProblem[];
   // Whether the stored channel has yet to be set up.
   isSetup: boolean;
+  // Fields of the draft that a manager has locked since, which cannot apply.
+  locked: readonly DeliveryField[];
   // Secrets the draft must enter before it can be sent.
   toEnter: readonly DeliverySecret[];
   task: DeliveryTask;
@@ -232,9 +253,17 @@ export const draftingOf = (
   const held = DELIVERY_SECRETS.filter(
     (secret) => storedOf(read, secretField(secret))?.value === 'set',
   );
-  const toEnter = isSetup
-    ? DELIVERY_SECRETS.filter((secret) => secret === 'topic' && !given.includes(secret))
-    : secretsToEnter({ from, given, held, to: server ?? from });
+  const isLocked = (field: DeliveryField) => storedOf(read, field)?.manager != null;
+  const locked = [
+    ...ADDRESSES.filter((field) => draft.typed[field] !== undefined),
+    ...entries.map(({ secret }) => secretField(secret)),
+  ].filter(isLocked);
+  let toEnter: readonly DeliverySecret[] = [];
+  if (isSetup) {
+    toEnter = DELIVERY_SECRETS.filter((secret) => secret === 'topic' && !given.includes(secret));
+  } else if (!isLocked('channel.server')) {
+    toEnter = secretsToEnter({ from, given, held, to: server ?? from });
+  }
   return {
     changes: task.draft === undefined ? [] : changesSince(read, draft, device),
     drafted: [
@@ -249,6 +278,7 @@ export const draftingOf = (
       ...(dashboard !== undefined && { dashboard }),
     },
     isSetup,
+    locked,
     outdated,
     problems: [
       ...(server !== undefined && readAddress(server) === undefined
@@ -259,7 +289,7 @@ export const draftingOf = (
       ...(dashboard !== undefined && readAddress(dashboard) === undefined
         ? [problem('dashboard', ADDRESS_RULE)]
         : []),
-    ],
+    ].filter((each) => each.kind !== 'value' || !locked.some((field) => field === each.field)),
     task,
     toEnter,
   };

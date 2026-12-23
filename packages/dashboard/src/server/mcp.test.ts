@@ -44,6 +44,7 @@ const READ_TOOLS = [
   'hub_statistics_daily',
   'hub_refresh_passes',
   'hub_settings',
+  'model_prices',
   'session_costs',
 ];
 const CHANGE_TOOLS = [
@@ -55,6 +56,7 @@ const CHANGE_TOOLS = [
   'unpair_system',
   'change_condition_limits',
   'change_delivery_settings',
+  'change_prices',
   'apply_configuration_document',
 ];
 const TOOL_NAMES = [...READ_TOOLS, ...CHANGE_TOOLS];
@@ -235,7 +237,7 @@ test.each(READ_TOOLS)('%s returns a tool error when the database cannot be read'
   const down = new Error('connection refused');
   await using mcp = await connect(() => Promise.reject(down));
 
-  const args = name.startsWith('hub_') ? {} : { system: 'laptop-1' };
+  const args = name.startsWith('hub_') || name === 'model_prices' ? {} : { system: 'laptop-1' };
   const result = await mcp.client.callTool({
     arguments:
       name === 'hub_refresh_passes' ? { from: '2026-12-12T12:00Z', to: '2026-12-12T13:00Z' } : args,
@@ -406,7 +408,6 @@ test('hub_settings answers what the Hub settings page reads, and never a secret 
       config: { database: { url: SECRET_URL }, delivery: {}, prices: { overrides: '/srv/p.json' } },
       env: {},
       options: { ...startOf().options, port: '9000' },
-      priceOverrideModels: 2,
     }),
   });
   await using mcp = await connectTo(h);

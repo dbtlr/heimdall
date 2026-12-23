@@ -1,6 +1,7 @@
 import {
   ChangeConditionLimitsInputSchema,
   ChangeDeliverySettingsInputSchema,
+  ChangePricesInputSchema,
   ClientGrantSchema,
   ConfigurationDocumentSchema,
   IssuePairingCodeInputSchema,
@@ -58,6 +59,8 @@ import {
 import { failureCap } from './failure-cap.ts';
 import { documentLimits } from './limit-settings.ts';
 import { endPairing, issueCode, showCode, withdrawCode } from './pairing.ts';
+import { documentPrices, priceEdits } from './price-settings.ts';
+import type { PriceSettings } from './price-settings.ts';
 import { bearerToken, parseJson } from './request.ts';
 import { SecretKeyError } from './secret-box.ts';
 import { clearSilence, lockDelivery, setSilence } from './silences.ts';
@@ -204,6 +207,7 @@ type Outcome =
 export type RunningAreas = {
   delivery: RunningSettingsOf<DeliverySettings>;
   limits: RunningSettingsOf<ConditionLimits>;
+  prices: RunningSettingsOf<PriceSettings>;
 };
 
 type Run = (
@@ -288,7 +292,7 @@ const settingsRefusal = (
 // Has the running Hub take up the stored `version` of an area, and answers
 // whether it did.
 const activate = async (
-  area: RunningSettingsOf<ConditionLimits> | RunningSettingsOf<DeliverySettings>,
+  area: RunningAreas[keyof RunningAreas],
   version: number,
 ): Promise<AreaState> => {
   await area.refresh();
@@ -614,6 +618,32 @@ const OPERATIONS: readonly Operation[] = [
     ),
   },
   {
+    grant: 'prices',
+    lock: limitRowWaits,
+    method: 'PUT',
+    name: 'change_prices',
+    path: /^\/prices$/u,
+    read: taking(
+      ChangePricesInputSchema,
+      ({ version: readVersion, ...input }) =>
+        async (tx, { actor, now, prices }) => {
+          const result = await changeSettings(tx, prices.area, {
+            ...priceEdits(input),
+            actor,
+            now,
+            operation: 'change_prices',
+            readVersion,
+            section: prices.section,
+          });
+          return result.kind === 'stored'
+            ? activating(result.change, async () => ({
+                prices: await activate(prices, result.version),
+              }))
+            : settingsRefusal(result);
+        },
+    ),
+  },
+  {
     grant: CLIENTS_ONLY,
     // Any document: whether it changes delivery is known only once it is planned, and
     // this lock comes first.
@@ -624,7 +654,7 @@ const OPERATIONS: readonly Operation[] = [
     read: taking(
       ConfigurationDocumentSchema,
       (document) =>
-        async (tx, { actor, delivery, limits, now }) => {
+        async (tx, { actor, delivery, limits, now, prices }) => {
           const manager = actor.name;
           const result = await applyDocument(
             tx,
@@ -635,6 +665,7 @@ const OPERATIONS: readonly Operation[] = [
                 document: documentDelivery(document),
                 section: delivery.section,
               },
+              { ...documentPrices(document), area: prices.area, section: prices.section },
             ],
             { actor, manager, now },
           );
@@ -649,6 +680,7 @@ const OPERATIONS: readonly Operation[] = [
             },
             delivery: { ...areas.delivery, ...(await activate(delivery, areas.delivery.version)) },
             manager,
+            prices: { ...areas.prices, ...(await activate(prices, areas.prices.version)) },
           }));
         },
     ),
@@ -662,8 +694,8 @@ const OPERATIONS: readonly Operation[] = [
     read: taking(
       ReleaseSettingInputSchema,
       ({ area: name, field, system, version: readVersion }) =>
-        async (tx, { actor, delivery, limits, now }) => {
-          const running = name === 'delivery' ? delivery : limits;
+        async (tx, { actor, delivery, limits, now, prices }) => {
+          const running = { conditions: limits, delivery, prices }[name];
           const result = await releaseSetting(tx, running.area, {
             actor,
             field,
@@ -728,6 +760,7 @@ export const createOperator = ({
   onError,
   onWarn,
   openDelivery,
+  prices,
   sql,
 }: OperatorDependencies) => {
   const failures = failureCap({
@@ -794,7 +827,7 @@ export const createOperator = ({
       const late = denial(held, operation);
       return held === undefined || late !== undefined
         ? refused(late ?? UNAUTHORIZED)
-        : run(tx, { actor: held.actor, delivery, id, limits, now: now(), openDelivery });
+        : run(tx, { actor: held.actor, delivery, id, limits, now: now(), openDelivery, prices });
     });
     if (outcome.kind === 'refused') {
       return deny(caller.actor, operation.name, outcome.refusal);

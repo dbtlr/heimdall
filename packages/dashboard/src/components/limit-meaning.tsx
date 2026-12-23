@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { limitKey, valueIn } from '../lib/limit-config.ts';
+import { limitKey, ownValue, valueIn } from '../lib/limit-config.ts';
 import type { GapProblem, LimitConfig, Scope } from '../lib/limit-config.ts';
 import { limitText } from '../lib/limit-kinds.ts';
 import type { LimitKindSpec } from '../lib/limit-kinds.ts';
@@ -33,7 +33,7 @@ type Level = {
 function Value({
   children,
   field,
-  level: { drafted, system },
+  level: { config, drafted, system },
 }: {
   children: ReactNode;
   field: string;
@@ -41,8 +41,10 @@ function Value({
 }) {
   const isDraft =
     drafted.has(limitKey(system, field)) ||
-    // An inherited value follows a draft of the fleet default.
-    (system !== null && drafted.has(limitKey(null, field)));
+    // An inherited value follows a draft of the fleet default. A System's own does not.
+    (system !== null &&
+      ownValue(config, system, field) === undefined &&
+      drafted.has(limitKey(null, field)));
   return (
     <b className={cn('font-semibold', isDraft && 'border-b border-dashed border-foreground')}>
       {children}

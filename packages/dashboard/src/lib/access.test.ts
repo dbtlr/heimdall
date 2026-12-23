@@ -84,6 +84,58 @@ test.each([
     { field: 'disk.alert', manager: 'fleet-1', system: null, version: 3 },
     'disk.alert for the fleet released from fleet-1',
   ],
+  [
+    'change_delivery_settings',
+    { edits: [{ field: 'on', previous: true, system: null, value: false }], version: 2 },
+    'Alert delivery turned off',
+  ],
+  [
+    'change_delivery_settings',
+    {
+      edits: [
+        { field: 'channel.server', previous: null, system: null, value: 'https://ntfy.example' },
+        { field: 'channel.topic', previous: null, system: null, value: 'set' },
+        { field: 'on', previous: null, system: null, value: true },
+      ],
+      version: 2,
+    },
+    'Alert delivery turned on, with a new ntfy server and topic',
+  ],
+  [
+    'change_delivery_settings',
+    { edits: [{ field: 'channel.token', previous: 'set', system: null, value: null }], version: 2 },
+    'Alert delivery changed: access token',
+  ],
+  [
+    'change_prices',
+    { edits: [{ field: 'source', previous: null, system: null, value: 'off' }], version: 2 },
+    'The price source changed',
+  ],
+  [
+    'change_prices',
+    { edits: [{ field: 'override.gpt-5@2026-10-01', previous: null, system: null, value: {} }] },
+    'The gpt-5 price override from 1 Oct 2026 for all prompts added',
+  ],
+  [
+    'change_prices',
+    { edits: [{ field: 'override.gpt-5@2026-10-01', previous: {}, system: null, value: null }] },
+    'The gpt-5 price override from 1 Oct 2026 for all prompts removed',
+  ],
+  [
+    'change_prices',
+    { edits: [{ field: 'source' }, { field: 'override.gpt-5@2026-10-01' }] },
+    '2 price settings changed',
+  ],
+  [
+    'release_setting',
+    { field: 'channel', manager: 'fleet-1', system: null, version: 3 },
+    'Delivery channel released from fleet-1',
+  ],
+  [
+    'release_setting',
+    { field: 'override.gpt-5@2026-10-01', manager: 'fleet-1', system: null, version: 3 },
+    'The gpt-5 price override from 1 Oct 2026 for all prompts released from fleet-1',
+  ],
   ['paint_system', null, 'paint system: server-1'],
 ] as const)('%s with %j reads "%s"', (operation, detail, text) => {
   expect(changeWords(change({ detail: detail as AccessChange['detail'], operation }))).toEqual({
@@ -117,6 +169,9 @@ test('a refusal says what was tried and how often, and a test that did not go th
     reason: undefined,
     text: 'Not allowed to unpair a System, tried 12 times that day',
   });
+  expect(refused(1, 'change_prices').text).toBe(
+    'Not allowed to change prices, tried once that day',
+  );
   expect(refused(2, 'paint_system').text).toBe(
     'Not allowed to paint system, tried 2 times that day',
   );

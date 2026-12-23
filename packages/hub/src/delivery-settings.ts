@@ -409,8 +409,8 @@ export const deliveryArea = ({
         }),
       );
     },
-    shown: shownDelivery,
   },
+  shown: shownDelivery,
   startup,
   title: 'delivery settings',
   unitOf,

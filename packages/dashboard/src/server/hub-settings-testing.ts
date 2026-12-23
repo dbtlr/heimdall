@@ -10,8 +10,9 @@ import {
   storeConditionLimits,
   testDelivery,
   testLimits,
+  testPrices,
 } from '@heimdall/hub/testing';
-import type { Hub } from '@heimdall/hub/testing';
+import type { Hub, PriceInputs } from '@heimdall/hub/testing';
 
 // Hubs that recorded what they applied, for the Hub settings read and the
 // `hub_settings` MCP tool's tests.
@@ -22,7 +23,7 @@ export const STARTED = NOW - 60 * MINUTE;
 const PASSES = {
   conditions: { budgetMs: 30_000, intervalMs: 60_000 },
   listening: { budgetMs: 30_000, intervalMs: 30_000 },
-  prices: { budgetMs: 180_000, intervalMs: 3_600_000, off: true as const },
+  prices: { budgetMs: 180_000, intervalMs: 3_600_000 },
 };
 
 export type Start = Parameters<typeof appliedSettings>[0];
@@ -38,25 +39,30 @@ export const startOf = (change: Partial<Start> = {}): Start => ({
     host: '127.0.0.1',
     'insight-reader': undefined,
     port: '8080',
-    'price-source': { kind: 'off' },
   },
-  priceOverrideModels: undefined,
   ...change,
 });
 
 // A Hub that started an hour ago with `start`, or recorded nothing of what it
 // applied when `start` is null, judging Conditions by `section`, and last
 // heard `heardAt`. The one that recorded nothing is older than stored settings.
-// It delivers by `delivery`, its `[delivery]` section. Answers the limits the newer
+// It delivers by `delivery`, its `[delivery]` section, and imported `prices`. Answers the limits the newer
 // one uses.
 export const started = async (
   h: Hub,
   {
     delivery,
     heardAt = NOW,
+    prices = { source: 'off' },
     section,
     start = startOf(),
-  }: { delivery?: unknown; heardAt?: number; section?: unknown; start?: Start | null } = {},
+  }: {
+    delivery?: unknown;
+    heardAt?: number;
+    prices?: PriceInputs | undefined;
+    section?: unknown;
+    start?: Start | null;
+  } = {},
 ) => {
   await push(h.hub, report('server-1', [NOW]), { token: 'server-token' });
   await push(h.hub, report('laptop-1', [NOW]), { token: 'laptop-token' });
@@ -79,6 +85,7 @@ export const started = async (
       section: delivery,
       startedAt: STARTED,
     }).running.start();
+    await testPrices(h.db.sql, { section: prices, startedAt: STARTED }).start();
   }
   await recordListening(h.db.sql, heardAt);
   return limits;

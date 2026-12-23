@@ -3,7 +3,8 @@ import { expect, test } from 'bun:test';
 import { clear, raise } from './conditions.ts';
 import { deliverAlerts } from './delivery.ts';
 import { createHub } from './hub.ts';
-import { ntfySender, statusVerdict, unansweredVerdict, withoutAddress } from './ntfy.ts';
+import { ntfySender, statusVerdict, unansweredVerdict } from './ntfy.ts';
+import { withoutAddress } from './outbound-http.ts';
 import {
   answerOf,
   approveDevice,
@@ -209,6 +210,7 @@ test('a client’s silence holds a push and a recovery through a Hub restart, an
     onError: (error) => h.errors.push(error),
     onWarn: () => undefined,
     openDelivery: h.openDelivery,
+    prices: h.prices,
     sql: h.db.sql,
   });
   await pass(31);

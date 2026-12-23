@@ -1504,7 +1504,10 @@ const seedVersions = async (sql: SQL, now: number) => {
   `;
 };
 
-// Every table the seed writes. Truncating `systems` cascades to the rest.
+// The tables the seed empties before it writes. The cascade also empties the tables
+// that refer to these. It does not reach every table the seed writes: the rows of
+// `hub_settings`, `hub_settings_areas`, `fetched_model_prices` and
+// `fetched_price_applies`, among others, survive a second seed.
 const TABLES = [
   'systems',
   'paired_systems',
@@ -1584,6 +1587,14 @@ const fill = async (sql: SQL) => {
   await seedSessions(sql, now);
   await seedWorkSession(sql, now);
   await seedRecentSessions(sql, now);
+  // A local model that no price list has.
+  await timeline(now).addSession(sql, {
+    harness: 'codex',
+    id: 'local-model',
+    model: 'local-coder-30b',
+    requests: [-7200, -7100, -7000],
+    system: SYSTEM,
+  });
   await seedRoleSplit(sql, now);
   await seedLaunchTree(sql, now);
   await unpair(sql, UNPAIRED_SYSTEM, now);

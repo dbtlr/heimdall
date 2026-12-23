@@ -65,7 +65,7 @@ On the dashboard, select **Change channel**. An empty topic or token field keeps
 
 **Never put the topic in an address.** The Hub refuses a dashboard address whose path holds the topic, because every reader can see that address. It cannot check a topic that you keep in a local file.
 
-On the dashboard, a change waits for alert messages that the Hub is already sending, so a slow ntfy server can delay it. Once the page says that the change is active, no alert goes out on the old channel. A change from the command line waits for nothing. It applies from the next delivery pass, within 30 seconds, and a pass that is already sending finishes on the old channel.
+On the dashboard, a change waits for alert messages that the Hub is already sending, so a slow ntfy server can delay it. Once the page says that the change is active, no alert goes out on the old channel. A change from the command line waits for nothing. It applies from the next delivery pass, which starts within 30 seconds if no pass is running. A pass that is already sending finishes on the old channel, and the next one starts 30 seconds after it ends.
 
 Replacing a token ends the Hub’s use of the old one with the first message after the change applies. Revoke the old token on the ntfy server too. [Send a test](#test-delivery-again) after every change.
 

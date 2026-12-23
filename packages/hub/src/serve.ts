@@ -15,12 +15,7 @@ import { deliveryPass } from './delivery-pass.ts';
 import { deliveryArea, openDelivery } from './delivery-settings.ts';
 import { describeError } from './errors.ts';
 import { evaluateConditions } from './evaluate-conditions.ts';
-import {
-  dailyFetch,
-  describeAdded,
-  describeSuspect,
-  updateFetchedPrices,
-} from './fetched-prices.ts';
+import { describeAdded, describeSuspect } from './fetched-prices.ts';
 import { hubStatusRecorder } from './hub-status.ts';
 import type { HubPass, PassSchedule } from './hub-status.ts';
 import { createHub } from './hub.ts';
@@ -29,10 +24,9 @@ import { LIMITS_AREA } from './limit-settings.ts';
 import { recordListening } from './listening.ts';
 import { describeLockWait, lockTimeoutOption, migrateWhenFree } from './migration-wait.ts';
 import { FETCH_TIMEOUT_MS } from './price-list.ts';
-import type { PriceSource } from './price-list.ts';
-import { loadPriceOverrides, syncPrices } from './price-table.ts';
-import { BUNDLED_PRICES } from './prices.ts';
-import type { PriceEntry } from './prices.ts';
+import { pricePass } from './price-pass.ts';
+import { PRICES_AREA, readPriceInputs } from './price-settings.ts';
+import type { PriceInputs } from './price-settings.ts';
 import { projectionNotes, projectTranscripts } from './projection.ts';
 import { pruneApprovals, pruneJobRuns, pruneServiceStops, pruneVitals } from './retention.ts';
 import { collectScale, refreshWithHistory } from './scale-history.ts';
@@ -124,6 +118,7 @@ export const serveAction: ActionHandler<typeof serve> = async ({
       .catch((error: unknown) =>
         log.fatal(clean(`Invalid Hub delivery secrets: ${describeError(error)}`)),
       );
+    const start = { argv: host.argv, config: provided.config, env: host.env };
     await serveUntilStopped({
       clean,
       conditions: provided.config.conditions,
@@ -133,28 +128,12 @@ export const serveAction: ActionHandler<typeof serve> = async ({
       lockTimeout: lockTimeoutOption(host.env),
       log,
       options,
+      prices: await readPriceInputs(start),
       signal,
-      start: { argv: host.argv, config: provided.config, env: host.env },
+      start,
     });
   } finally {
     await stopRotating();
-  }
-};
-
-// The prices the configuration adds, none when it names no file. A file that
-// cannot be read is fatal.
-const loadConfiguredPrices = async (
-  path: string | undefined,
-  log: RuntimeLog,
-  clean: (message: string) => string,
-): Promise<PriceEntry[]> => {
-  if (path === undefined) {
-    return [];
-  }
-  try {
-    return await loadPriceOverrides(path);
-  } catch (error) {
-    return log.fatal(clean(describeError(error)));
   }
 };
 
@@ -167,6 +146,7 @@ const serveUntilStopped = async ({
   lockTimeout,
   log,
   options,
+  prices: priceInputs,
   signal,
   start,
 }: {
@@ -175,6 +155,8 @@ const serveUntilStopped = async ({
   conditions: unknown;
   deliverySection: unknown;
   home: string;
+  // The price source and overrides it was started with, imported like them.
+  prices: PriceInputs | undefined;
   // The files on this System that hold a delivery secret.
   local: LocalSecrets | undefined;
   start: StartInputs;
@@ -183,9 +165,6 @@ const serveUntilStopped = async ({
   options: Parameters<ActionHandler<typeof serve>>[0]['options'];
   signal: AbortSignal;
 }) => {
-  // A price overrides file that cannot be read stops the Hub before it touches
-  // the database, since cost would otherwise read at the wrong prices.
-  const configuredPrices = await loadConfiguredPrices(options['price-overrides'], log, clean);
   const sql = openDatabase(options.database);
   let stopGranting: (() => Promise<void>) | undefined;
   try {
@@ -224,10 +203,8 @@ const serveUntilStopped = async ({
     await checkStartupSection(sql, area, deliverySection).catch((error: unknown) =>
       log.fatal(clean(`Invalid Hub delivery settings: ${describeError(error)}`)),
     );
-    // PostgreSQL's messages name the host and role, never the password.
-    await syncPrices(sql, { bundled: BUNDLED_PRICES, configured: configuredPrices }).catch(
-      (error: unknown) =>
-        log.fatal(clean(`Could not load the price table: ${describeError(error)}`)),
+    await checkStartupSection(sql, PRICES_AREA, priceInputs).catch((error: unknown) =>
+      log.fatal(clean(`Invalid Hub prices: ${describeError(error)}`)),
     );
     // The insight reader is granted after the migrations, so it covers every
     // view they made. Neither a reader not created yet nor a failed grant stops
@@ -243,6 +220,7 @@ const serveUntilStopped = async ({
     const running = { now: Date.now, sql, startedAt, warn };
     const limits = runningSettings({ ...running, area: LIMITS_AREA, section: conditions });
     const delivery = runningSettings({ ...running, area, section: deliverySection });
+    const prices = runningSettings({ ...running, area: PRICES_AREA, section: priceInputs });
     const open = (settings: Parameters<typeof openDelivery>[0]) =>
       openDelivery(settings, { box, local });
     const hub = createHub({
@@ -254,6 +232,7 @@ const serveUntilStopped = async ({
       },
       onWarn: warn,
       openDelivery: open,
+      prices,
       sql,
     });
     const server = listenOrFail({
@@ -263,24 +242,11 @@ const serveUntilStopped = async ({
       idleTimeout: IDLE_TIMEOUT_S,
       port: options.port,
     });
-    // How many models the overrides file prices, none without a file.
-    const overriddenModels = new Set(configuredPrices.map((entry) => entry.model));
-    const priceOverrideModels =
-      options['price-overrides'] === undefined ? undefined : overriddenModels.size;
     const status = hubStatusRecorder({
       now: Date.now,
       sql,
       warn,
     });
-    const priceSource: PriceSource = options['price-source'];
-    // A prices pass whose source is off never runs, and its record says so.
-    const schedules = {
-      ...PASS_SCHEDULES,
-      prices:
-        priceSource.kind === 'off'
-          ? { ...PASS_SCHEDULES.prices, off: true as const }
-          : PASS_SCHEDULES.prices,
-    };
     // Pruning, judging Conditions, delivering alerts, parsing transcripts, and
     // checking upstreams are routine, so only a failure, a parser switch, or a
     // parser left behind is logged, and the next round tries again. A failed
@@ -305,11 +271,10 @@ const serveUntilStopped = async ({
           ...start,
           listening: server.url.host,
           options,
-          priceOverrideModels,
         }),
         // Until the delivery settings are loaded, which says it.
         deliveryConfigured: deliverySection !== undefined,
-        passes: schedules,
+        passes: PASS_SCHEDULES,
         startedAt,
         version: HUB_VERSION,
       });
@@ -343,6 +308,21 @@ const serveUntilStopped = async ({
           'The [delivery] section of hub.toml has no effect, and differs from what the Hub imported. Change the stored delivery settings instead, and remove the section.',
         );
       }
+      const pricesLoaded = await prices
+        .start()
+        .catch((error: unknown) =>
+          log.fatal(clean(`Could not load the prices: ${describeError(error)}`)),
+        );
+      if (pricesLoaded.imported && priceInputs !== undefined) {
+        await log.info(
+          'Imported the price source and overrides of startup configuration into the database. The Hub does not read them again.',
+        );
+      }
+      if (pricesLoaded.startupIgnored) {
+        await log.warn(
+          'The price source and overrides of startup configuration have no effect, and differ from what the Hub imported. Change the stored prices instead, and remove them from hub.toml, the flags, and the variables.',
+        );
+      }
       const exposure = await box.exposure();
       if (exposure !== undefined) {
         await log.warn(clean(exposure));
@@ -366,6 +346,7 @@ const serveUntilStopped = async ({
         task: async () => {
           await limits.refresh();
           await delivery.refresh();
+          await prices.refresh();
         },
       });
       stopPruning = every({
@@ -464,36 +445,38 @@ const serveUntilStopped = async ({
             }),
           ),
       });
-      if (priceSource.kind === 'list') {
-        // Each run that fetches logs the models it adds entries for and the ones
-        // it skips as possible unit errors; a failed fetch fails the run.
-        const fetchDaily = dailyFetch({
-          fetch: async () => {
-            const { added, skipped } = await updateFetchedPrices({
-              fetch,
-              signal,
-              source: priceSource.url,
-              sql,
-            });
-            for (const entry of added) {
-              // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
-              await log.info(clean(describeAdded(entry)));
-            }
-            for (const suspect of skipped.filter(({ kind }) => kind === 'suspect')) {
-              // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
-              await log.warn(clean(describeSuspect(suspect)));
-            }
-          },
-          now: Date.now,
-        });
-        stopPricing = every({
-          intervalMs: PASS_SCHEDULES.prices.intervalMs,
-          onError: (error) => {
-            void log.warn(clean(`Could not update the fetched prices: ${describeError(error)}`));
-          },
-          task: () => status.pass('prices', fetchDaily),
-        });
-      }
+      // Each run that fetches logs the models it adds entries for and the ones it
+      // skips as possible unit errors; a failed fetch fails the run.
+      const { look } = pricePass({
+        fetch,
+        now: Date.now,
+        onApplied: async ({ added, skipped }) => {
+          for (const entry of added) {
+            // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
+            await log.info(clean(describeAdded(entry)));
+          }
+          for (const suspect of skipped.filter(({ kind }) => kind === 'suspect')) {
+            // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
+            await log.warn(clean(describeSuspect(suspect)));
+          }
+        },
+        running: prices,
+        schedule: PASS_SCHEDULES.prices,
+        signal,
+        sql,
+        status,
+      });
+      stopPricing = every({
+        intervalMs: SETTINGS_INTERVAL_MS,
+        onError: (error) => {
+          void log.warn(clean(`Could not update the fetched prices: ${describeError(error)}`));
+        },
+        task: async () => {
+          // So no look acts on prices older than the ones stored.
+          await prices.refresh();
+          await look();
+        },
+      });
       if (!signal.aborted) {
         await once(signal, 'abort');
       }

@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 
+import { focusShown } from '../lib/focus-shown.ts';
 import {
   inheritedValue,
   limitKey,
@@ -18,6 +19,7 @@ import { capitalized, conflictText, resetText, setterName } from '../lib/limit-w
 import type { Drafting } from '../lib/use-limit-draft.ts';
 import { cn } from '../lib/utils.ts';
 import { ConditionGlyph } from './condition-glyph.tsx';
+import { useInspectorHeading } from './patterns/list-inspector.tsx';
 import { SourceLabel } from './patterns/source-label.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
 import { TextField } from './patterns/text-field.tsx';
@@ -111,9 +113,35 @@ function FieldFact({
   );
 }
 
-// A draft of a limit from before a manager locked it: it cannot apply, and has no
-// field to take it back in.
-function LockedDraft({
+// A draft of a setting from before a manager locked it, or somebody removed it: it
+// cannot apply, and has no field to take it back in. `children` say what it would
+// store. It leaves with its draft, so the inspector's heading takes the focus.
+export const LockedDraft = ({
+  children,
+  onTakeOut,
+}: {
+  children: ReactNode;
+  onTakeOut: () => void;
+}) => {
+  const heading = useInspectorHeading();
+  return (
+    <p className="pt-1 text-xs">
+      <StatusLabel mark="warning">Your draft of {children} cannot apply</StatusLabel>
+      <button
+        className={TEXT_BUTTON}
+        onClick={() => {
+          onTakeOut();
+          focusShown(heading);
+        }}
+        type="button"
+      >
+        Take it out
+      </button>
+    </p>
+  );
+};
+
+function LockedLimitDraft({
   drafting: { drafted, kind, typed, view },
   field,
   system,
@@ -124,20 +152,13 @@ function LockedDraft({
 }) {
   const key = limitKey(system, field);
   return drafted.has(key) ? (
-    <p className="pt-1 text-xs">
-      <StatusLabel mark="warning">
-        Your draft of {typed[key] === '' ? 'no value' : typed[key]} cannot apply
-      </StatusLabel>
-      <button
-        className={TEXT_BUTTON}
-        onClick={() =>
-          typeLimits(kind.key, view, [{ field, system, text: restingText(view, system, field) }])
-        }
-        type="button"
-      >
-        Take it out
-      </button>
-    </p>
+    <LockedDraft
+      onTakeOut={() =>
+        typeLimits(kind.key, view, [{ field, system, text: restingText(view, system, field) }])
+      }
+    >
+      {typed[key] === '' ? 'no value' : typed[key]}
+    </LockedDraft>
   ) : null;
 }
 
@@ -164,28 +185,29 @@ function LockedLimit({
         </b>
         <SourceLabel manager={manager} source="set" />
       </p>
-      <LockedDraft drafting={drafting} field={field} system={system} />
+      <LockedLimitDraft drafting={drafting} field={field} system={system} />
     </div>
   );
 }
 
 function LimitInput({
   className,
+  refusedBy,
   drafting,
   error,
   fact,
   inputClassName,
-  isRefused,
   label,
   spec: { field, unit },
   system,
 }: {
   className?: string;
+  // The id of an error that stands beside the field, not under it.
+  refusedBy?: string | undefined;
   drafting: Drafting;
   error?: string | undefined;
   fact?: ReactNode;
   inputClassName?: string;
-  isRefused?: boolean;
   label: ReactNode;
   spec: LimitFieldSpec;
   system: Scope;
@@ -194,21 +216,19 @@ function LimitInput({
   const key = limitKey(system, field);
   return (
     <TextField
+      aria-describedby={refusedBy}
       autoComplete="off"
       {...(className !== undefined && { className })}
       data-limit={key}
       error={error}
       fact={fact}
-      inputClassName={cn(
-        'tabular-nums placeholder:font-normal placeholder:text-muted-foreground',
-        inputClassName,
-      )}
+      inputClassName={cn('tabular-nums placeholder:font-normal', inputClassName)}
       inputMode="decimal"
       isDraft={drafted.has(key)}
-      isRefused={isRefused ?? false}
       label={label}
       onChange={(text) => typeLimits(kind.key, view, [{ field, system, text }])}
       placeholder={String(inheritedValue(next, system, field))}
+      isRefused={refusedBy !== undefined}
       unit={unit === 'minutes' ? undefined : UNIT_SUFFIX[unit]}
       value={typed[key] ?? restingText(view, system, field)}
     />
@@ -275,7 +295,6 @@ function TimesField({
 }) {
   const id = useId();
   const { view } = drafting;
-  const errors = specs.flatMap(({ field }) => marks.get(limitKey(system, field)) ?? []);
   const locked = specs.filter(({ field }) => managerOf(view, system, field) !== null);
   const open = specs.filter((spec) => !locked.includes(spec));
   return (
@@ -299,7 +318,9 @@ function TimesField({
               <LimitInput
                 className="min-w-0 max-w-28 flex-1 *:data-[slot=field-label]:sr-only"
                 drafting={drafting}
-                isRefused={marks.has(limitKey(system, spec.field))}
+                refusedBy={
+                  marks.has(limitKey(system, spec.field)) ? `${id}-${spec.field}` : undefined
+                }
                 label={
                   <>
                     {spec.label}
@@ -321,18 +342,21 @@ function TimesField({
             of={label.replace(/^\w+: /u, '').replace(/^./u, (letter) => letter.toUpperCase())}
             source="set"
           />
-          <LockedDraft drafting={drafting} field={field} system={system} />
+          <LockedLimitDraft drafting={drafting} field={field} system={system} />
         </div>
       ))}
       <p className="pt-1 text-xs text-muted-foreground" id={`${id}-fact`}>
         {open.length > 0 && <FieldFact drafting={drafting} fields={specs} system={system} />}
       </p>
       <div aria-live="polite">
-        {errors.map((error) => (
-          <p className="pt-1" key={error}>
-            <StatusLabel mark="warning">{error}</StatusLabel>
-          </p>
-        ))}
+        {specs.map(({ field }) => {
+          const error = marks.get(limitKey(system, field));
+          return error === undefined ? null : (
+            <p className="pt-1" id={`${id}-${field}`} key={field}>
+              <StatusLabel mark="warning">{error}</StatusLabel>
+            </p>
+          );
+        })}
       </div>
     </div>
   );
@@ -417,6 +441,8 @@ export function SystemFields({
   system: string;
 }) {
   const { kind, next, view } = drafting;
+  const name = useRef<HTMLHeadingElement>(null);
+  const heading = useInspectorHeading();
   const setHere = kind.fields.filter(
     ({ field }) =>
       ownValue(next, system, field) !== undefined && managerOf(view, system, field) === null,
@@ -425,17 +451,25 @@ export function SystemFields({
   return (
     <div className={SCOPE}>
       <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3">
-        <h3 className="text-sm font-semibold wrap-anywhere">{system}</h3>
+        <h3
+          className="rounded-sm text-sm font-semibold wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-4"
+          ref={name}
+          tabIndex={-1}
+        >
+          {system}
+        </h3>
         {setHere.length > 0 && (
           <button
             className={cn(TEXT_BUTTON, '-mx-2')}
-            onClick={() =>
+            onClick={() => {
               typeLimits(
                 kind.key,
                 view,
                 setHere.map(({ field }) => ({ field, system, text: '' })),
-              )
-            }
+              );
+              // The button leaves with what it reset. What that comes to stands next.
+              focusShown(name, heading);
+            }}
             type="button"
           >
             Reset to inherit
@@ -518,7 +552,14 @@ export function CollapsedSystems({
   );
 }
 
-// Gives a System that inherits everything fields of its own.
+// The keys that open a closed list. A choice made after one is a choice from the open
+// list.
+const opensList = ({ altKey, key }: KeyboardEvent) =>
+  altKey || key === 'Enter' || key === ' ' || key === 'F4';
+
+// Gives a System that inherits everything fields of its own. A choice from the open
+// list is taken at once. The arrow keys move through a closed list and choose on the
+// way, so those wait for Enter or the button.
 export function AddSystem({
   hasOwn,
   onOpen,
@@ -529,34 +570,64 @@ export function AddSystem({
   systems: readonly string[];
 }) {
   const [isAsking, setAsking] = useState(false);
+  const [chosen, setChosen] = useState('');
+  const isMoving = useRef(false);
   const select = useRef<HTMLSelectElement>(null);
   if (systems.length === 0) {
     return null;
   }
+  const take = (system: string) => {
+    setAsking(false);
+    setChosen('');
+    onOpen(system);
+  };
   return (
     <div className={cn(!isAsking && '-ml-2')}>
       {isAsking ? (
-        <label className="flex flex-wrap items-center gap-2">
-          Set for
-          <select
-            className="min-h-11 max-w-full rounded-md border border-dim bg-background px-2 text-base text-foreground lg:text-sm"
-            onChange={({ target }) => {
-              setAsking(false);
-              onOpen(target.value);
-            }}
-            ref={select}
-            value=""
-          >
-            <option disabled value="">
-              Choose a System
-            </option>
-            {systems.map((system) => (
-              <option key={system} value={system}>
-                {system}
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex max-w-full flex-wrap items-center gap-2">
+            Set for
+            <select
+              className="min-h-11 max-w-full rounded-md border border-dim bg-background px-2 text-base text-foreground lg:text-sm"
+              onChange={({ target }) => {
+                setChosen(target.value);
+                if (!isMoving.current) {
+                  take(target.value);
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && isMoving.current && chosen !== '') {
+                  event.preventDefault();
+                  take(chosen);
+                } else {
+                  isMoving.current = !opensList(event);
+                }
+              }}
+              onPointerDown={() => {
+                isMoving.current = false;
+              }}
+              ref={select}
+              value={chosen}
+            >
+              <option disabled value="">
+                Choose a System
               </option>
-            ))}
-          </select>
-        </label>
+              {systems.map((system) => (
+                <option key={system} value={system}>
+                  {system}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            className={BUTTON_LOOKS.quiet}
+            disabled={chosen === ''}
+            onClick={() => take(chosen)}
+            type="button"
+          >
+            Open its fields
+          </button>
+        </div>
       ) : (
         <button
           className={TEXT_BUTTON}

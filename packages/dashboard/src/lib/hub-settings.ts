@@ -51,6 +51,10 @@ export const SOURCE_WORDS: Record<ValueSource, string> = {
 
 type Version = HubSettingsRead['conditionLimits']['version'];
 
+// What to call a stored value under a draft of it: it is not in use until the Hub
+// takes it up.
+export const standingOf = ({ state }: Version) => (state === 'pending' ? 'stored' : 'active');
+
 // Whether the settings shown are the ones stored, and why not. Nothing to say
 // while they are, or for a Hub that stores none.
 const settingsNotices = (
@@ -79,6 +83,15 @@ const settingsNotices = (
 ];
 export const limitsNotices = (version: Version) =>
   settingsNotices(version, { called: 'limits', section: '[conditions]' });
+export const pricesNotices = (version: Version) =>
+  settingsNotices(version, { called: 'prices', section: '[prices]' }).map(({ key, text }) => ({
+    key,
+    // Prices also come from flags, variables and a file of their own.
+    text:
+      key === 'startup'
+        ? 'The price source or overrides that the Hub was started with changed after it imported them, and the change has no effect. The prices below are the ones the Hub stores.'
+        : text,
+  }));
 export const deliveryNotices = (version: Version) =>
   settingsNotices(version, { called: 'settings', section: '[delivery]' });
 
@@ -91,11 +104,13 @@ export const sectionMarks = ({
   delivery,
   limits,
   passes,
+  prices,
   pricesPass,
 }: {
   delivery: Pick<HubSettingsRead['delivery'], 'state' | 'version'>;
   limits: HubSettingsRead['conditionLimits']['version'];
   passes: readonly Pick<HubSettingsPass, 'state'>[];
+  prices: HubSettingsRead['prices']['version'];
   pricesPass: HubSettingsPass['state'];
 }): Partial<Record<SettingsSection, SectionMark>> => {
   const look = { mark: 'warning', word: 'Needs a look' } as const;
@@ -106,7 +121,7 @@ export const sectionMarks = ({
       ? { delivery: { mark: 'warning', word: 'Cannot send' } }
       : {}),
     ...(limitsNotices(limits).length > 0 ? { limits: look } : {}),
-    ...(pricesPass === 'warning' ? { prices: look } : {}),
+    ...(pricesPass === 'warning' || pricesNotices(prices).length > 0 ? { prices: look } : {}),
     ...(passes.some((p) => p.state === 'warning') ? { passes: look } : {}),
   };
 };
