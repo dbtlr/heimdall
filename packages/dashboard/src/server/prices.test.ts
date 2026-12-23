@@ -127,6 +127,30 @@ test('a stored override is pending beside the price in use, then active while th
   });
 });
 
+test('a price change leaves the Sessions that used no changed model out of the count, before and after the Hub finds them', async () => {
+  await using h = await startHub();
+  await started(h);
+  const running = testPrices(h.db.sql, { startedAt: STARTED });
+  await running.start();
+  await seeded(h);
+  await timeline(NOW).addSession(h.db.sql, {
+    id: 's-2',
+    requests: [{ at: -DAY, model: 'local-coder-30b' }],
+    system: 'laptop-1',
+  });
+
+  await change(h, { add: [{ ...OWN, model: 'never-used' }] });
+  await running.refresh();
+  expect((await read(h)).recalculation).toEqual({ failed: 0, sessions: 2, waiting: 0 });
+
+  await change(h, { add: [OWN] }, NOW + MINUTE);
+  await running.refresh();
+  const affected = { failed: 0, sessions: 2, waiting: 1 };
+  expect((await read(h)).recalculation).toEqual(affected);
+  await h.db.sql`SELECT expand_stale_ranges()`;
+  expect((await read(h)).recalculation).toEqual(affected);
+});
+
 test('a Hub that was given no source reads as fetching from the built-in list', async () => {
   await using h = await startHub();
   await started(h, { prices: {} });

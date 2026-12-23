@@ -16,10 +16,9 @@ import type { PriceEntry } from './prices.ts';
 // The bundled and configured part of the price table the `insight` views read
 // (migration 16): the bundled prices and the stored overrides, loaded when
 // `serve` starts, when it takes up a change, and by `heimdall-hub prices update`
-// (price-settings.ts). `model_prices` is derived from them and replaced whole,
-// never edited. Fetched prices live
-// beside it in `fetched_model_prices`, which only a fetch writes
-// (fetched-prices.ts, migration 48), so loading these never touches them.
+// (price-settings.ts). `model_prices` is derived from them, never edited.
+// Fetched prices live beside it in `fetched_model_prices`, which only a fetch
+// writes (fetched-prices.ts, migration 48), so loading these never touches them.
 
 // `entry` as a price table entry when it follows the rules an overrides entry
 // follows, else why not, its issues in one line.
@@ -89,8 +88,8 @@ export const loadPriceOverrides = async (path: string): Promise<PriceEntry[]> =>
 
 type Loaded = { bundled: readonly PriceEntry[]; configured: readonly PriceEntry[] };
 
-// Replaces `model_prices` with `bundled` and `configured` entries, and leaves
-// it untouched when it already holds exactly those. Both stay in it: within a
+// Makes `model_prices` hold exactly the `bundled` and `configured` entries, and
+// writes only the rows that differ. Both stay in it: within a
 // prompt tier the views choose a configured entry over a bundled one of any
 // date. It never touches the fetched entries. `tx` holds the lock migrations
 // take, so Hubs that start together load it one at a time. An entry for the
@@ -116,21 +115,24 @@ export const writePrices = async (tx: SQL, { bundled, configured }: Loaded): Pro
     valid_from: `${p.validFrom}T00:00:00Z`,
   }));
   const loaded = JSON.stringify(rows);
-  // Writing the same prices again would mark every Session's totals stale.
-  const [changed]: { changed: boolean }[] = await tx`
-      WITH loaded AS (
-        SELECT * FROM jsonb_populate_recordset(NULL::model_prices, ${loaded}::text::jsonb)
-      )
-      SELECT EXISTS (TABLE loaded EXCEPT TABLE model_prices)
-          OR EXISTS (TABLE model_prices EXCEPT TABLE loaded) AS changed
-    `;
-  if (changed?.changed === true) {
-    await tx`DELETE FROM model_prices`;
-    await tx`
-        INSERT INTO model_prices
-        SELECT * FROM jsonb_populate_recordset(NULL::model_prices, ${loaded}::text::jsonb)
-      `;
-  }
+  // Only what differs is written: each row written marks the Sessions that used its
+  // model for recalculation.
+  await tx`
+    WITH gone AS (
+      TABLE model_prices
+      EXCEPT
+      SELECT * FROM jsonb_populate_recordset(NULL::model_prices, ${loaded}::text::jsonb)
+    )
+    DELETE FROM model_prices p USING gone g
+    WHERE (p.model, p.valid_from, p.min_prompt_tokens, p.source)
+        = (g.model, g.valid_from, g.min_prompt_tokens, g.source)
+  `;
+  await tx`
+    INSERT INTO model_prices
+    SELECT * FROM jsonb_populate_recordset(NULL::model_prices, ${loaded}::text::jsonb)
+    EXCEPT
+    TABLE model_prices
+  `;
 };
 
 // The same in a transaction of its own.

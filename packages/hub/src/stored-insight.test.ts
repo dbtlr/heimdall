@@ -97,11 +97,11 @@ const stale = async (sql: SQL): Promise<string[]> => {
   await sql`SELECT expand_stale_ranges()`;
   return (
     await sql`
-      SELECT session_id, stretches, totals FROM stale_sessions ORDER BY session_id
+      SELECT session_id, stretches, totals, repriced FROM stale_sessions ORDER BY session_id
     `
   ).map(
-    (row: { session_id: string; stretches: boolean; totals: boolean }) =>
-      `${row.session_id}${row.stretches ? ' stretches' : ''}${row.totals ? ' totals' : ''}`,
+    (row: { repriced: boolean; session_id: string; stretches: boolean; totals: boolean }) =>
+      `${row.session_id}${row.stretches ? ' stretches' : ''}${row.totals ? ' totals' : ''}${row.repriced ? ' repriced' : ''}`,
   );
 };
 
@@ -448,7 +448,7 @@ describe('refreshing', () => {
     ]);
   });
 
-  test('window model totals clip stored intervals and use current prices before the next refresh', async () => {
+  test('window model totals clip stored intervals, and keep their earlier prices until the Session is recalculated', async () => {
     await using db = await database();
     await price(db.sql, 1);
     await addSession(db.sql, {
@@ -471,13 +471,15 @@ describe('refreshing', () => {
     const priced = { model: 'priced-model', priced_cost_usd: 4, requests: 4, unpriced_requests: 0 };
     const unpriced = { model: 'unknown', priced_cost_usd: null, requests: 1, unpriced_requests: 1 };
     const repriced = [{ ...priced, priced_cost_usd: 8 }, unpriced];
+    // Only the requests in the two clipped intervals are priced now.
+    const waiting = [{ ...priced, priced_cost_usd: 6 }, unpriced];
 
     expect(await intervals()).toEqual([{ cost: 6 }]);
     expect(await window()).toEqual([priced, unpriced]);
     await price(db.sql, 2);
-    expect(await window()).toEqual(repriced);
-    expect(await stale(db.sql)).toEqual(['s1 totals']);
-    expect(await window()).toEqual(repriced);
+    expect(await window()).toEqual(waiting);
+    expect(await stale(db.sql)).toEqual(['s1 repriced']);
+    expect(await window()).toEqual(waiting);
     expect(await refreshSessionInsight(db.sql)).toBe(1);
     expect(await intervals()).toEqual([{ cost: 12 }]);
     expect(await window()).toEqual(repriced);
@@ -545,7 +547,7 @@ describe('refreshing', () => {
     ).toEqual([{ requests: 1, roles: [] }]);
   });
 
-  test('windows model totals split a Session across edges, pricing only the interval an edge off a boundary cuts until it is stale', async () => {
+  test('windows model totals split a Session across edges, pricing only the interval an edge off a boundary cuts, also while it waits for a price change', async () => {
     await using db = await database();
     await price(db.sql, 1);
     await addSession(db.sql, {
@@ -573,6 +575,11 @@ describe('refreshing', () => {
     ]);
 
     await price(db.sql, 2);
+    expect(await windows()).toEqual([
+      { ...windowTotals(1, 2, 1), priced_cost_usd: 52 },
+      { ...windowTotals(2, 1, 1), priced_cost_usd: 50 },
+    ]);
+    expect(await refreshSessionInsight(db.sql)).toBe(1);
     expect(await windows()).toEqual([windowTotals(1, 2, 2), windowTotals(2, 1, 2)]);
   });
 
@@ -614,7 +621,10 @@ describe('refreshing', () => {
       { ...roleTotals('review', 2, 1, 'security'), priced_cost_usd: 51 },
     ]);
 
+    // A stale Session's requests are all priced now. One that waits only for a
+    // price change is not stale.
     await price(db.sql, 2);
+    await db.sql`UPDATE projected_sessions SET ended_at = ended_at WHERE session_id = 's1'`;
     expect(await window()).toEqual(windowSplit(2));
   });
 
@@ -793,7 +803,11 @@ describe('refreshing', () => {
     await using db = await database();
     for (let i = 0; i < 6; i += 1) {
       // oxlint-disable-next-line no-await-in-loop -- fixtures in order.
-      await addSession(db.sql, { id: `s${String(i).padStart(2, '0')}`, requests: [i * 10] });
+      await addSession(db.sql, {
+        id: `s${String(i).padStart(2, '0')}`,
+        model: 'priced-model',
+        requests: [i * 10],
+      });
     }
     await price(db.sql);
 
@@ -805,7 +819,11 @@ describe('refreshing', () => {
     await using db = await database();
     for (let i = 0; i < 6; i += 1) {
       // oxlint-disable-next-line no-await-in-loop -- fixtures in order.
-      await addSession(db.sql, { id: `s${String(i).padStart(2, '0')}`, requests: [i * 10] });
+      await addSession(db.sql, {
+        id: `s${String(i).padStart(2, '0')}`,
+        model: 'priced-model',
+        requests: [i * 10],
+      });
     }
     await price(db.sql);
     let clock = 0;
@@ -900,7 +918,7 @@ describe('model totals', () => {
     await price(db.sql, 3_000_000);
 
     expect(await modelTotals(db.sql, 's1')).toEqual(['priced-model: 2, 2000000, 0']);
-    expect(await stale(db.sql)).toEqual(['s1 totals']);
+    expect(await stale(db.sql)).toEqual(['s1 repriced']);
     await refreshSessionInsight(db.sql);
 
     expect(await modelTotals(db.sql, 's1')).toEqual(['priced-model: 2, 6000000, 0']);
@@ -995,7 +1013,7 @@ describe('a change marks only the Sessions it can alter', () => {
 
     await price(db.sql, 3_000_000);
 
-    expect(await stale(db.sql)).toEqual(['s1 totals', 's2 totals']);
+    expect(await stale(db.sql)).toEqual(['s1 repriced']);
   });
 
   test('a Session a delete is deriving again loses its stored rows and model totals, is hidden, and is marked once shown', async () => {
@@ -1051,14 +1069,63 @@ describe('the price table', () => {
     expect(await stale(db.sql)).toEqual([]);
   });
 
-  test("loaded with a changed price marks every Session's totals", async () => {
+  test('loaded with a changed price marks only the Sessions with a request it can price', async () => {
+    await using db = await database();
+    const other = { ...entry, model: 'other-model' };
+    await syncPrices(db.sql, { bundled: [entry, other], configured: [] });
+    const day = 86_400;
+    await addSession(db.sql, { id: 'before', model: 'priced-model', requests: [10] });
+    await addSession(db.sql, { id: 'dated', model: 'priced-model-20260101', requests: [3 * day] });
+    await addSession(db.sql, { id: 'other', model: 'other-model', requests: [3 * day] });
+    await refreshSessionInsight(db.sql);
+
+    // An override of a model no Session used, then one from a later day.
+    const unused = { ...entry, model: 'unused-model' };
+    await syncPrices(db.sql, { bundled: [entry, other], configured: [unused] });
+    expect(await stale(db.sql)).toEqual([]);
+    const later = {
+      ...entry,
+      input: 3,
+      validFrom: at(2 * day)
+        .toISOString()
+        .slice(0, 10),
+    };
+    await syncPrices(db.sql, { bundled: [entry, other], configured: [unused, later] });
+    expect(await stale(db.sql)).toEqual(['dated repriced']);
+
+    await refreshSessionInsight(db.sql);
+    expect(await differences(db.sql)).toEqual([]);
+  });
+
+  test('changed while a Session waits for its totals marks that Session too, whatever it used before', async () => {
     await using db = await database();
     await syncPrices(db.sql, { bundled: [entry], configured: [] });
-    await addSession(db.sql, { id: 's1', model: 'priced-model', requests: [10] });
+    await addSession(db.sql, { id: 's1', model: 'other-model', requests: [10] });
+    await db.sql`UPDATE projected_requests SET model = 'priced-model' WHERE session_id = 's1'`;
 
     await syncPrices(db.sql, { bundled: [{ ...entry, input: 3 }], configured: [] });
 
-    expect(await stale(db.sql)).toEqual(['s1 totals']);
+    expect(await stale(db.sql)).toEqual(['s1 stretches totals repriced']);
+  });
+
+  test('is read by its index for each request, although a table of 200 prices is small', async () => {
+    await using db = await migratedDatabase({ fresh: true });
+    const others = Array.from({ length: 200 }, (_, i) => ({
+      ...entry,
+      model: `other-${String(i)}`,
+    }));
+    await syncPrices(db.sql, { bundled: [entry], configured: others });
+    await db.sql`
+      INSERT INTO fetched_model_prices (model, valid_from, input_per_mtok, output_per_mtok, context_window)
+      SELECT model, valid_from, input_per_mtok, output_per_mtok, context_window FROM model_prices
+    `;
+    await db.sql`ANALYZE model_prices, fetched_model_prices`;
+
+    const plan = JSON.stringify(
+      await db.sql`EXPLAIN SELECT cost_usd FROM insight.requests WHERE session_id = 's1'`,
+    );
+
+    expect(plan).not.toMatch(/Seq Scan on (?:fetched_)?model_prices/u);
   });
 });
 
@@ -1067,12 +1134,16 @@ describe('the refresh order', () => {
     await using db = await database();
     for (let i = 0; i < 2; i += 1) {
       // oxlint-disable-next-line no-await-in-loop -- fixtures in order.
-      await addSession(db.sql, { id: `s${String(i).padStart(2, '0')}`, requests: [i * 10] });
+      await addSession(db.sql, {
+        id: `s${String(i).padStart(2, '0')}`,
+        model: 'priced-model',
+        requests: [i * 10],
+      });
     }
     await price(db.sql);
 
     await refreshSessionInsight(db.sql, { budgetMs: 0 });
 
-    expect(await stale(db.sql)).toEqual(['s00 totals']);
+    expect(await stale(db.sql)).toEqual(['s00 repriced']);
   });
 });

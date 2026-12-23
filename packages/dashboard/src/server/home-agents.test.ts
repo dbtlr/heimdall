@@ -178,7 +178,7 @@ test('the bars hold the 6 days before today and today, and usually by now is the
   expect(agents.latestRequestAt).toBe(NOW - HOUR_S * 1000);
 });
 
-test("an earlier day takes a Session's stored total when the Session lies within the day, and prices requests only for one crossing its midnight or cutoff", async () => {
+test("an earlier day takes a Session's stored total when the Session lies within the day, and prices requests only for a stale one crossing its midnight or cutoff", async () => {
   await using h = await start();
   // Hours before NOW, 12:00 UTC on 6 October: two Sessions within 5
   // October, one before its 12:00 cutoff and one after, and one crossing
@@ -204,8 +204,10 @@ test("an earlier day takes a Session's stored total when the Session lies within
     system: 'laptop-1',
   });
   // A price change the Hub has not refreshed yet: stored totals keep $1 a
-  // request, and requests priced on read cost $10.
+  // request, and requests priced on read cost $10. The crossing Session changed
+  // too, so its stored totals are not read.
   await h.db.sql`UPDATE model_prices SET input_per_mtok = 10 WHERE model = 'test-model'`;
+  await h.db.sql`UPDATE projected_sessions SET ended_at = ended_at WHERE session_id = 'crossing'`;
 
   const agents = await agentsOf(h, 'UTC');
 

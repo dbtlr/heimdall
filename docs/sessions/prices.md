@@ -29,7 +29,7 @@ Use a browser that is an [approved device](../hosting/approve-devices.md).
 5. Enter the prices and the context window. A request that uses a kind of token without a price is unpriced, not free.
 6. Check the dashed bar on the history, then select **Add override from** with your day.
 
-The line at the foot reads **Active** once the Hub uses the price. **Session totals recalculating** then counts the Sessions whose stored totals have caught up. Until it finishes, costs on other pages can still use the earlier price.
+The line at the foot reads **Active** once the Hub uses the price. **Session totals recalculating** then counts the Sessions whose stored totals have caught up. Only Sessions that used the model since that day are recalculated. Until it finishes, costs on other pages can still use the earlier price.
 
 If the model already has an override for that day and tier, the form says so and leads to it. To change or remove an override, select **Change** beside it.
 

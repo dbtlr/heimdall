@@ -216,7 +216,7 @@ test('enforces period boundary inclusivity/tolerance, omits gap Sessions, and sp
   ]);
 });
 
-test('mixes stored whole-Session prices with live crossing prices while keeping totals consistent, and excludes unlisted parser Sessions', async () => {
+test('keeps the stored prices of whole and crossing Sessions alike while both wait for a price change, and excludes unlisted parser Sessions', async () => {
   await using h = await start();
   await addSession(h.db.sql, {
     harness: 'codex',
@@ -248,14 +248,14 @@ test('mixes stored whole-Session prices with live crossing prices while keeping 
   const result = await view(h);
   expect(result.sessions.map(({ pricedCostUsd, sessionId }) => [sessionId, pricedCostUsd])).toEqual(
     [
-      ['crossing', 10],
       ['whole', 2],
+      ['crossing', 1],
     ],
   );
   expect(result.models).toEqual([
-    { model: 'test-model', pricedCostUsd: 12, requests: 3, unpricedRequests: 0 },
+    { model: 'test-model', pricedCostUsd: 3, requests: 3, unpricedRequests: 0 },
   ]);
-  expect(result.totals).toEqual({ pricedCostUsd: 12, requests: 3, unpricedRequests: 0 });
+  expect(result.totals).toEqual({ pricedCostUsd: 3, requests: 3, unpricedRequests: 0 });
 });
 
 test('names projects by matched repository folder, falling back to working directory', async () => {

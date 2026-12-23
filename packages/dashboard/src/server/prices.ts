@@ -185,15 +185,38 @@ export const priceSourceOf = ({
   return { source: isLiteLlm(value) && !isStored ? 'builtin' : 'stored', value };
 };
 
-// A price change leaves one mark for every Session until the refresh pass reads it,
-// and one for each Session after that. A Hub older than the marks has none.
+// A price change marks models from a day until the refresh pass reads the mark, and
+// each Session it affects after that. Until then the Sessions are found here as
+// expand_stale_ranges finds them. A mark that names no models is for every Session.
+// A Hub older than the marks has none, and one older than migration 76 no models.
 const readRecalculation = async (tx: SQL): Promise<Recalculation> => {
   const [row]: { all: boolean; failed: number; sessions: number; waiting: number }[] = await tx`
+    WITH marks AS MATERIALIZED (
+      SELECT nullif(to_jsonb(r) -> 'models', 'null') AS models, r.since
+      FROM stale_ranges r WHERE to_jsonb(r) -> 'repriced' = 'true'
+    ), marked AS (
+      SELECT s.harness, s.system, s.source, s.session_id, s.attempts < 3 AS waits
+      FROM stale_sessions s WHERE to_jsonb(s) -> 'repriced' = 'true'
+      UNION ALL
+      SELECT s.harness, s.system, s.source, s.session_id, true
+      FROM stale_sessions s WHERE s.totals AND EXISTS (SELECT 1 FROM marks)
+      UNION ALL
+      SELECT t.harness, t.system, t.source, t.session_id, true
+      FROM marks k
+      JOIN stored_session_model_totals t
+        ON k.models @> to_jsonb(regexp_replace(t.model, '-[0-9]{8}$', ''))
+      JOIN projected_sessions p
+        ON (p.harness, p.system, p.source, p.session_id)
+         = (t.harness, t.system, t.source, t.session_id)
+       AND (k.since IS NULL OR p.last_request_at >= k.since - interval '10 minutes')
+    ), sessions AS (
+      SELECT bool_or(waits) AS waits FROM marked GROUP BY harness, system, source, session_id
+    )
     SELECT (SELECT count(*)::int FROM projected_sessions) AS sessions,
-      EXISTS (SELECT 1 FROM stale_ranges r WHERE to_jsonb(r) -> 'repriced' = 'true') AS all,
-      count(*) FILTER (WHERE s.attempts < 3)::int AS waiting,
-      count(*) FILTER (WHERE s.attempts >= 3)::int AS failed
-    FROM stale_sessions s WHERE to_jsonb(s) -> 'repriced' = 'true'`;
+      EXISTS (SELECT 1 FROM marks WHERE models IS NULL) AS all,
+      count(*) FILTER (WHERE waits)::int AS waiting,
+      count(*) FILTER (WHERE NOT waits)::int AS failed
+    FROM sessions`;
   if (row === undefined) {
     return { failed: 0, sessions: 0, waiting: 0 };
   }
