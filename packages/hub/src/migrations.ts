@@ -5038,8 +5038,9 @@ export const MIGRATIONS: readonly Migration[] = [
     // Pricing a request takes the same time however many prices there are
     // (HMD-429). insight.requests works out a request's model once and not once
     // for every price, and the price tables spread their few rows over enough
-    // pages that the planner always finds the index cheaper than a scan. CLUSTER
-    // rewrites the rows that are there, and fires no trigger.
+    // pages that the planner finds the index cheaper than a scan once a table
+    // holds more than a few dozen prices. CLUSTER rewrites the rows that are
+    // there, and fires no trigger.
     sql: `
       ALTER TABLE stale_ranges ADD COLUMN models text[];
 

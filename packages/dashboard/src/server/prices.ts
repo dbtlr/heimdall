@@ -186,8 +186,10 @@ export const priceSourceOf = ({
 };
 
 // A price change marks models from a day until the refresh pass reads the mark, and
-// each Session it affects after that. Until then the Sessions are found here as
-// expand_stale_ranges finds them. A mark that names no models is for every Session.
+// each Session it affects after that. Until then the Sessions are found here, much as
+// expand_stale_ranges finds them. The count can then include Sessions that wait for
+// their totals and were last active before that day, which the pass does not mark. A
+// mark that names no models is for every Session.
 // A Hub older than the marks has none, and one older than migration 76 no models.
 const readRecalculation = async (tx: SQL): Promise<Recalculation> => {
   const [row]: { all: boolean; failed: number; sessions: number; waiting: number }[] = await tx`
