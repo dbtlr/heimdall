@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 
 import { useLocation } from '@tanstack/react-router';
+import { fireEvent } from '@testing-library/dom';
 import userEvent from '@testing-library/user-event';
 import { useSyncExternalStore } from 'react';
 
@@ -199,13 +200,14 @@ test('an 88% alert shows its conflict with server-2 before it is sent, is refuse
   expect(words(inspector())).toContain(
     'Fleet disk alert is 88% and server-2’s disk warning is 82%.',
   );
-  expect(document.activeElement).toBe(control('Change disk limits'));
+  expect(document.activeElement === control('Change disk limits')).toBe(true);
 });
 
 test('resetting a System is a draft until it is applied, and the System then inherits', async () => {
   const p = await open(START, { answer: () => stored(4) });
   await press(p.user, 'Change disk limits');
   await press(p.user, 'Reset to inherit, server-2');
+  expect(document.activeElement?.textContent).toBe('server-2');
   expect(p.asked).toEqual([]);
   expect(words(inspector())).toContain(
     'server-2’s warning goes from 84% to the inherited 80%. It then has no disk limits of its own.',
@@ -304,6 +306,7 @@ test('a time locked while it was being edited can be taken out of the draft', as
   );
   expect(words(inspector())).toContain('Your draft of 90 cannot apply');
   await press(p.user, 'Take it out');
+  expect(document.activeElement === document.querySelector('h2[tabindex="-1"]')).toBe(true);
   expect(words(inspector())).toContain('1 change not applied');
   expect(field(' cpu.percent').value).toBe('80');
 });
@@ -353,6 +356,21 @@ test('the clock editor says in words where the draft recovers', async () => {
   expect(words(inspector())).toContain('Going down, a note clears below 20 s');
 });
 
+test('a System’s own value is not marked as a draft of the fleet default, and one it inherits is', async () => {
+  const p = await open(pageOf([{ field: 'cpu.percent', system: 'server-2', value: 95 }]), {
+    path: '/hub/settings/limits?item=cpu',
+  });
+  await press(p.user, 'Change CPU limits');
+  await fill(p.user, field(' cpu.percent'), '88');
+  await fill(p.user, field(' cpu.noteMinutes'), '20');
+  expect(words(inspector())).toContain(
+    'Note when the CPU is above 88% (not applied) for 20 (not applied) of any 60 minutes.',
+  );
+  expect(words(inspector())).toContain(
+    'Note when the CPU is above 95% for 20 (not applied) of any 60 minutes.',
+  );
+});
+
 test('a limit locked while it was being edited is refused with its manager, and the draft of it can be taken out', async () => {
   const p = await open(START, {
     answer: () =>
@@ -394,7 +412,11 @@ test('a draft overtaken by a change the page has not shown is refused once, says
   await fill(p.user, field(' disk.alert'), '94');
   await press(p.user, 'Apply disk limits');
   expect(p.asked[0]?.body).toMatchObject({ version: 3 });
+  const notice = inspector().querySelector('p[role="status"]')!;
+  expect(notice.textContent).toBe('');
   await p.read(pageOf(OVERTAKEN, { version: 4 }));
+  expect(notice.isConnected).toBe(true);
+  expect(words(notice)).toContain('Your draft is kept.');
   expect(words(inspector())).toMatch(
     /Not applied\. Phone changed these limits at .+, after this page read them\./u,
   );
@@ -544,6 +566,78 @@ test('text that is not a number is not sent, and its field says so', async () =>
   await press(p.user, 'Apply disk limits');
   expect(p.asked).toEqual([]);
   expect(under(' disk.alert')).toContain('Give a number.');
+});
+
+test('a refused time is described by its own reason, beside the active value of its group', async () => {
+  const problem = {
+    gap: -30,
+    inclusive: true,
+    kind: 'gap',
+    lower: { field: 'cpu.noteMinutes', value: 90 },
+    margin: 0,
+    system: null,
+    upper: { field: 'cpu.noteWindowMinutes', value: 60 },
+  };
+  const p = await open(START, {
+    answer: () =>
+      Response.json({ code: 'invalid_settings', error: 'x', problems: [problem] }, { status: 422 }),
+    path: '/hub/settings/limits?item=cpu',
+  });
+  await press(p.user, 'Change CPU limits');
+  await fill(p.user, field(' cpu.noteMinutes'), '90');
+  const typedIn = field(' cpu.noteMinutes');
+  await press(p.user, 'Apply CPU limits');
+  expect(field(' cpu.noteMinutes') === typedIn).toBe(true);
+  const described = (key: string) =>
+    (field(key).getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => words(document.querySelector(`[id="${id}"]`)))
+      .join(' ');
+  expect(described(' cpu.noteMinutes')).toContain('30 min longer than the note window');
+  expect(described(' cpu.noteWindowMinutes')).toContain('30 min shorter than the note time');
+});
+
+// As a browser does with a closed list: the key, and then the change it made.
+const arrowTo = async (list: HTMLSelectElement, system: string) => {
+  fireEvent.keyDown(list, { key: 'ArrowDown' });
+  fireEvent.change(list, { target: { value: system } });
+  await settle();
+};
+const hasFields = (system: string) =>
+  document.querySelector(`[data-limit="${system} disk.note"]`) !== null;
+
+test('the arrow keys only choose a System to set limits for, and Enter, the button or a pointer takes it', async () => {
+  const p = await open(START);
+  await press(p.user, 'Change disk limits');
+  const ask = async () => {
+    await press(p.user, 'Set for another System');
+    const list = inspector().querySelector('select')!;
+    expect(document.activeElement === list).toBe(true);
+    return list;
+  };
+  const list = await ask();
+  const [first = '', second = '', third = ''] = [...list.options]
+    .slice(1)
+    .map(({ value }) => value);
+  await arrowTo(list, first);
+  await arrowTo(list, second);
+  expect([hasFields(first), hasFields(second)]).toEqual([false, false]);
+  expect(document.activeElement === list).toBe(true);
+  fireEvent.keyDown(list, { key: 'Enter' });
+  await settle();
+  expect([hasFields(first), hasFields(second)]).toEqual([false, true]);
+
+  await arrowTo(await ask(), first);
+  await press(p.user, 'Open its fields');
+  expect(hasFields(first)).toBe(true);
+
+  if (third !== '') {
+    const again = await ask();
+    fireEvent.pointerDown(again);
+    fireEvent.change(again, { target: { value: third } });
+    await settle();
+    expect(hasFields(third)).toBe(true);
+  }
 });
 
 test('narrowed to one System, only its own fields are offered', async () => {

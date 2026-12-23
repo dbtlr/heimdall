@@ -1,7 +1,6 @@
 import {
   ConditionLimitSetSchema,
   HUB_SETTINGS_MAX_SYSTEMS,
-  HubAppliedSchema,
   LimitFieldSchema,
   RunningSettingsSchema,
   shownAddress,
@@ -14,7 +13,6 @@ import type {
   HubSettingsQuery,
   HubSettingsRead,
   HubSettingsSystemLimits,
-  RunningSettings,
   SettingSourceRead,
   StoredDelivery,
   StoredLimit,
@@ -23,7 +21,6 @@ import type { SQL } from 'bun';
 
 import { isRunning, judgePass } from '../lib/hub-passes.ts';
 import type { PassRecord } from '../lib/hub-passes.ts';
-import { field } from './hub-rows.ts';
 import {
   deliveryFailingSince,
   hubLiveness,
@@ -33,6 +30,9 @@ import {
   readRunningDelivery,
   readRuntime,
 } from './hub-status.ts';
+import { priceSourceOf, readApplied, readRunningPrices, readStoredPrices } from './prices.ts';
+import { iso, provenance, versionOf } from './setting-rows.ts';
+import type { StoredRow } from './setting-rows.ts';
 import { readSnapshot } from './snapshot.ts';
 
 // What the running Hub applied when it started, where each value came from,
@@ -67,9 +67,6 @@ const limitsOf = (value: unknown) => {
   return limits.success ? limits.data : null;
 };
 
-const iso = (at: number | Date | null | undefined) =>
-  at == null ? null : new Date(at).toISOString();
-
 // The fields one Condition limits row's own table set, such as `disk.alert`,
 // or null when an older Hub stored the row without saying.
 export const fieldsSet = (overrides: unknown): string[] | null => {
@@ -97,29 +94,6 @@ const builtin = <T>(applied: HubApplied | undefined, pick: (a: HubApplied) => T)
   applied === undefined
     ? { source: 'unknown' as const, value: null }
     : { source: 'builtin' as const, value: pick(applied) };
-
-type StoredRow = {
-  actor_id: string | null;
-  actor_kind: string | null;
-  actor_name: string | null;
-  field: string;
-  manager: string | null;
-  origin: string;
-  set_at: Date;
-  system: string;
-  value: unknown;
-};
-
-// Who set a stored setting, when, and who has locked it.
-const provenance = (row: Omit<StoredRow, 'field' | 'system' | 'value'>) => ({
-  manager: row.manager,
-  origin: row.origin,
-  setAt: row.set_at.toISOString(),
-  setBy:
-    row.actor_kind === null
-      ? null
-      : { id: row.actor_id, kind: row.actor_kind, name: row.actor_name },
-});
 
 // The newest stored version of the Condition limits and every value it holds,
 // by System, with the fleet default under ''. A cleared value is none. The same for
@@ -212,35 +186,6 @@ const deliveryUsed = (
   };
 };
 
-// What the answer says of the stored version beside the one in use. `running`
-// is what the Hub of the status row recorded, or undefined when it recorded none.
-const versionOf = (
-  stored: number,
-  running: RunningSettings | undefined,
-): HubSettingsRead['conditionLimits']['version'] => {
-  const isActive = running?.version === stored;
-  let state: HubSettingsRead['conditionLimits']['version']['state'] = 'unknown';
-  if (stored > 0) {
-    state = isActive ? 'active' : 'pending';
-  }
-  const failure = running?.failure ?? undefined;
-  return {
-    activeSince: running?.version == null ? null : iso(running.loadedAt),
-    activeVersion: running?.version ?? null,
-    problem:
-      failure === undefined
-        ? null
-        : {
-            at: new Date(failure.at).toISOString(),
-            reason: failure.reason,
-            version: failure.version,
-          },
-    startupIgnored: running?.startupIgnored ?? false,
-    state,
-    storedVersion: stored > 0 ? stored : null,
-  };
-};
-
 type LimitsRow = { system: string; limits: unknown; overrides: unknown; paired: boolean };
 
 // Every timer pass the status row holds, judged as Hub status judges it.
@@ -276,25 +221,18 @@ export const readHubSettings = async (
 ): Promise<HubSettingsRead | undefined> =>
   readSnapshot(sql, async (tx) => {
     const runtime = await readRuntime(tx);
+    const applied = await readApplied(tx, runtime.row);
     // `to_jsonb` reads the row whatever its columns, so a Hub older than the
-    // applied and overrides columns reads as one that recorded none. So does
+    // settings and overrides columns reads as one that recorded none. So does
     // an older Hub started after a newer one, whose start left the newer
     // Hub's record in place: only a record of this start counts.
-    const [status]: { applied: unknown; settings: unknown }[] =
+    const [status]: { settings: unknown }[] =
       runtime.kind === 'recorded'
-        ? await tx`SELECT to_jsonb(h) -> 'applied' AS applied,
-              to_jsonb(h) -> 'settings' -> 'conditions' AS settings
-            FROM hub_status h`
+        ? await tx`SELECT to_jsonb(h) -> 'settings' -> 'conditions' AS settings FROM hub_status h`
         : [];
-    const startedAt = runtime.row?.started_at.getTime();
-    const ofThisStart = <T>(record: T | undefined, at: unknown) =>
-      at === startedAt ? record : undefined;
-    const applied = ofThisStart(
-      HubAppliedSchema.safeParse(status?.applied).data,
-      field(status?.applied, 'startedAt'),
-    );
     const settings = RunningSettingsSchema.safeParse(status?.settings).data;
-    const running = ofThisStart(settings, settings?.startedAt);
+    const running =
+      settings?.startedAt === runtime.row?.started_at.getTime() ? settings : undefined;
     const kept = await readStored(tx);
     const storedOf = (system: string) => kept?.limits.stored.get(system) ?? [];
     const [listening]: { heard_at: Date | null }[] = await tx`SELECT heard_at FROM hub_listening`;
@@ -392,6 +330,8 @@ export const readHubSettings = async (
     }
 
     const prices = runs.prices;
+    const runningPrices = await readRunningPrices(tx, row);
+    const storedPrices = await readStoredPrices(tx);
     let pricesPass: HubSettingsPass['state'] = 'unknown';
     if (prices?.off === true) {
       pricesPass = 'ok';
@@ -441,14 +381,24 @@ export const readHubSettings = async (
         judge,
       ),
       prices: {
-        lastFetchAt: iso(prices?.succeeded_at),
+        lastFetchAt: iso(
+          storedPrices?.appliedAt ??
+            (runningPrices === undefined ? prices?.succeeded_at : undefined),
+        ),
         models: { configured: models.configured, fetched: models.fetched, total: models.models },
         overrides:
-          applied === undefined
-            ? { models: null, source: 'unknown' }
-            : { models: applied.priceOverrides.models, source: applied.priceOverrides.source },
+          storedPrices === undefined || runningPrices === undefined
+            ? {
+                models: applied?.priceOverrides?.models ?? null,
+                source: applied?.priceOverrides?.source ?? 'unknown',
+              }
+            : {
+                models: new Set(storedPrices.overrides.map(({ model }) => model)).size,
+                source: 'stored',
+              },
         pass: pricesPass,
-        source: setting(applied, (a) => a.priceSource),
+        source: priceSourceOf({ applied, running: runningPrices, stored: storedPrices }),
+        version: versionOf(storedPrices?.version ?? 0, runningPrices?.running),
       },
       retention: {
         databaseBytes: Number(sizes?.database ?? 0),

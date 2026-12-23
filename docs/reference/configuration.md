@@ -2,7 +2,7 @@
 
 For a setting with several sources, the first available value wins. The order is command flag, environment variable, configuration file, then default.
 
-The Hub records what `serve` applied and where each value came from as it starts listening. **Hub settings** on the dashboard and the [`hub_settings`](http.md#hub-settings) MCP tool show that record. The Hub decides each source from how it was started: a flag on its command line, a non-empty variable, or a key present in the file. It never infers a source from the value. [Condition limits](#condition-settings) and [delivery settings](#delivery-settings) are not among them, because the Hub stores those in its database. The record holds no database URL, ntfy topic or token, or file path. A price list address keeps only its scheme, host, and path.
+The Hub records what `serve` applied and where each value came from as it starts listening. **Hub settings** on the dashboard and the [`hub_settings`](http.md#hub-settings) MCP tool show that record. The Hub decides each source from how it was started: a flag on its command line, a non-empty variable, or a key present in the file. It never infers a source from the value. [Condition limits](#condition-settings), [delivery settings](#delivery-settings), and [prices](#price-settings) are not among them, because the Hub stores those in its database. The record holds no database URL, ntfy topic or token, or file path.
 
 ## File lookup
 
@@ -32,13 +32,13 @@ TOML places each key under the most recent table heading. Top-level settings suc
 | `--host`           | `HEIMDALL_HOST`           | `host`                      | `127.0.0.1` |
 | `--port`           | `HEIMDALL_PORT`           | `port`                      | `8080`      |
 | `--insight-reader` | `HEIMDALL_INSIGHT_READER` | `[database] insight_reader` | none        |
-| `--price-overrides` | `HEIMDALL_PRICE_OVERRIDES` | `[prices] overrides` | none |
-| `--price-source` | `HEIMDALL_PRICE_SOURCE` | `[prices] source` | LiteLLM's price list |
+| `--price-overrides` | `HEIMDALL_PRICE_OVERRIDES` | `[prices] overrides` | none. [Imported once](#where-prices-in-hubtoml-applies). |
+| `--price-source` | `HEIMDALL_PRICE_SOURCE` | `[prices] source` | none. [Imported once](#where-prices-in-hubtoml-applies). |
 
-`pair`, `unpair`, `access`, `settings`, and `delivery` use the database setting. They do not need the Hub’s host or port. The listening Hub must be reachable when a Collector or a browser redeems a code.
+`pair`, `unpair`, `access`, `settings`, `prices`, and `delivery` use the database setting. They do not need the Hub’s host or port. The listening Hub must be reachable when a Collector or a browser redeems a code.
 
 - [Insight reader](../insight-reader.md) describes the optional PostgreSQL role.
-- [Model prices](../sessions/prices.md) covers `[prices]`, the JSON override format, and `prices update`. A relative override path starts at the working directory.
+- [Prices](#price-settings) are stored settings. [Correct a model price](../sessions/prices.md) shows how to change them.
 - [Alert delivery](#delivery-settings) is a stored setting. `[delivery_secrets]` can name files that hold its secrets.
 
 ## Condition settings
@@ -76,13 +76,15 @@ These commands use the database setting and work while the Hub is stopped.
 
 | Command | Result |
 | --- | --- |
-| `heimdall-hub settings show` | Lists each stored limit and delivery setting with its origin, and says whether the Hub that started last recorded that it uses the stored versions. The topic and token are only set or not set. |
-| `heimdall-hub settings export` | Prints the stored settings as `[conditions]` and `[delivery]` tables on standard output. It leaves out the topic and token and says so in a comment. |
+| `heimdall-hub settings show` | Lists each stored limit, delivery setting, and price setting with its origin, and says whether the Hub that started last recorded that it uses the stored versions. The topic and token are only set or not set. |
+| `heimdall-hub settings export` | Prints the stored settings as `[conditions]`, `[delivery]`, and `[prices]` tables on standard output. It leaves out the topic, the token, and the price overrides, and says so in comments. |
+| `heimdall-hub settings export --overrides` | Prints the stored price overrides alone, as [JSON](#price-overrides-as-json) |
 | `heimdall-hub settings set <limit> <value>` | Stores one limit for the fleet, or for one System with `--system <name>` |
 | `heimdall-hub settings set <limit> --clear` | Clears it, so a System inherits again and the fleet default is the built-in one |
 | `heimdall-hub settings apply <file> --manager <name>` | Applies a [configuration document](#configuration-document) under that name |
-| `heimdall-hub settings release <setting>` | Ends a manager’s lock on one limit, or on `delivery.channel`, `delivery.dashboard`, or `delivery.on`, after a confirmation. `--system <name>` names one System’s own limit, and `--yes` skips the question. |
+| `heimdall-hub settings release <setting>` | Ends a manager’s lock on one limit, on `delivery.channel`, `delivery.dashboard`, or `delivery.on`, on `prices.source`, or on one price override as `settings show` names it, after a confirmation. `--system <name>` names one System’s own limit, and `--yes` skips the question. |
 | `heimdall-hub delivery set` | [Changes delivery settings](#change-delivery-from-the-command-line) |
+| `heimdall-hub prices source`, `heimdall-hub prices override` | [Change prices](#change-prices-from-the-command-line) |
 
 `settings set` and `settings release` exit with 1 and change nothing if the stored limits do not allow the change. Without a terminal, `settings release` needs `--yes`.
 
@@ -97,12 +99,13 @@ A configuration document holds up to two parts, `initial` and `managed`. It need
 | `[managed.conditions.<kind>]` | Locked values of the fleet default |
 | `[managed.conditions.systems.<name>.<kind>]` | Locked values of one System |
 | `[initial.delivery]`, `[managed.delivery]` | Starting or locked [delivery settings](#delivery-in-a-document) |
+| `[initial.prices]`, `[managed.prices]` | Starting or locked [prices](#prices-in-a-document) |
 
-`conditions` takes the same kinds and [fields](#limits-and-their-defaults) as the section in `hub.toml`. To turn `settings export` output into a document, put `initial.` or `managed.` before `conditions` in each table name.
+`conditions` takes the same kinds and [fields](#limits-and-their-defaults) as the section in `hub.toml`. To turn `settings export` output into a document, copy only its `[conditions]` tables and put `initial.` or `managed.` before `conditions` in each table name. Delivery and prices have other keys in a document. Write them as [Delivery in a document](#delivery-in-a-document) and [Prices in a document](#prices-in-a-document) show.
 
 - `settings apply` reads a file as JSON if its name ends in `.json`, and as TOML otherwise. The [operator API](http.md#configuration-document-endpoint) takes the same structure as JSON.
-- A setting can be in one part only. An unknown key or a value that is not a number refuses the document.
-- A document cannot clear a limit. Leave it out instead.
+- A setting can be in one part only. A Condition limit must be a number. An unknown key or a value of the wrong type refuses the document.
+- A document cannot clear a limit. Leaving a managed limit out releases its lock and keeps its value. To clear one, release it, then run `heimdall-hub settings set <limit> --clear`.
 - An empty managed part, `[managed]`, locks nothing and releases everything the manager held. So does a document without that part.
 - The manager’s name has 1 to 40 characters. Names that differ only in case are one manager, as for clients.
 
@@ -115,7 +118,7 @@ A configuration document holds up to two parts, `initial` and `managed`. It need
 | A value this manager locked | Releases it. The value stays unless it is still this manager’s unedited initial value. | Applies |
 | A value another manager locked | Leaves it | Refuses the whole document |
 
-The Hub validates the settings that would result, in every area, as for any other change. If one area is not valid, nothing changes in any of them. The import of [`[conditions]`](#where-conditions-in-hubtoml-applies) and [`[delivery]`](#where-delivery-in-hubtoml-applies) comes before the first document. If the Hub never started and `settings apply` finds no section for an area that the document names, it stops and asks you to start the Hub once.
+The Hub validates the settings that would result, in every area, as for any other change. If one area is not valid, nothing changes in any of them. The import of [`[conditions]`](#where-conditions-in-hubtoml-applies), [`[delivery]`](#where-delivery-in-hubtoml-applies), and [prices](#where-prices-in-hubtoml-applies) comes before the first document. If the Hub never started and `settings apply` finds no section for an area that the document names, it stops and asks you to start the Hub once.
 
 #### Delivery in a document
 
@@ -137,9 +140,34 @@ topic = { localFile = true }
 token = { localFile = true }
 ```
 
+#### Prices in a document
+
+| Key under `prices` | Sets |
+| --- | --- |
+| `source` | The [price source](#price-settings): `litellm`, the address of a list, or `off` |
+| `overrides` | A list of dated overrides, with the keys of a [JSON entry](#price-overrides-as-json) |
+
+Each override is one setting, named by its `model`, `validFrom`, and `promptOver`. An initial override that an operator changed stays as they left it, and one they removed stays removed. Managing one locks that model, day, and tier only. An override with another day is a different setting, so a document that moves a managed override to a new day adds the new one and releases the old one. The old one stays in effect until somebody removes it.
+
+```toml
+[managed.prices]
+source = "https://prices.example/list.json"
+
+[[managed.prices.overrides]]
+model = "example-model"
+validFrom = "2026-10-01"
+contextWindow = 200000
+input = 2
+output = 10
+```
+
 ### Run an older Hub again
 
 An older Hub ignores the stored settings and reads `[conditions]` and `[delivery]` as before. To keep your current settings, replace those sections of `hub.toml` with the output of `heimdall-hub settings export` before you downgrade. Add the topic and the token yourself, since the output leaves them out and an older Hub refuses `[delivery]` without a topic. If the ntfy server’s address has a path, the output leaves out `url` too, because the Hub never shows that path. Add the full address as `url` by hand. The stored settings stay in the database and apply again after the next upgrade.
+
+**Remove [`[delivery_secrets]`](#secrets-in-local-files) from `hub.toml` too.** An older Hub refuses a file that has this section and does not start. Write the topic and the token in `[delivery]` instead.
+
+An older Hub also reads `[prices]`. Save the output of `heimdall-hub settings export --overrides` as a file, and name that file as `overrides` in the exported `[prices]` table.
 
 ### Limits and their defaults
 
@@ -218,6 +246,69 @@ After you change the section, restart the Hub. Then tell the channel to use the 
 | `--on`, `--off` | Turn delivery on or off |
 
 The command exits with 1 and changes nothing if the stored settings do not allow the change or a manager holds the setting. A secret is only for the settings that were stored when the command asked for it. If they change before you enter it, the command stores nothing and says so. `heimdall-hub delivery test` sends one message through the newest stored settings and says which version it used.
+
+## Price settings
+
+The price source and each dated override are [Hub settings](../glossary.md#hub-settings). [Change them](../sessions/prices.md) on the dashboard, from the command line, through the [operator API](http.md#prices-endpoint), with a [configuration document](#prices-in-a-document), or with an agent.
+
+| Setting | Name | Rule |
+| --- | --- | --- |
+| Price source | `source` | `litellm` for LiteLLM’s public list, the `http` or `https` address of another list without a user name or password, or `off`. Without a stored source, the Hub fetches LiteLLM’s list. |
+| An override for every prompt | `override.<model>@<day>`, such as `override.example-model@2026-10-01` | One for each model and day |
+| An override for a prompt tier | `override.<model>@<day>@<tokens>`, such as `override.example-model@2026-10-01@200000` | One for each model, day, and tier |
+
+Reads, change records, and logs never show the query of a list’s address. Reads and change records show `?…` in its place, and a log line names only the list’s host. `settings export` leaves the query out and adds a comment that says to add it.
+
+### Price overrides as JSON
+
+`settings export --overrides` prints this format. A document and the operator API take the same entries, and an older Hub reads the file by `[prices] overrides`.
+
+```json
+{
+  "prices": [
+    {
+      "model": "example-model",
+      "validFrom": "2026-10-01",
+      "contextWindow": 200000,
+      "input": 2,
+      "output": 10,
+      "cacheRead": 0.5
+    }
+  ]
+}
+```
+
+| Key | Content |
+| --- | --- |
+| `model` | The exact model id, without a trailing `-YYYYMMDD`. `unknown` is reserved. |
+| `validFrom` | The first UTC day, as `YYYY-MM-DD` |
+| `promptOver` | Optional. The entry covers prompts over this many tokens. Without it, every prompt. |
+| `contextWindow` | The context window in tokens |
+| `input`, `output` | Dollars per million tokens, 0 or more |
+| `cacheRead`, `cacheWrite5m`, `cacheWrite1h` | Optional, the same unit. A request with tokens of a kind that has no price is unpriced. |
+
+### Where `[prices]` in hub.toml applies
+
+The Hub imports the price source and the overrides file once, at its first start on a version that stores prices. It takes each from its flag, then its variable, then `[prices]`. No command imports them, because it cannot see the flags and variables of the Hub. After that, neither has an effect, and `serve` accepts any text as its value. A value of another type in `hub.toml`, such as `source = 7`, still stops the start. If the inputs or the content of the file change, the Hub logs a warning without them and shows a notice on **Hub settings**.
+
+An overrides file that is missing or not valid stops only the start that would import it. A relative path starts at the working directory. Before the import, `settings show` and `settings export` say that prices are not imported yet. The `prices` commands, and `settings apply` with a document that names prices, are refused and change nothing. Start the Hub once, then run the command again.
+
+### When a price applies
+
+A price change is active once the running Hub has loaded it, at the times in [this table](#when-a-change-applies). Stored Session totals are recalculated afterwards in the background. **Hub settings** and [`model_prices`](http.md#model-prices) report that progress apart from whether the change is active.
+
+The Hub fetches when it starts, about once a day after that, and after each price change, such as a change to another list or a removed override. That fetch starts within seconds, or once a fetch under way ends, at most 30 seconds later. A failed fetch is tried again after an hour. A list that arrives after the source changed is discarded.
+
+### Change prices from the command line
+
+| Command | Result |
+| --- | --- |
+| `heimdall-hub prices source <source>` | Stores the price source |
+| `heimdall-hub prices override <model> --from <day> --input <dollars> --output <dollars> --context-window <tokens>` | Stores an override, or replaces the one of that day and tier. `--over <tokens>` names a tier. `--cache-read`, `--cache-write-5m`, and `--cache-write-1h` add the other prices. |
+| `heimdall-hub prices override <model> --from <day> --remove` | Removes it. Add `--over` for one of a tier. |
+| `heimdall-hub prices update` | Loads the newest stored prices and fetches the stored list now |
+
+The commands exit with 1 and change nothing if the change is not valid or a manager holds the setting.
 
 ## Dashboard
 

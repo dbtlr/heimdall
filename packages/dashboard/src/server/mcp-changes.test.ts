@@ -25,6 +25,8 @@ import {
   OPERATOR_PATH,
   PairingCodeIssuedSchema,
   PairingCodeWithdrawnSchema,
+  PricesChangedSchema,
+  PricesReadSchema,
   SilenceClearedSchema,
   SilenceSetSchema,
   SystemUnpairedSchema,
@@ -480,4 +482,41 @@ test('a client with the delivery_settings grant sets up delivery, and no answer 
   const text = JSON.stringify([said, mcp.errors.map(String), access]);
   expect(text).not.toContain('tk_s3cret');
   expect(text).not.toContain(TOPIC);
+});
+
+test('a client with the prices grant changes prices from the version it read, and a refusal names the part at fault', async () => {
+  await using h = await startHub();
+  await h.prices.start();
+  await using server = serveHub(h.hub.fetch);
+  const agent = await createAgent(h, 'pricer', ['prices']);
+  await using mcp = await connectAs(h, server.url, agent.token);
+  const readNow = async () =>
+    PricesReadSchema.parse((await call(mcp.client, 'model_prices', {})).structuredContent);
+  const entry = {
+    contextWindow: 1000,
+    input: 2,
+    model: 'vendor/coder.30b',
+    output: 9,
+    validFrom: '2026-10-01',
+  };
+  const { version } = await readNow();
+
+  const refused = await failureOf(
+    call(mcp.client, 'change_prices', {
+      add: [{ ...entry, input: -2 }],
+      version: version.storedVersion ?? 0,
+    }),
+  );
+  expect(refused).toMatchObject({
+    code: 'invalid_settings',
+    problems: [{ field: 'override.vendor/coder.30b@2026-10-01', part: 'input' }],
+  });
+  const changed = await call(mcp.client, 'change_prices', { add: [entry], version: 1 });
+  expect(PricesChangedSchema.parse(changed.structuredContent).prices.version).toBe(2);
+  expect((await readNow()).models).toMatchObject([
+    { current: [{ input: 2, source: 'override' }], model: 'vendor/coder.30b', requests: 0 },
+  ]);
+  expect(
+    await failureOf(call(mcp.client, 'change_prices', { source: 'off', version: 1 })),
+  ).toMatchObject({ code: 'stale_version' });
 });

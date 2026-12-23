@@ -1,7 +1,9 @@
 import {
   DELIVERY_LOCKS,
   LIMIT_FIELDS,
+  overrideField,
   readDisplayName,
+  readOverrideField,
   RECORD_NAME,
   SOURCE_NAME,
   SYSTEM_NAME,
@@ -26,8 +28,7 @@ import { deliverySetAction, deliveryTestAction } from './delivery-commands.ts';
 import { duration } from './duration.ts';
 import { INSIGHT_READER_ROLE } from './insight-reader.ts';
 import { pairAction, unpairAction } from './pair-commands.ts';
-import { pricesUpdateAction } from './price-commands.ts';
-import { LITELLM_PRICE_LIST, parsePriceSource } from './price-list.ts';
+import { pricesOverrideAction, pricesSourceAction, pricesUpdateAction } from './price-commands.ts';
 import { purgeServiceAction, purgeSystemAction } from './purge-commands.ts';
 import { serveAction } from './serve.ts';
 import {
@@ -58,39 +59,22 @@ const database = {
   validate: url({ protocols: ['postgres', 'postgresql'] }),
 } as const;
 
-// The price overrides file `serve` and `prices update` load, from its flag,
-// then its variable, then `[prices] overrides` in the configuration file.
+// The price overrides file and the price source, which only the Hub's first start
+// imports. After that they stay accepted and have no effect, whatever they hold, so
+// nothing here checks them (price-settings.ts).
 const priceOverrides = {
   description:
-    'JSON file of model prices that add to or replace the bundled and fetched list prices in their tiers, dated like them.',
+    'JSON file of dated model prices, which the Hub imports once as its stored overrides.',
   env: SERVE_INPUTS['price-overrides'].env,
   extensions: [configInput({ path: SERVE_INPUTS['price-overrides'].file })],
   type: 'string',
-  validate: text({ minLength: 1 }),
 } as const;
-
-// Where `serve` and `prices update` fetch list prices from, as `priceOverrides`
-// is found; `off` stops the fetch.
 const priceSource = {
-  default: LITELLM_PRICE_LIST,
-  description: 'URL of the public price list to fetch list prices from, or off.',
+  description:
+    'URL of the price list to fetch from, or off, which the Hub imports once as its stored price source.',
   env: SERVE_INPUTS['price-source'].env,
   extensions: [configInput({ path: SERVE_INPUTS['price-source'].file })],
   type: 'string',
-  validate: createValidator({
-    parse: (raw) => {
-      const source = parsePriceSource(raw);
-      return source === undefined
-        ? {
-            issues: [
-              {
-                message: 'Use an https:// or http:// URL without a user name or password, or off.',
-              },
-            ],
-          }
-        : { value: source };
-    },
-  }),
 } as const;
 
 // Each `serve` setting comes from its flag, then its variable, then the
@@ -400,20 +384,89 @@ const access = new Command('access', {
 
 export const pricesUpdate = new Command('update', {
   description:
-    'Load the bundled and configured prices, as serve does when it starts, then fetch the price list and add the prices it changes.',
+    'Load the bundled prices and the stored overrides, as the running Hub does, then fetch the stored price list and add the prices it changes.',
+  uses: [configValues],
 })
   .option('database', database)
   .option('price-overrides', priceOverrides)
   .option('price-source', priceSource)
   .action(pricesUpdateAction);
 
+export const pricesSource = new Command('source', {
+  description:
+    'Store where the Hub fetches list prices from. The running Hub fetches from it within seconds. Off keeps the prices already fetched.',
+})
+  .argument('source', {
+    description:
+      "litellm for LiteLLM's public list, the http or https address of another list in its format, or off.",
+    required: true,
+    validate: text({ minLength: 1 }),
+  })
+  .option('database', database)
+  .action(pricesSourceAction);
+
+const dollars = (what: string) =>
+  ({
+    description: `Price of ${what}, in dollars per million tokens.`,
+    type: 'string',
+    validate: createValidator({
+      parse: (raw) => {
+        const value = raw.trim() === '' ? Number.NaN : Number(raw);
+        return Number.isFinite(value)
+          ? { value }
+          : { issues: [{ message: 'Use a number of dollars, such as 2.5.' }] };
+      },
+    }),
+  }) as const;
+
+export const pricesOverride = new Command('override', {
+  description:
+    'Store a dated price for one model, which wins over fetched and bundled prices of its prompt tier, or with --remove take it away. It replaces the override of the same day and tier. The running Hub uses it within seconds.',
+})
+  .argument('model', {
+    description: 'The exact model id, without a -YYYYMMDD suffix.',
+    required: true,
+    validate: text({ minLength: 1 }),
+  })
+  .option('from', {
+    description: 'The first UTC day it applies, such as 2026-07-01.',
+    required: true,
+    type: 'string',
+    validate: text({ minLength: 1 }),
+  })
+  .option('over', {
+    description:
+      'Applies only to prompts over this many tokens, such as 200000. Without it, to every prompt.',
+    type: 'string',
+    validate: integer({ min: 1 }),
+  })
+  .option('input', dollars('input'))
+  .option('output', dollars('output'))
+  .option('cache-read', dollars('cache reads'))
+  .option('cache-write-5m', dollars('5-minute cache writes, or ones that give no time'))
+  .option('cache-write-1h', dollars('1-hour cache writes'))
+  .option('context-window', {
+    description: "The model's context window, in tokens.",
+    type: 'string',
+    validate: integer({ min: 1 }),
+  })
+  .option('remove', {
+    description: 'Remove the override of that day and tier.',
+    type: 'boolean',
+  })
+  .option('database', database)
+  .action(pricesOverrideAction);
+
 const prices = new Command('prices', {
   description: 'Keep the list prices Session insight costs requests at.',
-}).command(pricesUpdate);
+})
+  .command(pricesUpdate)
+  .command(pricesSource)
+  .command(pricesOverride);
 
 export const settingsShow = new Command('show', {
   description:
-    'Show the stored Condition limits and delivery settings, where each came from, and whether the Hub that started last recorded that it uses them. A topic or token is only set or not.',
+    'Show the stored Condition limits, delivery settings, and prices, where each came from, and whether the Hub that started last recorded that it uses them. A topic or token is only set or not.',
   uses: [configValues],
 })
   .option('database', database)
@@ -421,9 +474,14 @@ export const settingsShow = new Command('show', {
 
 export const settingsExport = new Command('export', {
   description:
-    'Print the stored settings as the [conditions] and [delivery] tables of hub.toml, which an older Hub reads. The topic and token are left out.',
+    'Print the stored settings as the [conditions], [delivery], and [prices] tables of hub.toml, which an older Hub reads. The topic and token are left out.',
   uses: [configValues],
 })
+  .option('overrides', {
+    description:
+      'Print the stored price overrides alone, as the JSON file that overrides under [prices] names.',
+    type: 'boolean',
+  })
   .option('database', database)
   .action(settingsExportAction);
 
@@ -497,9 +555,11 @@ export const settingsApply = new Command('apply', {
   .option('database', database)
   .action(settingsApplyAction);
 
-// What `settings release` takes: a limit, or a setting of delivery by its area.
+// What `settings release` takes: a limit, or a setting of delivery or prices by
+// its area, as `settings show` names it.
+const OVERRIDE_EXAMPLE = `prices.${overrideField({ model: 'example-model', validFrom: '2026-07-01' })}`;
 const lockable = {
-  description: `The setting, such as disk.alert, or ${DELIVERY_LOCKS.map((field) => `delivery.${field}`).join(', ')}.`,
+  description: `The setting, such as disk.alert, ${DELIVERY_LOCKS.map((field) => `delivery.${field}`).join(', ')}, prices.source, or ${OVERRIDE_EXAMPLE}.`,
   required: true,
   validate: createValidator({
     parse: (raw) => {
@@ -507,12 +567,16 @@ const lockable = {
       if (field !== undefined) {
         return { value: { area: 'delivery' as const, field } };
       }
+      const price = raw.startsWith('prices.') ? raw.slice('prices.'.length) : '';
+      if (price === 'source' || readOverrideField(price) !== undefined) {
+        return { value: { area: 'prices' as const, field: price } };
+      }
       return LIMIT_FIELDS.includes(raw)
         ? { value: { area: 'conditions' as const, field: raw } }
         : {
             issues: [
               {
-                message: `Use a limit such as disk.alert, or one of ${DELIVERY_LOCKS.map((each) => `delivery.${each}`).join(', ')}.`,
+                message: `Use a limit such as disk.alert, one of ${DELIVERY_LOCKS.map((each) => `delivery.${each}`).join(', ')}, prices.source, or an override such as ${OVERRIDE_EXAMPLE}.`,
               },
             ],
           };
@@ -522,7 +586,7 @@ const lockable = {
 
 export const settingsRelease = new Command('release', {
   description:
-    "End a manager's lock on one setting: a Condition limit, for the fleet or with --system for one System, or the delivery channel. The setting keeps its value, and anyone with permission can change it again.",
+    "End a manager's lock on one setting: a Condition limit, for the fleet or with --system for one System, the delivery channel, or a price. The setting keeps its value, and anyone with permission can change it again.",
   uses: [configValues],
 })
   .argument('setting', lockable)

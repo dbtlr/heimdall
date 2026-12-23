@@ -1,7 +1,10 @@
-import { CLIENT_GRANTS } from '@heimdall/schema';
+import { CLIENT_GRANTS, readOverrideField } from '@heimdall/schema';
 import type { ClientGrant } from '@heimdall/schema';
 
 import type { AccessChange, ChangeCursor, Issuer } from '../server/access-types.ts';
+import { capitalized, FIELD_NAMES } from './delivery-words.ts';
+import { listNames } from './phrase.ts';
+import { priceSettingText } from './price-words.ts';
 import { formatDated, formatDateYear, formatSpanShort, localMonth, silenceLeft } from './time.ts';
 
 // The words of the Access page and of approving a browser.
@@ -72,6 +75,11 @@ export const GRANT_WORDS: Record<ClientGrant, { does: string; hint: string; labe
     hint: 'Includes replacement codes for paired Systems.',
     label: 'Issue and withdraw Pairing codes',
   },
+  prices: {
+    does: 'change prices',
+    hint: 'The price source and each dated override.',
+    label: 'Change prices',
+  },
   silence: {
     does: 'silence Systems',
     hint: 'Start, replace and clear silences. Conditions still show.',
@@ -134,21 +142,75 @@ const textIn = (value: unknown, key: string): string | undefined => {
   return typeof text === 'string' ? text : undefined;
 };
 
+// The settings that a change of Hub settings edited, with the values the Hub recorded.
+// It records no secret, and an address without its query, but no text here gives one.
+const editsIn = (detail: AccessChange['detail']) =>
+  Array.isArray(detail?.edits)
+    ? detail.edits.map((edit) => ({
+        field: textIn(edit, 'field') ?? '',
+        previous: detailOf(edit, 'previous') ?? null,
+        value: detailOf(edit, 'value') ?? null,
+      }))
+    : [];
+
+const deliveryChanged = (detail: AccessChange['detail']): string => {
+  const edits = editsIn(detail);
+  const names = Object.entries(FIELD_NAMES)
+    .filter(([name]) => name !== 'on' && edits.some(({ field }) => field === name))
+    .map(([, name]) => name);
+  const turned = edits.find(({ field }) => field === 'on');
+  if (turned !== undefined) {
+    const to = `Alert delivery turned ${turned.value === true ? 'on' : 'off'}`;
+    return names.length === 0 ? to : `${to}, with a new ${listNames(names)}`;
+  }
+  return `Alert delivery changed${names.length === 0 ? '' : `: ${listNames(names)}`}`;
+};
+
+const pricesChanged = (detail: AccessChange['detail']): string => {
+  const [only, ...others] = editsIn(detail);
+  if (only === undefined || others.length > 0) {
+    return `${String(others.length + (only === undefined ? 0 : 1))} price settings changed`;
+  }
+  let did = 'changed';
+  if (only.field !== 'source' && only.previous === null) {
+    did = 'added';
+  } else if (only.field !== 'source' && only.value === null) {
+    did = 'removed';
+  }
+  return `${capitalized(priceSettingText(only.field, 'price override'))} ${did}`;
+};
+
+// A released setting, in words where it is one of delivery or prices.
+const RELEASED: Record<string, string> = {
+  channel: 'Delivery channel',
+  dashboard: 'Dashboard address for alert delivery',
+  on: 'On or off setting of alert delivery',
+};
+const releasedName = (detail: AccessChange['detail']): string => {
+  const field = textIn(detail, 'field') ?? 'A setting';
+  if (field === 'source' || readOverrideField(field) !== undefined) {
+    return capitalized(priceSettingText(field, 'price override'));
+  }
+  return RELEASED[field] ?? `${field} for ${textIn(detail, 'system') ?? 'the fleet'}`;
+};
+
 // What each operation did, by the names the Hub recorded.
 const DID: Record<string, (name: string, change: AccessChange) => string> = {
   apply_configuration_document: (name) => `Configuration document of ${name} applied`,
   approve_device: (name) => `Device ${name} approved`,
   change_condition_limits: (_, { detail }) => {
-    const edits = Array.isArray(detail?.edits) ? detail.edits.length : 0;
+    const edits = editsIn(detail).length;
     return `${edits === 1 ? '1 Condition limit' : `${String(edits)} Condition limits`} changed`;
   },
+  change_delivery_settings: (_, { detail }) => deliveryChanged(detail),
+  change_prices: (_, { detail }) => pricesChanged(detail),
   clear_silence: (name) => `Silence on ${name} cleared`,
   create_client: (name) => `Client ${name} added`,
   issue_approval_code: () => 'Approval code issued',
   issue_pairing_code: (name, { detail }) =>
     `Pairing code issued for ${name}${detail?.replaced ? ', replacing the one waiting' : ''}`,
   release_setting: (_, { detail }) =>
-    `${textIn(detail, 'field') ?? 'A setting'} for ${textIn(detail, 'system') ?? 'the fleet'} released from ${textIn(detail, 'manager') ?? 'its manager'}`,
+    `${releasedName(detail)} released from ${textIn(detail, 'manager') ?? 'its manager'}`,
   rename_device: (name, { detail }) =>
     `Device ${textIn(detail, 'previousName') ?? ''} renamed to ${name}`,
   replace_client_token: (name) => `Token of client ${name} replaced`,
@@ -182,6 +244,8 @@ const DID: Record<string, (name: string, change: AccessChange) => string> = {
 const TRIED: Record<string, string> = {
   apply_configuration_document: 'apply a configuration document',
   change_condition_limits: 'change Condition limits',
+  change_delivery_settings: 'change alert delivery',
+  change_prices: 'change prices',
   clear_silence: 'clear a silence',
   create_client: 'add a client',
   issue_approval_code: 'issue an approval code',

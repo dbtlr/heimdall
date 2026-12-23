@@ -104,13 +104,13 @@ Store the token with your provisioner’s other secrets, never in its declaratio
 
 ## Apply Hub settings
 
-A **configuration document** states the [Hub settings](../glossary.md#hub-settings) your provisioner wants. It covers Condition limits and [alert delivery](#manage-the-delivery-channel). The Hub applies the whole document or refuses it, and the running Hub needs no restart.
+A **configuration document** states the [Hub settings](../glossary.md#hub-settings) your provisioner wants. It covers Condition limits, [alert delivery](#manage-the-delivery-channel), and [prices](#manage-prices). The Hub applies the whole document or refuses it, and the running Hub needs no restart.
 
 Choose a part for each limit.
 
 | You want | Part | What happens |
 | --- | --- | --- |
-| A starting value that an operator can change | `initial` | It applies if nobody ever set the limit. It never replaces an edit. |
+| A starting value that an operator can change | `initial` | It applies if nobody ever set the limit, or if the limit still has your provisioner’s own earlier initial value. It never replaces an edit. |
 | A value that only your provisioner changes | `managed` | It replaces the stored value and **locks the limit**. Every other caller is refused, and the refusal names your provisioner. |
 
 **A document states everything you manage.** If you leave out a limit that you managed before, the Hub releases it and keeps its value.
@@ -144,6 +144,8 @@ These steps run on the Hub’s System, as the account that runs the Hub. Start t
      cpu.percent for the fleet default = 85 (set, managed by deploy-agent): applied
      disk.alert for server-1 = 95 (set, managed by deploy-agent): applied
    Condition limits. Version 2 is stored and pending. The Hub last recorded that it uses version 1.
+   Delivery. Version 1 is stored, and the Hub that started last recorded that it uses it.
+   Prices. Version 1 is stored, and the Hub that started last recorded that it uses it.
    ```
 
 3. After a few seconds, check that the Hub uses them with `heimdall-hub settings show`.
@@ -176,6 +178,8 @@ A provisioner can lock where alerts go and leave everything else to the operator
    token_file = "/run/secrets/ntfy-token"
    ```
 
+   An older Hub does not start with this section. Remove it before you [run an older Hub again](../reference/configuration.md#run-an-older-hub-again).
+
 3. Add the channel to your document. The initial values turn delivery on once and leave the operator free to change them.
 
    ```toml
@@ -195,6 +199,28 @@ To rotate a secret, replace the content of its file. The next message uses it, a
 
 You can write the topic or token as text in the document instead. The Hub stores it encrypted, and applying the same document again changes nothing. **The document then holds the secret, so protect it.** The [reference](../reference/configuration.md#delivery-in-a-document) gives each key.
 
+### Manage prices
+
+A document can set the price source and dated overrides. Each override is a setting of its own, so you can lock one price and leave the others to the operator.
+
+1. Add the prices to your document. This one locks the source and starts with one override that an operator can change or remove.
+
+   ```toml
+   [managed.prices]
+   source = "https://prices.example/list.json"
+
+   [[initial.prices.overrides]]
+   model = "example-model"
+   validFrom = "2026-10-01"
+   contextWindow = 200000
+   input = 2
+   output = 10
+   ```
+
+2. Apply the document as [above](#apply-hub-settings). The running Hub fetches from the new list within seconds.
+
+If an operator removed the override, the next run leaves it removed and says `left, because it was cleared`. For a new price from a later day, add another entry and keep the old one, so that earlier requests keep their price. The [reference](../reference/configuration.md#prices-in-a-document) gives each key.
+
 ### Apply it from another System
 
 A client with the `configuration_document` [grant](clients.md#create-a-client) sends the same document to the Hub as JSON. The client’s name is the manager. A client named `deploy-agent` and `--manager deploy-agent` are one manager, so either can change what the other locked. Use the `client.header` file from [Check the token](clients.md#check-the-token), and replace the address with your Hub’s.
@@ -205,7 +231,7 @@ curl -sS -X PUT -H @client.header -H 'content-type: application/json' \
   http://127.0.0.1:8080/api/v1/operator/configuration-document
 ```
 
-This excerpt from an HTTP 200 response omits `change`, `delivery`, and the second setting. `active` is true once the running Hub uses the result.
+This excerpt from an HTTP 200 response omits `change`, `delivery`, `prices`, and the second setting. `active` is true once the running Hub uses the result.
 
 ```json
 {

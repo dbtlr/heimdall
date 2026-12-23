@@ -45,7 +45,7 @@ import { useHubChange } from '../lib/use-hub-change.ts';
 import { useSettingChange } from '../lib/use-setting-change.ts';
 import { cn } from '../lib/utils.ts';
 import { DateTime } from './date-time.tsx';
-import { DeliveryFields } from './delivery-fields.tsx';
+import { DeliveryFields, LockedFieldDraft } from './delivery-fields.tsx';
 import { CHANGE_DELIVERY, NextAlert } from './delivery-parts.tsx';
 import { DeliveryTest } from './delivery-test.tsx';
 import { TEXT_BUTTON } from './limit-fields.tsx';
@@ -60,7 +60,12 @@ import {
 } from './patterns/list-inspector.tsx';
 import type { Outcome } from './patterns/outcome-line.tsx';
 import { SettingLock } from './patterns/setting-lock.tsx';
-import { activeOutcome, pendingOutcome, refusedOutcome } from './patterns/setting-outcome.tsx';
+import {
+  activeOutcome,
+  DraftNotice,
+  pendingOutcome,
+  refusedOutcome,
+} from './patterns/setting-outcome.tsx';
 import { DraftLabel, notApplied } from './patterns/source-label.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
 import { BUTTON_LOOKS } from './ui/button-look.ts';
@@ -171,7 +176,7 @@ function SecretsNow({
   });
 }
 
-// Above the fields: what stands while a draft is refused or its answer was lost, or
+// Above the fields: what stands while a draft is refused or its answer was lost, and
 // what somebody else changed under it.
 function DraftText({
   drafting,
@@ -182,7 +187,7 @@ function DraftText({
   now: number;
   read: DeliveryRead;
 }) {
-  const { changes, task } = drafting;
+  const { task } = drafting;
   const uses =
     read.server === null ? 'Delivery is still not set up.' : `Delivery still uses ${read.server}.`;
   const lost = task.refusal?.kind === 'lost' ? secretsIn(task.refusal.sent) : [];
@@ -191,28 +196,33 @@ function DraftText({
     text = `${uses} Your draft is kept.`;
   } else if (task.refusal?.kind === 'locked') {
     text =
-      'Nothing in this change took effect, and your draft is kept. Release the lock under Managed settings, or discard the draft.';
+      'Nothing in this change took effect, and your draft is kept. Take what is managed out of it, or release the lock under Managed settings.';
   } else if (lost.length > 0) {
     text = (
       <>
         The answer was lost, so the Hub may or may not have this change.{' '}
         <SecretsNow now={now} read={read} secrets={lost} />
-        <Moved
-          changes={changes.filter(({ field }) => !lost.some((each) => field === `channel.${each}`))}
-          now={now}
-        />
         Your draft is kept.
       </>
     );
-  } else if (changes.length > 0) {
-    text = (
-      <>
-        <Moved changes={changes} now={now} />
-        Your draft is kept. Check it against what is stored now, then apply it.
-      </>
-    );
   }
-  return text === undefined ? null : <p className="text-muted-foreground">{text}</p>;
+  // How a secret of a lost change is stored now is said already.
+  const changes = drafting.changes.filter(
+    ({ field }) => !lost.some((each) => field === `channel.${each}`),
+  );
+  return (
+    <>
+      {text !== undefined && <p className="text-muted-foreground">{text}</p>}
+      <DraftNotice className="text-muted-foreground">
+        {changes.length > 0 && (
+          <>
+            <Moved changes={changes} now={now} />
+            Your draft is kept. Check it against what is stored now, then apply it.
+          </>
+        )}
+      </DraftNotice>
+    </>
+  );
 }
 
 // Sends the draft, and keeps it with the reason when that fails.
@@ -500,7 +510,7 @@ export function DeliveryInspector({
   const wide = useDesktopWide();
   const { access } = useOperator();
   const drafting = useDeliveryDraft(read);
-  const { drafted, isSetup, outdated, task, toEnter } = drafting;
+  const { drafted, isSetup, locked, outdated, task, toEnter } = drafting;
   const { activeSince, activeVersion, problem, storedVersion } = read.version;
 
   const pending = pendingDelivery(read, now);
@@ -563,7 +573,10 @@ export function DeliveryInspector({
   }
 
   let missing: string | undefined;
-  if (isSetup) {
+  const [firstLocked] = locked;
+  if (firstLocked !== undefined) {
+    missing = `Take what ${storedOf(read, firstLocked)?.manager ?? 'a manager'} manages out of the draft first.`;
+  } else if (isSetup) {
     const need = [
       ...(drafted.includes('channel.server') ? [] : ['ntfy server']),
       ...(toEnter.length > 0 ? ['topic'] : []),
@@ -714,6 +727,11 @@ export function DeliveryInspector({
           {(!isSetup || isEditing) && (
             <InspectorPart>
               <NextAlert drafting={drafting} isEditing={isEditing} read={read} />
+              {!isEditing &&
+                (state === 'usable' || state === 'blocked') &&
+                locked.map((field) => (
+                  <LockedFieldDraft drafting={drafting} field={field} key={field} />
+                ))}
             </InspectorPart>
           )}
           {isEditing && (

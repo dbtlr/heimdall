@@ -1,4 +1,10 @@
-import { DeliveryInUseSchema } from '@heimdall/schema';
+import {
+  DeliveryInUseSchema,
+  OverrideValueSchema,
+  PRICE_KINDS,
+  shownPriceSource,
+} from '@heimdall/schema';
+import type { PriceKind } from '@heimdall/schema';
 import { escapeControlCharacters } from '@loomcli/core';
 import type { ActionHandler } from '@loomcli/core';
 import { confirm } from '@loomcli/prompts';
@@ -26,6 +32,7 @@ import { readDocument } from './document-file.ts';
 import type { PlannedSetting } from './document-plan.ts';
 import { describeError } from './errors.ts';
 import { documentLimits, LIMITS_AREA, tablesOf } from './limit-settings.ts';
+import { documentPrices, PRICES_AREA, shownPrice } from './price-settings.ts';
 import { secretBox, secretKeyPath } from './secret-box.ts';
 import {
   applyDocument,
@@ -58,6 +65,10 @@ export const importedText = ({ section, settings }: AreaWords) =>
 const notImported = ({ section }: AreaWords) =>
   `None is stored yet. The Hub imports the ${section} section of its configuration file when it starts.`;
 
+// Only the Hub's start imports prices: they can come from its own flags and
+// variables, which a command in another shell cannot see.
+const PRICES_NOT_IMPORTED = 'Not imported yet. The Hub imports them when it first starts.';
+
 const originText = ({ manager, origin, setAt, setBy }: StoredSetting): string => {
   const at = setAt.toISOString();
   const by = setBy?.name ?? 'the local CLI';
@@ -70,11 +81,11 @@ const originText = ({ manager, origin, setAt, setBy }: StoredSetting): string =>
 };
 
 const versionText = (
-  words: AreaWords,
+  unstored: string,
   { running, version }: Awaited<ReturnType<typeof readSettingsVersion>>,
 ) => {
   if (version === 0) {
-    return notImported(words);
+    return unstored;
   }
   if (running?.version === version) {
     return `Version ${String(version)} is stored, and the Hub that started last recorded that it uses it.`;
@@ -127,6 +138,33 @@ const deliveryLines = (settings: readonly StoredSetting[]): string[] =>
 
 const DELIVERY_UNSET = 'Delivery is not set up, so the Hub pushes no alerts.';
 
+// The stored price settings that have a value, and how an override's prices read.
+// A price is written in full: a cache read can cost a fraction of a cent.
+const pricesSet = (settings: readonly StoredSetting[]) =>
+  settings.filter(({ value }) => value !== null);
+const PRICE_WORDS: Record<PriceKind, string> = {
+  cacheRead: 'cache read',
+  cacheWrite1h: '1-hour cache write',
+  cacheWrite5m: '5-minute cache write',
+  input: 'input',
+  output: 'output',
+};
+const priceValueText = (setting: SettingEdit): string => {
+  const { data } = OverrideValueSchema.safeParse(setting.value);
+  if (data === undefined) {
+    return String(shownPrice(setting));
+  }
+  const prices = PRICE_KINDS.flatMap((kind) => {
+    const dollars = data[kind];
+    return dollars === undefined ? [] : [`${PRICE_WORDS[kind]} $${String(dollars)}`];
+  });
+  return `${prices.join(', ')} per million tokens, context window ${data.contextWindow.toLocaleString('en-US')} tokens`;
+};
+const priceLines = (settings: readonly StoredSetting[]): string[] =>
+  pricesSet(settings).map(
+    (setting) => `  ${priceName(setting)} = ${priceValueText(setting)} (${originText(setting)})`,
+  );
+
 // `heimdall-hub settings show`: the newest stored settings as written, where each
 // came from, and whether the Hub that started last recorded that it uses them. That
 // Hub may have stopped since.
@@ -140,7 +178,7 @@ export const settingsShowAction: ActionHandler<typeof settingsShow> = async ({
 }) => {
   const clean = (message: string) => style.escape(escapeControlCharacters(message));
   const now = Date.now();
-  const { delivery, limits } = await withDatabase(
+  const { delivery, limits, prices } = await withDatabase(
     options.database,
     { out, signal, style },
     async (sql) => {
@@ -157,6 +195,10 @@ export const settingsShowAction: ActionHandler<typeof settingsShow> = async ({
           })),
           state: await readSettingsVersion(sql, LIMITS_AREA.name),
         },
+        prices: {
+          ...(await readNewestSettings(sql, PRICES_AREA, { now, section: undefined })),
+          state: await readSettingsVersion(sql, PRICES_AREA.name),
+        },
       };
     },
   );
@@ -169,11 +211,11 @@ export const settingsShowAction: ActionHandler<typeof settingsShow> = async ({
       await out.warn(importedText(words));
     }
   }
-  const lines = [`Condition limits. ${versionText(LIMITS, limits.state)}`];
+  const lines = [`Condition limits. ${versionText(notImported(LIMITS), limits.state)}`];
   if (limits.state.version > 0) {
     lines.push(...limitLines(limits.settings.filter(({ value }) => value !== null)));
   }
-  lines.push('', `Delivery. ${versionText(DELIVERY, delivery.state)}`);
+  lines.push('', `Delivery. ${versionText(notImported(DELIVERY), delivery.state)}`);
   if (delivery.state.version > 0) {
     const set = deliveryLines(delivery.settings);
     const used = DeliveryInUseSchema.safeParse(delivery.state.running?.inUse).data;
@@ -182,6 +224,17 @@ export const settingsShowAction: ActionHandler<typeof settingsShow> = async ({
       ...(used === undefined || used.unreadable.length === 0
         ? []
         : [unreadableText(used.unreadable)]),
+    );
+  }
+  lines.push('', `Prices. ${versionText(PRICES_NOT_IMPORTED, prices.state)}`);
+  if (prices.state.version > 0) {
+    const set = pricesSet(prices.settings);
+    lines.push(
+      ...priceLines(prices.settings),
+      ...(set.some(({ field }) => field === 'source')
+        ? []
+        : ['  The Hub fetches prices from LiteLLM’s public list, which is built in.']),
+      ...(set.some(({ field }) => field !== 'source') ? [] : ['  No price is overridden.']),
     );
   }
   for (const line of lines) {
@@ -264,8 +317,38 @@ const deliveryToml = (settings: readonly StoredSetting[]): string => {
   ].join('\n');
 };
 
-// `heimdall-hub settings export`: the newest stored settings as TOML. Only the
-// TOML goes to standard output, so it can go straight into a file.
+// The stored overrides as the JSON file that an older Hub reads.
+const overridesJson = (settings: readonly StoredSetting[]): string =>
+  JSON.stringify({ prices: PRICES_AREA.read(settings).overrides }, null, 2);
+
+// The stored price source as the `[prices]` table an older Hub reads, less a query
+// in its address, which can hold a key. Its overrides are a file of their own.
+const pricesToml = (settings: readonly StoredSetting[]): string => {
+  const { overrides, source } = PRICES_AREA.read(settings);
+  const [shown = '', query] = shownPriceSource(
+    source.kind === 'off' ? 'off' : source.url.href,
+  ).split('?');
+  return [
+    ...(query === undefined
+      ? []
+      : [
+          "# The query of the list's address is left out. Add it before an older Hub reads this table.",
+        ]),
+    '[prices]',
+    `source = ${JSON.stringify(shown)}`,
+    ...(overrides.length === 0
+      ? []
+      : [
+          `# ${String(overrides.length)} price ${overrides.length === 1 ? 'override is' : 'overrides are'} left out. Save the output of heimdall-hub settings export --overrides`,
+          '# as a file, and name it here before an older Hub reads this table.',
+          '# overrides = "prices.json"',
+        ]),
+  ].join('\n');
+};
+
+// `heimdall-hub settings export`: the newest stored settings as TOML, or the price
+// overrides as JSON. Only that goes to standard output, so it can go straight into
+// a file.
 export const settingsExportAction: ActionHandler<typeof settingsExport> = async ({
   host,
   options,
@@ -280,7 +363,7 @@ export const settingsExportAction: ActionHandler<typeof settingsExport> = async 
     warn: (message: string) => out.warn(message),
   };
   const now = Date.now();
-  const { delivery, limits } = await withDatabase(
+  const { delivery, limits, prices } = await withDatabase(
     options.database,
     { out: aside, signal, style },
     async (sql) => {
@@ -289,7 +372,11 @@ export const settingsExportAction: ActionHandler<typeof settingsExport> = async 
         now,
         section: provided.config.conditions,
       });
-      return { delivery: await readNewestSettings(sql, area, { now, section }), limits: read };
+      return {
+        delivery: await readNewestSettings(sql, area, { now, section }),
+        limits: read,
+        prices: await readNewestSettings(sql, PRICES_AREA, { now, section: undefined }),
+      };
     },
   );
   if (limits.imported) {
@@ -298,11 +385,21 @@ export const settingsExportAction: ActionHandler<typeof settingsExport> = async 
   if (delivery.imported) {
     await out.warn(importedText(DELIVERY));
   }
+  if (options.overrides) {
+    if (prices.version === 0) {
+      out.fatal(
+        'Prices are not imported yet, so no override is exported. Start the Hub once, then run this command again.',
+      );
+    }
+    await out.print(style.escape(overridesJson(prices.settings)));
+    return;
+  }
   const text = [
     limits.version === 0 ? `# Condition limits. ${notImported(LIMITS)}` : tomlOf(limits.settings),
     delivery.version === 0
       ? `# Delivery. ${notImported(DELIVERY)}`
       : deliveryToml(delivery.settings),
+    prices.version === 0 ? `# Prices. ${PRICES_NOT_IMPORTED}` : pricesToml(prices.settings),
   ].join('\n\n');
   await out.print(style.escape(text));
 };
@@ -376,19 +473,24 @@ const leftText = ({ left, manager }: PlannedSetting): string => {
 };
 
 const plannedLine =
-  (name: (setting: PlannedSetting) => string) =>
+  (
+    name: (setting: PlannedSetting) => string,
+    shown: (setting: PlannedSetting) => string = ({ value }) => JSON.stringify(value),
+  ) =>
   (setting: PlannedSetting): string => {
     const { manager, origin, value } = setting;
     const held = manager === null ? origin : `${origin}, managed by ${manager}`;
-    const now = value === null ? 'has no value' : `= ${JSON.stringify(value)}`;
+    const now = value === null ? 'has no value' : `= ${shown(setting)}`;
     return `  ${name(setting)} ${now} (${held}): ${leftText(setting)}`;
   };
 
 const deliveryName = ({ field }: { field: string }) => `delivery.${field}`;
+const priceName = ({ field }: { field: string }) => `prices.${field}`;
 
 // The first change imports the startup values, so it must know them: the Hub
 // can have them in a file that this command did not read. Answers whether this
 // change is the one that imports them, which holds even when it is then refused.
+// No command has a section for prices, so each one waits for the Hub's import.
 export const requireStartupValues = async (
   tx: SQL,
   { name }: SettingsRules,
@@ -397,7 +499,9 @@ export const requireStartupValues = async (
   const { version } = await readSettingsVersion(tx, name);
   if (version === 0 && section === undefined) {
     throw new Error(
-      `Nothing changed. This command found no [${name}] section, and the Hub may have one to import from another file. Start the Hub once, or name its file with --config.`,
+      name === 'prices'
+        ? 'Nothing changed. Prices are imported by the Hub’s first start. Start the Hub once, then run this command again.'
+        : `Nothing changed. This command found no [${name}] section, and the Hub may have one to import from another file. Start the Hub once, or name its file with --config.`,
     );
   }
   return version === 0;
@@ -423,13 +527,14 @@ export const settingsApplyAction: ActionHandler<typeof settingsApply> = async ({
   );
   const applied = await withDatabase(options.database, { out, signal, style }, async (sql) => {
     const delivery = deliveryFor(host.home, provided.config);
-    const every = [
+    const every: AreaDocument[] = [
       {
         area: LIMITS_AREA,
         document: documentLimits(document),
         section: provided.config.conditions,
       },
       { area: delivery.area, document: documentDelivery(document), section: delivery.section },
+      { ...documentPrices(document), area: PRICES_AREA, section: undefined },
     ];
     const outcome = await sql.begin(async (tx) => {
       const imported: string[] = [];
@@ -462,6 +567,7 @@ export const settingsApplyAction: ActionHandler<typeof settingsApply> = async ({
       states: {
         delivery: await readSettingsVersion(sql, delivery.area.name),
         limits: await readSettingsVersion(sql, LIMITS_AREA.name),
+        prices: await readSettingsVersion(sql, PRICES_AREA.name),
       },
     };
   });
@@ -480,7 +586,7 @@ export const settingsApplyAction: ActionHandler<typeof settingsApply> = async ({
     if (madeKey !== undefined) {
       await out.warn(clean(madeKey));
     }
-    const { conditions, delivery } = result.areas;
+    const { conditions, delivery, prices } = result.areas;
     const lines = [
       result.change === null
         ? `The configuration document of ${manager} changed nothing.`
@@ -489,8 +595,11 @@ export const settingsApplyAction: ActionHandler<typeof settingsApply> = async ({
       ...conditions.released.map((setting) => `  ${whose(setting)}: released`),
       ...delivery.settings.map(plannedLine(deliveryName)),
       ...delivery.released.map((setting) => `  ${deliveryName(setting)}: released`),
-      `Condition limits. ${versionText(LIMITS, states.limits)}`,
-      `Delivery. ${versionText(DELIVERY, states.delivery)}`,
+      ...prices.settings.map(plannedLine(priceName, priceValueText)),
+      ...prices.released.map((setting) => `  ${priceName(setting)}: released`),
+      `Condition limits. ${versionText(notImported(LIMITS), states.limits)}`,
+      `Delivery. ${versionText(notImported(DELIVERY), states.delivery)}`,
+      `Prices. ${versionText(PRICES_NOT_IMPORTED, states.prices)}`,
     ];
     for (const line of lines) {
       // oxlint-disable-next-line no-await-in-loop -- one line at a time, in order.
@@ -506,18 +615,20 @@ export const settingsReleaseAction: ActionHandler<typeof settingsRelease> = asyn
   const { args, host, options, out, provided, signal, style } = context;
   const clean = (message: string) => style.escape(escapeControlCharacters(message));
   const { area: name, field } = args.setting;
-  const isDelivery = name === 'delivery';
+  const isLimit = name === 'conditions';
   const system = options.system ?? null;
-  if (isDelivery && system !== null) {
+  if (!isLimit && system !== null) {
     out.fatal(
-      'Nothing changed. Delivery is one setting for the whole fleet, so leave out --system.',
+      `Nothing changed. ${name === 'prices' ? 'A price' : 'Delivery'} is one setting for the whole fleet, so leave out --system.`,
     );
   }
   const target = { field, system };
-  const called = isDelivery ? deliveryName(target) : whose(target);
-  const area: SettingsRules = isDelivery
-    ? deliveryFor(host.home, provided.config).area
-    : LIMITS_AREA;
+  const area: SettingsRules = {
+    conditions: LIMITS_AREA,
+    delivery: deliveryFor(host.home, provided.config).area,
+    prices: PRICES_AREA,
+  }[name];
+  const called = { conditions: whose, delivery: deliveryName, prices: priceName }[name](target);
   const { settings, version } = await withDatabase(
     options.database,
     { out, signal, style },
@@ -530,9 +641,9 @@ export const settingsReleaseAction: ActionHandler<typeof settingsRelease> = asyn
     await out.print(`Nothing changed. No manager holds ${called}.`);
     return;
   }
-  const value = isDelivery
-    ? describeLock(area, { ...target, manager })
-    : `${called} = ${String(held.value)} is managed by ${manager}.`;
+  const value = isLimit
+    ? `${called} = ${String(held.value)} is managed by ${manager}.`
+    : describeLock(area, { ...target, manager });
   for (const line of [
     field === 'channel' ? `${value} The lock covers its server, topic, and token.` : value,
     'Releasing it lets others change it again. It keeps its value and its origin.',

@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 
 import { CHANNEL, isTestBesideOutcome, useDeliveryDraft } from '../lib/delivery-draft.ts';
 import type { DeliveryRead } from '../lib/delivery-draft.ts';
-import { originsOf } from '../lib/delivery-words.ts';
+import { originOf, originsOf } from '../lib/delivery-words.ts';
 import { deliveryNotices } from '../lib/hub-settings.ts';
 import { controlState } from '../lib/operator.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
@@ -73,7 +73,7 @@ function ChannelValues({ read }: { read: DeliveryRead }) {
       .filter(({ manager }) => manager !== undefined)
       .map((origin) => <SourceLabel key={origin.manager} {...origin} />);
   const open = (['channel.server', 'channel.topic', 'channel.token', 'dashboard'] as const).filter(
-    (field) => read.stored.some((each) => each.field === field && each.manager === null),
+    (field) => originOf(read, field)?.manager === undefined,
   );
   return (
     <>

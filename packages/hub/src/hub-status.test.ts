@@ -228,8 +228,6 @@ describe('serve', () => {
       host: { source: 'environment', value: '127.0.0.1' },
       insightReader: { source: 'builtin', value: null },
       port: { source: 'flag', value: '0' },
-      priceOverrides: { models: null, source: 'builtin' },
-      priceSource: { source: 'environment', value: { kind: 'off' } },
     });
     expect(recorded.listening).toMatch(/^127\.0\.0\.1:\d+$/u);
     const text = JSON.stringify(applied);

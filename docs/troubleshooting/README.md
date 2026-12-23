@@ -100,7 +100,7 @@ tail -n 30 ~/.local/state/heimdall/hub.log
 - **Waiting for a migration lock.** Check whether a backup or another migration holds the lock. Wait for it to finish. The Hub waits up to 5 seconds per lock attempt, rolls back, then retries with delays from 1 to 30 seconds. It logs lock holders at most once a minute. The database role’s permissions determine which details appear.
 - **Another migration error.** Startup exits with code 1. Correct the reported problem before you restart.
 
-The Hub starts listening only after migrations finish. If you stop or restart it first, it asks PostgreSQL to cancel a migration that is still running, and the next start applies the migrations from the beginning. A stop that arrives as they finish can leave them applied. If the database does not answer, the migration can keep running and hold its lock after the Hub exits. `pair`, `unpair`, `access`, and `settings` also apply pending migrations and wait for locks. A 404 at the Hub’s root is normal. Check [`/api/health`](../reference/http.md#health).
+The Hub starts listening only after migrations finish. If you stop or restart it first, it asks PostgreSQL to cancel a migration that is still running, and the next start applies the migrations from the beginning. A stop that arrives as they finish can leave them applied. If the database does not answer, the migration can keep running and hold its lock after the Hub exits. `pair`, `unpair`, `access`, `settings`, `delivery`, and `prices` also apply pending migrations and wait for locks. A 404 at the Hub’s root is normal. Check [`/api/health`](../reference/http.md#health).
 
 ## The dashboard cannot read the database
 

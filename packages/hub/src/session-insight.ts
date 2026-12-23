@@ -132,7 +132,7 @@ export type HarnessParser = {
 // The model a request names when the Harness recorded usage it cannot
 // attribute to a model, as Codex usage outside any turn it knows. Reserved:
 // the price table holds no entry for it, so such a request is never priced.
-export const UNATTRIBUTED_MODEL = 'unknown';
+export { UNATTRIBUTED_MODEL } from '@heimdall/schema';
 
 // The bounds a line is held to. A line longer than `MAX_LINE_BYTES` is
 // unreadable, and is skipped without being held whole. An id or a name is at

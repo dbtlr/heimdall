@@ -43,7 +43,7 @@ export function Input({ className, ...props }: ComponentProps<typeof SdkInput>) 
   return (
     <SdkInput
       className={cn(
-        'min-h-11 w-full min-w-0 rounded-lg border border-dim bg-background px-3 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 disabled:border-border disabled:bg-transparent disabled:text-muted-foreground lg:text-sm',
+        'min-h-11 w-full min-w-0 rounded-lg border border-dim bg-background px-3 text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 disabled:border-border disabled:bg-transparent disabled:text-muted-foreground lg:text-sm',
         className,
       )}
       {...props}

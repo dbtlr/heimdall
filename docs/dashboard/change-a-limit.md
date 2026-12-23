@@ -27,8 +27,10 @@ Look for **Active since** with the time and the new values. The label beside eac
 1. Under **Show limits for**, choose the System.
 2. Open the kind of limit and select its **Change** button.
 3. Type a value to set it for this System only. An empty field inherits the fleet default, which it shows in muted text.
-4. To drop every value the System sets here, select **Reset to inherit**.
+4. To drop every value the System sets here that you can edit, select **Reset to inherit**. A managed value stays.
 5. Select the button that applies the change. Nothing changes before that.
+
+In the fleet’s editor, **Set for one System** opens the same fields for a System that you choose from its list. If you move through the list with the arrow keys, press Enter or select **Open its fields** to confirm the System.
 
 ## Finish a change the Hub refused
 

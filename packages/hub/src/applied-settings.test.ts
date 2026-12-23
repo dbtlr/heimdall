@@ -2,13 +2,7 @@ import { describe, expect, test } from 'bun:test';
 
 import { HubAppliedSchema } from '@heimdall/schema';
 
-import {
-  appliedSettings,
-  conditionOverrides,
-  flagGiven,
-  publicPriceSource,
-  sourceOf,
-} from './applied-settings.ts';
+import { appliedSettings, conditionOverrides, flagGiven, sourceOf } from './applied-settings.ts';
 import { CLOCK_LIMITS, DISK_LIMITS } from './condition-limits.ts';
 
 const SECRET_URL = 'postgres://heimdall:db-s3cret@db.example:5432/heimdall';
@@ -53,18 +47,6 @@ describe('sourceOf', () => {
   });
 });
 
-describe('publicPriceSource', () => {
-  test('keeps only the address of a list, dropping its query and fragment', () => {
-    expect(
-      publicPriceSource({
-        kind: 'list',
-        url: new URL('https://prices.example/list.json?key=k1#x'),
-      }),
-    ).toEqual({ kind: 'list', url: 'https://prices.example/list.json' });
-    expect(publicPriceSource({ kind: 'off' })).toEqual({ kind: 'off' });
-  });
-});
-
 describe('conditionOverrides', () => {
   test('names the fields the fleet default and each System set', () => {
     const overrides = conditionOverrides({
@@ -91,9 +73,7 @@ describe('appliedSettings', () => {
       host: '127.0.0.1',
       'insight-reader': undefined,
       port: '8080',
-      'price-source': { kind: 'off' as const },
     },
-    priceOverrideModels: undefined,
   };
 
   test('records built-in defaults and the database by its source alone', () => {
@@ -129,12 +109,11 @@ describe('appliedSettings', () => {
       },
       env: {},
       options: { ...base.options, host: '0.0.0.0', port: '9000' },
-      priceOverrideModels: 3,
     });
     expect(applied.host).toEqual({ source: 'file', value: '0.0.0.0' });
     expect(applied.port).toEqual({ source: 'flag', value: '9000' });
     expect(applied.database).toEqual({ source: 'file' });
-    expect(applied.priceOverrides).toEqual({ models: 3, source: 'file' });
+    expect(applied).not.toHaveProperty('priceOverrides');
     expect(applied.conditions.source).toBe('file');
     expect(applied.configFile).toEqual({ valuesRead: true });
     const text = JSON.stringify(applied);
@@ -146,16 +125,10 @@ describe('appliedSettings', () => {
   test('records an environment variable over a file key', () => {
     const applied = appliedSettings({
       ...base,
-      config: { prices: { source: 'off' } },
-      env: { HEIMDALL_PRICE_SOURCE: 'https://prices.example/list.json' },
-      options: {
-        ...base.options,
-        'price-source': { kind: 'list', url: new URL('https://prices.example/list.json') },
-      },
+      config: { host: '0.0.0.0' },
+      env: { HEIMDALL_HOST: '192.0.2.7' },
+      options: { ...base.options, host: '192.0.2.7' },
     });
-    expect(applied.priceSource).toEqual({
-      source: 'environment',
-      value: { kind: 'list', url: 'https://prices.example/list.json' },
-    });
+    expect(applied.host).toEqual({ source: 'environment', value: '192.0.2.7' });
   });
 });

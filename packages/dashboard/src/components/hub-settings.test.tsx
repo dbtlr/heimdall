@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import type { HubSettingsRead } from '@heimdall/schema';
 
 import type { SettingsSection } from '../lib/hub-settings.ts';
+import { NO_PRICES } from '../lib/limit-testing.ts';
 import type { HubSettingsPage } from '../server/hub-settings-page.ts';
 import { HubSettingsContent } from './hub-settings.tsx';
 import { HubStatusContent } from './hub-status.tsx';
@@ -42,6 +43,7 @@ const ACTIVE: HubSettingsRead['conditionLimits']['version'] = {
 const settings = (change: Partial<HubSettingsRead> = {}): HubSettingsPage => ({
   cleared: [],
   paired: ['laptop-1', 'server-1'],
+  prices: NO_PRICES,
   read: {
     conditionLimits: {
       builtin: LIMITS,
@@ -116,6 +118,14 @@ const settings = (change: Partial<HubSettingsRead> = {}): HubSettingsPage => ({
       overrides: { models: 3, source: 'flag' },
       pass: 'ok',
       source: { source: 'builtin', value: { kind: 'off' } },
+      version: {
+        activeSince: null,
+        activeVersion: null,
+        problem: null,
+        startupIgnored: false,
+        state: 'unknown',
+        storedVersion: null,
+      },
     },
     retention: {
       databaseBytes: 4_500_000_000,
@@ -156,7 +166,7 @@ test('each value reads with its source in words, and secrets never render', asyn
   const delivery = await wordsOf(undefined);
   expect(delivery).toMatch(/Server ntfy\.example\.net .* Access token Set .*Source: hub\.toml/u);
   expect(delivery).toContain('Not pushed 2 alerts');
-  expect(await wordsOf('prices')).toContain('3 models Source: Flag');
+  expect(await wordsOf('prices')).toContain('Off, no list is fetched Source: Built-in');
   const startup = await wordsOf('startup');
   expect(startup).toContain('Connected, address hidden Source: Environment');
   expect(startup).toContain('Values read, path not shown');

@@ -1,6 +1,6 @@
 // Test support: the Condition limits of a small fleet as the page reads them.
 import { ConditionLimitSetSchema } from '@heimdall/schema';
-import type { ConditionLimitSet, HubSettingsRead, StoredLimit } from '@heimdall/schema';
+import type { ConditionLimitSet, HubSettingsRead, PricesRead, StoredLimit } from '@heimdall/schema';
 
 import type { ClearedLimit, HubSettingsPage } from '../server/hub-settings-page.ts';
 
@@ -25,6 +25,33 @@ export const BUILTIN: ConditionLimitSet = {
     warningWindowMinutes: 240,
   },
   updates: { rebootWarningDays: 7, securityWarningDays: 3 },
+};
+
+// The prices of a Hub that stores none and priced nothing.
+export const NO_PRICES: PricesRead = {
+  latest: null,
+  models: [],
+  now: NOW,
+  omitted: { history: 0, models: 0, overrides: 0 },
+  overrides: [],
+  recalculation: { failed: 0, sessions: 0, waiting: 0 },
+  source: {
+    active: { kind: 'off' },
+    fetchedModels: 0,
+    lastFetchAt: null,
+    origin: 'builtin',
+    pass: 'ok',
+    stored: null,
+  },
+  unattributedRequests: 0,
+  version: {
+    activeSince: null,
+    activeVersion: null,
+    problem: null,
+    startupIgnored: false,
+    state: 'unknown',
+    storedVersion: null,
+  },
 };
 
 export const DESK = { id: '4', kind: 'device', name: 'Office desktop' } as const;
@@ -147,6 +174,14 @@ export const pageOf = (
       overrides: { models: null, source: 'builtin' },
       pass: 'ok',
       source: { source: 'builtin', value: { kind: 'off' } },
+      version: {
+        activeSince: null,
+        activeVersion: null,
+        problem: null,
+        startupIgnored: false,
+        state: 'unknown',
+        storedVersion: null,
+      },
     },
     retention: {
       databaseBytes: 1,
@@ -168,7 +203,13 @@ export const pageOf = (
     },
     system,
   } satisfies HubSettingsRead;
-  return { cleared, paired, read, systems: [...new Set([...paired, ...names])].toSorted() };
+  return {
+    cleared,
+    paired,
+    prices: NO_PRICES,
+    read,
+    systems: [...new Set([...paired, ...names])].toSorted(),
+  };
 };
 
 // The fleet of the 84% and 88% example: the fleet alert at 92% and a warning of

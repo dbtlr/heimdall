@@ -46,6 +46,16 @@ export function ExclusiveChoiceExample() {
   );
 }
 
+const LISTS = [
+  { hint: 'Fetched when the Hub starts and about once a day.', label: 'A list', value: 'list' },
+  { hint: 'Prices already fetched stay in use.', label: 'Off', value: 'off' },
+] as const;
+
+export function ExplainedChoiceExample() {
+  const [from, setFrom] = useState<(typeof LISTS)[number]['value']>('list');
+  return <ExclusiveChoice label="Fetch from" onChange={setFrom} options={LISTS} value={from} />;
+}
+
 // The panel in a strip of the top bar's surface, holding a local choice.
 export function TopBarPanelExample() {
   const [open, setOpen] = useState(false);

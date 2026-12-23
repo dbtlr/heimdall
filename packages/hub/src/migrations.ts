@@ -4954,6 +4954,75 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: `INSERT INTO hub_settings_areas (area) VALUES ('delivery');`,
     version: 74,
   },
+  {
+    // Prices as the third area of Hub settings. A price change is active before
+    // the stored Session totals follow it, so each stale Session says whether a
+    // price change is among what it waits for: a reader can then tell a
+    // recalculation from the ordinary refresh of a Session that grew. An older
+    // Hub calls these functions by name and keeps the mark. applied_at is when a
+    // fetched list was last applied, by the Hub or the local CLI (HMD-386).
+    sql: `
+      INSERT INTO hub_settings_areas (area) VALUES ('prices');
+      ALTER TABLE fetched_price_applies ADD COLUMN applied_at timestamptz;
+      ALTER TABLE stale_ranges ADD COLUMN repriced boolean NOT NULL DEFAULT false;
+      ALTER TABLE stale_sessions ADD COLUMN repriced boolean NOT NULL DEFAULT false;
+
+      CREATE OR REPLACE FUNCTION mark_priced_sessions_stale() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN
+        INSERT INTO stale_ranges (system, harness, since, until, stretches, totals, repriced)
+        VALUES (NULL, NULL, NULL, NULL, false, true, true);
+        RETURN NULL;
+      END
+      $$;
+
+      CREATE OR REPLACE FUNCTION expand_stale_ranges() RETURNS void
+      LANGUAGE sql AS $$
+        WITH ranges AS (
+          DELETE FROM stale_ranges RETURNING *
+        ), covered AS (
+          SELECT s.harness, s.system, s.source, s.session_id,
+                 bool_or(s.stretches) AS stretches, bool_or(s.totals) AS totals,
+                 bool_or(s.repriced) AS repriced
+          FROM ranges r
+          CROSS JOIN LATERAL (
+            SELECT x.harness, x.system, x.source, x.session_id, r.stretches, r.totals, r.repriced
+            FROM projected_sessions x
+            WHERE (r.since IS NOT NULL OR r.until IS NOT NULL)
+              AND (r.since IS NULL OR r.until IS NULL OR r.since <= r.until + interval '20 minutes')
+              AND x.first_request_at IS NOT NULL
+              AND tstzrange(x.first_request_at, x.last_request_at, '[]')
+                  && tstzrange(r.since - interval '10 minutes', r.until + interval '10 minutes', '[]')
+              AND (r.system IS NULL OR x.system = r.system)
+              AND (r.harness IS NULL OR x.harness = r.harness)
+            UNION ALL
+            SELECT x.harness, x.system, x.source, x.session_id, r.stretches, r.totals, r.repriced
+            FROM projected_sessions x
+            WHERE NOT ((r.since IS NOT NULL OR r.until IS NOT NULL)
+                       AND (r.since IS NULL OR r.until IS NULL
+                            OR r.since <= r.until + interval '20 minutes'))
+              AND (r.system IS NULL OR x.system = r.system)
+              AND (r.harness IS NULL OR x.harness = r.harness)
+              AND (r.since IS NULL OR x.last_request_at >= r.since - interval '10 minutes')
+              AND (r.until IS NULL OR x.first_request_at <= r.until + interval '10 minutes')
+          ) s
+          GROUP BY s.harness, s.system, s.source, s.session_id
+        )
+        INSERT INTO stale_sessions (harness, system, source, session_id, stretches, totals, repriced)
+        SELECT harness, system, source, session_id, stretches, totals, repriced FROM covered
+        ON CONFLICT (harness, system, source, session_id) DO UPDATE
+        SET stretches = stale_sessions.stretches OR excluded.stretches,
+            totals = stale_sessions.totals OR excluded.totals,
+            repriced = stale_sessions.repriced OR excluded.repriced,
+            attempts = 0
+        WHERE (excluded.stretches AND NOT stale_sessions.stretches)
+           OR (excluded.totals AND NOT stale_sessions.totals)
+           OR (excluded.repriced AND NOT stale_sessions.repriced)
+           OR stale_sessions.attempts > 0
+      $$;
+    `,
+    version: 75,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

@@ -109,6 +109,36 @@ describe('ExclusiveChoice', () => {
     expect(result.ok, result.error?.message).toBe(true);
     expect(onChange.mock.calls).toEqual([['main'], ['everything']]);
   });
+
+  test('options that need explaining are one radio group with a hint on each, and the arrow keys choose', async () => {
+    const onChange = mock((_value: 'list' | 'off') => {});
+    function Choice() {
+      const [value, setValue] = useState<'list' | 'off'>('list');
+      return (
+        <ExclusiveChoice
+          label="Fetch from"
+          onChange={(next) => {
+            setValue(next);
+            onChange(next);
+          }}
+          options={[
+            { hint: 'Fetched once a day.', label: 'A list', value: 'list' },
+            { hint: 'Prices stay as they are.', label: 'Off', value: 'off' },
+          ]}
+          value={value}
+        />
+      );
+    }
+    show(<Choice />);
+    const radios = [...document.querySelectorAll<HTMLElement>('[role="radio"]')];
+    const describedBy = radios[1]?.getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(describedBy)?.textContent).toBe('Prices stay as they are.');
+    radios[0]?.focus();
+    await userEvent.setup({ document }).keyboard('{ArrowDown}');
+    await settle();
+    expect(onChange.mock.calls).toEqual([['off']]);
+    expect(radios[1]?.getAttribute('aria-checked')).toBe('true');
+  });
 });
 
 describe('Services filter dialog', () => {

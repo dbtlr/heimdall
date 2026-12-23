@@ -1,3 +1,5 @@
+import type { PriceEntry } from '@heimdall/schema';
+
 // The bundled API list prices the Hub applies to a Session's requests
 // (glossary: list-price cost). One entry per model, `validFrom` date, and
 // prompt tier; a price change is a new entry and never reprices an earlier
@@ -51,17 +53,7 @@
 // Left out, and so unpriced, rather than guessed: Claude models older than
 // Claude Sonnet 4 and Claude Opus 4, OpenAI's specialized models such as
 // gpt-5.3-codex, and any model the sources above do not list.
-export type PriceEntry = {
-  cacheRead?: number;
-  cacheWrite1h?: number;
-  cacheWrite5m?: number;
-  contextWindow: number;
-  input: number;
-  model: string;
-  output: number;
-  promptOver?: number;
-  validFrom: string;
-};
+export type { PriceEntry } from '@heimdall/schema';
 
 const OPUS_4_PRICES = {
   cacheRead: 0.5,

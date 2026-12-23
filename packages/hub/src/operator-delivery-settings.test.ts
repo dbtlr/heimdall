@@ -400,6 +400,7 @@ test('a document whose delivery part is not valid changes neither area, and leav
   expect(await h.db.sql`SELECT version FROM hub_settings_areas`).toEqual([
     { version: 1 },
     { version: 1 },
+    { version: 1 },
   ]);
   expect(
     await h.db

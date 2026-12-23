@@ -137,10 +137,11 @@ test('delivery set stores secrets from standard input, a file, or a hidden promp
   const exported = await hub.run(['settings', 'export']);
   expect(exported.stdout).toContain('# The topic and token are left out.');
   expect(exported.stdout).toContain('# [delivery]');
-  expect(Bun.TOML.parse(exported.stdout)).toEqual({});
+  expect(Bun.TOML.parse(exported.stdout)).toEqual({ prices: { source: 'off' } });
   await hub.run(['delivery', 'set', '--on']);
   expect(Bun.TOML.parse((await hub.run(['settings', 'export'])).stdout)).toEqual({
     delivery: { dashboard: 'https://dashboard.example', url: ntfy.server.url.origin },
+    prices: { source: 'off' },
   });
   for (const secret of [TOPIC, TOKEN, NEW_TOKEN]) {
     expect(hub.said.join('\n')).not.toContain(secret);

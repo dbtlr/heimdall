@@ -4,6 +4,7 @@ import { SQL } from 'bun';
 
 import { applyFetchedPrices, startFetch, updateFetchedPrices } from './fetched-prices.ts';
 import { MIGRATION_LOCK } from './migrations.ts';
+import { LITELLM_PRICE_LIST } from './price-list.ts';
 import type { ListedEntry, ListedModel } from './price-list.ts';
 import { syncPrices } from './price-table.ts';
 import type { PriceEntry } from './prices.ts';
@@ -426,7 +427,7 @@ const servedList = (input: number) =>
 
 test('of two overlapping fetches, the one that started later keeps its list when the other answers last', async () => {
   await using db = await prepared({ bundled: [TABLED] });
-  const source = new URL('https://prices.example/prices.json');
+  const source = new URL(LITELLM_PRICE_LIST);
   await updateFetchedPrices({ fetch: async () => servedList(5), source, sql: db.sql });
   await using earlierSql = new SQL({ max: 1, url: db.url.href });
   await using laterSql = new SQL({ max: 1, url: db.url.href });

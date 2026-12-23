@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { LIMIT_FIELDS } from './conditions.ts';
 import { DELIVERY_LOCKS, DeliveryFieldSchema, SecretStateSchema } from './delivery-settings.ts';
 import { DURATION_HELP, parseDuration } from './duration.ts';
+import { OverrideValueSchema, readOverrideField } from './prices.ts';
 import { SYSTEM_NAME } from './report.ts';
 import { SettingOriginSchema } from './setting-origin.ts';
 
@@ -66,6 +67,7 @@ export const CLIENT_GRANTS = [
   'condition_limits',
   'configuration_document',
   'delivery_settings',
+  'prices',
 ] as const;
 export const ClientGrantSchema = z.enum(CLIENT_GRANTS);
 export type ClientGrant = z.infer<typeof ClientGrantSchema>;
@@ -261,7 +263,7 @@ const AreaStateSchema = z.object({
 });
 export type AreaState = z.infer<typeof AreaStateSchema>;
 
-// The answers to changing Condition limits and to changing delivery.
+// The answers to changing Condition limits, delivery, and prices.
 export const ConditionLimitsChangedSchema = z.object({
   change: ChangeRecordSchema.nullable(),
   conditionLimits: AreaStateSchema,
@@ -272,6 +274,11 @@ export const DeliverySettingsChangedSchema = z.object({
   delivery: AreaStateSchema,
 });
 export type DeliverySettingsChanged = z.infer<typeof DeliverySettingsChangedSchema>;
+export const PricesChangedSchema = z.object({
+  change: ChangeRecordSchema.nullable(),
+  prices: AreaStateSchema,
+});
+export type PricesChanged = z.infer<typeof PricesChangedSchema>;
 
 // Why the settings a change would leave are not valid, one entry for each invalid
 // value or conflicting pair, so one System can have several. `system` is null for
@@ -284,6 +291,8 @@ export const LimitProblemSchema = z.discriminatedUnion('kind', [
     field: z.string(),
     kind: z.literal('value'),
     message: z.string(),
+    // Which part of a setting that has several, such as input of a price override.
+    part: z.string().optional(),
     system: z.string().nullable(),
   }),
   z.object({
@@ -340,6 +349,11 @@ export const DocumentDeliverySettingSchema = DocumentSettingSchema.extend({
   value: z.union([SecretStateSchema, z.string(), z.boolean()]).nullable(),
 });
 
+// The same for prices, whose settings are the source and each dated override.
+export const DocumentPriceSettingSchema = DocumentSettingSchema.extend({
+  value: z.union([z.string(), OverrideValueSchema]).nullable(),
+});
+
 const SettingNameSchema = DocumentSettingSchema.pick({ field: true, system: true });
 
 // The answer to applying a configuration document, with a section for each area
@@ -356,6 +370,10 @@ export const DocumentAppliedSchema = z.object({
     settings: z.array(DocumentDeliverySettingSchema),
   }),
   manager: z.string(),
+  prices: AreaStateSchema.extend({
+    released: z.array(SettingNameSchema),
+    settings: z.array(DocumentPriceSettingSchema),
+  }),
 });
 export type DocumentApplied = z.infer<typeof DocumentAppliedSchema>;
 
@@ -375,6 +393,13 @@ export const ReleaseSettingInputSchema = z.discriminatedUnion('area', [
     system: z.null(),
     version: z.int().nonnegative(),
   }),
+  z.strictObject({
+    area: z.literal('prices'),
+    // The source, or one override by its name as a setting.
+    field: z.string().refine((name) => name === 'source' || readOverrideField(name) !== undefined),
+    system: z.null(),
+    version: z.int().nonnegative(),
+  }),
 ]);
 export type ReleaseSettingInput = z.infer<typeof ReleaseSettingInputSchema>;
 export const SettingReleasedSchema = z.object({
@@ -383,3 +408,4 @@ export const SettingReleasedSchema = z.object({
 });
 export type SettingReleased = z.infer<typeof SettingReleasedSchema>;
 export const DeliveryReleasedSchema = DeliverySettingsChangedSchema;
+export const PricesReleasedSchema = PricesChangedSchema;

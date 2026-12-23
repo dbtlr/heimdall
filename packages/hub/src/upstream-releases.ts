@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { describeError } from './errors.ts';
-import { followRedirects, hasCredentials, readCapped } from './outbound-http.ts';
+import { followRedirects, hasCredentials, readCapped, withoutAddress } from './outbound-http.ts';
 import type { Fetch, Followed } from './outbound-http.ts';
 import { HUB_VERSION } from './version.ts';
 
@@ -102,7 +102,9 @@ const get = async (
     try {
       return await fetch(url, init);
     } catch (error) {
-      throw new CheckFailureError(`Could not reach ${host}: ${describeError(error)}`);
+      throw new CheckFailureError(
+        `Could not reach ${host}: ${withoutAddress(describeError(error))}`,
+      );
     }
   };
   const followed: Followed = await followRedirects({

@@ -1,7 +1,12 @@
 import type { DeliveryField, DeliverySecret, LimitProblem, LockedSetting } from '@heimdall/schema';
 
 import { storedOf } from './delivery-draft.ts';
-import type { DeliveryChange, DeliveryDrafting, DeliveryRead } from './delivery-draft.ts';
+import type {
+  DeliveryChange,
+  DeliveryDraft,
+  DeliveryDrafting,
+  DeliveryRead,
+} from './delivery-draft.ts';
 import type { ChainOrigin } from './hub-settings.ts';
 import { setterName } from './limit-words.ts';
 import { listNames } from './phrase.ts';
@@ -125,6 +130,17 @@ export const lockedDelivery = (locked: readonly LockedSetting[]) => {
   return `The ${name} is managed by ${first.manager}.`;
 };
 
+// One field of a draft as a sentence names it. Nothing says what a secret is.
+export const draftedText = (field: DeliveryField, draft: DeliveryDraft | undefined): string => {
+  const name = `the ${FIELD_NAMES[field]}`;
+  if (field === 'channel.server' || field === 'dashboard') {
+    return `${name} ${draft?.typed[field]?.trim() ?? ''}`.trimEnd();
+  }
+  return field === 'channel.token' && draft?.secrets.token?.text === null
+    ? `${name}’s removal`
+    : name;
+};
+
 // What a label calls the fields it speaks for. The channel's three are one thing.
 const labelOf = (fields: readonly DeliveryField[]) => {
   const isWhole = CHANNEL_FIELDS.every((field) => fields.includes(field));
@@ -142,26 +158,41 @@ const CHANNEL_FIELDS: readonly DeliveryField[] = [
   'channel.token',
 ];
 
+// Whether a stored value is the one in use, while a stored change is not in use yet.
+// Nothing shows what a secret or a server's path is, so none of the channel can be
+// said to be.
+const isKept = (read: DeliveryRead, { field, value }: DeliveryRead['stored'][number]) =>
+  (field === 'dashboard' && value === read.dashboard) || (field === 'on' && value === read.on);
+
+// Where the value in use came from. A stored value has its own origin and lock, unless
+// a newer one the Hub does not use yet has replaced it.
+export const originOf = (read: DeliveryRead, field: DeliveryField): ChainOrigin | undefined => {
+  const stored = storedOf(read, field);
+  if (stored === undefined) {
+    return undefined;
+  }
+  if (read.version.state === 'pending' && !isKept(read, stored)) {
+    return { source: 'stored' };
+  }
+  const by = setterName(stored.setBy);
+  return {
+    at: Date.parse(stored.setAt),
+    ...(by !== undefined && { by }),
+    ...(stored.manager !== null && { manager: stored.manager }),
+    source: stored.origin,
+  };
+};
+
 // Where the values of `fields` came from: each origin once, with what it holds for
 // when there is more than one.
 export const originsOf = (read: DeliveryRead, fields: readonly DeliveryField[]): ChainOrigin[] => {
   const found = new Map<string, { held: DeliveryField[]; origin: ChainOrigin }>();
   for (const field of fields) {
-    const stored = storedOf(read, field);
-    if (stored !== undefined) {
-      const by = setterName(stored.setBy);
-      const at = Date.parse(stored.setAt);
-      const origin: ChainOrigin = {
-        at,
-        ...(by !== undefined && { by }),
-        ...(stored.manager !== null && { manager: stored.manager }),
-        source: stored.origin,
-      };
-      const key = JSON.stringify(
-        stored.manager === null
-          ? [stored.origin, by, new Date(at).toDateString()]
-          : [stored.manager],
-      );
+    const origin = originOf(read, field);
+    if (origin !== undefined) {
+      const { at, by, manager, source } = origin;
+      const day = at === undefined ? '' : new Date(at).toDateString();
+      const key = JSON.stringify(manager === undefined ? [source, by, day] : [manager]);
       const group = found.get(key) ?? { held: [], origin };
       group.held.push(field);
       found.set(key, group);

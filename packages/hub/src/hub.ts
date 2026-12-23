@@ -26,7 +26,10 @@ import { systemForToken } from './tokens.ts';
 import { appendChunk, openGeneration } from './transcripts.ts';
 import { HUB_VERSION } from './version.ts';
 
-export type HubDependencies = Pick<OperatorDependencies, 'delivery' | 'limits' | 'openDelivery'> & {
+export type HubDependencies = Pick<
+  OperatorDependencies,
+  'delivery' | 'limits' | 'openDelivery' | 'prices'
+> & {
   // A monotonic clock in milliseconds that times the failure caps'
   // window, so a wall clock stepped back or forward cannot stretch or end a
   // lockout; defaults to performance.now.

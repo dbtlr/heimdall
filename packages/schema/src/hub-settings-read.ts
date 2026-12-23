@@ -25,8 +25,8 @@ const COUNT = z.int().nonnegative();
 const BYTES = z.number().nonnegative();
 const TIME = FleetHealthReadSchema.shape.now;
 
-// A price list the Hub fetches, by its address without credentials, query or
-// fragment, or `off` when it fetches none.
+// A price list the Hub fetches, by its address without credentials, and with `?…`
+// in place of a query or fragment, or `off` when it fetches none.
 export const PriceSourceValueSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('off') }),
   z.strictObject({ kind: z.literal('list'), url: z.string() }),
@@ -53,8 +53,10 @@ export const HubAppliedSchema = z.object({
   insightReader: z.object({ source: RecordedSourceSchema, value: z.string().nullable() }),
   listening: z.string(),
   port: z.object({ source: RecordedSourceSchema, value: z.string() }),
-  priceOverrides: z.object({ models: COUNT.nullable(), source: RecordedSourceSchema }),
-  priceSource: z.object({ source: RecordedSourceSchema, value: PriceSourceValueSchema }),
+  // Only from a Hub that takes its prices from startup configuration. A later one
+  // stores its price settings.
+  priceOverrides: z.object({ models: COUNT.nullable(), source: RecordedSourceSchema }).optional(),
+  priceSource: z.object({ source: RecordedSourceSchema, value: PriceSourceValueSchema }).optional(),
   retention: z.object({
     jobRunDays: z.number(),
     rawVitalsDays: z.number(),
@@ -80,11 +82,11 @@ export type HubSettingsQuery = z.infer<typeof HubSettingsQuerySchema>;
 const setting = <T extends z.ZodType>(value: T) =>
   z.strictObject({ source: SettingSourceReadSchema, value: value.nullable() });
 
-const PassStateSchema = z.enum(['ok', 'warning', 'unknown']);
+export const PassStateSchema = z.enum(['ok', 'warning', 'unknown']);
 
 // What the newest stored version says of one setting beside its value, which the
 // running Hub may not use yet.
-const StoredSettingSchema = z.strictObject({
+export const StoredSettingSchema = z.strictObject({
   // Who has locked it, whatever its origin; null while nobody has.
   manager: z.string().nullable(),
   origin: SettingOriginSchema,
@@ -154,7 +156,7 @@ const FleetLimitsSchema = z.strictObject({
 // Which stored version of an area there is and which one the running Hub
 // recorded that it uses. `pending` is a stored version it has not recorded, and
 // `unknown` an area with nothing stored, as before the Hub's first start.
-const SettingsVersionSchema = z.strictObject({
+export const SettingsVersionSchema = z.strictObject({
   activeSince: TIME.nullable(),
   activeVersion: z.int().nullable(),
   // Why the running Hub could not load a version, and which one.
@@ -171,6 +173,7 @@ const Days = setting(z.number());
 const Words = setting(z.string());
 const ModelsSchema = z.strictObject({ configured: COUNT, fetched: COUNT, total: COUNT });
 const OverridesSchema = z.strictObject({
+  // How many models have one.
   models: COUNT.nullable(),
   source: SettingSourceReadSchema,
 });
@@ -218,12 +221,14 @@ export const HubSettingsReadSchema = z.strictObject({
   }),
   now: TIME,
   passes: z.array(HubSettingsPassSchema),
+  // The model_prices read has every override and price.
   prices: z.strictObject({
     lastFetchAt: NullableTime,
     models: ModelsSchema,
     overrides: OverridesSchema,
     pass: PassStateSchema,
     source: setting(PriceSourceValueSchema),
+    version: SettingsVersionSchema,
   }),
   retention: z.strictObject({
     databaseBytes: BYTES,

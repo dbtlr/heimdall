@@ -14,6 +14,7 @@ export type OperationName =
   | 'approve_device'
   | 'change_condition_limits'
   | 'change_delivery_settings'
+  | 'change_prices'
   | 'clear_silence'
   | 'create_client'
   | 'issue_approval_code'

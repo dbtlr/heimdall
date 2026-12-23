@@ -633,7 +633,7 @@ test('serve judges Conditions on startup and withholds stale System right after 
   expect(res2.code).toBe(130);
 });
 
-test('serve loads bundled and configured/env price overrides, and fails before touching DB on invalid overrides', async () => {
+test('serve imports the price overrides of hub.toml or the environment, beside the bundled prices', async () => {
   await using db = await migratedDatabase();
   await using prices = await priceFile(OVERRIDE);
   await using config = await hubConfig(db, ['[prices]', `overrides = "${prices.path}"`]);
@@ -655,16 +655,6 @@ test('serve loads bundled and configured/env price overrides, and fails before t
   const [envRow]: { n: number }[] =
     await envDb.sql`SELECT count(*)::int AS n FROM model_prices WHERE source = 'configured'`;
   expect(envRow?.n).toBe(1);
-
-  // Invalid overrides file stops before touching DB.
-  await using fresh = await testDatabase();
-  await using bad = await priceFile('{"prices": [{"model": "m"}]}');
-  await using freshCfg = await hubConfig(fresh);
-  const failed = await invoke(serveArgs(freshCfg), { env: { HEIMDALL_PRICE_OVERRIDES: bad.path } });
-  expect(failed.stderr).toContain('Could not read the price overrides in');
-  expect(failed.stderr).toContain('prices.json');
-  expect(failed.code).not.toBe(0);
-  expect((await fresh.sql`SELECT to_regclass('model_prices') AS found`)[0].found).toBeNull();
 });
 
 test('service install refuses source execution, service status reports the unit, and -v names the config file', async () => {

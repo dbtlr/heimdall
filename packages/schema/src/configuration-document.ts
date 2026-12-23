@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { ConditionLimitSetSchema } from './conditions.ts';
 import { DeliveryDocumentSchema } from './delivery-settings.ts';
+import { overrideField, PricesDocumentSchema } from './prices.ts';
 import { SYSTEM_NAME } from './report.ts';
 
 // A configuration document: the Hub settings a provisioner wants
@@ -25,6 +26,7 @@ const ConditionsSchema = LimitTablesSchema.extend({
 const PartSchema = z.strictObject({
   conditions: ConditionsSchema.optional(),
   delivery: DeliveryDocumentSchema.optional(),
+  prices: PricesDocumentSchema.optional(),
 });
 
 // The key of every value below `value`, such as `conditions.disk.alert`.
@@ -34,6 +36,14 @@ const keysIn = (part: object = {}, path: readonly string[] = []): string[] =>
       ? keysIn(value, [...path, key])
       : [[...path, key].join('.')],
   );
+
+// The settings a part names, each by its key. A price override is one setting, by
+// what identifies it and not by its place in the list.
+const settingsIn = ({ prices, ...part }: z.infer<typeof PartSchema> = {}): string[] => [
+  ...keysIn(part),
+  ...(prices?.source === undefined ? [] : ['prices.source']),
+  ...(prices?.overrides ?? []).map((entry) => `prices.${overrideField(entry)}`),
+];
 
 export const ConfigurationDocumentSchema = z
   .strictObject({
@@ -53,8 +63,8 @@ export const ConfigurationDocumentSchema = z
           'Give an initial part, a managed part, or both. An empty managed part locks nothing.',
       });
     }
-    const locked = new Set(keysIn(managed));
-    for (const key of keysIn(initial).filter((each) => locked.has(each))) {
+    const locked = new Set(settingsIn(managed));
+    for (const key of settingsIn(initial).filter((each) => locked.has(each))) {
       context.addIssue({
         code: 'custom',
         message: `Give ${key} in one part, not both.`,

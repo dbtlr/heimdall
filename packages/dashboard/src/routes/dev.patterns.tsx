@@ -6,6 +6,7 @@ import type {
   ButtonLooksExample,
   ConfirmationExample,
   ExclusiveChoiceExample,
+  ExplainedChoiceExample,
   FilterPatternsExample,
   ListInspectorExample,
   OperatorExample,
@@ -64,6 +65,7 @@ type Examples = {
   ButtonLooksExample: typeof ButtonLooksExample;
   ConfirmationExample: typeof ConfirmationExample;
   ExclusiveChoiceExample: typeof ExclusiveChoiceExample;
+  ExplainedChoiceExample: typeof ExplainedChoiceExample;
   FilterPatternsExample: typeof FilterPatternsExample;
   ListInspectorExample: typeof ListInspectorExample;
   OperatorExample: typeof OperatorExample;
@@ -81,6 +83,7 @@ type Examples = {
 
 function Gallery({
   ExclusiveChoiceExample: Choice,
+  ExplainedChoiceExample: Explained,
   FilterPatternsExample: Filters,
   StatusLabelExample: Statuses,
   TopBarPanelExample: Panel,
@@ -102,6 +105,7 @@ function Gallery({
     <>
       <Section title="Exclusive choice">
         <Choice />
+        <Explained />
       </Section>
       <Section title="View links">
         <Views range={range} />

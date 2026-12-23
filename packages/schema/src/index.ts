@@ -39,6 +39,57 @@ export type {
   DeliverySecret,
   SecretState,
 } from './delivery-settings.ts';
+export {
+  ChangePricesInputSchema,
+  dayText,
+  DatedPriceSchema,
+  inUseAt,
+  isDay,
+  LITELLM_PRICE_LIST,
+  overrideField,
+  overrideProblems,
+  overrideReach,
+  OverrideValueSchema,
+  PRICE_KINDS,
+  PRICE_ORIGINS,
+  PriceEntrySchema,
+  PricesDocumentSchema,
+  readOverrideField,
+  readPriceSource,
+  RESERVED_MODEL,
+  shownPriceSource,
+  SOURCE_RULE,
+  tiersOf,
+  UNATTRIBUTED_MODEL,
+} from './prices.ts';
+export type {
+  ChangePricesInput,
+  DatedPrice,
+  OverrideIdentity,
+  OverrideValue,
+  PriceEntry,
+  PriceKind,
+  PriceOrigin,
+  PriceOverrideInput,
+  PricesDocument,
+} from './prices.ts';
+export {
+  PRICES_MAX_HISTORY,
+  PRICES_MAX_MODELS,
+  PRICES_MAX_OVERRIDES,
+  PricesQuerySchema,
+  PricesReadSchema,
+  StoredOverrideSchema,
+  StoredPriceSourceSchema,
+} from './prices-read.ts';
+export type {
+  PricedModel,
+  PricesQuery,
+  PricesRead,
+  Recalculation,
+  StoredOverride,
+  StoredPriceSource,
+} from './prices-read.ts';
 export { limitGapProblems } from './limit-rules.ts';
 export type { LimitKind } from './limit-rules.ts';
 export { DURATION_HELP, MAX_DURATION_MS, parseDuration } from './duration.ts';
@@ -360,6 +411,8 @@ export {
   OperatorSilenceSchema,
   PairingCodeIssuedSchema,
   PairingCodeWithdrawnSchema,
+  PricesChangedSchema,
+  PricesReleasedSchema,
   readDisplayName,
   SetSilenceInputSchema,
   SettingReleasedSchema,
@@ -389,6 +442,7 @@ export type {
   OperatorSelf,
   OperatorSilence,
   PairingCodeIssued,
+  PricesChanged,
   ReleaseSettingInput,
   SettingReleased,
   SilenceSetter,

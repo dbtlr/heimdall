@@ -269,8 +269,11 @@ test('another person’s change is named with when and from what, and is then bu
   const p = await open(deliveryOf(), { answer: () => stored(5) });
   await press(p.user, 'Change channel');
   await fill(p.user, field('dashboard'), 'https://mine.example');
+  const notice = inspector().querySelector('p[role="status"]')!;
+  expect(notice.textContent).toBe('');
   await p.read(changedBy(PHONE, ['dashboard'], { dashboard: 'https://theirs.example' }));
-  expect(words(inspector())).toMatch(
+  expect(notice.isConnected).toBe(true);
+  expect(words(notice)).toMatch(
     /Phone changed the dashboard address from https:\/\/heimdall\.example at \d\d:\d\d, after you began\. Your draft is kept\./u,
   );
   expect(under('dashboard')).toContain('active: https://theirs.example');
@@ -357,6 +360,71 @@ test('a managed channel shows its manager on each value without a field, leaves 
   expect(words(inspector())).toContain('The delivery channel is no longer managed by provisioner.');
   expect(words(inspector())).not.toContain('Send a test');
   expect(shownTests()).toBe(1);
+});
+
+const CHANNEL = ['channel.server', 'channel.topic', 'channel.token'];
+const lockedIn = (read: DeliveryRead, fields: readonly string[]): DeliveryRead => ({
+  ...read,
+  stored: read.stored.map((each) =>
+    fields.includes(each.field) ? Object.assign(each, { manager: 'provisioner' }) : each,
+  ),
+});
+
+test('while a change or a lock is pending, the channel in use is credited to nobody, and the dashboard address keeps its setter', async () => {
+  const pending = at(4, { activeVersion: 3, state: 'pending' });
+  const theirs = changedBy(PHONE, ['channel.server', 'channel.topic', 'channel.token'], {
+    server: 'https://other.example',
+  });
+  const p = await open({ ...theirs, server: 'https://ntfy.example', ...pending });
+  const says = () => {
+    for (const part of [card(), inspector()]) {
+      expect(words(part)).toContain('Source: Channel stored');
+      expect(words(part)).toContain('Dashboard address set by Office desktop');
+      expect(words(part)).not.toContain('by Phone');
+    }
+  };
+  says();
+  await p.read(lockedIn({ ...deliveryOf(), ...pending }, CHANNEL));
+  says();
+  expect(words(card())).not.toContain('Managed by');
+});
+
+test('a draft that a manager locks whole can be taken out of the closed editor', async () => {
+  const p = await open();
+  await press(p.user, 'Change channel');
+  await fill(p.user, field('dashboard'), 'https://mine.example');
+  const next = deliveryOf({}, at(4));
+  await p.read(lockedIn(next, [...CHANNEL, 'dashboard']));
+  expect(words(inspector())).toContain(
+    'Your draft of the dashboard address https://mine.example cannot apply',
+  );
+  await press(p.user, 'Take it out');
+  expect(words()).not.toContain('not applied');
+  expect(document.activeElement?.textContent).toBe('ntfy channel');
+});
+
+test('a drafted token under a lock of the channel is promised nowhere, and taken out by itself', async () => {
+  const p = await open(deliveryOf(), { answer: () => stored(5) });
+  await press(p.user, 'Change channel');
+  await fill(p.user, field('channel.token'), TOKEN);
+  await fill(p.user, field('dashboard'), 'https://mine.example');
+  const next = deliveryOf({}, at(4));
+  await p.read(lockedIn(next, CHANNEL));
+  expect(words(inspector())).toContain('Signs in withthe token that is set');
+  expect(words(inspector())).toContain('Your draft of the access token cannot apply');
+  expect(isHeld('Apply delivery changes')).toBe(true);
+  await press(p.user, 'Take it out');
+  await press(p.user, 'Change dashboard address');
+  expect(p.asked[0]?.body).toEqual({ dashboard: 'https://mine.example', version: 4 });
+});
+
+test('removing and keeping the token pass focus to each other', async () => {
+  const p = await open();
+  await press(p.user, 'Change channel');
+  await press(p.user, 'Remove the token');
+  expect(document.activeElement === control('Keep the token')).toBe(true);
+  await press(p.user, 'Keep the token');
+  expect(document.activeElement === control('Remove the token')).toBe(true);
 });
 
 test('a channel with a local file, a secret the System cannot read, and a pending change each say so', async () => {

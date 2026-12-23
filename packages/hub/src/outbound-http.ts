@@ -1,6 +1,6 @@
-// The Hub's own requests to other servers: the upstream checks and
-// the price fetch. Both follow redirects by hand, so each can
-// refuse an address before it is contacted, and both cap how much of an
+// The Hub's own requests to other servers: the upstream checks, the price
+// fetch, and the sends to ntfy. The first two follow redirects by hand, so each
+// can refuse an address before it is contacted, and both cap how much of an
 // answer they read.
 
 export type Fetch = (url: URL, init: RequestInit) => Promise<Response>;
@@ -11,6 +11,10 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 // Whether `url` carries a user name or password, which `fetch` would send as
 // credentials.
 export const hasCredentials = (url: URL) => url.username !== '' || url.password !== '';
+
+// Bun quotes the whole address in some errors, and an address can hold a
+// credential.
+export const withoutAddress = (message: string) => message.replaceAll(/ fetching "[^"]*"/gu, '');
 
 // The body read as text, or `over` when it ran past the cap.
 export type CappedBody = { kind: 'over' } | { kind: 'read'; text: string };

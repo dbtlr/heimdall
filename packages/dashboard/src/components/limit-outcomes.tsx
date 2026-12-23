@@ -15,7 +15,7 @@ import { listNames } from '../lib/phrase.ts';
 import type { Drafting } from '../lib/use-limit-draft.ts';
 import { DateTime } from './date-time.tsx';
 import type { Outcome } from './patterns/outcome-line.tsx';
-import { pendingOutcome, refusedOutcome } from './patterns/setting-outcome.tsx';
+import { DraftNotice, pendingOutcome, refusedOutcome } from './patterns/setting-outcome.tsx';
 
 // What an inspector of Condition limits says of a change: refused, overtaken or
 // waiting for the Hub.
@@ -124,27 +124,23 @@ export const refusedLimits = (drafting: Drafting, now: number): Outcome | undefi
 // else changed under the draft.
 export function RefusalText({ drafting }: { drafting: Drafting }) {
   const { changes, kind, next, task, view } = drafting;
-  const texts: string[] = [];
+  let refused: string | undefined;
   if (task.refusal?.kind === 'invalid') {
-    texts.push(refusalExplanation(kind.key, task.refusal.problems, { config: next, view }));
+    refused = refusalExplanation(kind.key, task.refusal.problems, { config: next, view });
   } else if (task.refusal?.kind === 'locked') {
-    texts.push(
-      'Nothing in this change took effect, and your draft is kept. Take the managed limit out of it, or release it under Managed settings.',
-    );
+    refused =
+      'Nothing in this change took effect, and your draft is kept. Take the managed limit out of it, or release it under Managed settings.';
   }
-  // Said beside any refusal: the next attempt goes out on what the page shows.
-  if (changes.length > 0) {
-    const value = changes.length === 1 ? 'value' : 'values';
-    const again = task.refusal?.kind === 'stale' ? ' again' : '';
-    texts.push(
-      `${movedText(kind, changes, view.stored)} Your draft is kept. Check it against the new ${value}, then apply it${again}.`,
-    );
-  }
-  return texts.map((text) => (
-    <p className="text-muted-foreground" key={text}>
-      {text}
-    </p>
-  ));
+  return (
+    <>
+      {refused !== undefined && <p className="text-muted-foreground">{refused}</p>}
+      {/* Said beside any refusal: the next attempt goes out on what the page shows. */}
+      <DraftNotice className="text-muted-foreground">
+        {changes.length > 0 &&
+          `${movedText(kind, changes, view.stored)} Your draft is kept. Check it against the new ${changes.length === 1 ? 'value' : 'values'}, then apply it.`}
+      </DraftNotice>
+    </>
+  );
 }
 
 // The words under each field that the last attempt was refused for, by limit.

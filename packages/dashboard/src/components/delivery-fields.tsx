@@ -1,23 +1,42 @@
-import { ENTER_AGAIN } from '@heimdall/schema';
-import type { DeliverySecret } from '@heimdall/schema';
-import { useState } from 'react';
+import { ENTER_AGAIN, SecretStateSchema } from '@heimdall/schema';
+import type { DeliveryField, DeliverySecret } from '@heimdall/schema';
+import { useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import { storedOf, typeAddress, typeSecret } from '../lib/delivery-draft.ts';
+import { storedOf, takeOut, typeAddress, typeSecret } from '../lib/delivery-draft.ts';
 import type { AddressField, DeliveryDrafting, DeliveryRead } from '../lib/delivery-draft.ts';
-import { capitalized, SECRET_NAMES } from '../lib/delivery-words.ts';
+import { capitalized, draftedText, SECRET_NAMES } from '../lib/delivery-words.ts';
+import { focusShown } from '../lib/focus-shown.ts';
+import { standingOf } from '../lib/hub-settings.ts';
 import { Literal, SecretText } from './delivery-parts.tsx';
-import { TEXT_BUTTON } from './limit-fields.tsx';
+import { LockedDraft, TEXT_BUTTON } from './limit-fields.tsx';
+import { useInspectorHeading } from './patterns/list-inspector.tsx';
 import { SourceLabel } from './patterns/source-label.tsx';
 import { TextField } from './patterns/text-field.tsx';
 
-// A value that is read here and changed elsewhere, where its field would be.
+// What a manager's lock left of a draft of `field`, with the way out of it.
+export function LockedFieldDraft({
+  drafting: { locked, task },
+  field,
+}: {
+  drafting: DeliveryDrafting;
+  field: DeliveryField;
+}) {
+  return locked.includes(field) ? (
+    <LockedDraft onTakeOut={() => takeOut(field)}>{draftedText(field, task.draft)}</LockedDraft>
+  ) : null;
+}
+
+// A value that is read here and changed elsewhere, where its field would be. `after`
+// stands under it.
 function Fixed({
+  after,
   children,
   label,
   manager,
   why,
 }: {
+  after?: ReactNode;
   children: ReactNode;
   label: string;
   manager?: string | null | undefined;
@@ -31,12 +50,13 @@ function Fixed({
         {manager != null && <SourceLabel manager={manager} source="set" />}
       </p>
       {why !== undefined && <p className="pt-1 text-xs text-muted-foreground">{why}</p>}
+      {after}
     </div>
   );
 }
 
 function Address({
-  drafting: { drafted, isSetup, task },
+  drafting,
   error,
   field,
   hint,
@@ -55,19 +75,23 @@ function Address({
   // Why the address cannot be changed here, whoever manages it.
   why?: string | undefined;
 }) {
+  const { drafted, isSetup, task } = drafting;
   const stored = storedOf(read, field);
   const value = typeof stored?.value === 'string' ? stored.value : '';
   const manager = stored?.manager;
   if (manager != null || why !== undefined) {
     return (
-      <Fixed label={label} manager={manager} {...(why !== undefined && { why })}>
+      <Fixed
+        after={<LockedFieldDraft drafting={drafting} field={field} />}
+        label={label}
+        manager={manager}
+        {...(why !== undefined && { why })}
+      >
         <Literal>{value}</Literal>
       </Fixed>
     );
   }
   const isDraft = drafted.includes(field);
-  // What is stored is not in use until the Hub takes it up.
-  const standing = read.version.state === 'pending' ? 'stored' : 'active';
   return (
     <TextField
       autoCapitalize="none"
@@ -75,7 +99,9 @@ function Address({
       autoCorrect="off"
       data-delivery={field}
       error={error}
-      fact={isDraft && !isSetup && value !== '' ? `${standing}: ${value}` : undefined}
+      fact={
+        isDraft && !isSetup && value !== '' ? `${standingOf(read.version)}: ${value}` : undefined
+      }
       hint={hint}
       inputMode="url"
       isDraft={isDraft}
@@ -130,7 +156,7 @@ const secretHint = (
 };
 
 function Secret({
-  drafting: { isSetup, outdated, task, toEnter },
+  drafting,
   error,
   read,
   secret,
@@ -140,16 +166,24 @@ function Secret({
   read: DeliveryRead;
   secret: DeliverySecret;
 }) {
+  const { isSetup, outdated, task, toEnter } = drafting;
   const field = `channel.${secret}` as const;
   const stored = storedOf(read, field);
   const name = SECRET_NAMES[secret];
   // Whether the draft held one before this field was on the page. What was typed
   // is never shown again, so the field is empty and the page says that it has it.
   const [isKept, setKept] = useState(task.draft?.secrets[secret] !== undefined);
+  const heading = useInspectorHeading();
+  // Removing and keeping stand in one place, so focus passes from one to the other.
+  const removal = useRef<HTMLButtonElement>(null);
   if (stored?.manager != null) {
     return (
-      <Fixed label={capitalized(name)} manager={stored.manager}>
-        <SecretText state={read[secret]} />
+      <Fixed
+        after={<LockedFieldDraft drafting={drafting} field={field} />}
+        label={capitalized(name)}
+        manager={stored.manager}
+      >
+        <SecretText state={SecretStateSchema.safeParse(stored.value).data ?? null} />
       </Fixed>
     );
   }
@@ -174,7 +208,11 @@ function Secret({
         </b>
         <button
           className={TEXT_BUTTON}
-          onClick={() => typeSecret(read, secret, undefined)}
+          onClick={() => {
+            typeSecret(read, secret, undefined);
+            focusShown(removal, heading);
+          }}
+          ref={removal}
           type="button"
         >
           Keep the token
@@ -222,7 +260,11 @@ function Secret({
       {secret === 'token' && isSet && (
         <button
           className={`${TEXT_BUTTON} -ml-2`}
-          onClick={() => typeSecret(read, 'token', null)}
+          onClick={() => {
+            typeSecret(read, 'token', null);
+            focusShown(removal, heading);
+          }}
+          ref={removal}
           type="button"
         >
           Remove the token

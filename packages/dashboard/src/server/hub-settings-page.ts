@@ -1,8 +1,9 @@
 import { StoredLimitSchema } from '@heimdall/schema';
-import type { HubSettingsRead, StoredLimit } from '@heimdall/schema';
+import type { HubSettingsRead, PricesRead, StoredLimit } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
 import { readHubSettings } from './hub-settings.ts';
+import { readPrices } from './prices.ts';
 
 // A limit somebody cleared: who and when. The settings answer leaves it out, since
 // a cleared limit holds nothing.
@@ -13,6 +14,8 @@ export type ClearedLimit = Pick<StoredLimit, 'field' | 'setAt' | 'setBy'> & {
 export type HubSettingsPage = {
   cleared: ClearedLimit[];
   paired: string[];
+  // Every model that Sessions used, with each price it has.
+  prices: PricesRead;
   // Every System that sets limits of its own is in it, past the cap of an agent's
   // answer: a draft of the fleet default is judged against each. `system` only
   // narrows what the page shows.
@@ -57,10 +60,11 @@ const readCleared = async (sql: SQL): Promise<ClearedLimit[]> => {
 };
 
 // What the Hub settings page shows at `now`. Undefined when `system` names one
-// that is neither paired nor given limits of its own.
+// that is neither paired nor given limits of its own. `model` is one to read the
+// prices of although no Session used it.
 export const readHubSettingsPage = async (
   sql: SQL,
-  { now, system }: { now: number; system: string | undefined },
+  { model, now, system }: { model?: string | undefined; now: number; system: string | undefined },
 ): Promise<HubSettingsPage | undefined> => {
   const read = await readHubSettings(sql, {
     maxSystems: Number.POSITIVE_INFINITY,
@@ -79,6 +83,11 @@ export const readHubSettingsPage = async (
     : {
         cleared: await readCleared(sql),
         paired,
+        prices: await readPrices(sql, {
+          isWhole: true,
+          now,
+          query: model === undefined ? {} : { model },
+        }),
         read: { ...read, system: system ?? null },
         systems,
       };

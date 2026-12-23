@@ -7,6 +7,7 @@ import { CHANNEL } from '../lib/delivery-draft.ts';
 import { sectionMarks, SETTINGS_SECTIONS, settingsSectionLabel } from '../lib/hub-settings.ts';
 import type { SettingsSection } from '../lib/hub-settings.ts';
 import { limitKindOf } from '../lib/limit-kinds.ts';
+import { priceItemOf } from '../lib/price-items.ts';
 import { sizeText } from '../lib/size.ts';
 import { formatClock, formatDate, formatSpan, formatSpanShort } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
@@ -16,6 +17,7 @@ import { DeliverySection } from './delivery-section.tsx';
 import { LimitsSection } from './limits-section.tsx';
 import { SourceLabel } from './patterns/source-label.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
+import { PricesSection } from './prices-section.tsx';
 
 const NUMBER = new Intl.NumberFormat('en-US');
 const count = (n: number, one: string, many = `${one}s`) =>
@@ -82,52 +84,6 @@ function SettingsCard({
       </header>
       {children}
     </section>
-  );
-}
-
-function PricesCard({ read }: { read: HubSettingsRead }) {
-  const { lastFetchAt, models, overrides, pass, source } = read.prices;
-  const now = Date.parse(read.now);
-  const off = source.value?.kind === 'off';
-  let status: ReactNode = <StatusLabel mark="unknown">Unknown</StatusLabel>;
-  if (off) {
-    status = <span className="text-muted-foreground">Fetching off</span>;
-  } else if (pass === 'ok') {
-    status = <StatusLabel mark="up">Current</StatusLabel>;
-  } else if (pass === 'warning') {
-    status = <StatusLabel mark="warning">Needs a look</StatusLabel>;
-  }
-  let sourceText: ReactNode = <Unknown />;
-  if (source.value?.kind === 'off') {
-    sourceText = 'Off, no list fetched';
-  } else if (source.value?.kind === 'list') {
-    sourceText = <Literal>{source.value.url}</Literal>;
-  }
-  let overridesText: ReactNode = <Unknown />;
-  if (overrides.source !== 'unknown') {
-    overridesText = overrides.models === null ? 'None' : count(overrides.models, 'model');
-  }
-  const fetched = ms(lastFetchAt);
-  let lastFetch: ReactNode = off ? 'Never, fetching is off' : 'None yet';
-  if (fetched !== undefined) {
-    lastFetch = <DateTime at={fetched} format="when" now={now} />;
-  }
-  return (
-    <SettingsCard aside={status} section="prices">
-      <Facts>
-        <Fact label="Price source" source={source.source}>
-          {sourceText}
-        </Fact>
-        <Fact label="Overrides" source={overrides.source}>
-          {overridesText}
-        </Fact>
-        <Fact label="Last fetch">{lastFetch}</Fact>
-        <Fact label="Price table">
-          {count(models.total, 'model')}, {NUMBER.format(models.configured)} configured,{' '}
-          {NUMBER.format(models.fetched)} fetched
-        </Fact>
-      </Facts>
-    </SettingsCard>
   );
 }
 
@@ -331,7 +287,7 @@ function Section({
       return <LimitsSection item={item} page={page} />;
     }
     case 'prices': {
-      return <PricesCard read={read} />;
+      return <PricesSection item={item} page={page} />;
     }
     case 'retention': {
       return <RetentionCard read={read} />;
@@ -405,11 +361,19 @@ export function SettingsLede({
       <>How the running Hub, {version}, delivers alerts. A change here applies without a restart.</>
     );
   }
+  if (section === 'prices' && read.prices.version.storedVersion !== null) {
+    return (
+      <>
+        What the running Hub, {version}, prices requests by. A change here applies without a
+        restart.
+      </>
+    );
+  }
   return (
     <>
       What Hub {version} applied when it started <StartedOn at={started} />.
       {section === undefined &&
-        ' Values come from hub.toml, startup flags, the environment, or built-in defaults. The Hub stores its Condition limits and delivery settings, which can change while it runs.'}
+        ' Values come from hub.toml, startup flags, the environment, or built-in defaults. The Hub stores its Condition limits, delivery settings and prices, which can change while it runs.'}
     </>
   );
 }
@@ -419,6 +383,7 @@ const marksOf = (read: HubSettingsRead) =>
     delivery: read.delivery,
     limits: read.conditionLimits.version,
     passes: read.passes,
+    prices: read.prices.version,
     pricesPass: read.prices.pass,
   });
 
@@ -522,7 +487,8 @@ export function HubSettingsContent({
   // The inspector has the page's title and its way back below 1024 px.
   const isItem =
     (section === 'limits' && limitKindOf(item) !== undefined) ||
-    (section === 'delivery' && item === CHANNEL);
+    (section === 'delivery' && item === CHANNEL) ||
+    (section === 'prices' && priceItemOf(item) !== undefined);
   return (
     <>
       <div className={cn('lg:hidden', isItem && 'sr-only')}>
