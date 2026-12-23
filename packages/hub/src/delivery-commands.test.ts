@@ -242,6 +242,31 @@ test('settings apply manages the channel, delivery set names the manager, and se
   }
 });
 
+test.each([
+  ['serve', TOPIC],
+  ['settings show', `%${TOPIC.charCodeAt(0).toString(16)}${TOPIC.slice(1)}`],
+])(
+  'an import by %s leaves the topic out of the dashboard address, and says so',
+  async (command, written) => {
+    using ntfy = stubNtfy();
+    const lines = deliverySection(ntfy.server).filter((line) => !line.startsWith('dashboard'));
+    await using hub = await account([...lines, `dashboard = "https://ntfy.example/${written}"`]);
+
+    const { stderr, stdout } = await hub.run(command.split(' '), { whileServing: async () => {} });
+
+    expect(`${stdout}${stderr}`).toContain('The dashboard address held the topic');
+    const stored = await hub.db.sql`SELECT value FROM hub_settings WHERE field = 'dashboard'`;
+    expect(stored).toEqual([{ value: 'https://ntfy.example/' }]);
+    // The section is still the one that was imported.
+    const again = await hub.run(['serve'], { whileServing: async () => {} });
+    expect(again.stderr).not.toContain('has no effect');
+    await hub.run(['settings', 'export']);
+    const said = hub.said.join('\n');
+    expect(said).not.toContain(TOPIC);
+    expect(said).not.toContain(written);
+  },
+);
+
 test('a changed [delivery] section has no effect, and serve warns without its values', async () => {
   using ntfy = stubNtfy();
   using elsewhere = stubNtfy();

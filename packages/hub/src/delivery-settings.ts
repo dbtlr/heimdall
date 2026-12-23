@@ -170,6 +170,26 @@ const decoded = (text: string) => {
 const basicOf = ({ password, username }: URL) =>
   `Basic ${Buffer.from(`${decoded(username)}:${decoded(password)}`).toString('base64')}`;
 
+// Whether a topic was put in an address too, where it would show.
+const holdsTopic = (address: string, topic: string) =>
+  URL.canParse(address) && decoded(new URL(address).pathname).split('/').includes(topic);
+
+// The path of an address without a part that is the topic, however it is written.
+const pathWithout = (topic: string, { pathname }: URL) =>
+  pathname
+    .split('/')
+    .filter((part) => decoded(part) !== topic)
+    .join('/');
+
+// What to say when an import of `section` left the topic out of the dashboard
+// address, or undefined. It names neither the topic nor the address.
+export const importNotice = (section: unknown): string | undefined => {
+  const parsed = parseDeliverySection(section);
+  return parsed === undefined || !holdsTopic(parsed.dashboard.href, parsed.topic)
+    ? undefined
+    : 'The dashboard address held the topic, which every reader of the settings would see, so it was imported without the topic. Check that the address still opens the dashboard.';
+};
+
 // What `[delivery]` sets. A server's address can hold a user name and password,
 // which ntfy takes. An address is shown and stored as it is, so they move into the
 // token's place, where they are sealed.
@@ -186,14 +206,12 @@ const startup = (section: unknown): SettingEdit[] => {
     hash: '',
     password: '',
     // ntfy takes a message at its root, and the topic is no part of what is shown.
-    pathname: url.pathname
-      .split('/')
-      .filter((part) => part !== topic)
-      .join('/'),
+    pathname: pathWithout(topic, url),
     username: '',
   });
   const links = new URL(dashboard);
-  Object.assign(links, { hash: '', search: '' });
+  // Every reader sees this address, so a topic pasted into it is left out.
+  Object.assign(links, { hash: '', pathname: pathWithout(topic, dashboard), search: '' });
   return [
     edit(SERVER, server.href),
     edit(fieldOf('topic'), new EnteredSecret(topic)),
@@ -257,9 +275,6 @@ const localProblem = (secret: DeliverySecret, server: string, local: LocalSecret
     : `The local file for the ${name} is for another ntfy server. Startup configuration names that server under [delivery_secrets].`;
 };
 
-// Whether a topic was put in an address too, where it would show.
-const holdsTopic = (address: string, topic: string) =>
-  URL.canParse(address) && decoded(new URL(address).pathname).split('/').includes(topic);
 const withoutTopic = (field: string) => problem(field, 'Give this address without the topic.');
 
 const typedProblems = (edits: readonly SettingEdit[]): LimitProblem[] =>
