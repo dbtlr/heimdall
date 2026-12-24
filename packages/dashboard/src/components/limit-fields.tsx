@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import type { KeyboardEvent, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 import { focusShown } from '../lib/focus-shown.ts';
 import {
@@ -15,13 +15,14 @@ import type { GapProblem, LimitChange, LimitConfig, Scope } from '../lib/limit-c
 import { limitText, UNIT_SUFFIX } from '../lib/limit-kinds.ts';
 import type { LimitFieldSpec, LimitKindSpec } from '../lib/limit-kinds.ts';
 import { typeLimits } from '../lib/limit-task.ts';
-import { capitalized, conflictText, resetText, setterName } from '../lib/limit-words.ts';
+import { capitalized, conflictText, reachText, resetText, setterName } from '../lib/limit-words.ts';
 import type { Drafting } from '../lib/use-limit-draft.ts';
 import { cn } from '../lib/utils.ts';
 import { ConditionGlyph } from './condition-glyph.tsx';
-import { useInspectorHeading } from './patterns/list-inspector.tsx';
+import { useAround } from './patterns/list-inspector.tsx';
 import { SourceLabel } from './patterns/source-label.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
+import { TaskButtons, TaskDialog } from './patterns/task-dialog.tsx';
 import { TextField } from './patterns/text-field.tsx';
 import { BUTTON_LOOKS } from './ui/button-look.ts';
 
@@ -32,18 +33,18 @@ type Marks = ReadonlyMap<string, string>;
 const originFact = ({ view }: Drafting, field: string): string => {
   const stored = view.storedOf.get(limitKey(null, field));
   if (stored === undefined) {
-    return 'Built-in';
+    return 'built-in';
   }
   const who = setterName(stored.setBy);
   switch (stored.origin) {
     case 'imported': {
-      return 'Imported';
+      return 'imported';
     }
     case 'initial': {
       return who === undefined ? 'initial value' : `initial value from ${who}`;
     }
     default: {
-      return who === undefined ? 'Set' : `Set by ${who}`;
+      return who === undefined ? 'set' : `set by ${who}`;
     }
   }
 };
@@ -82,21 +83,21 @@ function FieldFact({
   const [first] = fields;
   let fact: string | undefined;
   if (isDrafted && isOwn) {
-    fact = `active: ${active}`;
+    fact = `Active ${active}`;
     if (system === null && !isLadder && first !== undefined) {
       fact += `, ${originFact(drafting, first.field)}`;
     }
   } else if (system === null) {
     if (isDrafted) {
-      fact = `Would be the built-in ${text(next)} · active ${active}`;
+      fact = `Would be the built-in ${text(next)}, active ${active}`;
     } else if (!isLadder && first !== undefined) {
       fact = capitalized(originFact(drafting, first.field));
     }
   } else if (isOwn) {
-    fact = 'its own';
+    fact = 'Its own';
   } else {
     const would = text(next);
-    fact = would === active ? 'inherited' : `Would inherit ${would} · active ${active}`;
+    fact = would === active ? 'Inherited' : `Would inherit ${would}, active ${active}`;
   }
   const moved = changes.find(
     (change) => change.system === system && fields.some(({ field }) => field === change.field),
@@ -115,7 +116,7 @@ function FieldFact({
 
 // A draft of a setting from before a manager locked it, or somebody removed it: it
 // cannot apply, and has no field to take it back in. `children` say what it would
-// store. It leaves with its draft, so the inspector's heading takes the focus.
+// store. It leaves with its draft, so what stands around it takes the focus.
 export const LockedDraft = ({
   children,
   onTakeOut,
@@ -123,7 +124,7 @@ export const LockedDraft = ({
   children: ReactNode;
   onTakeOut: () => void;
 }) => {
-  const heading = useInspectorHeading();
+  const around = useAround();
   return (
     <p className="pt-1 text-xs">
       <StatusLabel mark="warning">Your draft of {children} cannot apply</StatusLabel>
@@ -131,7 +132,7 @@ export const LockedDraft = ({
         className={TEXT_BUTTON}
         onClick={() => {
           onTakeOut();
-          focusShown(heading);
+          focusShown(around);
         }}
         type="button"
       >
@@ -259,6 +260,9 @@ function LimitField({
         {spec.label}
         <Whose system={system} />
       </span>
+      {spec.unit === 'points' || spec.field === 'clock.hysteresis' ? (
+        <span aria-hidden="true" className="h-2 w-[18px] border-2 border-t-0 border-plot" />
+      ) : null}
     </span>
   );
   return manager === null ? (
@@ -364,42 +368,33 @@ function TimesField({
 
 // Every field of one kind for the fleet default or one System.
 function Fields({ drafting, marks, system }: { drafting: Drafting; marks: Marks; system: Scope }) {
-  const { fields, key } = drafting.kind;
+  const { fields } = drafting.kind;
   const plain = fields.filter(({ unit }) => unit !== 'minutes');
   const timed = (['note', 'warning'] as const).flatMap((level) => {
     const specs = fields.filter((spec) => spec.unit === 'minutes' && spec.level === level);
     return specs.length === 0 ? [] : [{ level, specs }];
   });
   return (
-    <div className="@container">
-      <div
-        className={cn(
-          'grid gap-x-3 gap-y-3',
-          timed.length > 0 && '@min-[34rem]:grid-cols-[minmax(0,10rem)_1fr_1fr] gap-x-5',
-          key === 'updates' && 'grid-cols-2 @min-[34rem]:grid-cols-3',
-          (key === 'disk' || key === 'clock') && 'grid-cols-2 @min-[24rem]:grid-cols-4',
-        )}
-      >
-        {plain.map((spec) => (
-          <LimitField
-            drafting={drafting}
-            marks={marks}
-            key={spec.field}
-            spec={spec}
-            system={system}
-          />
-        ))}
-        {timed.map(({ level, specs }) => (
-          <TimesField
-            drafting={drafting}
-            key={level}
-            level={level}
-            marks={marks}
-            specs={specs}
-            system={system}
-          />
-        ))}
-      </div>
+    <div className={cn('grid gap-3', timed.length === 0 && 'grid-cols-2 items-start')}>
+      {plain.map((spec) => (
+        <LimitField
+          drafting={drafting}
+          key={spec.field}
+          marks={marks}
+          spec={spec}
+          system={system}
+        />
+      ))}
+      {timed.map(({ level, specs }) => (
+        <TimesField
+          drafting={drafting}
+          key={level}
+          level={level}
+          marks={marks}
+          specs={specs}
+          system={system}
+        />
+      ))}
     </div>
   );
 }
@@ -407,42 +402,51 @@ function Fields({ drafting, marks, system }: { drafting: Drafting; marks: Marks;
 // Under a rule, but for the first: what stands above it is a paragraph.
 const SCOPE = 'space-y-3 border-t pt-4 first-of-type:border-t-0 first-of-type:pt-0';
 
+// The fleet default: how far a change to it reaches, the `scale` it is drafted on, and
+// its fields.
 export function FleetFields({
   drafting,
   marks,
-  note,
+  scale,
 }: {
   drafting: Drafting;
   marks: Marks;
-  note: string | undefined;
+  scale: ReactNode;
 }) {
+  const { edits, kind, next, view } = drafting;
   return (
     <div className={SCOPE}>
-      <h3 className="text-sm">
-        <b className="font-semibold">Fleet default</b>
-        {note !== undefined && (
-          <span className="ml-2 text-[13px] text-muted-foreground">{note}</span>
-        )}
-      </h3>
+      <div>
+        <h3 className="text-sm font-semibold">Fleet default</h3>
+        <p className="mt-0.5 text-muted-foreground">
+          {reachText(kind, { config: next, edits, paired: view.paired })}
+        </p>
+      </div>
+      {scale}
       <Fields drafting={drafting} marks={marks} system={null} />
     </div>
   );
 }
 
 // One System's own limits: an empty field inherits. Resetting is part of the
-// draft like any other edit.
+// draft like any other edit. Its `scale` stands above the fields where it is what the
+// editor is about, and otherwise under them, so one that a draft brings moves no field.
 export function SystemFields({
   drafting,
+  isMain,
   marks,
+  scale,
   system,
 }: {
   drafting: Drafting;
+  isMain: boolean;
   marks: Marks;
+  scale: ReactNode;
   system: string;
 }) {
   const { kind, next, view } = drafting;
   const name = useRef<HTMLHeadingElement>(null);
-  const heading = useInspectorHeading();
+  const around = useAround();
   const setHere = kind.fields.filter(
     ({ field }) =>
       ownValue(next, system, field) !== undefined && managerOf(view, system, field) === null,
@@ -468,7 +472,7 @@ export function SystemFields({
                 setHere.map(({ field }) => ({ field, system, text: '' })),
               );
               // The button leaves with what it reset. What that comes to stands next.
-              focusShown(name, heading);
+              focusShown(name, around);
             }}
             type="button"
           >
@@ -478,7 +482,9 @@ export function SystemFields({
         )}
       </div>
       {cleared !== undefined && <p>{cleared}</p>}
+      {isMain && scale}
       <Fields drafting={drafting} marks={marks} system={system} />
+      {!isMain && scale}
     </div>
   );
 }
@@ -519,7 +525,7 @@ export function CollapsedSystems({
                 .slice(0, 1)
                 .map((conflict) => (
                   <span className="block text-xs" key={conflict.upper.field}>
-                    <StatusLabel mark="warning">{conflictText(conflict)}</StatusLabel>
+                    <StatusLabel mark="warning">{capitalized(conflictText(conflict))}</StatusLabel>
                   </span>
                 ))}
             </span>
@@ -552,94 +558,92 @@ export function CollapsedSystems({
   );
 }
 
-// The keys that open a closed list. A choice made after one is a choice from the open
-// list.
-const opensList = ({ altKey, key }: KeyboardEvent) =>
-  altKey || key === 'Enter' || key === ' ' || key === 'F4';
-
-// Gives a System that inherits everything fields of its own. A choice from the open
-// list is taken at once. The arrow keys move through a closed list and choose on the
-// way, so those wait for Enter or the button.
+// Gives a System that inherits everything fields of its own, once a question over the
+// editor has asked which. `takesFocus` finds what takes the focus then.
 export function AddSystem({
   hasOwn,
   onOpen,
   systems,
+  takesFocus,
 }: {
   hasOwn: boolean;
   onOpen: (system: string) => void;
   systems: readonly string[];
+  takesFocus: (system: string) => HTMLElement | null;
 }) {
+  const command = useRef<HTMLButtonElement>(null);
   const [isAsking, setAsking] = useState(false);
   const [chosen, setChosen] = useState('');
-  const isMoving = useRef(false);
-  const select = useRef<HTMLSelectElement>(null);
-  if (systems.length === 0) {
-    return null;
-  }
-  const take = (system: string) => {
-    setAsking(false);
-    setChosen('');
-    onOpen(system);
-  };
+  const label = hasOwn ? 'Give another System its own limits' : 'Give a System its own limits';
+  const close = () => setAsking(false);
   return (
-    <div className={cn(!isAsking && '-ml-2')}>
-      {isAsking ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex max-w-full flex-wrap items-center gap-2">
-            Set for
-            <select
-              className="min-h-11 max-w-full rounded-md border border-dim bg-background px-2 text-base text-foreground lg:text-sm"
-              onChange={({ target }) => {
-                setChosen(target.value);
-                if (!isMoving.current) {
-                  take(target.value);
-                }
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && isMoving.current && chosen !== '') {
-                  event.preventDefault();
-                  take(chosen);
-                } else {
-                  isMoving.current = !opensList(event);
-                }
-              }}
-              onPointerDown={() => {
-                isMoving.current = false;
-              }}
-              ref={select}
-              value={chosen}
-            >
-              <option disabled value="">
-                Choose a System
-              </option>
-              {systems.map((system) => (
-                <option key={system} value={system}>
-                  {system}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            className={BUTTON_LOOKS.quiet}
-            disabled={chosen === ''}
-            onClick={() => take(chosen)}
-            type="button"
-          >
-            Open its fields
-          </button>
-        </div>
-      ) : (
+    <div className="empty:hidden">
+      {systems.length > 0 && (
         <button
-          className={TEXT_BUTTON}
+          aria-haspopup="dialog"
+          className={cn(TEXT_BUTTON, '-ml-2')}
           onClick={() => {
+            setChosen('');
             setAsking(true);
-            requestAnimationFrame(() => select.current?.focus());
           }}
+          ref={command}
           type="button"
         >
-          {hasOwn ? 'Set for another System' : 'Set for one System'}
+          {label}
         </button>
       )}
+      <TaskDialog
+        foot={
+          <TaskButtons>
+            <button className={BUTTON_LOOKS.quiet} onClick={close} type="button">
+              Cancel
+            </button>
+            <button
+              className={BUTTON_LOOKS.primary}
+              disabled={chosen === ''}
+              onClick={() => {
+                close();
+                onOpen(chosen);
+              }}
+              type="button"
+            >
+              {chosen === '' ? 'Set its limits' : `Set limits for ${chosen}`}
+            </button>
+          </TaskButtons>
+        }
+        isOpen={isAsking}
+        onClose={close}
+        returnTo={[
+          {
+            get current() {
+              return chosen === '' ? null : takesFocus(chosen);
+            },
+          },
+          command,
+        ]}
+        title={label}
+      >
+        <label className="block text-[13px]">
+          <span className="block pb-1 text-muted-foreground">System</span>
+          <select
+            className="min-h-11 w-full rounded-md border border-dim bg-background px-2 text-base text-foreground lg:text-sm"
+            onChange={({ target }) => setChosen(target.value)}
+            value={chosen}
+          >
+            <option disabled value="">
+              Choose a System
+            </option>
+            {systems.map((system) => (
+              <option key={system} value={system}>
+                {system}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="text-muted-foreground">
+          It inherits the fleet default. Nothing changes until you apply a value of its own.
+        </p>
+      </TaskDialog>
     </div>
   );
 }

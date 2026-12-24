@@ -4,11 +4,10 @@ import { limitText } from '../lib/limit-kinds.ts';
 import type { LimitKindSpec } from '../lib/limit-kinds.ts';
 import {
   capitalized,
-  lockedHeadline,
+  lockedText,
   movedText,
-  refusalExplanation,
-  refusalHeadline,
   refusalMarks,
+  refusalText,
   setterName,
 } from '../lib/limit-words.ts';
 import { listNames } from '../lib/phrase.ts';
@@ -100,10 +99,11 @@ export const refusedLimits = (drafting: Drafting, now: number): Outcome | undefi
   }
   switch (refusal.kind) {
     case 'invalid': {
-      return refusedOutcome(refusalHeadline(refusal.problems, drafting.next));
+      const { drafted, kind, next: config, view } = drafting;
+      return refusedOutcome(refusalText(kind.key, refusal.problems, { config, drafted, view }));
     }
     case 'locked': {
-      return refusedOutcome(lockedHeadline(refusal.locked));
+      return refusedOutcome(lockedText(refusal.locked));
     }
     case 'unreadable': {
       return refusedOutcome('A field holds something other than a number.');
@@ -120,28 +120,14 @@ export const refusedLimits = (drafting: Drafting, now: number): Outcome | undefi
   }
 };
 
-// Above the fields: what would work instead of what was refused, or what somebody
-// else changed under the draft.
-export function RefusalText({ drafting }: { drafting: Drafting }) {
-  const { changes, kind, next, task, view } = drafting;
-  let refused: string | undefined;
-  if (task.refusal?.kind === 'invalid') {
-    refused = refusalExplanation(kind.key, task.refusal.problems, { config: next, view });
-  } else if (task.refusal?.kind === 'locked') {
-    refused =
-      'Nothing in this change took effect, and your draft is kept. Take the managed limit out of it, or release it under Managed settings.';
-  }
-  return (
-    <>
-      {refused !== undefined && <p className="text-muted-foreground">{refused}</p>}
-      {/* Said beside any refusal: the next attempt goes out on what the page shows. */}
-      <DraftNotice className="text-muted-foreground">
-        {changes.length > 0 &&
-          `${movedText(kind, changes, view.stored)} Your draft is kept. Check it against the new ${changes.length === 1 ? 'value' : 'values'}, then apply it.`}
-      </DraftNotice>
-    </>
-  );
-}
+// Above the fields: what somebody else changed under the draft. It is said beside any
+// refusal, since the next attempt goes out on what the page shows.
+export const MovedLimits = ({ drafting: { changes, kind, view } }: { drafting: Drafting }) => (
+  <DraftNotice className="text-muted-foreground">
+    {changes.length > 0 &&
+      `${movedText(kind, changes, view.stored)} Your draft is kept. Check it against the new ${changes.length === 1 ? 'value' : 'values'}, then apply it.`}
+  </DraftNotice>
+);
 
 // The words under each field that the last attempt was refused for, by limit.
 export const refusedFields = (

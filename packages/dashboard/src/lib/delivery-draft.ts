@@ -18,14 +18,19 @@ import type {
 } from '@heimdall/schema';
 
 import { useOperator } from '../components/operator.tsx';
+import { notApplied } from '../components/patterns/source-label.tsx';
+import { controlState } from './operator.ts';
 import { taskStore } from './setting-drafts.ts';
 import type { SettingRefusal } from './setting-refusal.ts';
+import { useHeld } from './use-held.ts';
 
 // What this browser has started on the delivery settings, and what that comes to
 // against the page as last read. A typed secret is only ever here, in memory: it
 // goes to the Hub, and to no address, storage, log, or markup.
 
 export type DeliveryRead = HubSettingsRead['delivery'];
+
+export const CHANGE_DELIVERY = 'change_delivery_settings';
 
 const ADDRESSES = ['channel.server', 'dashboard'] as const;
 export type AddressField = (typeof ADDRESSES)[number];
@@ -46,9 +51,6 @@ export type DeliveryTask = {
   draft?: DeliveryDraft | undefined;
   isEditing: boolean;
   isPending: boolean;
-  // The last change this browser made here, as the store's `version`.
-  // `isRelease` marks one that changed who may edit, and nothing that is sent.
-  made?: { isRelease?: boolean; text: string; version: number } | undefined;
   refusal?: SettingRefusal<DeliveryDraft | undefined> | undefined;
   // How often each secret was sent or taken out, which empties its field.
   rounds: Readonly<Record<DeliverySecret, number>>;
@@ -137,7 +139,6 @@ const isEmpty = ({ secrets, typed }: DeliveryDraft) =>
 const keep = (draft: DeliveryDraft) =>
   updateDelivery({
     draft: isEmpty(draft) ? undefined : draft,
-    made: undefined,
     refusal: undefined,
   });
 
@@ -301,6 +302,19 @@ export const useDeliveryDraft = (read: DeliveryRead): DeliveryDrafting => {
   return draftingOf(read, task, access.kind === 'approved' ? access.device.id : undefined);
 };
 
+// What the page says of a draft of the channel that this browser can apply, or undefined.
+// While the editor is open it says what it did before.
+export const useChannelDraft = (read: DeliveryRead): string | undefined => {
+  const { access } = useOperator();
+  const { drafted, isSetup, outdated, task } = useDeliveryDraft(read);
+  const count = drafted.length + outdated.length;
+  let words: string | undefined;
+  if (count > 0 && controlState(access, CHANGE_DELIVERY) !== 'hidden') {
+    words = isSetup ? 'Not applied' : notApplied(count);
+  }
+  return useHeld(words, task.isEditing);
+};
+
 // Whether the page shows the draft whose answer was lost as stored. A secret shows
 // only that one was set, which another tab of this browser can have done, so a draft
 // that holds one is never found.
@@ -318,17 +332,3 @@ export const isFound = (read: DeliveryRead, { refusal }: DeliveryTask): boolean 
 
 export const secretsIn = (draft: DeliveryDraft | undefined): DeliverySecret[] =>
   DELIVERY_SECRETS.filter((secret) => draft?.secrets[secret] !== undefined);
-
-// Whether the test of the channel is beside the outcome of the change just made, and
-// so not on the card. Asked in both places, so that one of them always has it.
-export const isTestBesideOutcome = (
-  read: DeliveryRead,
-  { isEditing, made, refusal }: DeliveryTask,
-): boolean =>
-  made !== undefined &&
-  made.isRelease !== true &&
-  made.version === read.version.activeVersion &&
-  read.version.state !== 'pending' &&
-  read.state === 'current' &&
-  refusal === undefined &&
-  !isEditing;

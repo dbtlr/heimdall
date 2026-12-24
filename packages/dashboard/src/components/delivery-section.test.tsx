@@ -1,16 +1,22 @@
 import { afterEach, expect, test } from 'bun:test';
 
-import { useLocation } from '@tanstack/react-router';
-import userEvent from '@testing-library/user-event';
-import { useSyncExternalStore } from 'react';
-
 import type { DeliveryRead } from '../lib/delivery-draft.ts';
 import { deliveryTasks } from '../lib/delivery-draft.ts';
 import { deliveryOf, deliveryPage, notSetUp, NOW } from '../lib/delivery-testing.ts';
 import { DESK, PHONE } from '../lib/limit-testing.ts';
 import { HubSettingsContent } from './hub-settings.tsx';
-import { approvedAs, control, fill, reader, record, refusal, showRouted } from './routed-dom.tsx';
+import { approvedAs, control, fill, reader, record, refusal } from './routed-dom.tsx';
 import type { Answer } from './routed-dom.tsx';
+import {
+  dialog,
+  dialogs,
+  inspector,
+  isHeld,
+  notices,
+  openSettings,
+  press,
+  words,
+} from './settings-dom.tsx';
 import { settle, useDocument } from './ui/test-dom.ts';
 
 useDocument();
@@ -20,57 +26,26 @@ const approved = approvedAs('Office desktop', DESK.id);
 const TOKEN = 'tk_s3cret';
 const TOPIC = 'phone-Zq81';
 
-// The delivery section over a Hub that answers with `answer`. `read` is the page as
-// it is read next.
-const open = async (
+// The delivery section over a Hub that answers with `answer`.
+const open = (
   first: DeliveryRead = deliveryOf(),
   {
-    answer = () => refusal(500, 'unavailable'),
     path = '/hub/settings/delivery?item=channel',
     self = approved,
+    ...rest
   }: { answer?: Answer; path?: string; self?: () => Response } = {},
-) => {
-  let read = first;
-  const hub = { self };
-  const listeners = new Set<() => void>();
-  function Page() {
-    const shown = useSyncExternalStore(
-      (listener) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      () => read,
-    );
-    const { item } = useLocation().search as { item?: string };
-    const { pathname } = useLocation();
-    return pathname.endsWith('delivery') ? (
-      <HubSettingsContent item={item} page={deliveryPage(shown)} section="delivery" />
-    ) : (
-      <p>Elsewhere</p>
-    );
-  }
-  const routed = await showRouted(<Page />, {
-    answer: (asked) => (asked.path === '/self' ? hub.self() : answer(asked)),
-    everywhere: true,
-    paths: [path],
-  });
-  return {
-    ...routed,
-    hub,
-    read: async (next: DeliveryRead) => {
-      read = next;
-      for (const listener of listeners) {
-        listener();
-      }
-      await settle();
-    },
-    user: userEvent.setup({ document }),
-  };
-};
+) =>
+  openSettings(
+    (read, { item, pathname }) =>
+      pathname.endsWith('delivery') ? (
+        <HubSettingsContent item={item} page={deliveryPage(read)} section="delivery" />
+      ) : (
+        <p>Elsewhere</p>
+      ),
+    first,
+    { path, self, ...rest },
+  );
 
-const words = (from: Element | null | undefined = document.body) =>
-  (from?.textContent ?? '').replaceAll(/\s+/gu, ' ');
-const inspector = () => document.querySelector('h2[tabindex="-1"]')!.closest('section')!;
 const card = () => document.querySelector('section[aria-label="Delivery"]')!;
 const field = (key: string) => {
   const found = document.querySelector<HTMLInputElement>(`[data-delivery="${key}"]`);
@@ -80,10 +55,6 @@ const field = (key: string) => {
   return found;
 };
 const under = (key: string) => words(field(key).closest('[data-slot="field"]'));
-const press = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(control(name));
-  await settle();
-};
 const stored = (version: number, isActive = true) =>
   Response.json({
     change: record('change_delivery_settings'),
@@ -106,15 +77,6 @@ const changedBy = (
     ),
   };
 };
-// The test buttons a desktop shows. The card hides its own by class.
-const shownTests = () =>
-  [...document.querySelectorAll('button')].filter(
-    (button) =>
-      button.textContent === 'Send test message' &&
-      button.closest(String.raw`.lg\:hidden`) === null,
-  ).length;
-const isHeld = (name: string) => control(name).getAttribute('aria-disabled') === 'true';
-
 test('a browser that is not approved sees what is set and who set it, and no control', async () => {
   await open(deliveryOf({ manager: 'provisioner' }), { self: reader });
   expect(words(card())).toContain('Server https://ntfy.example Managed by provisioner');
@@ -123,13 +85,13 @@ test('a browser that is not approved sees what is set and who set it, and no con
   expect(document.querySelectorAll('section button, section input')).toHaveLength(0);
 });
 
-test('setting delivery up asks for what is missing, turns it on as one change, and leads into the test', async () => {
+test('setting delivery up asks for what is missing, turns it on as one change, and says to send a test', async () => {
   const p = await open(notSetUp(), { answer: () => stored(2) });
   expect(words(card())).toContain('Not set up');
   await press(p.user, 'Set up delivery');
-  expect(words(inspector())).not.toContain('again');
+  expect(words(dialog())).not.toContain('again');
   await fill(p.user, field('channel.server'), 'https://ntfy.example');
-  expect(words(inspector())).toContain('Give the topic and dashboard address to turn delivery on.');
+  expect(words(dialog())).toContain('Give the topic and dashboard address to turn delivery on.');
   expect(isHeld('Turn delivery on')).toBe(true);
   await fill(p.user, field('channel.topic'), TOPIC);
   await fill(p.user, field('dashboard'), 'https://heimdall.example');
@@ -143,11 +105,10 @@ test('setting delivery up asks for what is missing, turns it on as one change, a
     },
   ]);
   await p.read(deliveryOf({ token: 'not_set' }, at(2)));
-  expect(words(inspector())).toContain('Alerts go to ntfy.example.Send a test to check');
-  expect(shownTests()).toBe(1);
-  // The question takes the outcome's place, and its test goes back to the card.
-  await press(p.user, 'Turn delivery off');
-  expect(shownTests()).toBe(1);
+  expect(dialogs()).toEqual([]);
+  expect(notices()[0]).toStartWith(
+    'Alerts go to ntfy.example.Send a test message from the Delivery card',
+  );
 });
 
 test('a new token is typed unseen, reaches no markup or address, and is gone from the page once it is sent', async () => {
@@ -158,9 +119,7 @@ test('a new token is typed unseen, reaches no markup or address, and is gone fro
   expect(under('channel.token')).toContain('A token is set. Leave this empty to keep it.');
   await fill(p.user, token, TOKEN);
   expect(document.documentElement.outerHTML).not.toContain(TOKEN);
-  expect(words(inspector())).toContain('Signs in withthe new token, once this applies');
-  expect(words(card())).toContain('1 change not applied');
-  expect(words(card())).toContain('It uses the active channel, not your draft.');
+  expect(words(dialog())).toContain('Signs in withthe new token, once this applies');
   expect(p.router.state.location.href).not.toContain(TOKEN);
 
   await press(p.user, 'Replace access token');
@@ -170,7 +129,7 @@ test('a new token is typed unseen, reaches no markup or address, and is gone fro
     path: '/delivery-settings',
   });
   await p.read(deliveryOf({ setAt: NOW }, at(4)));
-  expect(words(inspector())).toContain('The new access token replaced the old one.');
+  expect(notices()[0]).toStartWith('The new access token replaced the old one.');
   expect(JSON.stringify(deliveryTasks.get('channel'))).not.toContain(TOKEN);
   await press(p.user, 'Change channel');
   expect(field('channel.token').value).toBe('');
@@ -185,6 +144,10 @@ test('a secret typed before the page was left is said to be entered, and never s
   expect(document.body.textContent).toContain('Elsewhere');
   await p.router.navigate({ href: '/hub/settings/delivery?item=channel' });
   await settle();
+  expect(dialogs()).toEqual([]);
+  expect(words(card())).toContain('1 change not applied');
+  expect(words(card())).toContain('It uses the active channel, not your draft.');
+  await press(p.user, 'Change channel');
   expect(field('channel.topic').value).toBe('');
   expect(under('channel.topic')).toContain('A new topic is entered and not applied.');
   await fill(p.user, field('channel.topic'), 'another');
@@ -195,13 +158,13 @@ test('a new server asks for the topic and token before it can be sent, and a rem
   const p = await open(deliveryOf(), { answer: () => stored(4) });
   await press(p.user, 'Change channel');
   await fill(p.user, field('channel.server'), 'https://b.example');
-  expect(under('channel.server')).toContain('active: https://ntfy.example');
+  expect(under('channel.server')).toContain('Active: https://ntfy.example');
   expect(under('channel.topic')).toContain('Enter the topic again.');
-  expect(words(inspector())).toContain('Enter the topic and access token again.');
+  expect(words(dialog())).toContain('Enter the topic and access token again.');
   expect(isHeld('Change ntfy server')).toBe(true);
   await fill(p.user, field('channel.topic'), TOPIC);
   await press(p.user, 'Remove the token');
-  expect(words(inspector())).toContain('Will be removed, once this applies');
+  expect(words(dialog())).toContain('Will be removed, once this applies');
   expect(isHeld('Change ntfy server')).toBe(false);
   await press(p.user, 'Change ntfy server');
   expect(p.asked[0]?.body).toEqual({
@@ -233,15 +196,14 @@ test('an address that is not one is refused in words before it is sent, and the 
   await fill(p.user, field('dashboard'), 'ftp://heimdall.example');
   await press(p.user, 'Change dashboard address');
   expect(p.asked).toEqual([]);
-  expect(words(inspector())).toContain('Not applied. Check the dashboard address.');
-  expect(under('dashboard')).toContain('Give an http or https address');
-  expect(words(inspector())).toContain(
-    'Delivery still uses https://ntfy.example. Your draft is kept.',
+  expect(words(dialog())).toContain(
+    'Not applied. Check the dashboard address. Delivery still uses https://ntfy.example.',
   );
+  expect(under('dashboard')).toContain('Give an http or https address');
 
   await fill(p.user, field('dashboard'), 'https://other.example');
   await press(p.user, 'Change dashboard address');
-  expect(words(inspector())).toContain('Not applied. Check the topic.');
+  expect(words(dialog())).toContain('Not applied. Check the topic.');
   expect(field('channel.topic').getAttribute('aria-invalid')).toBe('true');
   expect(field('dashboard').value).toBe('https://other.example');
 });
@@ -256,27 +218,26 @@ test('what is typed while the Hub answers stays a draft, and the outcome claims 
   answer.resolve(stored(4));
   await settle();
   await p.read(deliveryOf({ setAt: NOW }, at(4)));
-  expect(words(inspector())).toContain('The new access token replaced the old one.');
-  expect(words(inspector())).not.toContain('new topic replaced');
-  expect(words(card())).toContain('1 change not applied');
+  expect(notices()[0]).toStartWith('The new access token replaced the old one.');
+  expect(notices()[0]).not.toContain('new topic replaced');
+  expect(words(dialog())).toContain('1 change not applied');
   expect(field('channel.token').value).toBe('');
   expect(field('channel.topic').value).toBe(TOPIC);
-  expect(words(inspector())).not.toContain('after you began');
-  expect(shownTests()).toBe(1);
+  expect(words(dialog())).not.toContain('after you began');
 });
 
 test('another person’s change is named with when and from what, and is then built on without a second refusal', async () => {
   const p = await open(deliveryOf(), { answer: () => stored(5) });
   await press(p.user, 'Change channel');
   await fill(p.user, field('dashboard'), 'https://mine.example');
-  const notice = inspector().querySelector('p[role="status"]')!;
+  const notice = dialog().querySelector('p[role="status"]')!;
   expect(notice.textContent).toBe('');
   await p.read(changedBy(PHONE, ['dashboard'], { dashboard: 'https://theirs.example' }));
   expect(notice.isConnected).toBe(true);
   expect(words(notice)).toMatch(
     /Phone changed the dashboard address from https:\/\/heimdall\.example at \d\d:\d\d, after you began\. Your draft is kept\./u,
   );
-  expect(under('dashboard')).toContain('active: https://theirs.example');
+  expect(under('dashboard')).toContain('Active: https://theirs.example');
   expect(field('dashboard').value).toBe('https://mine.example');
   await press(p.user, 'Change dashboard address');
   expect(p.asked[0]?.body).toEqual({ dashboard: 'https://mine.example', version: 4 });
@@ -288,7 +249,7 @@ test('a secret entered for a server whose path somebody changed is not sent, and
   await press(p.user, 'Change channel');
   await fill(p.user, field('channel.token'), TOKEN);
   await p.read(changedBy(PHONE, ['channel.server', 'channel.token', 'channel.topic'], { server }));
-  expect(words(inspector())).toContain(
+  expect(words(dialog())).toContain(
     'Phone changed the path of the ntfy server, replaced the access token, and replaced the topic at',
   );
   expect(under('channel.token')).toContain(
@@ -306,31 +267,39 @@ test('a lost answer never claims that a secret was saved, and says what is store
   await press(p.user, 'Replace access token');
   // Another tab of this browser replaced the token since.
   await p.read(changedBy(DESK, ['channel.token']));
-  expect(words(inspector())).toMatch(
-    /The answer was lost, so the Hub may or may not have this change\. The access token that is stored now was set by Office desktop at \d\d:\d\d\. Your draft is kept\./u,
+  expect(words(dialog())).toMatch(
+    /The answer was lost, so the Hub may or may not have this change\. ?The access token that is stored now was set by Office desktop at \d\d:\d\d\./u,
   );
-  expect(words(inspector())).not.toContain('the Hub has the change');
-  expect(words(card())).toContain('1 change not applied');
+  expect(words(dialog())).not.toContain('the Hub has the change');
+  expect(words(dialog())).toContain('1 change not applied');
   expect(field('channel.token').value).toBe(TOKEN);
 });
 
 test('turning delivery off asks once with what stays, and one button turns it on again', async () => {
   const p = await open(deliveryOf(), { answer: () => stored(p.asked.length + 3) });
   await press(p.user, 'Turn delivery off');
-  expect(words(inspector())).toContain('Turn delivery off?');
-  expect(words(inspector())).toContain('turning delivery on again needs no retyping');
+  expect(dialogs()).toEqual(['Turn delivery off?']);
+  expect(words(dialog())).toContain('turning delivery on again needs no retyping');
   expect(p.asked).toEqual([]);
   await press(p.user, 'Turn delivery off');
   expect(p.asked.map(({ body }) => body)).toEqual([{ on: false, version: 3 }]);
   await p.read(deliveryOf({ on: false }, at(4)));
-  expect(words(inspector())).toContain('Delivery is off, and the channel is kept.');
+  expect(notices()).toContain('Delivery is off, and the channel is kept.');
+  expect(dialogs()).toEqual([]);
   expect(words(card())).toContain('Turn delivery on to send a test message.');
 
   await press(p.user, 'Turn delivery on');
   expect(p.asked.at(-1)?.body).toEqual({ on: true, version: 4 });
   expect(document.activeElement?.textContent).toBe('ntfy channel');
   await p.read(deliveryOf({}, at(5)));
-  expect(words(inspector())).toContain('Alerts go to ntfy.example.');
+  expect(notices()[0]).toStartWith('Alerts go to ntfy.example.Send a test message');
+});
+
+test('delivery that the Hub did not turn on says so in a notice, and keeps its button', async () => {
+  const p = await open(deliveryOf({ on: false }), { answer: () => refusal(409, 'conflict') });
+  await press(p.user, 'Turn delivery on');
+  expect(notices()).toContain('Refused: conflict.');
+  expect(isHeld('Turn delivery on')).toBe(false);
 });
 
 test('a managed channel shows its manager on each value without a field, leaves the dashboard address, and releases as one lock', async () => {
@@ -343,12 +312,12 @@ test('a managed channel shows its manager on each value without a field, leaves 
   });
   await press(p.user, 'Change dashboard address');
   expect(document.querySelectorAll('[data-delivery]')).toHaveLength(1);
-  expect(words(inspector())).toContain('TopicIn a file on the Hub’s SystemManaged by');
+  expect(words(dialog())).toContain('TopicIn a file on the Hub’s SystemManaged by');
   expect(field('dashboard')).toBeDefined();
   expect(words(card())).toContain('Send test message');
   await press(p.user, 'Close');
   await press(p.user, 'Release the delivery channel');
-  expect(words(inspector())).toContain('Release the delivery channel from provisioner?');
+  expect(dialogs()).toEqual(['Release the delivery channel from provisioner?']);
   await press(p.user, 'Release the lock');
   expect(p.asked[0]?.body).toEqual({
     area: 'delivery',
@@ -357,9 +326,9 @@ test('a managed channel shows its manager on each value without a field, leaves 
     version: 3,
   });
   await p.read(deliveryOf({}, at(4)));
-  expect(words(inspector())).toContain('The delivery channel is no longer managed by provisioner.');
-  expect(words(inspector())).not.toContain('Send a test');
-  expect(shownTests()).toBe(1);
+  expect(notices()).toContain(
+    'The delivery channel is no longer managed by provisioner. It stays as it is.',
+  );
 });
 
 const CHANNEL = ['channel.server', 'channel.topic', 'channel.token'];
@@ -389,12 +358,15 @@ test('while a change or a lock is pending, the channel in use is credited to nob
   expect(words(card())).not.toContain('Managed by');
 });
 
-test('a draft that a manager locks whole can be taken out of the closed editor', async () => {
+test('a draft that a manager locks whole can be taken out, in the editor and once it is closed', async () => {
   const p = await open();
   await press(p.user, 'Change channel');
   await fill(p.user, field('dashboard'), 'https://mine.example');
   const next = deliveryOf({}, at(4));
   await p.read(lockedIn(next, [...CHANNEL, 'dashboard']));
+  expect(words(dialog())).toContain('Your draft of the dashboard address');
+  expect(isHeld('Change dashboard address')).toBe(true);
+  await press(p.user, 'Close');
   expect(words(inspector())).toContain(
     'Your draft of the dashboard address https://mine.example cannot apply',
   );
@@ -410,8 +382,8 @@ test('a drafted token under a lock of the channel is promised nowhere, and taken
   await fill(p.user, field('dashboard'), 'https://mine.example');
   const next = deliveryOf({}, at(4));
   await p.read(lockedIn(next, CHANNEL));
-  expect(words(inspector())).toContain('Signs in withthe token that is set');
-  expect(words(inspector())).toContain('Your draft of the access token cannot apply');
+  expect(words(dialog())).toContain('Signs in withthe token that is set');
+  expect(words(dialog())).toContain('Your draft of the access token cannot apply');
   expect(isHeld('Apply delivery changes')).toBe(true);
   await press(p.user, 'Take it out');
   await press(p.user, 'Change dashboard address');

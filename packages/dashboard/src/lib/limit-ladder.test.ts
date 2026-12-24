@@ -9,7 +9,7 @@ test('a lane marks a draft beside the active value, and the pair in conflict', (
   const next = withEdits(stored, [{ field: 'disk.alert', system: null, value: 88 }]);
   const conflicts = limitConflicts('disk', next);
   expect(ladderLane('disk', 'server-2', { active, conflicts, next })).toMatchObject({
-    conflict: { from: 84, text: '4 points apart, needs more than 5', to: 88 },
+    conflict: { from: 84, text: 'only 4 points apart', to: 88 },
     marks: [
       { active: undefined, isConflicting: false, level: 'note', value: 70 },
       { active: undefined, isConflicting: true, isDraft: false, recovery: 79, value: 84 },
@@ -24,7 +24,7 @@ test('a note no higher than the recovery margin is named in its lane, and marked
   const conflicts = limitConflicts('clock', next);
   expect(ladderLane('clock', null, { active, conflicts, next })).toMatchObject({
     conflict: undefined,
-    marginConflict: 'The recovery margin must be less than the note level',
+    marginConflict: 'the recovery margin must be less than the note level',
     marks: [{ isConflicting: true, value: 5 }, { isConflicting: false }, { isConflicting: false }],
   });
 });

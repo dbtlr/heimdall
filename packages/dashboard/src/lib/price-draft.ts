@@ -44,8 +44,6 @@ export type SourceDraft = {
 
 type Task<Draft> = {
   isPending: boolean;
-  // The last change this browser made here, as the store's `version`.
-  made?: { text: string; version: number } | undefined;
   refusal?: SettingRefusal<Draft> | undefined;
   // When the newest change that the page showed was made, as the last draft went out.
   shownAt?: string | undefined;

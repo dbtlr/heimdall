@@ -1,10 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
 
-import { useLocation } from '@tanstack/react-router';
-import { fireEvent } from '@testing-library/dom';
-import userEvent from '@testing-library/user-event';
-import { useSyncExternalStore } from 'react';
-
 import { limitTasks } from '../lib/limit-task.ts';
 import {
   DESK,
@@ -16,8 +11,19 @@ import {
 } from '../lib/limit-testing.ts';
 import type { HubSettingsPage } from '../server/hub-settings-page.ts';
 import { HubSettingsContent } from './hub-settings.tsx';
-import { approvedAs, control, fill, reader, record, refusal, showRouted } from './routed-dom.tsx';
+import { approvedAs, control, fill, reader, record, refusal } from './routed-dom.tsx';
 import type { Answer } from './routed-dom.tsx';
+import {
+  dialog,
+  dialogs,
+  inspector,
+  isHeld,
+  notices,
+  openSettings,
+  press,
+  shownControl,
+  words,
+} from './settings-dom.tsx';
 import { settle, useDocument } from './ui/test-dom.ts';
 
 useDocument();
@@ -26,56 +32,21 @@ afterEach(() => limitTasks.clear());
 const START = pageOf([FLEET_ALERT, SERVER_WARNING]);
 const approved = approvedAs('Office desktop', DESK.id);
 
-// The limits page at `path`, over a Hub that answers with `answer`. `read` is the
-// page as it is read next.
-const open = async (
+// The limits page at `path`, over a Hub that answers with `answer`.
+const open = (
   first: HubSettingsPage,
   {
-    answer = () => refusal(500, 'unavailable'),
     path = '/hub/settings/limits?item=disk',
     self = approved,
-  }: {
-    answer?: Answer;
-    path?: string;
-    self?: () => Response;
-  } = {},
-) => {
-  let page = first;
-  const hub = { self };
-  const listeners = new Set<() => void>();
-  function Page() {
-    const shown = useSyncExternalStore(
-      (listener) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      () => page,
-    );
-    const { item } = useLocation().search as { item?: string };
-    return <HubSettingsContent item={item} page={shown} section="limits" />;
-  }
-  const routed = await showRouted(<Page />, {
-    answer: (asked) => (asked.path === '/self' ? hub.self() : answer(asked)),
-    everywhere: true,
-    paths: [path],
-  });
-  return {
-    ...routed,
-    hub,
-    read: async (next: HubSettingsPage) => {
-      page = next;
-      for (const listener of listeners) {
-        listener();
-      }
-      await settle();
-    },
-    user: userEvent.setup({ document }),
-  };
-};
+    ...rest
+  }: { answer?: Answer; path?: string; self?: () => Response } = {},
+) =>
+  openSettings(
+    (page, { item }) => <HubSettingsContent item={item} page={page} section="limits" />,
+    first,
+    { path, self, ...rest },
+  );
 
-const words = (from: Element | null | undefined = document.body) =>
-  (from?.textContent ?? '').replaceAll(/\s+/gu, ' ');
-const inspector = () => document.querySelector('h2[tabindex="-1"]')!.closest('section')!;
 const row = (kind: string) => document.querySelector(`#limit-${kind}`)?.closest('li');
 const field = (key: string) => {
   const found = document.querySelector<HTMLInputElement>(`[data-limit="${key}"]`);
@@ -86,11 +57,6 @@ const field = (key: string) => {
 };
 // What describes a field: its fact and what is wrong with it.
 const under = (key: string) => words(field(key).closest('[data-slot="field"]'));
-const press = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(control(name));
-  await settle();
-};
-
 const stored = (version: number, isActive = true) =>
   Response.json({
     change: record('change_condition_limits'),
@@ -131,8 +97,9 @@ test('a changed fleet alert reads as pending while the Hub has not recorded it, 
   const p = await open(START, { answer: () => stored(4, false) });
   await press(p.user, 'Change disk limits');
   await fill(p.user, field(' disk.alert'), '94');
-  expect(under(' disk.alert')).toContain('active: 92%');
-  expect(words(row('disk'))).toContain('1 change not applied');
+  expect(under(' disk.alert')).toContain('Active 92%');
+  // The page under the editor stays as it was.
+  expect(words(row('disk'))).not.toContain('not applied');
 
   await press(p.user, 'Apply disk limits');
   expect(p.asked).toEqual([
@@ -145,11 +112,12 @@ test('a changed fleet alert reads as pending while the Hub has not recorded it, 
   await p.read(pageOf([FLEET_ALERT, SERVER_WARNING], { stored: changed, version: 4 }));
   expect(words(inspector())).toContain('The Hub has not confirmed this change.');
   expect(words(inspector())).toContain('judges by the active value, 92%');
-  expect(words(inspector())).not.toContain('Active since');
+  expect(dialogs()).toEqual([]);
+  expect(notices()).not.toContain('Disk alert is now 94%.');
 
   await p.read(pageOf(changed, { version: 4 }));
   expect(words(inspector())).not.toContain('Pending');
-  expect(words(inspector())).toContain('Fleet disk alert is 94%.');
+  expect(notices()).toContain('Disk alert is now 94%.');
   expect(words(row('disk'))).toContain('alert 94%');
   expect(words(row('disk'))).not.toContain('not applied');
 });
@@ -161,25 +129,25 @@ test('an 88% alert shows its conflict with server-2 before it is sent, is refuse
   });
   await press(p.user, 'Change disk limits');
   await fill(p.user, field(' disk.alert'), '88');
-  expect(words(inspector())).toContain('4 points apart, needs more than 5');
-  expect(words(inspector())).toContain(
-    '3 Systems inherit every limit, 1 more would inherit alert 88%',
-  );
-  expect(under('server-2 disk.alert')).toContain('Would inherit 88% · active 92%');
+  expect(words(dialog())).toContain('only 4 points apart');
+  expect(words(dialog())).toContain('Fleet defaultReaches every System.');
+  expect(under('server-2 disk.alert')).toContain('Would inherit 88%, active 92%');
   expect(field('server-2 disk.warning').getAttribute('aria-invalid')).not.toBe('true');
 
   await press(p.user, 'Apply disk limits');
-  expect(words(inspector())).toContain(
-    'Not applied. On server-2, alert 88% is only 4 points above its own warning of 84%.',
+  expect(words(dialog())).toContain(
+    'Not applied. On server-2, the alert of 88% is 4 points above its own warning of 84%.',
   );
-  expect(under(' disk.alert')).toContain('4 points above server-2’s warning');
-  expect(under('server-2 disk.warning')).toContain('4 points below the alert');
+  expect(under(' disk.alert')).toContain('Active 92%');
+  expect(under(' disk.alert')).toContain('Too close to server-2’s warning');
+  expect(under('server-2 disk.warning')).toContain('Too close to the fleet alert');
   expect(field('server-2 disk.warning').getAttribute('aria-invalid')).toBe('true');
   expect(field(' disk.alert').value).toBe('88');
+  expect(words(inspector())).not.toContain('Not applied.');
 
   isCorrected = true;
   await fill(p.user, field('server-2 disk.warning'), '82');
-  expect(words(inspector())).not.toContain('Not applied.');
+  expect(words(dialog())).not.toContain('Not applied.');
   await press(p.user, 'Apply disk limits');
   expect(p.asked.at(-1)?.body).toEqual({
     edits: [
@@ -197,10 +165,10 @@ test('an 88% alert shows its conflict with server-2 before it is sent, is refuse
       { version: 4 },
     ),
   );
-  expect(words(inspector())).toContain(
-    'Fleet disk alert is 88% and server-2’s disk warning is 82%.',
+  expect(notices()).toContain(
+    'Fleet disk alert is now 88% and server-2’s disk warning is now 82%.',
   );
-  expect(document.activeElement === control('Change disk limits')).toBe(true);
+  expect(dialogs()).toEqual([]);
 });
 
 test('resetting a System is a draft until it is applied, and the System then inherits', async () => {
@@ -209,7 +177,7 @@ test('resetting a System is a draft until it is applied, and the System then inh
   await press(p.user, 'Reset to inherit, server-2');
   expect(document.activeElement?.textContent).toBe('server-2');
   expect(p.asked).toEqual([]);
-  expect(words(inspector())).toContain(
+  expect(words(dialog())).toContain(
     'server-2’s warning goes from 84% to the inherited 80%. It then has no disk limits of its own.',
   );
   await press(p.user, 'Reset server-2 to inherit');
@@ -218,7 +186,7 @@ test('resetting a System is a draft until it is applied, and the System then inh
     version: 3,
   });
   await p.read(pageOf([FLEET_ALERT], { version: 4 }));
-  expect(words(inspector())).toContain('server-2 inherits every disk limit.');
+  expect(notices()).toContain('server-2 inherits every disk limit.');
   expect(words(row('disk'))).not.toContain('server-2');
 });
 
@@ -230,9 +198,9 @@ test('a locked percent names its manager and has no field, while its times stay 
   const p = await open(LOCKED, { path: '/hub/settings/limits?item=cpu' });
   await press(p.user, 'Change CPU times');
   expect(document.querySelector('[data-limit=" cpu.percent"]')).toBeNull();
-  expect(words(inspector())).toContain('85%Managed by provisioner');
+  expect(words(dialog())).toContain('85%Managed by provisioner');
   await fill(p.user, field(' cpu.warningMinutes'), '90');
-  expect(control('Apply CPU times').getAttribute('aria-disabled')).toBe('false');
+  expect(isHeld('Apply CPU times')).toBe(false);
 });
 
 test('an approved device releases a lock after one question, which says what stays and what locks it again', async () => {
@@ -245,11 +213,9 @@ test('an approved device releases a lock after one question, which says what sta
     path: '/hub/settings/limits?item=cpu',
   });
   await press(p.user, 'Release the fleet CPU percent');
-  expect(document.activeElement?.textContent).toBe(
-    'Release the fleet CPU percent from provisioner?',
-  );
-  expect(words(inspector())).toContain('Its value stays 85%');
-  expect(words(inspector())).toContain('locks it again, unless the setting is removed there');
+  expect(dialogs()).toEqual(['Release the fleet CPU percent from provisioner?']);
+  expect(words(dialog())).toContain('Its value stays 85%');
+  expect(words(dialog())).toContain('locks it again, unless the setting is removed there');
   await press(p.user, 'Release the lock');
   expect(p.asked).toEqual([
     {
@@ -259,11 +225,13 @@ test('an approved device releases a lock after one question, which says what sta
     },
   ]);
   await p.read(pageOf([{ field: 'cpu.percent', setBy: PROVISIONER, value: 85 }], { version: 4 }));
-  expect(words(inspector())).toContain('no longer managed by provisioner. It stays 85%.');
+  expect(notices()).toContain(
+    'The fleet CPU percent is no longer managed by provisioner. It stays 85%.',
+  );
   expect(control('Change CPU limits')).toBeDefined();
 });
 
-test('a lock released from the open editor says so, and ends the refusal that named it', async () => {
+test('a refusal that names a lock leads to its release, which ends it and keeps the draft', async () => {
   const locked = { ...FLEET_ALERT, manager: 'provisioner' };
   const p = await open(START, {
     answer: ({ path }) =>
@@ -285,13 +253,16 @@ test('a lock released from the open editor says so, and ends the refusal that na
   await fill(p.user, field(' disk.alert'), '94');
   await press(p.user, 'Apply disk limits');
   await p.read(pageOf([locked, SERVER_WARNING], { version: 4 }));
+  expect(words(dialog())).toContain('close this and release it under Managed settings.');
+  await press(p.user, 'Close');
   await press(p.user, 'Release the fleet disk alert');
   await press(p.user, 'Release the lock');
   await p.read(pageOf([FLEET_ALERT, SERVER_WARNING], { version: 5 }));
-  expect(words(inspector())).toContain(
+  expect(notices()).toContain(
     'The fleet disk alert is no longer managed by provisioner. It stays 92%.',
   );
-  expect(words(inspector())).not.toContain('Not applied.');
+  await press(p.user, 'Change disk limits');
+  expect(words(dialog())).not.toContain('Not applied.');
   expect(under(' disk.alert')).not.toContain('Managed by');
   expect(field(' disk.alert').value).toBe('94');
 });
@@ -304,10 +275,10 @@ test('a time locked while it was being edited can be taken out of the draft', as
   await p.read(
     pageOf([{ field: 'cpu.warningMinutes', manager: 'provisioner', value: 120 }], { version: 4 }),
   );
-  expect(words(inspector())).toContain('Your draft of 90 cannot apply');
+  expect(words(dialog())).toContain('Your draft of 90 cannot apply');
   await press(p.user, 'Take it out');
-  expect(document.activeElement === document.querySelector('h2[tabindex="-1"]')).toBe(true);
-  expect(words(inspector())).toContain('1 change not applied');
+  expect(dialog().contains(document.activeElement)).toBe(true);
+  expect(words(dialog())).toContain('1 change not applied');
   expect(field(' cpu.percent').value).toBe('80');
 });
 
@@ -345,6 +316,7 @@ test('while a change is pending, a stopped Hub is still the reason given, beside
   p.hub.self = () => refusal(502, 'hub_unreachable');
   await press(p.user, 'Release the fleet disk note');
   await press(p.user, 'Release the lock');
+  expect(dialogs()).toHaveLength(1);
   expect(control('Release the fleet disk note').hasAttribute('disabled')).toBe(true);
   expect(words(inspector())).toContain('can’t reach the Hub, so nothing can be changed');
 });
@@ -353,7 +325,7 @@ test('the clock editor says in words where the draft recovers', async () => {
   const p = await open(START, { path: '/hub/settings/limits?item=clock' });
   await press(p.user, 'Change clock limits');
   await fill(p.user, field(' clock.hysteresis'), '10');
-  expect(words(inspector())).toContain('Going down, a note clears below 20 s');
+  expect(words(dialog())).toContain('Going down, a note clears below 20 s');
 });
 
 test('a System’s own value is not marked as a draft of the fleet default, and one it inherits is', async () => {
@@ -363,10 +335,10 @@ test('a System’s own value is not marked as a draft of the fleet default, and 
   await press(p.user, 'Change CPU limits');
   await fill(p.user, field(' cpu.percent'), '88');
   await fill(p.user, field(' cpu.noteMinutes'), '20');
-  expect(words(inspector())).toContain(
+  expect(words(dialog())).toContain(
     'Note when the CPU is above 88% (not applied) for 20 (not applied) of any 60 minutes.',
   );
-  expect(words(inspector())).toContain(
+  expect(words(dialog())).toContain(
     'Note when the CPU is above 95% for 20 (not applied) of any 60 minutes.',
   );
 });
@@ -390,10 +362,10 @@ test('a limit locked while it was being edited is refused with its manager, and 
   await p.read(
     pageOf([{ ...FLEET_ALERT, manager: 'provisioner' }, SERVER_WARNING], { version: 4 }),
   );
-  expect(words(inspector())).toContain('Not applied. provisioner manages the fleet disk alert.');
-  expect(words(inspector())).toContain('Your draft of 94 cannot apply');
+  expect(words(dialog())).toContain('Not applied. provisioner manages the fleet disk alert.');
+  expect(words(dialog())).toContain('Your draft of 94 cannot apply');
   await press(p.user, 'Take it out');
-  expect(words(inspector())).toContain('1 change not applied');
+  expect(words(dialog())).toContain('1 change not applied');
   expect(field(' disk.note').value).toBe('65');
 });
 
@@ -412,15 +384,15 @@ test('a draft overtaken by a change the page has not shown is refused once, says
   await fill(p.user, field(' disk.alert'), '94');
   await press(p.user, 'Apply disk limits');
   expect(p.asked[0]?.body).toMatchObject({ version: 3 });
-  const notice = inspector().querySelector('p[role="status"]')!;
+  const notice = dialog().querySelector('p[role="status"]')!;
   expect(notice.textContent).toBe('');
   await p.read(pageOf(OVERTAKEN, { version: 4 }));
   expect(notice.isConnected).toBe(true);
   expect(words(notice)).toContain('Your draft is kept.');
-  expect(words(inspector())).toMatch(
+  expect(words(dialog())).toMatch(
     /Not applied\. Phone changed these limits at .+, after this page read them\./u,
   );
-  expect(words(inspector())).toContain('The fleet disk warning is now 82%, shown here.');
+  expect(words(dialog())).toContain('The fleet disk warning is now 82%, shown here.');
   expect(under(' disk.warning')).toContain('Phone changed this from the built-in 80%');
   expect(field(' disk.warning').value).toBe('82');
   expect(field(' disk.alert').value).toBe('94');
@@ -440,12 +412,12 @@ test('a draft is not refused for a change the page has shown, whatever else chan
   await p.read(pageOf(OVERTAKEN, { version: 4 }));
   await fill(p.user, field(' disk.alert'), '95');
   await p.read(pageOf([...OVERTAKEN, { field: 'cpu.percent', value: 80 }], { version: 5 }));
-  expect(words(inspector())).toContain('The fleet disk warning is now 82%, shown here.');
+  expect(words(dialog())).toContain('The fleet disk warning is now 82%, shown here.');
   await press(p.user, 'Apply disk limits');
   expect(p.asked[1]?.body).toMatchObject({ version: 5 });
   // Refused for something newer, it does not blame the change it was told of.
   await p.read(pageOf([...OVERTAKEN, { field: 'cpu.percent', value: 85 }], { version: 6 }));
-  expect(words(inspector())).toContain('Other limits changed after this page read them.');
+  expect(words(dialog())).toContain('Other limits changed after this page read them.');
 });
 
 test('another change that is still pending leaves an open draft and its refusal in place', async () => {
@@ -462,7 +434,7 @@ test('another change that is still pending leaves an open draft and its refusal 
     }),
   );
   expect(field(' disk.alert').value).toBe('94');
-  expect(words(inspector())).toContain('Not applied. Phone changed these limits');
+  expect(words(dialog())).toContain('Not applied. Phone changed these limits');
 });
 
 test('a change to another kind of limit does not hold a draft up', async () => {
@@ -476,6 +448,10 @@ test('a change to another kind of limit does not hold a draft up', async () => {
   expect(p.asked[0]?.body).toMatchObject({ version: 4 });
 });
 
+const opened = () =>
+  [...dialog().querySelectorAll('[data-limit$=" disk.note"]')].map((each) =>
+    each.getAttribute('data-limit')?.replace(' disk.note', ''),
+  );
 const LONG = 'laptop-for-travel-and-conference-demos-1';
 
 test('of twelve Systems with their own limits only the ones edited or in conflict open, and the rest take one line', async () => {
@@ -491,16 +467,13 @@ test('of twelve Systems with their own limits only the ones edited or in conflic
   const p = await open(page);
   expect(words(row('disk'))).toContain('10 more Systems');
   await press(p.user, 'Change disk limits');
-  const opened = () =>
-    [...inspector().querySelectorAll('[data-limit$=" disk.note"]')].map((each) =>
-      each.getAttribute('data-limit')?.replace(' disk.note', ''),
-    );
   expect(opened()).toEqual(['']);
   await press(p.user, `Open ${LONG}`);
   await fill(p.user, field(' disk.alert'), '88');
   expect(opened()).toEqual(['', LONG, 'server-2']);
-  expect(words(inspector())).toContain('10 more Systems set their own.');
-  expect(words(inspector())).toContain('9 of them would inherit alert 88%.');
+  expect(words(dialog())).toContain('10 more Systems set their own.');
+  expect(words(dialog())).toContain('9 of them would inherit alert 88%.');
+  expect(words(dialog())).toContain('Reaches every System.');
 });
 
 test('a draft outlives going back to the list and opening another section, and the row still says so', async () => {
@@ -509,9 +482,13 @@ test('a draft outlives going back to the list and opening another section, and t
   await fill(p.user, field(' disk.alert'), '94');
   p.router.history.push('/hub/settings/limits?item=cpu');
   await settle();
+  expect(dialogs()).toEqual([]);
   expect(words(row('disk'))).toContain('1 change not applied');
   p.router.history.push('/hub/settings/limits?item=disk');
   await settle();
+  expect(dialogs()).toEqual([]);
+  expect(words(inspector())).toContain('1 change not applied');
+  await press(p.user, 'Change disk limits');
   expect(field(' disk.alert').value).toBe('94');
   await press(p.user, 'Discard');
   expect(words(row('disk'))).not.toContain('not applied');
@@ -522,10 +499,11 @@ test('a lost answer keeps the draft, and says so once the page shows the change 
   await press(p.user, 'Change disk limits');
   await fill(p.user, field(' disk.alert'), '94');
   await press(p.user, 'Apply disk limits');
-  expect(words(inspector())).toContain('this may or may not have happened');
+  expect(words(dialog())).toContain('this may or may not have happened');
   expect(field(' disk.alert').value).toBe('94');
   await p.read(pageOf([{ ...FLEET_ALERT, value: 94 }, SERVER_WARNING], { version: 4 }));
-  expect(words(inspector())).toContain('The answer was lost, but the Hub has the change.');
+  expect(notices()).toContain('The answer was lost, but the Hub has the change.');
+  expect(dialogs()).toEqual([]);
 });
 
 test('what is typed while the Hub answers stays as the draft beside what was applied', async () => {
@@ -543,19 +521,22 @@ test('what is typed while the Hub answers stays as the draft beside what was app
   expect(p.asked[0]?.body).toMatchObject({ edits: [{ field: 'disk.alert', value: 94 }] });
   expect(field(' disk.note').value).toBe('65');
   expect(field(' disk.alert').value).toBe('92');
-  expect(words(inspector())).toContain('Fleet disk alert is 94%.2 changes not applied');
-  expect(words(inspector())).not.toContain('Your draft is kept');
-  expect(words(row('disk'))).toContain('2 changes not applied');
+  expect(notices()).toContain('Disk alert is now 94%.');
+  expect(words(dialog())).toContain('2 changes not applied');
+  expect(words(dialog())).not.toContain('Your draft is kept');
 });
 
-test('a browser revoked while it edits loses its controls and is told that nothing changed', async () => {
+test('a browser revoked while it edits keeps what it typed and the reason, without the button that applies', async () => {
   const p = await open(START, { answer: () => refusal(401, 'unauthorized') });
   await press(p.user, 'Change disk limits');
   await fill(p.user, field(' disk.alert'), '94');
   p.hub.self = () => refusal(401, 'unauthorized');
   await press(p.user, 'Apply disk limits');
+  expect(words(dialog())).toContain('This browser is no longer approved, so nothing changed.');
+  expect(field(' disk.alert').value).toBe('94');
+  expect(() => shownControl('Apply disk limits')).toThrow();
+  await press(p.user, 'Close');
   expect(inspector().querySelectorAll('button, input')).toHaveLength(0);
-  expect(words(inspector())).toContain('This browser is no longer approved, so nothing changed.');
   expect(words(row('disk'))).not.toContain('not applied');
 });
 
@@ -597,58 +578,34 @@ test('a refused time is described by its own reason, beside the active value of 
   expect(described(' cpu.noteWindowMinutes')).toContain('30 min shorter than the note time');
 });
 
-// As a browser does with a closed list: the key, and then the change it made.
-const arrowTo = async (list: HTMLSelectElement, system: string) => {
-  fireEvent.keyDown(list, { key: 'ArrowDown' });
-  fireEvent.change(list, { target: { value: system } });
-  await settle();
-};
-const hasFields = (system: string) =>
-  document.querySelector(`[data-limit="${system} disk.note"]`) !== null;
-
-test('the arrow keys only choose a System to set limits for, and Enter, the button or a pointer takes it', async () => {
+test('another System gets fields of its own from a question over the editor, and Cancel gives it none', async () => {
   const p = await open(START);
   await press(p.user, 'Change disk limits');
-  const ask = async () => {
-    await press(p.user, 'Set for another System');
-    const list = inspector().querySelector('select')!;
-    expect(document.activeElement === list).toBe(true);
-    return list;
-  };
-  const list = await ask();
-  const [first = '', second = '', third = ''] = [...list.options]
-    .slice(1)
-    .map(({ value }) => value);
-  await arrowTo(list, first);
-  await arrowTo(list, second);
-  expect([hasFields(first), hasFields(second)]).toEqual([false, false]);
-  expect(document.activeElement === list).toBe(true);
-  fireEvent.keyDown(list, { key: 'Enter' });
-  await settle();
-  expect([hasFields(first), hasFields(second)]).toEqual([false, true]);
-
-  await arrowTo(await ask(), first);
-  await press(p.user, 'Open its fields');
-  expect(hasFields(first)).toBe(true);
-
-  if (third !== '') {
-    const again = await ask();
-    fireEvent.pointerDown(again);
-    fireEvent.change(again, { target: { value: third } });
+  const choose = async () => {
+    await press(p.user, 'Give another System its own limits');
+    expect(dialogs()).toEqual(['Disk limits', 'Give another System its own limits']);
+    await p.user.selectOptions(dialog().querySelector('select')!, 'server-1');
     await settle();
-    expect(hasFields(third)).toBe(true);
-  }
+  };
+  await choose();
+  await press(p.user, 'Cancel');
+  expect(opened()).not.toContain('server-1');
+
+  await choose();
+  await press(p.user, 'Set limits for server-1');
+  expect(dialogs()).toEqual(['Disk limits']);
+  expect(opened()).toContain('server-1');
 });
 
 test('narrowed to one System, only its own fields are offered', async () => {
   const p = await open(pageOf([FLEET_ALERT, SERVER_WARNING], { system: 'server-2' }));
   await press(p.user, 'Change server-2’s disk limits');
-  const keys = [...inspector().querySelectorAll('[data-limit]')].map((each) =>
+  const keys = [...dialog().querySelectorAll('[data-limit]')].map((each) =>
     each.getAttribute('data-limit'),
   );
   expect(keys.every((key) => key?.startsWith('server-2 '))).toBe(true);
   await fill(p.user, field('server-2 disk.warning'), '82');
-  expect(control('Apply server-2’s disk limits')).toBeDefined();
+  expect(shownControl('Apply server-2’s disk limits')).toBeDefined();
   expect(words(row('cpu'))).toContain('server-2 inherits');
 });
 
@@ -657,10 +614,22 @@ test('a page narrowed to one System says how far a draft from before reaches', a
   await press(p.user, 'Change disk limits');
   await fill(p.user, field(' disk.alert'), '94');
   await p.read(pageOf([FLEET_ALERT, SERVER_WARNING], { system: 'server-1' }));
-  expect(words(inspector())).toContain(
+  expect(words(dialog())).toContain(
     'Your draft reaches every System that inherits the fleet default.',
   );
-  expect(words(inspector())).not.toContain('reaches server-1 only');
+  expect(words(dialog())).not.toContain('reaches server-1 only');
   await fill(p.user, field(' disk.alert'), '92');
-  expect(words(inspector())).toContain('A change here reaches server-1 only.');
+  expect(words(dialog())).toContain('A change here reaches server-1 only.');
+});
+
+test('on a phone, pressing the button that applies takes the focus from the field, and its keyboard with it', async () => {
+  const p = await open(START, { answer: () => Response.json(CONFLICT, { status: 400 }) });
+  await press(p.user, 'Change disk limits');
+  await fill(p.user, field(' disk.alert'), '88');
+  // As iOS does: the tap leaves the focus where it was.
+  field(' disk.alert').focus();
+  shownControl('Apply disk limits').click();
+  await settle();
+  expect(words(dialog())).toContain('Not applied.');
+  expect(document.activeElement === shownControl('Apply disk limits')).toBe(true);
 });

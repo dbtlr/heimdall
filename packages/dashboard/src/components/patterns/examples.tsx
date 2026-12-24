@@ -14,18 +14,21 @@ import { Confirmation, useConfirmation } from './confirmation.tsx';
 import { ExclusiveChoice } from './exclusive-choice.tsx';
 import { FilterDialog } from './filter-dialog.tsx';
 import {
-  EditBar,
   Inspector,
   InspectorPart,
   InspectorRow,
+  InspectorTrigger,
   ListInspector,
   RestBar,
+  SettingEditor,
 } from './list-inspector.tsx';
+import { notify } from './notice.tsx';
 import { OutcomeLine } from './outcome-line.tsx';
-import { activeOutcome, pendingOutcome, refusedOutcome } from './setting-outcome.tsx';
+import { pendingOutcome, refusedOutcome } from './setting-outcome.tsx';
 import { codeExpiry, ShownOnce } from './shown-once.tsx';
 import { DraftLabel, notApplied, SourceLabel } from './source-label.tsx';
 import { StatusLabel } from './status-label.tsx';
+import { TaskButtons, TaskDialog } from './task-dialog.tsx';
 import { TextField } from './text-field.tsx';
 import { TopBarPanel } from './top-bar-panel.tsx';
 import { viewLink, ViewLinkLabel, ViewLinks } from './view-links.tsx';
@@ -230,7 +233,7 @@ export function SettingFieldExample() {
   return (
     <div className="grid max-w-md grid-cols-2 gap-3">
       <TextField
-        fact={isDraft ? 'active: 92%' : undefined}
+        fact={isDraft ? 'Active 92%' : undefined}
         inputMode="decimal"
         isDraft={isDraft}
         label="Alert"
@@ -240,7 +243,7 @@ export function SettingFieldExample() {
       />
       <TextField
         error={isDraft ? 'Too close to the alert' : undefined}
-        fact="its own"
+        fact="Its own"
         inputMode="decimal"
         label="Warning"
         onChange={() => {}}
@@ -299,21 +302,24 @@ export function SourceLabelExample() {
 }
 
 const ROOMS = [
-  { key: 'hall', label: 'Hall', value: 21 },
-  { key: 'attic', label: 'Attic', value: 17 },
+  { key: 'hall', label: 'Hall' },
+  { key: 'attic', label: 'Attic' },
 ] as const;
 
-// A list of two settings with their inspector. The first change is refused, and the
-// next is made.
+// A list of two settings with their inspector, whose button opens the editor. The first
+// change is refused, and the next is made.
 export function ListInspectorExample({ item }: { item: string | undefined }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLElement>(null);
+  const [values, setValues] = useState<Record<string, string>>({ attic: '17', hall: '21' });
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [isEditing, setEditing] = useState(false);
   const [isRefused, setRefused] = useState(false);
-  const [made, setMade] = useState<string>();
   const shown = ROOMS.find(({ key }) => key === item) ?? ROOMS[0];
   const draft = drafts[shown.key];
   const words = (key: string) => (drafts[key] === undefined ? undefined : notApplied(1));
+  // An open editor counts its own draft.
+  const left = (key: string) => (isEditing ? undefined : words(key));
   const drop = () => {
     setDrafts(Object.fromEntries(Object.entries(drafts).filter(([key]) => key !== shown.key)));
     setEditing(false);
@@ -329,78 +335,72 @@ export function ListInspectorExample({ item }: { item: string | undefined }) {
       inspector={
         <Inspector
           action={
-            <button
-              className={BUTTON_LOOKS.quiet}
-              onClick={() => setEditing(!isEditing)}
-              type="button"
-            >
-              {isEditing ? 'Close' : 'Change temperature'}
-            </button>
+            <InspectorTrigger
+              blocked={undefined}
+              trigger={{
+                label: 'Change temperature',
+                onOpen: (button) => {
+                  opener.current = button;
+                  setEditing(true);
+                },
+              }}
+            />
           }
           back={back}
           bar={
-            isEditing ? (
-              <EditBar
-                apply="Apply temperature"
-                blocked={undefined}
-                canApply={draft !== undefined}
-                draft={words(shown.key)}
-                isPending={false}
-                onApply={() => {
-                  if (isRefused) {
-                    setMade(`${shown.label} is ${draft ?? ''} °C.`);
-                    drop();
-                  } else {
-                    setRefused(true);
-                  }
-                }}
-                onClose={() => setEditing(false)}
-                onDiscard={drop}
-                outcome={isRefused ? refusedOutcome('Try once more.') : undefined}
-              />
-            ) : (
-              <RestBar
-                back={back}
-                operation="example"
-                outcome={
-                  made === undefined
-                    ? undefined
-                    : activeOutcome({ now: SET_AT, since: SET_AT, text: made })
-                }
-              />
-            )
+            <RestBar back={back} draft={left(shown.key)} operation="example" outcome={undefined} />
           }
           heading={heading}
           title={shown.label}
         >
           <InspectorPart>
-            {isEditing ? (
-              <TextField
-                className="max-w-44"
-                fact={draft === undefined ? undefined : `active: ${String(shown.value)} °C`}
-                isDraft={draft !== undefined}
-                label="Temperature"
-                onChange={(value) => {
-                  setDrafts({ ...drafts, [shown.key]: value });
-                  setMade(undefined);
-                }}
-                unit="°C"
-                value={draft ?? String(shown.value)}
-              />
-            ) : (
-              <p>
-                {shown.value} °C <SourceLabel source="builtin" />
-              </p>
-            )}
+            <p>
+              {values[shown.key]} °C <SourceLabel source="builtin" />
+            </p>
           </InspectorPart>
+          <SettingEditor
+            apply="Apply temperature"
+            blocked={undefined}
+            canApply={draft !== undefined}
+            draft={words(shown.key)}
+            heading={heading}
+            isOpen={isEditing}
+            isPending={false}
+            isRevoked={false}
+            onApply={() => {
+              if (isRefused && draft !== undefined) {
+                setValues({ ...values, [shown.key]: draft });
+                notify({ kind: 'done', text: `${shown.label} is now ${draft} °C.` });
+                drop();
+              } else {
+                setRefused(true);
+              }
+            }}
+            onClose={() => setEditing(false)}
+            onDiscard={drop}
+            opener={opener}
+            outcome={isRefused ? refusedOutcome('Try once more.') : undefined}
+            title={`${shown.label} temperature`}
+          >
+            <TextField
+              className="max-w-44"
+              fact={draft === undefined ? undefined : `Active ${values[shown.key] ?? ''} °C`}
+              inputMode="decimal"
+              isDraft={draft !== undefined}
+              label="Temperature"
+              onChange={(value) => setDrafts({ ...drafts, [shown.key]: value })}
+              unit="°C"
+              value={draft ?? values[shown.key] ?? ''}
+            />
+          </SettingEditor>
         </Inspector>
       }
       isOpen={ROOMS.some(({ key }) => key === item)}
       list={
         <ul className="card-surface overflow-hidden rounded-xl border">
-          {ROOMS.map(({ key, label, value }) => (
+          {ROOMS.map(({ key, label }) => (
             <InspectorRow
-              draft={words(key)}
+              draft={left(key)}
               isShowing={key === shown.key}
               key={key}
               link={(props) => (
@@ -409,12 +409,94 @@ export function ListInspectorExample({ item }: { item: string | undefined }) {
                 </Link>
               )}
             >
-              <p>{value} °C</p>
+              <p>{values[key]} °C</p>
             </InspectorRow>
           ))}
         </ul>
       }
     />
+  );
+}
+
+// A question over the page, which answers with a notice.
+export function TaskDialogExample() {
+  const [isOpen, setOpen] = useState(false);
+  const [name, setName] = useState('Work laptop');
+  const [typed, setTyped] = useState('');
+  const close = () => setOpen(false);
+  return (
+    <div className="flex items-center gap-3 text-sm">
+      {name}
+      <button
+        aria-haspopup="dialog"
+        className={BUTTON_LOOKS.quiet}
+        onClick={() => {
+          setTyped(name);
+          setOpen(true);
+        }}
+        type="button"
+      >
+        Rename
+      </button>
+      <TaskDialog
+        foot={
+          <TaskButtons>
+            <button className={BUTTON_LOOKS.quiet} onClick={close} type="button">
+              Cancel
+            </button>
+            <button
+              className={BUTTON_LOOKS.primary}
+              disabled={typed.trim() === ''}
+              onClick={() => {
+                setName(typed.trim());
+                close();
+                notify({ kind: 'done', text: `This device is now ${typed.trim()}.` });
+              }}
+              type="button"
+            >
+              Save name
+            </button>
+          </TaskButtons>
+        }
+        isOpen={isOpen}
+        onClose={close}
+        title={`Rename ${name}`}
+      >
+        <TextField autoComplete="off" label="Name" onChange={setTyped} value={typed} />
+      </TaskDialog>
+    </div>
+  );
+}
+
+// One notice that leaves by itself, one that says what to do next, and one of a command
+// that failed. The last two stay until they are dismissed.
+export function NoticeExample() {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {(
+        [
+          ['Say it is done', { kind: 'done', text: 'server-1 is silent until 18:40.' }],
+          [
+            'Say what is next',
+            {
+              detail: 'Send a test message to check that ntfy accepts it.',
+              kind: 'done',
+              text: 'Alerts go to ntfy.example.',
+            },
+          ],
+          ['Say it failed', { kind: 'failed', text: 'The Hub issued no code.' }],
+        ] as const
+      ).map(([label, outcome]) => (
+        <button
+          className={BUTTON_LOOKS.quiet}
+          key={label}
+          onClick={() => notify(outcome)}
+          type="button"
+        >
+          {label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -434,11 +516,8 @@ export function SettingOutcomeExample() {
         })}
       />
       <OutcomeLine
-        outcome={activeOutcome({ now: SET_AT, since: SET_AT, text: 'Fleet disk alert is 88%.' })}
-      />
-      <OutcomeLine
         outcome={refusedOutcome(
-          'On server-2, alert 88% is only 4 points above its warning of 84%.',
+          'On server-2, the alert of 88% is 4 points above its own warning of 84%.',
         )}
       />
     </div>
@@ -451,8 +530,8 @@ const pause = async () => {
   await promise;
 };
 
-// Two subjects on one page: opening one closes the other. The first change is
-// made, and the second is refused.
+// Two subjects that each ask over the page. The first change is made, and the second is
+// refused.
 export function ConfirmationExample() {
   const [devices, setDevices] = useState(['Work laptop']);
   const heading = useRef<HTMLHeadingElement>(null);

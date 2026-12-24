@@ -1,5 +1,5 @@
 import { ConditionLimitsChangedSchema } from '@heimdall/schema';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { focusShown } from '../lib/focus-shown.ts';
@@ -17,21 +17,22 @@ import type { LimitConfig, LimitDraft, LimitsView, Scope } from '../lib/limit-co
 import { limitText } from '../lib/limit-kinds.ts';
 import type { LimitKindSpec } from '../lib/limit-kinds.ts';
 import { ladderLane } from '../lib/limit-ladder.ts';
-import { draftAfter, limitTasks, NO_TASK, updateTask } from '../lib/limit-task.ts';
+import { draftAfter, limitTasks, updateTask } from '../lib/limit-task.ts';
 import type { LimitTask } from '../lib/limit-task.ts';
 import {
   appliedText,
   applyLabel,
+  capitalized,
   inheritorsText,
   ownNames,
-  reachText,
   setterName,
 } from '../lib/limit-words.ts';
 import { controlState, HUB_UNREACHABLE } from '../lib/operator.ts';
 import { listNames } from '../lib/phrase.ts';
 import { FOUND } from '../lib/setting-refusal.ts';
-import { CHANGE_LIMITS, useLimitDraft } from '../lib/use-limit-draft.ts';
+import { CHANGE_LIMITS, useDraftCount, useLimitDraft } from '../lib/use-limit-draft.ts';
 import type { Drafting } from '../lib/use-limit-draft.ts';
+import { useMadeNotice } from '../lib/use-made-notice.ts';
 import { useSettingChange } from '../lib/use-setting-change.ts';
 import {
   AddSystem,
@@ -39,122 +40,104 @@ import {
   FleetFields,
   openSystems,
   SystemFields,
-  TEXT_BUTTON,
 } from './limit-fields.tsx';
-import { LimitLadder } from './limit-ladder.tsx';
+import { DraftLadder, LimitLadder } from './limit-ladder.tsx';
 import { LimitLines } from './limit-lines.tsx';
 import { LimitLocks } from './limit-locks.tsx';
 import { ClockMeaning, LimitMeaning } from './limit-meaning.tsx';
 import {
+  MovedLimits,
   pendingKeys,
   pendingLimits,
   refusedFields,
   refusedLimits,
-  RefusalText,
 } from './limit-outcomes.tsx';
 import { OperatorControl, useOperator } from './operator.tsx';
 import {
-  EditBar,
   Inspector,
   InspectorPart,
   InspectorTrigger,
   RestBar,
+  SettingEditor,
+  useAround,
 } from './patterns/list-inspector.tsx';
-import type { Outcome } from './patterns/outcome-line.tsx';
-import { activeOutcome } from './patterns/setting-outcome.tsx';
-import { DraftLabel, notApplied } from './patterns/source-label.tsx';
+import { notApplied } from './patterns/source-label.tsx';
 
 // Which levels get a lane, a sentence or fields, and which Systems a line only.
-// `system` is the one the page is narrowed to.
-type Levels = { collapsed: string[]; levels: Scope[]; system: string | undefined };
+type Levels = { collapsed: string[]; levels: Scope[] };
 
 // How many Systems a conflict opens. The line of any other one says that it is in
 // conflict.
 const MOST_OPENED = 3;
 
+// `system` is the one the page is narrowed to, `named` the Systems that need a level of
+// their own, and `configs` the limits that say which others set any.
 const levelsOf = (
-  { conflicts, drafted, kind, next, task, view }: Drafting,
-  { isEditing, system }: { isEditing: boolean; system: string | undefined },
+  kind: LimitKindSpec,
+  {
+    configs,
+    named,
+    system,
+  }: { configs: readonly LimitConfig[]; named: readonly string[]; system: string | undefined },
 ): Levels => {
+  if (system !== undefined) {
+    return { collapsed: [], levels: [null, ...new Set([system, ...named])] };
+  }
+  const { collapsed, open } = openSystems(kind, { configs, named });
+  return { collapsed, levels: [null, ...open] };
+};
+
+// The Systems that a draft edits or brings into conflict.
+const draftedSystems = ({ conflicts, drafted, task }: Drafting): string[] => {
   const refused = task.refusal?.kind === 'invalid' ? task.refusal.problems : [];
   const inConflict = new Set([...refused, ...conflicts].map((each) => each.system));
-  const named = isEditing
-    ? [
-        ...[...drafted].map((key) => scopeOfKey(key).system),
-        ...[...inConflict].slice(0, MOST_OPENED),
-      ].filter((each) => each !== null)
-    : [];
-  if (system !== undefined) {
-    return { collapsed: [], levels: [null, ...new Set([system, ...named])], system };
-  }
-  const { collapsed, open } = openSystems(kind, {
-    configs: [view.active, view.stored, ...(isEditing ? [next] : [])],
-    named: [...named, ...task.opened],
-  });
-  return { collapsed, levels: [null, ...open], system };
+  return [
+    ...[...drafted].map((key) => scopeOfKey(key).system),
+    ...[...inConflict].slice(0, MOST_OPENED),
+  ].filter((each) => each !== null);
 };
 
 // What a lane says beside its name.
 const laneNote = (
-  drafting: Drafting,
+  { kind, view }: Drafting,
   scope: Scope,
-  {
-    config,
-    isEditing,
-    system,
-  }: {
-    config: LimitConfig;
-    isEditing: boolean;
-    system: string | undefined;
-  },
+  { config, system }: { config: LimitConfig; system: string | undefined },
 ): string => {
-  const { edits, isFleetDrafted, kind, view } = drafting;
   if (scope !== null) {
-    const inherits =
-      isEditing && ownNames(kind, view.stored, scope) !== undefined
-        ? 'will inherit all'
-        : 'inherits all';
-    const own = ownNames(kind, config, scope) ?? inherits;
+    const own = ownNames(kind, config, scope) ?? 'inherits all';
     return view.paired.includes(scope) ? own : `${own}, not paired`;
-  }
-  if (isEditing && isFleetDrafted) {
-    return reachText(kind.key, { config, edits, paired: view.paired });
   }
   return system === undefined ? inheritorsText(kind.key, config, view.paired) : 'for comparison';
 };
 
 const ladderKey = ({ key }: LimitKindSpec) => (key === 'disk' || key === 'clock' ? key : undefined);
 
-// The ladder, or the sentences of a kind that has none. `config` is what it draws
-// against the limits in force: those themselves, a draft, or a stored change.
+// The limits in force on their ladder, or as the sentences of a kind that has none,
+// against a stored change that the Hub has yet to take up.
 function Evidence({
-  config,
   drafting,
-  isEditing,
-  levels: { levels, system },
+  levels,
+  system,
 }: {
-  config: LimitConfig;
   drafting: Drafting;
-  isEditing: boolean;
-  levels: Levels;
+  levels: readonly Scope[];
+  system: string | undefined;
 }) {
-  const { conflicts, drafted, isFleetDrafted, kind, view } = drafting;
+  const { kind, view } = drafting;
+  const config = view.stored;
   const key = ladderKey(kind);
-  const drawn = isEditing ? conflicts : [];
   if (key === undefined) {
-    const isFleetShown = system === undefined || (isEditing && isFleetDrafted);
     return (
       <LimitMeaning
         config={config}
-        conflicts={drawn}
-        drafted={isEditing ? drafted : new Set(pendingKeys(kind, view))}
+        conflicts={[]}
+        drafted={new Set(pendingKeys(kind, view))}
         kind={kind}
-        systems={levels.filter((level) => level !== null || isFleetShown)}
+        systems={levels.filter((level) => level !== null || system === undefined)}
       />
     );
   }
   const isReplaced =
-    !isEditing &&
     view.hasBuiltin &&
     system === undefined &&
     kind.fields.some(({ field }) => ownValue(view.active, null, field) !== undefined);
@@ -162,7 +145,6 @@ function Evidence({
   const margins = new Set(levels.map((scope) => valueIn(config, scope, `${key}.hysteresis`)));
   return (
     <LimitLadder
-      draftWord={isEditing ? 'Draft' : 'Requested'}
       kind={key}
       margin={margins.size === 1 ? [...margins][0] : undefined}
       rows={[
@@ -176,13 +158,34 @@ function Evidence({
             ]
           : []),
         ...levels.map((scope) => ({
-          lane: ladderLane(key, scope, { active: view.active, conflicts: drawn, next: config }),
+          lane: ladderLane(key, scope, { active: view.active, conflicts: [], next: config }),
           name: scope ?? 'Fleet default',
-          note: laneNote(drafting, scope, { config, isEditing, system }),
+          note: laneNote(drafting, scope, { config, system }),
         })),
       ]}
     />
   );
+}
+
+// The scale that a draft of one level is drawn on. A System beside what the editor is
+// about gets one only once the draft moves it.
+function Scale({
+  drafting: { conflicts, kind, next, view },
+  isMain,
+  scope,
+}: {
+  drafting: Drafting;
+  isMain: boolean;
+  scope: Scope;
+}) {
+  const key = ladderKey(kind);
+  if (key === undefined) {
+    return null;
+  }
+  const lane = ladderLane(key, scope, { active: view.active, conflicts, next });
+  return isMain || lane.marks.some(({ isConflicting, isDraft }) => isConflicting || isDraft) ? (
+    <DraftLadder kind={key} lane={lane} />
+  ) : null;
 }
 
 // What becomes of an initial value once somebody changes it.
@@ -218,26 +221,26 @@ function Narrowed({ drafting: { drafted }, system }: { drafting: Drafting; syste
   );
 }
 
+// What the editor of one kind holds: the draft and what it comes to, beside its fields.
 function Editor({
   drafting,
-  levels: { collapsed, levels, system },
-  onOpen,
+  system,
   systems,
 }: {
   drafting: Drafting;
-  levels: Levels;
-  onOpen: (system: string) => void;
+  system: string | undefined;
   systems: readonly string[];
 }) {
-  const { conflicts, edits, isFleetDrafted, kind, next, view } = drafting;
-  const own = systemsSetting(kind.key, next);
-  let reach: string | undefined;
-  if (ladderKey(kind) === undefined) {
-    reach =
-      own.length === 0 && !isFleetDrafted
-        ? 'No System sets its own.'
-        : `${reachText(kind.key, { config: next, edits, paired: view.paired })}.`;
-  }
+  const { conflicts, drafted, edits, isFleetDrafted, kind, next, view } = drafting;
+  // Systems opened by hand.
+  const [opened, setOpened] = useState<readonly string[]>([]);
+  const editor = useAround();
+  const { collapsed, levels } = levelsOf(kind, {
+    configs: [view.active, view.stored, next],
+    named: [...draftedSystems(drafting), ...opened],
+    system,
+  });
+  const isFleetShown = system === undefined || isFleetDrafted;
   // Of the Systems that are one line each, the paired ones a single fleet edit
   // reaches.
   const [only, ...others] = edits.filter((edit) => edit.system === null);
@@ -247,21 +250,48 @@ function Editor({
       : collapsed.filter(
           (each) => view.paired.includes(each) && ownValue(next, each, only.field) === undefined,
         ).length;
-  const marks = refusedFields(
-    drafting,
-    (scope) => scope !== null || system === undefined || isFleetDrafted,
-  );
+  const marks = refusedFields(drafting, (scope) => scope !== null || isFleetShown);
+  const show = (each: string) => setOpened([...new Set([...opened, each])]);
+  const fieldOf = (each: string) =>
+    [...(editor.current?.querySelectorAll<HTMLElement>('[data-limit]') ?? [])].find(({ dataset }) =>
+      dataset.limit?.startsWith(`${each} `),
+    ) ?? null;
   return (
     <>
-      <RefusalText drafting={drafting} />
-      {(system === undefined || isFleetDrafted) && (
-        <FleetFields drafting={drafting} marks={marks} note={reach} />
+      <MovedLimits drafting={drafting} />
+      {ladderKey(kind) === undefined && (
+        <LimitMeaning
+          config={next}
+          conflicts={conflicts}
+          drafted={drafted}
+          kind={kind}
+          systems={levels.filter((level) => level !== null || isFleetShown)}
+        />
+      )}
+      {isFleetShown && (
+        <FleetFields
+          drafting={drafting}
+          marks={marks}
+          scale={<Scale drafting={drafting} isMain scope={null} />}
+        />
       )}
       <InitialNote drafting={drafting} />
       {levels.map((scope) =>
         scope === null ? null : (
-          <SystemFields drafting={drafting} key={scope} marks={marks} system={scope} />
+          <SystemFields
+            drafting={drafting}
+            isMain={scope === system}
+            key={scope}
+            marks={marks}
+            scale={<Scale drafting={drafting} isMain={scope === system} scope={scope} />}
+            system={scope}
+          />
         ),
+      )}
+      {kind.key === 'clock' && (
+        <div className="space-y-2.5">
+          <ClockMeaning config={next} system={system ?? null} />
+        </div>
       )}
       <CollapsedSystems
         config={view.stored}
@@ -272,14 +302,18 @@ function Editor({
             ? undefined
             : `${String(reached)} of them would inherit ${kind.fields.find(({ field }) => field === only.field)?.name ?? ''} ${limitText(only.field, valueIn(next, null, only.field))}.`
         }
-        onOpen={onOpen}
+        onOpen={(each) => {
+          show(each);
+          requestAnimationFrame(() => fieldOf(each)?.focus());
+        }}
         systems={collapsed}
       />
       {system === undefined ? (
         <AddSystem
-          hasOwn={own.length > 0}
-          onOpen={onOpen}
+          hasOwn={systemsSetting(kind.key, next).length > 0}
+          onOpen={show}
           systems={systems.filter((each) => !levels.includes(each) && !collapsed.includes(each))}
+          takesFocus={fieldOf}
         />
       ) : (
         <Narrowed drafting={drafting} system={system} />
@@ -288,19 +322,20 @@ function Editor({
   );
 }
 
-// At rest: each value with where it came from, and who inherits it.
-function Resting({
-  canChange,
-  drafting,
-  levels: { collapsed, levels, system },
+// Each value in force with where it came from, and who inherits it.
+function InForce({
+  kind,
+  levels: { collapsed, levels },
   onOpen,
+  system,
+  view,
 }: {
-  canChange: boolean;
-  drafting: Drafting;
+  kind: LimitKindSpec;
   levels: Levels;
   onOpen: (system: string) => void;
+  system: string | undefined;
+  view: LimitsView;
 }) {
-  const { kind, view } = drafting;
   const own = systemsSetting(kind.key, view.active);
   const inheriting = view.paired.filter((each) => !own.includes(each));
   const noun = kind.noun.replace(/s$/u, '');
@@ -328,11 +363,6 @@ function Resting({
           {listNames(inheriting)} {inheriting.length === 1 ? 'inherits' : 'inherit'} every {noun}.
         </p>
       )}
-      {system !== undefined && canChange && (
-        <OperatorControl operation={CHANGE_LIMITS}>
-          {() => <Narrowed drafting={drafting} system={system} />}
-        </OperatorControl>
-      )}
     </>
   );
 }
@@ -350,35 +380,45 @@ const editable = (kind: LimitKindSpec, view: LimitsView, system: string | undefi
   };
 };
 
+// What the draft of one kind leaves open once the Hub has `sent` of it: whatever was
+// typed after that went out, in the editor it is being typed in.
+const settle = (
+  kind: LimitKindSpec,
+  sent: LimitDraft['typed'],
+  view: Pick<LimitsView, 'stored'>,
+) => {
+  const draft = draftAfter(kind.key, sent, view);
+  const isEditing = limitTasks.get(kind.key)?.isEditing === true;
+  updateTask(kind.key, {
+    draft,
+    isEditing: isEditing && draft !== undefined,
+    isPending: false,
+    refusal: undefined,
+  });
+};
+
 // Sends the draft of one kind, and keeps it with the reason when that fails.
-const useApply = (drafting: Drafting, onDone: (left: Partial<LimitTask>) => void) => {
+const useApply = (drafting: Drafting, onMade: ReturnType<typeof useMadeNotice>) => {
   const { edits, kind, task, typed, unreadable, view } = drafting;
   const change = useSettingChange<LimitDraft['typed']>();
   // The page shows a change whose answer was lost, so it was made.
   const lost = task.refusal?.kind === 'lost' ? task.refusal.sent : undefined;
   useEffect(() => {
     if (lost !== undefined && draftEdits(view, lost).edits.length === 0) {
-      const draft = draftAfter(kind.key, lost, view);
-      updateTask(kind.key, {
-        ...(draft === undefined && NO_TASK),
-        draft,
-        made: { text: FOUND, version: view.version },
-        refusal: undefined,
-      });
+      settle(kind, lost, view);
+      onMade({ text: FOUND }, view.version);
     }
-  }, [kind, lost, view]);
+  }, [kind, lost, onMade, view]);
   return async () => {
     if (unreadable.length > 0) {
       updateTask(kind.key, { refusal: { kind: 'unreadable' } });
       return;
     }
-    const text = appliedText(kind, view, edits);
     // The page has said what changed under the draft, so the draft goes out on what
     // the page shows.
     updateTask(kind.key, {
       draft: { base: view.stored.own, typed },
       isPending: true,
-      made: undefined,
       refusal: undefined,
     });
     const sent = await change(typed, {
@@ -387,24 +427,18 @@ const useApply = (drafting: Drafting, onDone: (left: Partial<LimitTask>) => void
       method: 'PUT',
       path: '/condition-limits',
     });
-    if (sent.kind === 'done') {
-      const draft = draftAfter(kind.key, typed, { stored: withEdits(view.stored, edits) });
-      const made = { text, version: sent.answer.conditionLimits.version };
-      if (draft === undefined) {
-        onDone({ draft, isPending: false, made, opened: [] });
-      } else {
-        // Somebody is still typing here.
-        updateTask(kind.key, { draft, isPending: false, made });
-      }
+    if (sent.kind === 'refused') {
+      updateTask(kind.key, { isPending: false, refusal: sent.refusal });
       return;
     }
-    updateTask(kind.key, { isPending: false, refusal: sent.refusal });
+    settle(kind, typed, { stored: withEdits(view.stored, edits) });
+    onMade({ text: appliedText(kind, view, edits) }, sent.answer.conditionLimits.version);
   };
 };
 
-// One kind of Condition limit: what it is now and where that came from, and for a
-// browser that can change it, a draft beside its consequence. `back` leads to the
-// list on a phone, and `backAfter` beside what a change came to.
+// One kind of Condition limit: what is in force and where that came from, and for a
+// browser that can change it, the button that opens the editor. `back` leads to the
+// list on a phone, and `backAfter` beside what is still true of a change.
 export function LimitInspector({
   back,
   backAfter,
@@ -423,156 +457,103 @@ export function LimitInspector({
   view: LimitsView;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const body = useRef<HTMLDivElement>(null);
-  const deskTrigger = useRef<HTMLButtonElement>(null);
-  const phoneTrigger = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement>(null);
   const { access } = useOperator();
   const drafting = useLimitDraft(kind, view);
-  const { drafted, edits, next, task } = drafting;
+  const { drafted, edits, task } = drafting;
+  // Systems opened by hand.
+  const [opened, setOpened] = useState<readonly string[]>([]);
+  const onMade = useMadeNotice(view.limits.version);
+  const apply = useApply(drafting, onMade);
 
   const pending = pendingLimits(kind, view, now);
-  const { activeSince, activeVersion, problem } = view.limits.version;
   const { isAny, noun } = editable(kind, view, system);
   const state = controlState(access, CHANGE_LIMITS);
-  const canUse = view.canChange && isAny && (state === 'usable' || state === 'blocked');
-  const isEditing = task.isEditing && canUse;
   // A change the Hub has yet to take up is waited for before another one starts,
-  // unless the Hub cannot load it. An open draft stays open.
+  // unless the Hub cannot load it. An open editor stays open.
   const canChange =
-    view.canChange && isAny && (isEditing || pending === undefined || problem !== null);
-  const levels = levelsOf(drafting, { isEditing, system });
+    view.canChange && isAny && (pending === undefined || view.limits.version.problem !== null);
+  const levels = levelsOf(kind, { configs: [view.active, view.stored], named: opened, system });
 
-  // What came of a change belongs to this visit.
   useEffect(
+    // Leaving the page closes the editor, and keeps its draft.
     () => () => {
-      if (limitTasks.get(kind.key)?.made !== undefined) {
-        updateTask(kind.key, { made: undefined });
+      if (limitTasks.get(kind.key)?.isEditing === true) {
+        updateTask(kind.key, { isEditing: false });
       }
     },
     [kind],
   );
 
-  const close = (left: Partial<LimitTask>) => {
+  const close = (left: Partial<LimitTask> = {}) =>
     updateTask(kind.key, { isEditing: false, ...left });
-    focusShown(deskTrigger, phoneTrigger, heading);
-  };
-  const apply = useApply(drafting, close);
-  const openSystem = (each: string) => {
-    updateTask(kind.key, { opened: [...new Set([...task.opened, each])] });
-    requestAnimationFrame(() => {
-      const field = [...(body.current?.querySelectorAll<HTMLElement>('[data-limit]') ?? [])].find(
-        ({ dataset }) => dataset.limit?.startsWith(`${each} `),
-      );
-      (field ?? heading.current)?.focus();
-    });
-  };
-
-  const words = drafted.size === 0 ? undefined : notApplied(drafted.size);
-  const refused = refusedLimits(drafting, now);
-  const made =
-    pending === undefined && task.made !== undefined && activeVersion === task.made.version
-      ? activeOutcome({
-          now,
-          since: activeSince === null ? undefined : Date.parse(activeSince),
-          text: task.made.text,
-        })
-      : undefined;
-  let outcome: Outcome | undefined = made ?? pending ?? refused;
-  if (words !== undefined && canUse) {
-    const label = <DraftLabel>{words}</DraftLabel>;
-    // What was typed after a change went out is left beside what came of it.
-    outcome =
-      made === undefined ? (outcome ?? { kind: 'done', text: label }) : { ...made, detail: label };
-  }
-
+  const count = useDraftCount(kind, view);
+  const subject = system === undefined ? noun : `${system}’s ${noun}`;
   const trigger = {
-    label: system === undefined ? `Change ${noun}` : `Change ${system}’s ${noun}`,
-    onOpen: () => {
-      updateTask(kind.key, { isEditing: true, made: undefined });
-      focusShown(heading);
+    label: `Change ${subject}`,
+    onOpen: (button: HTMLButtonElement) => {
+      opener.current = button;
+      updateTask(kind.key, { isEditing: true });
     },
   };
-  const action = isEditing ? (
-    <button
-      aria-disabled={task.isPending}
-      className={TEXT_BUTTON}
-      onClick={() => {
-        if (!task.isPending) {
-          close({});
-        }
-      }}
-      type="button"
-    >
-      Close
-    </button>
-  ) : (
-    canChange && (
-      <OperatorControl operation={CHANGE_LIMITS}>
-        {(blocked) => (
-          <InspectorTrigger blocked={blocked} trigger={{ ...trigger, ref: deskTrigger }} />
-        )}
-      </OperatorControl>
-    )
-  );
   return (
     <Inspector
-      action={action}
+      action={
+        canChange && (
+          <OperatorControl operation={CHANGE_LIMITS}>
+            {(blocked) => <InspectorTrigger blocked={blocked} trigger={trigger} />}
+          </OperatorControl>
+        )
+      }
       back={back}
       bar={
-        isEditing ? (
-          <EditBar
-            apply={applyLabel(kind, { edits, noun, shown: system ?? null, view })}
-            blocked={state === 'blocked' ? HUB_UNREACHABLE : undefined}
-            canApply={words !== undefined}
-            draft={words}
-            isPending={task.isPending}
-            onApply={() => {
-              void apply();
-            }}
-            onClose={() => close({})}
-            onDiscard={() => close({ draft: undefined, opened: [], refusal: undefined })}
-            outcome={made ?? refused ?? pending}
-          />
-        ) : (
-          <RestBar
-            back={backAfter}
-            operation={CHANGE_LIMITS}
-            outcome={outcome}
-            trigger={canChange ? { ...trigger, ref: phoneTrigger } : undefined}
-          />
-        )
+        <RestBar
+          back={backAfter}
+          draft={count === 0 ? undefined : notApplied(count)}
+          operation={CHANGE_LIMITS}
+          outcome={pending}
+          trigger={canChange ? trigger : undefined}
+        />
       }
       heading={heading}
       title={system === undefined ? kind.label : `${kind.label} on ${system}`}
     >
-      <div ref={body}>
-        <InspectorPart>
-          <Evidence
-            config={isEditing ? next : view.stored}
-            drafting={drafting}
-            isEditing={isEditing}
-            levels={levels}
-          />
-          {isEditing && kind.key === 'clock' && (
-            <div className="space-y-2.5 pt-4">
-              <ClockMeaning config={next} system={system ?? null} />
-            </div>
-          )}
-        </InspectorPart>
-        <InspectorPart className={isEditing ? 'space-y-4' : 'space-y-2.5'}>
-          {isEditing ? (
-            <Editor drafting={drafting} levels={levels} onOpen={openSystem} systems={systems} />
-          ) : (
-            <Resting
-              canChange={canChange}
-              drafting={drafting}
-              levels={levels}
-              onOpen={openSystem}
-            />
-          )}
-        </InspectorPart>
-        <LimitLocks heading={heading} kind={kind} system={system} view={view} />
-      </div>
+      <InspectorPart>
+        <Evidence drafting={drafting} levels={levels.levels} system={system} />
+      </InspectorPart>
+      <InspectorPart className="space-y-2.5">
+        <InForce
+          kind={kind}
+          levels={levels}
+          onOpen={(each) => {
+            setOpened([...opened, each]);
+            focusShown(heading);
+          }}
+          system={system}
+          view={view}
+        />
+      </InspectorPart>
+      <LimitLocks heading={heading} kind={kind} onMade={onMade} system={system} view={view} />
+      <SettingEditor
+        apply={applyLabel(kind, { edits, noun, shown: system ?? null, view })}
+        blocked={state === 'blocked' ? HUB_UNREACHABLE : undefined}
+        canApply={drafted.size > 0}
+        draft={drafted.size === 0 ? undefined : notApplied(drafted.size)}
+        heading={heading}
+        isOpen={task.isEditing}
+        isPending={task.isPending}
+        isRevoked={state === 'hidden'}
+        onApply={() => {
+          void apply();
+        }}
+        onClose={() => close()}
+        onDiscard={() => close({ draft: undefined, refusal: undefined })}
+        opener={opener}
+        outcome={refusedLimits(drafting, now) ?? pending}
+        title={capitalized(subject)}
+      >
+        <Editor drafting={drafting} system={system} systems={systems} />
+      </SettingEditor>
     </Inspector>
   );
 }

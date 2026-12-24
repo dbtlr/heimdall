@@ -175,7 +175,7 @@ The page shows the server and the dashboard address in use. It shows only whethe
 
 ### Prices
 
-**Prices** lists the price source and each model that Sessions used, most requests first. `item` opens one: `source`, `other` to price a model that is not listed, or `model~` and the model’s id. From 1024 px it opens beside the list, which shows the source without an `item`. Below 1024 px it opens as a page.
+**Prices** lists the price source and each model that Sessions used, most requests first. `item` opens one: `source`, or `model~` and the model’s id. From 1024 px it opens beside the list, which shows the source without an `item`. Below 1024 px it opens as a page.
 
 | In the list | Meaning |
 | --- | --- |
@@ -311,7 +311,7 @@ The browser keeps the names of the [operations](http.md#approval-endpoints) it c
 | **Change** | In each [retention window](#retention-and-storage) that no manager holds, unless a change to it is still pending |
 | **Price another model** | Below the list of models under **Prices** |
 | **Release** | Beside each managed setting, for an approved device |
-| **Send test message** | On the **Delivery** card of **Hub settings** while delivery is on, or beside the outcome of a change to it |
+| **Send test message** | On the **Delivery** card of **Hub settings** while delivery is on |
 
 Under the header, every browser reads whether a silence holds, until when, and who set it. The end that the dialog shows follows the dashboard server’s clock, not the device’s. If a silence ends, is cleared, or is replaced while the dialog is open, the dialog says so, shows what holds now, and keeps what was typed.
 

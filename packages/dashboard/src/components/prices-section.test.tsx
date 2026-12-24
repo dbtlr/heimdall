@@ -1,17 +1,26 @@
 import { afterEach, expect, test } from 'bun:test';
 
 import type { PricesRead } from '@heimdall/schema';
-import { useLocation } from '@tanstack/react-router';
-import userEvent from '@testing-library/user-event';
-import { useSyncExternalStore } from 'react';
+import type { UserEvent } from '@testing-library/user-event';
 
 import { DESK, NOW, PHONE } from '../lib/limit-testing.ts';
 import { modelTasks, sourceTasks } from '../lib/price-draft.ts';
 import { modelItem, unlistedItem } from '../lib/price-items.ts';
 import { at, MODEL, overrideOf, pricesOf, pricesPage } from '../lib/price-testing.ts';
 import { HubSettingsContent } from './hub-settings.tsx';
-import { approvedAs, control, fill, reader, record, refusal, showRouted } from './routed-dom.tsx';
+import { approvedAs, control, fill, reader, record, refusal } from './routed-dom.tsx';
 import type { Answer } from './routed-dom.tsx';
+import {
+  dialog,
+  dialogs,
+  inspector,
+  isHeld,
+  notices,
+  openSettings,
+  press,
+  shownControl,
+  words,
+} from './settings-dom.tsx';
 import { settle, useDocument } from './ui/test-dom.ts';
 
 useDocument();
@@ -24,50 +33,23 @@ const approved = approvedAs('Office desktop', DESK.id);
 const addressOf = (item: string) =>
   `/hub/settings/prices?${new URLSearchParams({ item }).toString()}`;
 
-// The prices section over a Hub that answers with `answer`. `read` is the page as it
-// is read next.
-const open = async (
+// The prices section over a Hub that answers with `answer`.
+const open = (
   first: PricesRead = pricesOf(),
   {
-    answer = () => refusal(500, 'unavailable'),
     item = modelItem(MODEL),
     self = approved,
+    ...rest
   }: { answer?: Answer; item?: string; self?: () => Response } = {},
-) => {
-  let read = first;
-  const listeners = new Set<() => void>();
-  function Page() {
-    const shown = useSyncExternalStore(
-      (listener) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      () => read,
-    );
-    const { item: chosen } = useLocation().search as { item?: string };
-    return <HubSettingsContent item={chosen} page={pricesPage(shown)} section="prices" />;
-  }
-  const routed = await showRouted(<Page />, {
-    answer: (asked) => (asked.path === '/self' ? self() : answer(asked)),
-    everywhere: true,
-    paths: [addressOf(item)],
-  });
-  return {
-    ...routed,
-    read: async (next: PricesRead) => {
-      read = next;
-      for (const listener of listeners) {
-        listener();
-      }
-      await settle();
-    },
-    user: userEvent.setup({ document }),
-  };
-};
+) =>
+  openSettings(
+    (read, { item: chosen }) => (
+      <HubSettingsContent item={chosen} page={pricesPage(read)} section="prices" />
+    ),
+    first,
+    { path: addressOf(item), self, ...rest },
+  );
 
-const words = (from: Element | null | undefined = document.body) =>
-  (from?.textContent ?? '').replaceAll(/\s+/gu, ' ');
-const inspector = () => document.querySelector('h2[tabindex="-1"]')!.closest('section')!;
 const card = () => document.querySelector('section[aria-label="Prices"]')!;
 const rowOf = (name: string) =>
   words([...card().querySelectorAll('li')].find((each) => words(each).startsWith(name)));
@@ -79,13 +61,8 @@ const field = (part: string) => {
   return found;
 };
 const under = (part: string) => words(field(part).closest('[data-slot="field"]'));
-const press = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
-  await user.click(control(name));
-  await settle();
-};
-const isHeld = (name: string) => control(name).getAttribute('aria-disabled') === 'true';
 const bars = () =>
-  [...document.querySelectorAll('[data-bar]')].map((bar) => bar.getAttribute('data-bar'));
+  [...dialog().querySelectorAll('[data-bar]')].map((bar) => bar.getAttribute('data-bar'));
 const stored = (version: number) =>
   Response.json({
     change: record('change_prices'),
@@ -95,7 +72,7 @@ const stored = (version: number) =>
 const PENDING = at(4, { activeVersion: 3, state: 'pending' });
 const OWN_LIST = { kind: 'list' as const, url: 'https://prices.example/l.json' };
 const TIER = { input: 9.6, output: 36, promptOver: 200_000, validFrom: '2026-12-22' };
-const typeTier = async (user: ReturnType<typeof userEvent.setup>) => {
+const typeTier = async (user: UserEvent) => {
   await press(user, 'Add an override');
   await fill(user, field('promptOver'), '200,000');
   await fill(user, field('input'), '9.60');
@@ -116,9 +93,9 @@ test('a tiered override is drawn on the history before it is sent, and goes out 
   await typeTier(p.user);
 
   expect(bars()).toContain('draft');
-  expect(words(inspector())).toContain('Draft: $9.60 in, $36 out');
-  expect(words(inspector())).toContain('No fetched price at this tier. All-prompt prices apply.');
-  expect(words(card())).toContain('1 new override not applied');
+  expect(words(dialog())).toContain('Draft: $9.60 in, $36 out');
+  expect(words(dialog())).toContain('No fetched price at this tier. All-prompt prices apply.');
+  expect(words(dialog())).toContain('1 new override not applied');
   await press(p.user, 'Add override from 22 Dec');
   expect(p.asked).toEqual([
     {
@@ -140,10 +117,9 @@ test('a tiered override is drawn on the history before it is sent, and goes out 
       recalculation: { failed: 0, sessions: 9800, waiting: 9490 },
     }),
   );
-  expect(words(inspector())).toContain(
-    'Override from 22 Dec 2026 for prompts over 200,000 tokens.',
-  );
-  expect(bars()).not.toContain('draft');
+  expect(notices()).toContain('Override from 22 Dec 2026 for prompts over 200,000 tokens.');
+  expect(dialogs()).toEqual([]);
+  expect(document.querySelector('[data-bar="draft"]')).toBeNull();
   // The change is active, and apart from that the totals still follow.
   expect(words(card())).toContain('Active');
   expect(words(card())).toContain('Session totals recalculating310 of 9,800 Sessions.');
@@ -158,13 +134,14 @@ test('an override where another starts is refused on both fields before it is se
   await press(p.user, 'Add override from 1 Dec');
 
   expect(p.asked).toEqual([]);
-  expect(words(inspector())).toContain(
+  expect(words(dialog())).toContain(
     `Not applied. ${MODEL} already has an override from 1 Dec 2026 for all prompts.`,
   );
   expect(under('validFrom')).toContain('Same day as an existing override');
   expect(under('promptOver')).toContain('Same tier as that override');
   await press(p.user, 'Change the existing override');
   expect(field('input').value).toBe('$4.80');
+  expect(dialogs()).toEqual(['Change the override from 1 Dec 2026 for all prompts']);
   await press(p.user, 'Close');
   expect(words(card())).toContain('1 new override not applied');
 });
@@ -192,11 +169,11 @@ test('a price that is not one is marked where it stands, and so is what the Hub 
   await press(p.user, 'Add an override');
   expect(isHeld('Add override from 22 Dec')).toBe(true);
   await fill(p.user, field('input'), '-2');
-  expect(words(inspector())).toContain('Give the output price.');
+  expect(words(dialog())).toContain('Give the output price.');
   await fill(p.user, field('output'), '9');
   await press(p.user, 'Add override from 22 Dec');
   expect(p.asked).toEqual([]);
-  expect(words(inspector())).toContain('Not applied. Check the input price.');
+  expect(words(dialog())).toContain('Not applied. Check the input price.');
   expect(under('input')).toContain('Give a price of 0 or more.');
   await fill(p.user, field('input'), '2');
   await press(p.user, 'Add override from 22 Dec');
@@ -208,19 +185,19 @@ test('removing an override is a draft on the history, and sent as a removal', as
   const p = await open(pricesOf(), { answer: () => stored(4) });
   await press(p.user, 'Change the override from 1 Dec 2026 for all prompts');
   await press(p.user, 'Remove this override');
-  expect(words(inspector())).toContain('Removed, once this applies.');
+  expect(words(dialog())).toContain('Removed, once this applies.');
   expect(document.activeElement?.textContent).toBe('Keep the override');
   await press(p.user, 'Keep the override');
   expect(document.activeElement?.textContent).toBe('Remove this override');
   await press(p.user, 'Remove this override');
-  expect(words(card())).toContain('1 change not applied');
+  expect(words(dialog())).toContain('1 change not applied');
   await press(p.user, 'Remove override from 1 Dec');
   expect(p.asked[0]?.body).toEqual({
     remove: [{ model: MODEL, validFrom: '2026-12-01' }],
     version: 3,
   });
   await p.read(pricesOf([], at(4)));
-  expect(words(inspector())).toContain('The override from 1 Dec 2026 for all prompts is removed.');
+  expect(notices()).toContain('The override from 1 Dec 2026 for all prompts is removed.');
   expect(words(card())).toContain('$5.00 in, $25.00 outFetched');
 });
 
@@ -234,9 +211,9 @@ test('what is typed while the Hub answers stays, as a change of the override it 
   await settle();
   await p.read(pricesOf([overrideOf(), overrideOf(TIER)], at(4)));
 
-  expect(words(card())).toContain('1 change not applied');
+  expect(words(dialog())).toContain('1 change not applied');
   expect(field('cacheRead').value).toBe('0.96');
-  expect(words(inspector())).toContain('Override from 22 Dec 2026');
+  expect(notices()[0]).toStartWith('Override from 22 Dec 2026');
   await press(p.user, 'Change override from 22 Dec');
   expect(p.asked.at(-1)?.body).toMatchObject({
     change: [{ cacheRead: 0.96, input: 9.6 }],
@@ -253,10 +230,10 @@ test('a lost answer keeps the draft until the page shows the very price that was
   await typeTier(p.user);
   await press(p.user, 'Add override from 22 Dec');
   await p.read(pricesOf([overrideOf(), overrideOf({ ...TIER, input: 9 })], at(4)));
-  expect(words(card())).toContain('1 new override not applied');
-  expect(words(inspector())).not.toContain('the Hub has the change');
+  expect(words(dialog())).toContain('1 new override not applied');
   await p.read(pricesOf([overrideOf(), overrideOf(TIER)], at(4)));
-  expect(words(inspector())).toContain('The answer was lost, but the Hub has the change.');
+  expect(notices()).toContain('The answer was lost, but the Hub has the change.');
+  expect(dialogs()).toEqual([]);
   expect(words(card())).not.toContain('not applied');
 });
 
@@ -274,30 +251,28 @@ test('another person’s change of the override being edited says who, when and 
       latest: { at: NOW, fields: [theirs.field], removed: [], setBy: PHONE },
     }),
   );
-  expect(words(inspector())).toMatch(
+  expect(words(dialog())).toMatch(
     /Phone changed this override at .*, from \$4\.80 in, \$24\.00 out to \$4\.20 in, \$24\.00 out\. Your draft is kept\./u,
   );
   expect(field('input').value).toBe('4.50');
   await press(p.user, 'Change override from 1 Dec');
   expect(p.asked[0]?.body).toMatchObject({ change: [{ input: 4.5 }], version: 4 });
   // The page showed Phone's change before this went out, so another one refused it.
-  expect(words(inspector())).toContain('Not applied. Prices changed after this page read them.');
+  expect(words(dialog())).toContain('Not applied. Prices changed after this page read them.');
   await p.read(
     pricesOf([theirs], {
       ...at(5),
       latest: { at: '2026-12-22T14:45:00.000Z', fields: ['source'], removed: [], setBy: PHONE },
     }),
   );
-  expect(words(inspector())).toMatch(
-    /Not applied\. Phone changed prices at .*: The price source\./u,
-  );
+  expect(words(dialog())).toMatch(/Not applied\. Phone changed prices at .*: The price source\./u);
 });
 
 test('an override removed under its open form says who and when, in a line that was there to hear it from', async () => {
   const p = await open();
   await press(p.user, 'Change the override from 1 Dec 2026 for all prompts');
   await fill(p.user, field('input'), '4.50');
-  const notice = field('input').closest('section')!.querySelector('p[role="status"]')!;
+  const notice = dialog().querySelector('p[role="status"]')!;
   expect(notice.textContent).toBe('');
   field('input').focus();
   const { field: gone } = overrideOf();
@@ -334,8 +309,10 @@ test.each(['closed', 'open'])(
     await p.read(pricesOf([], at(4)));
     expect(words()).not.toContain('not applied');
     expect(modelTasks.get(MODEL)?.drafts).toEqual({});
-    expect(inspector().querySelectorAll('input')).toHaveLength(0);
-    expect(words(inspector()).includes('was removed already')).toBe(form === 'open');
+    expect(dialogs()).toEqual([]);
+    if (form === 'open') {
+      expect(notices()).toContain('Somebody else has removed this override already.');
+    }
   },
 );
 
@@ -344,8 +321,8 @@ test('a decimal comma is refused on its field, and no price is drafted from it',
   await press(p.user, 'Add an override');
   await fill(p.user, field('input'), '2,50');
   await fill(p.user, field('output'), '12,5');
-  expect(words(inspector())).toContain('Draft: New price');
-  expect(words(inspector())).not.toMatch(/\$250|\$125/u);
+  expect(words(dialog())).toContain('Draft: New price');
+  expect(words(dialog())).not.toMatch(/\$250|\$125/u);
   await press(p.user, 'Add override from 22 Dec');
   expect(p.asked).toEqual([]);
   expect(under('input')).toContain('Give a price of 0 or more.');
@@ -356,21 +333,21 @@ test('a drafted price names the active value under it, and the stored one while 
   const p = await open();
   await press(p.user, 'Change the override from 1 Dec 2026 for all prompts');
   await fill(p.user, field('input'), '4.50');
-  expect(under('input')).toContain('active: $4.80');
+  expect(under('input')).toContain('Active: $4.80');
   await p.read(
     pricesOf([overrideOf({ input: 4.6 })], {
       ...at(4, { activeVersion: 3, state: 'pending' }),
       used: [overrideOf()],
     }),
   );
-  expect(under('input')).toContain('stored: $4.60');
+  expect(under('input')).toContain('Stored: $4.60');
 });
 
 test('a tier under which another one is in use says that that one’s price applies', async () => {
   const p = await open(pricesOf([overrideOf({ promptOver: 200_000 })]));
   await press(p.user, 'Add an override');
   await fill(p.user, field('promptOver'), '272,000');
-  expect(words(inspector())).toContain(
+  expect(words(dialog())).toContain(
     'No fetched price at this tier. Prices for prompts over 200,000 tokens apply.',
   );
 });
@@ -379,7 +356,7 @@ test('a tier that nothing prices says so', async () => {
   const p = await open(pricesOf(), { item: modelItem('local-coder-30b') });
   await press(p.user, 'Add an override');
   await fill(p.user, field('promptOver'), '200000');
-  expect(words(inspector())).toContain('No fetched price at this tier. No source prices it today.');
+  expect(words(dialog())).toContain('No fetched price at this tier. No source prices it today.');
 });
 
 test('the source is chosen from three, and an address is asked for only by another list', async () => {
@@ -413,7 +390,7 @@ test('the source is chosen from three, and an address is asked for only by anoth
       },
     }),
   );
-  expect(words(inspector())).toContain('The Hub fetches prices.example.');
+  expect(notices()).toContain('The Hub fetches prices.example.');
   expect(words(card())).toContain('https://prices.example/l.json');
 });
 
@@ -440,9 +417,9 @@ test('an override locked while its form is open shows its value and manager and 
   await press(p.user, 'Change the override from 1 Dec 2026 for all prompts');
   await fill(p.user, field('input'), '4.50');
   await p.read(pricesOf([overrideOf({ manager: 'provisioner' })], at(4)));
-  expect(inspector().querySelectorAll('input')).toHaveLength(0);
-  expect(words(inspector())).toContain('$4.80 in, $24.00 out Managed by provisioner');
-  expect(words(inspector())).toContain('Your draft of $4.50 in, $24 out cannot apply');
+  expect(dialog().querySelectorAll('input')).toHaveLength(0);
+  expect(words(dialog())).toContain('$4.80 in, $24.00 out Managed by provisioner');
+  expect(words(dialog())).toContain('Your draft of $4.50 in, $24 out cannot apply');
   await press(p.user, 'Take it out');
   expect(words()).not.toContain('not applied');
   expect(words()).not.toContain('cannot apply');
@@ -468,9 +445,9 @@ test('a price source locked while it is edited shows no choice, and its draft ca
   await p.read(
     pricesOf(undefined, { ...at(4), ...sourceAt(OWN_LIST, { manager: 'provisioner' }) }),
   );
-  expect(inspector().querySelectorAll('[role="radio"], input')).toHaveLength(0);
-  expect(words(inspector())).toContain('https://prices.example/l.json Managed by provisioner');
-  expect(words(inspector())).toContain('Your draft of Off cannot apply');
+  expect(dialog().querySelectorAll('[role="radio"], input')).toHaveLength(0);
+  expect(words(dialog())).toContain('https://prices.example/l.json Managed by provisioner');
+  expect(words(dialog())).toContain('Your draft of Off cannot apply');
   await press(p.user, 'Take it out');
   expect(words()).not.toContain('not applied');
 });
@@ -517,7 +494,7 @@ test('another person’s change of only the hidden query is told under an open d
   await press(p.user, 'Change price source');
   await p.user.click(document.querySelectorAll('[role="radio"]')[2]!);
   await settle();
-  const notice = inspector().querySelector('p[role="status"]')!;
+  const notice = dialog().querySelector('p[role="status"]')!;
   expect(notice.textContent).toBe('');
   await p.read(pricesOf(undefined, { ...at(4), ...rotated(NOW, PHONE) }));
   expect(notice.isConnected).toBe(true);
@@ -533,7 +510,7 @@ const sourceBy = (
   const { source } = sourceAt(value);
   return { source: { ...source, stored: { ...source.stored, setBy } } };
 };
-const choose = async (user: ReturnType<typeof userEvent.setup>, choice: number) => {
+const choose = async (user: UserEvent, choice: number) => {
   await user.click(document.querySelectorAll('[role="radio"]')[choice]!);
   await settle();
 };
@@ -543,7 +520,7 @@ test('another person’s change from the built-in list says that it was that lis
   await press(p.user, 'Change price source');
   await choose(p.user, 1);
   await p.read(pricesOf(undefined, { ...at(4), ...sourceBy({ kind: 'off' }, PHONE) }));
-  expect(words(inspector())).toMatch(
+  expect(words(dialog())).toMatch(
     /Phone changed the price source at .*, from LiteLLM’s public list to Off, no list is fetched\./u,
   );
 });
@@ -559,9 +536,9 @@ test('after this browser’s own save, another person’s change is told from wh
   answer.resolve(stored(4));
   await settle();
   await p.read(pricesOf(undefined, { ...at(4), ...sourceBy(HIDDEN, DESK) }));
-  expect(words(inspector())).not.toContain('Your draft is kept');
+  expect(words(dialog())).not.toContain('Your draft is kept');
   await p.read(pricesOf(undefined, { ...at(5), ...sourceBy({ kind: 'off' }, PHONE) }));
-  expect(words(inspector())).toMatch(
+  expect(words(dialog())).toMatch(
     /Phone changed the price source at .*, from https:\/\/prices\.example\/l\.json\?… to Off, no list is fetched\./u,
   );
 });
@@ -577,9 +554,9 @@ test('an address typed while the answer was lost stays, with its form, once the 
   answer.reject(new TypeError('network'));
   await settle();
   await p.read(pricesOf(undefined, { ...at(4), ...sourceBy({ kind: 'off' }, DESK) }));
-  expect(words(inspector())).toContain('The answer was lost, but the Hub has the change.');
+  expect(notices()).toContain('The answer was lost, but the Hub has the change.');
   expect(field('source').value).toBe(OWN_LIST.url);
-  expect(words(card())).toContain('1 change not applied');
+  expect(words(dialog())).toContain('1 change not applied');
 });
 
 test('a refusal after a lock alone does not blame whoever set a price before it', async () => {
@@ -595,7 +572,7 @@ test('a refusal after a lock alone does not blame whoever set a price before it'
   await settle();
   await press(p.user, 'Turn fetching off');
   await p.read(pricesOf([overrideOf({ manager: 'provisioner', setAt })], { ...at(4), latest }));
-  expect(words(inspector())).toContain('Not applied. Prices changed after this page read them.');
+  expect(words(dialog())).toContain('Not applied. Prices changed after this page read them.');
 });
 
 test('while another setting is pending, one that is active keeps its setter and has no mark', async () => {
@@ -616,8 +593,10 @@ test('a model that the page has not read is read by its own address, and never c
   expect(words(inspector())).toContain('$4.80 in, $24 out, in use');
 });
 
-test('a model that no Session used is opened by its id, in an address that keeps its dots and slashes', async () => {
-  const p = await open(pricesOf(), { item: 'other' });
+test('a model that no Session used is asked for in a dialog, and opens its editor in an address that keeps its dots and slashes', async () => {
+  const p = await open();
+  await press(p.user, 'Price another model');
+  expect(dialogs()).toEqual(['Price another model']);
   await fill(p.user, field('model'), 'vendor/coder.30b-20261201');
   await press(p.user, 'Price this model');
   expect(under('model')).toContain('Name the model without a date suffix.');
@@ -626,7 +605,7 @@ test('a model that no Session used is opened by its id, in an address that keeps
   expect((p.router.state.location.search as { item?: string }).item).toBe(
     unlistedItem('vendor/coder.30b'),
   );
-  expect(document.activeElement?.textContent).toBe('vendor/coder.30b');
+  expect(dialogs()).toEqual(['New override for vendor/coder.30b']);
   const read = pricesOf();
   const unused = { ...read.models[1]!, model: 'vendor/coder.30b', requests: 0 };
   await p.read({ ...read, models: [...read.models, unused] });
@@ -634,16 +613,7 @@ test('a model that no Session used is opened by its id, in an address that keeps
   expect(field('validFrom').value).toBe('2026-12-22');
 });
 
-test('Price another model takes a keyboard past the rows to its form, and an address alone does not', async () => {
-  const p = await open();
-  await press(p.user, 'Price another model');
-  expect(document.activeElement?.textContent).toBe('Price another model');
-  expect(document.activeElement?.tagName).toBe('H2');
-  await p.user.tab();
-  expect(document.activeElement).toBe(field('model'));
-});
-
-test('a browser revoked while it edits loses its controls and is told that nothing changed', async () => {
+test('a browser revoked while it edits keeps what it typed and the reason, without the button that applies', async () => {
   let self = approved;
   const p = await open(pricesOf(), {
     answer: () => refusal(401, 'unauthorized'),
@@ -653,8 +623,11 @@ test('a browser revoked while it edits loses its controls and is told that nothi
   await fill(p.user, field('input'), '4.20');
   self = () => refusal(401, 'unauthorized');
   await press(p.user, 'Change override from 1 Dec');
+  expect(words(dialog())).toContain('This browser is no longer approved, so nothing changed.');
+  expect(field('input').value).toBe('4.20');
+  expect(() => shownControl('Change override from 1 Dec')).toThrow();
+  await press(p.user, 'Close');
   expect(inspector().querySelectorAll('button, input')).toHaveLength(0);
-  expect(words(inspector())).toContain('This browser is no longer approved, so nothing changed.');
   expect(words(card())).not.toContain('not applied');
 });
 
@@ -671,8 +644,8 @@ test('a browser revoked while it changes the source hears why too', async () => 
   await settle();
   self = () => refusal(401, 'unauthorized');
   await press(p.user, 'Turn fetching off');
-  expect(inspector().querySelectorAll('button, input')).toHaveLength(0);
-  expect(words(inspector())).toContain('This browser is no longer approved, so nothing changed.');
+  expect(() => shownControl('Turn fetching off')).toThrow();
+  expect(words(dialog())).toContain('This browser is no longer approved, so nothing changed.');
 });
 
 test('a pending change says so apart from the prices still in use, and holds the next one back', async () => {

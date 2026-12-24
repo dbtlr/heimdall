@@ -4,7 +4,6 @@ import { Link, useRouter } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
-import { focusShown } from '../lib/focus-shown.ts';
 import { capitalized, setterName } from '../lib/limit-words.ts';
 import { controlState, HUB_UNREACHABLE } from '../lib/operator.ts';
 import type { Sent } from '../lib/operator.ts';
@@ -31,34 +30,31 @@ import {
 import type { RetentionRead, RetentionTask } from '../lib/retention-draft.ts';
 import { FOUND, refusalOf } from '../lib/setting-refusal.ts';
 import { sizeText } from '../lib/size.ts';
+import { useHeld } from '../lib/use-held.ts';
 import { useHubChange } from '../lib/use-hub-change.ts';
+import { useMadeNotice } from '../lib/use-made-notice.ts';
 import { useRetentionPreview } from '../lib/use-retention-preview.ts';
 import type { Previewed } from '../lib/use-retention-preview.ts';
 import type { RetentionReach } from '../server/retention.ts';
 import { DateTime } from './date-time.tsx';
-import { LockedDraft, TEXT_BUTTON } from './limit-fields.tsx';
+import { LockedDraft } from './limit-fields.tsx';
 import { OperatorControl, useOperator } from './operator.tsx';
 import { Confirmation, FactLists, useConfirmation } from './patterns/confirmation.tsx';
 import {
-  EditBar,
   Inspector,
   InspectorPart,
   InspectorTrigger,
   RestBar,
+  SettingEditor,
 } from './patterns/list-inspector.tsx';
 import type { Outcome } from './patterns/outcome-line.tsx';
 import { SettingLock } from './patterns/setting-lock.tsx';
-import {
-  activeOutcome,
-  DraftNotice,
-  pendingOutcome,
-  refusedOutcome,
-} from './patterns/setting-outcome.tsx';
-import { DraftLabel, notApplied, SourceLabel } from './patterns/source-label.tsx';
+import { DraftNotice, pendingOutcome, refusedOutcome } from './patterns/setting-outcome.tsx';
+import { notApplied, SourceLabel } from './patterns/source-label.tsx';
 import { TextField } from './patterns/text-field.tsx';
 import { RetentionChart } from './retention-chart.tsx';
 
-export const CHANGE_RETENTION = 'change_retention';
+const CHANGE_RETENTION = 'change_retention';
 
 // How soon after the question a press cannot be an answer to it.
 const DOUBLE_PRESS_MS = 400;
@@ -137,13 +133,6 @@ function Moved({
 
 const Kept = ({ days }: { days: number | undefined }) =>
   days === undefined ? null : ` Your ${daysText(days)} is still here.`;
-
-const standingOf = ({ isDraft, isWaiting }: { isDraft: boolean; isWaiting: boolean }) => {
-  if (isDraft) {
-    return 'draft';
-  }
-  return isWaiting ? 'applied' : 'rest';
-};
 
 // What the lists of a shorter window say goes.
 const goesOf = (field: RetentionField, { rawVitals, rollups, sessions }: RetentionPreview) => [
@@ -275,11 +264,6 @@ function Consequence({
   );
 }
 
-const told = (detail: ReactNode): Outcome => ({
-  ...refusedOutcome(null),
-  detail: <span className="text-foreground">{detail}</span>,
-});
-
 // Why the last attempt was refused, or a draft would be: `problems` are the Hub's own of
 // the preview.
 const refusedWindow = (
@@ -303,7 +287,7 @@ const refusedWindow = (
   const short = windowRefusal(problems);
   if (short !== undefined && days !== undefined) {
     const { leastDays, limit, minutes, system } = short;
-    return told(
+    return refusedOutcome(
       <>
         {daysText(days)} is too short: {system ?? 'the fleet default'} judges {judgedBy(limit)} over{' '}
         {minutesSpan(minutes)}, so raw Vitals must stay for {daysText(leastDays)} or more. Keep{' '}
@@ -325,23 +309,25 @@ const refusedWindow = (
   }
   switch (refusal.kind) {
     case 'invalid': {
-      return told('The Hub does not take this length.');
+      return refusedOutcome('The Hub does not take this length.');
     }
     case 'locked': {
-      return told(`${refusal.locked[0]?.manager ?? 'A manager'} manages this window now.`);
+      return refusedOutcome(
+        `${refusal.locked[0]?.manager ?? 'A manager'} manages this window now.`,
+      );
     }
     case 'lost': {
       return { kind: 'unknown', text: refusal.error };
     }
     case 'review': {
-      return told(
+      return refusedOutcome(
         `The counts were more than 10 minutes old.${previewed.kind === 'ready' ? ' The ones above are new. Check them, then confirm again.' : ''}`,
       );
     }
     case 'stale': {
       const stored = storedDays(read, field);
       const isCounted = previewed.kind === 'ready' && days !== undefined && days < stored;
-      return told(
+      return refusedOutcome(
         <>
           {base !== undefined && base !== stored ? (
             <Moved field={field} now={now} read={read} was={base} />
@@ -354,9 +340,19 @@ const refusedWindow = (
       );
     }
     default: {
-      return told(refusal.error);
+      return refusedOutcome(refusal.error);
     }
   }
+};
+
+// What the page says of a draft of a window that this browser can apply, or undefined.
+// While the editor is open it says what it did before.
+export const useWindowDraft = (field: RetentionField, read: RetentionRead): string | undefined => {
+  const { access } = useOperator();
+  const task = useRetentionTask(field);
+  const { isDrafted } = retentionDraftingOf(read, field, task);
+  const canChange = controlState(access, CHANGE_RETENTION) !== 'hidden';
+  return useHeld(isDrafted && canChange ? notApplied(1) : undefined, task.isEditing);
 };
 
 const waysBack = (field: RetentionField) => {
@@ -381,11 +377,13 @@ function WindowLock({
   field,
   heading,
   manager,
+  onMade,
   read,
 }: {
   field: RetentionField;
   heading: RefObject<HTMLHeadingElement | null>;
   manager: string;
+  onMade: ReturnType<typeof useMadeNotice>;
   read: RetentionRead;
 }) {
   const release = useHubChange();
@@ -414,15 +412,13 @@ function WindowLock({
               path: '/setting-releases',
             });
             if (sent.kind === 'done') {
-              updateRetention(field, {
-                made: {
-                  days,
+              onMade(
+                {
                   text: `${title} ${field === 'rawVitalsDays' ? 'are' : 'is'} no longer managed by ${manager}. The window stays ${daysText(days)}.`,
-                  version: sent.answer.retention.version,
-                  was: days,
                 },
-                refusal: undefined,
-              });
+                sent.answer.retention.version,
+              );
+              updateRetention(field, { refusal: undefined });
             } else if (sent.kind === 'refused') {
               void router.invalidate();
             }
@@ -439,8 +435,62 @@ function WindowLock({
   );
 }
 
+// The question before a shorter window, over the editor, which says why a refused answer
+// was refused.
+function DeleteQuestion({
+  asked,
+  days,
+  field,
+  now,
+  onConfirm,
+  preview,
+}: {
+  asked: ReturnType<typeof useConfirmation>;
+  days: number;
+  field: RetentionField;
+  now: number;
+  onConfirm: () => ReturnType<Parameters<typeof Confirmation>[0]['onConfirm']>;
+  preview: RetentionPreview;
+}) {
+  const cutoff = cutoffOf(field, preview);
+  return (
+    <Confirmation
+      asked={asked}
+      changes={goesOf(field, preview)}
+      changesTitle={
+        <>
+          Deleted at the next prune
+          {preview.nextPruneBy !== null && ','}
+          <ByWhen at={dueOf(preview)} />
+        </>
+      }
+      confirm={`Delete and keep ${daysText(days)}`}
+      onConfirm={onConfirm}
+      onRefused={() => {}}
+      settlesMs={DOUBLE_PRESS_MS}
+      stays={staysOf(field, { cutoff, now })}
+      title={
+        <>
+          Delete {WINDOW_WORDS[field].name} before <Moment at={cutoff} now={now} />?
+        </>
+      }
+    >
+      <Loses cutoff={cutoff} field={field} now={now} />
+    </Confirmation>
+  );
+}
+
+// What a prune is about to delete, and until when.
+const PruneText = ({ days, due }: { days: number; due: number | undefined }) => (
+  <>
+    The {due === undefined ? 'next prune' : 'prune'}
+    <ByWhen at={due} /> deletes what is older than {daysText(days)}.
+  </>
+);
+
 // One retention window: how much history it holds, and for a browser that can change it,
-// its length in place, what a new one would do, and the question before one that deletes.
+// the button that opens its editor, which says what a new length would do and asks before
+// one that deletes.
 export function RetentionInspector({
   field,
   reach,
@@ -451,20 +501,24 @@ export function RetentionInspector({
   read: HubSettingsRead;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const deskTrigger = useRef<HTMLButtonElement>(null);
-  const phoneTrigger = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement>(null);
   // Whether the counts are being read afresh for the question.
   const [isChecking, setChecking] = useState(false);
   const asked = useConfirmation();
-  // The stored version that the question was asked of.
-  const [askedOf, setAskedOf] = useState<number | null>(null);
+  // What the question was asked of. It keeps these counts while its answer is out.
+  const [question, setQuestion] = useState<{
+    days: number;
+    preview: RetentionPreview;
+    version: number | null;
+  }>();
   const change = useHubChange();
   const { access } = useOperator();
   const router = useRouter();
   const task = useRetentionTask(field);
   const now = Date.parse(page.now);
   const read = page.retention;
-  const { activeSince, activeVersion, problem, state: standing, storedVersion } = read.version;
+  const { problem, state: standing, storedVersion } = read.version;
+  const onMade = useMadeNotice(read.version);
   const drafting = retentionDraftingOf(read, field, task);
   const { days, isDrafted, isMoved, isShorter, text } = drafting;
   const words = WINDOW_WORDS[field];
@@ -484,16 +538,14 @@ export function RetentionInspector({
         since: stored === undefined ? undefined : Date.parse(stored.setAt),
       })
     : undefined;
-  const canUse = storedVersion !== null && manager === null && isApproved;
-  const canChange = canUse && (pending === undefined || problem !== null);
-  const isEditing = task.isEditing && canUse;
+  const canChange =
+    storedVersion !== null && manager === null && (pending === undefined || problem !== null);
   // A question rests on the version it was asked of, so a newer one ends it. The change
   // that answers it stores one too.
-  const isOvertaken = asked.isOpen && !task.isPending && askedOf !== storedVersion;
-  const isAsking = asked.isOpen && isEditing && !isOvertaken;
+  const isOvertaken = asked.isOpen && !task.isPending && question?.version !== storedVersion;
 
   const { again, previewed } = useRetentionPreview(field, {
-    days: isEditing && isDrafted ? days : undefined,
+    days: task.isEditing && isDrafted ? days : undefined,
     version: storedVersion,
   });
 
@@ -502,15 +554,15 @@ export function RetentionInspector({
       updateRetention(field, {
         refusal: task.refusal ?? { kind: 'stale', version: storedVersion ?? 0 },
       });
-      asked.close(heading);
+      asked.close();
     }
   });
 
-  // What a change came to is said until its page is left.
   useEffect(
+    // Leaving the page closes the editor, and keeps its draft.
     () => () => {
-      if (retentionTask(field).made !== undefined) {
-        updateRetention(field, { made: undefined });
+      if (retentionTask(field).isEditing) {
+        updateRetention(field, { isEditing: false });
       }
     },
     [field],
@@ -521,27 +573,26 @@ export function RetentionInspector({
   const isFound = lost !== undefined && storedDays(read, field) === lost;
   useEffect(() => {
     if (isFound && lost !== undefined) {
-      const { base = lost } = retentionTask(field);
       updateRetention(field, {
         base: undefined,
         isEditing: false,
-        made: { days: lost, text: FOUND, version: storedVersion ?? 0, was: base },
         refusal: undefined,
         text: undefined,
       });
+      onMade({ text: FOUND }, storedVersion ?? 0);
     }
-  }, [field, isFound, lost, storedVersion]);
+  }, [field, isFound, lost, onMade, storedVersion]);
 
-  const close = (left: Partial<RetentionTask> = {}) => {
-    updateRetention(field, { isEditing: false, refusal: undefined, ...left });
-    focusShown(deskTrigger, phoneTrigger, heading);
-  };
+  const due = nextPruneAt(page);
+  const close = (left: Partial<RetentionTask> = {}) =>
+    updateRetention(field, { isEditing: false, ...left });
+  const discard = () => close({ base: undefined, refusal: undefined, text: undefined });
   const send = async (
     to: number,
     reviewedAt?: string,
   ): Promise<Sent<{ change: unknown; retention: { version: number } }>> => {
     const was = storedDays(read, field);
-    updateRetention(field, { isPending: true, made: undefined, refusal: undefined });
+    updateRetention(field, { isPending: true, refusal: undefined });
     const sent = await change({
       answers: RetentionChangedSchema,
       body: { edits: [{ field, value: to }], reviewedAt, version: storedVersion ?? 0 },
@@ -549,12 +600,24 @@ export function RetentionInspector({
       path: '/retention',
     });
     if (sent.kind === 'done') {
-      close({
-        base: undefined,
-        isPending: false,
-        made: { days: to, version: sent.answer.retention.version, was },
-        text: undefined,
-      });
+      const goes =
+        held !== undefined && reachView(held, { active: was, days: to, now }).cut !== undefined;
+      close({ base: undefined, isPending: false, text: undefined });
+      onMade(
+        {
+          text: `${words.title} ${field === 'rawVitalsDays' ? 'are' : 'is'} now kept for ${daysText(to)}.`,
+          // Once the prune has run, no longer window brings the rest back.
+          ...(goes && {
+            detail: (
+              <>
+                <PruneText days={to} due={due} /> Until then, setting {daysText(was)} again keeps
+                it.
+              </>
+            ),
+          }),
+        },
+        sent.answer.retention.version,
+      );
       return sent;
     }
     if (sent.kind === 'refused') {
@@ -586,69 +649,39 @@ export function RetentionInspector({
     }
     if (fresh !== undefined && fresh.problems.length === 0) {
       updateRetention(field, { refusal: undefined });
-      setAskedOf(storedVersion);
+      setQuestion({ days, preview: fresh, version: storedVersion });
       asked.open();
     }
   };
 
-  const refused = refusedWindow(task, { days, field, now, previewed, read });
   const isTooShort =
     windowRefusal([
       ...(task.refusal?.kind === 'invalid' ? task.refusal.problems : []),
       ...(previewed.kind === 'ready' ? previewed.preview.problems : []),
     ]) ?? undefined;
   let error: string | undefined;
-  if (isEditing && task.text !== undefined && drafting.problem?.kind === 'value') {
+  if (task.text !== undefined && drafting.problem?.kind === 'value') {
     error = drafting.problem.message;
-  } else if (isEditing && isTooShort !== undefined) {
+  } else if (isTooShort !== undefined) {
     error = `Too short for ${isTooShort.system === null ? 'the fleet' : `${isTooShort.system}’s`} ${judgedBy(isTooShort.limit).replace(/^a /u, '')} limit. Keep ${daysText(isTooShort.leastDays)} or more.`;
   }
 
-  const due = nextPruneAt(page);
-  const { made } = task;
-  const isMade = made !== undefined && pending === undefined && activeVersion === made.version;
   const isWaiting =
     held !== undefined && reachView(held, { active, days: active, now }).cut !== undefined;
-  const prune = (
-    <>
-      The {due === undefined ? 'next prune' : 'prune'}
-      <ByWhen at={due} /> deletes what is older than {daysText(active)}.
-    </>
-  );
-  const done: Outcome | undefined = isMade
-    ? {
-        ...activeOutcome({
-          now,
-          since: activeSince === null ? undefined : Date.parse(activeSince),
-          text: made.text,
-        }),
-        // Once the prune has run, no longer window brings the rest back.
-        ...(made.days < made.was &&
-          isWaiting && {
-            detail: (
-              <>
-                {prune}{' '}
-                <span className="text-foreground">
-                  Until then, setting {daysText(made.was)} again keeps it.
-                </span>
-              </>
-            ),
-          }),
-      }
-    : undefined;
-
-  const draftWords = isDrafted || (isEditing && days === undefined) ? notApplied(1) : undefined;
+  const isUnsaved = isDrafted || days === undefined;
   const trigger = {
     label: 'Change',
-    onOpen: () => {
-      updateRetention(field, { isEditing: true, made: undefined });
-      focusShown(heading);
+    onOpen: (button: HTMLButtonElement) => {
+      opener.current = button;
+      updateRetention(field, { isEditing: true });
     },
   };
   let blocked: string | undefined;
   if (state === 'blocked') {
     blocked = HUB_UNREACHABLE;
-  } else if (isEditing && isDrafted && previewed.kind === 'failed' && isShorter) {
+  } else if (manager !== null) {
+    blocked = `${manager} manages this window now.`;
+  } else if (isDrafted && previewed.kind === 'failed' && isShorter) {
     blocked = 'The Hub gave no preview. Change the length, or try again in a moment.';
   }
   const isHeldBack =
@@ -657,163 +690,78 @@ export function RetentionInspector({
     isTooShort !== undefined ||
     (isShorter && previewed.kind !== 'ready');
 
-  const shownDays = isEditing && days !== undefined ? days : active;
-  const view = held && reachView(held, { active, days: shownDays, now });
   const preview = previewed.kind === 'ready' ? previewed.preview : undefined;
-  const cutoff =
-    isEditing && preview !== undefined ? cutoffOf(field, preview) : now - shownDays * DAY_MS;
+  const cutoff = preview === undefined ? now - (days ?? active) * DAY_MS : cutoffOf(field, preview);
+  // The history that is held, against a window of `length`.
+  const chart = (
+    length: number,
+    { ends, standing: of }: { ends: number; standing: 'applied' | 'draft' | 'rest' },
+  ) =>
+    held?.oldestAt == null ? (
+      <p className="text-muted-foreground">
+        The Hub holds no {field === 'rawVitalsDays' ? 'readings' : 'averages'} yet.
+      </p>
+    ) : (
+      <RetentionChart
+        cutoff={ends}
+        field={field}
+        now={now}
+        standing={of}
+        view={reachView(held, { active, days: length, now })}
+      />
+    );
+  const inForce = held && reachView(held, { active, days: active, now });
   const ways = waysBack(field);
+  const lockedDraft = manager !== null && isApproved && isDrafted && (
+    <LockedDraft onTakeOut={discard}>{text}</LockedDraft>
+  );
+  const keptFor = (
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span>
+        Kept for <b className="font-semibold">{daysText(active)}</b>
+      </span>
+      <WindowOrigin field={field} read={read} />
+    </p>
+  );
 
-  let bar: ReactNode;
-  if (isAsking) {
-    bar = undefined;
-  } else if (isEditing) {
-    bar = (
-      <EditBar
-        applyRef={asked.trigger.ref}
-        apply={`Keep ${days === undefined ? 'it' : daysText(days)}${isShorter ? '…' : ''}`}
-        blocked={blocked}
-        canApply={!isHeldBack}
-        draft={draftWords}
-        isPending={task.isPending || isChecking}
-        onApply={() => {
-          void apply();
-        }}
-        onClose={() => close({ base: undefined, text: undefined })}
-        onDiscard={() => close({ base: undefined, text: undefined })}
-        outcome={refused ?? pending ?? done}
-        {...(isChecking && { working: 'Counting what this would delete…' })}
-      />
-    );
-  } else {
-    bar = (
-      <RestBar
-        back={ways.backAfter}
-        operation={CHANGE_RETENTION}
-        outcome={
-          // A browser revoked while it edits has no form left to hear it from.
-          (task.refusal === undefined ? undefined : refused) ??
-          pending ??
-          done ??
-          (isDrafted && canUse
-            ? { kind: 'done', text: <DraftLabel>{notApplied(1)}</DraftLabel> }
-            : undefined)
-        }
-        trigger={canChange ? { ...trigger, ref: phoneTrigger } : undefined}
-      />
-    );
-  }
-
-  let middle: ReactNode;
-  if (isAsking && days !== undefined && preview !== undefined) {
-    middle = (
-      <InspectorPart>
-        <Confirmation
-          asked={asked}
-          changes={goesOf(field, preview)}
-          changesTitle={
-            <>
-              Deleted at the next prune
-              {preview.nextPruneBy !== null && ','}
-              <ByWhen at={dueOf(preview)} />
-            </>
-          }
-          confirm={`Delete and keep ${daysText(days)}`}
-          onConfirm={() => send(days, preview.reviewedAt)}
-          // `send` says on the page what came of it.
-          onRefused={() => focusShown(heading)}
-          returnTo={heading}
-          settlesMs={DOUBLE_PRESS_MS}
-          stays={staysOf(field, { cutoff, now })}
-          title={
-            <>
-              Delete {words.name} before <Moment at={cutoff} now={now} />?
-            </>
-          }
-        >
-          <Loses cutoff={cutoff} field={field} now={now} />
-        </Confirmation>
-      </InspectorPart>
-    );
-  } else if (isEditing) {
-    middle = (
-      <InspectorPart className="space-y-3">
-        <DraftNotice>
-          {isMoved && task.refusal?.kind !== 'stale' && task.base !== undefined && (
-            <>
-              <Moved field={field} now={now} read={read} was={task.base} />
-              <Kept days={days} />
-            </>
-          )}
-        </DraftNotice>
-        <TextField
-          autoComplete="off"
-          data-retention={field}
-          error={error}
-          fact={
-            <>
-              {capitalized(standing === 'pending' ? 'stored' : 'active')}:{' '}
-              {daysText(standing === 'pending' ? storedDays(read, field) : active)},{' '}
-              <OriginWords field={field} read={read} />. {rangeText(field)}
-            </>
-          }
-          inputClassName="w-29 text-right tabular-nums"
-          inputMode="numeric"
-          isDraft={task.text !== undefined && (isDrafted || days === undefined)}
-          isInline
-          label="Keep for"
-          onChange={(typed) => {
-            updateRetention(field, {
-              base: retentionTask(field).base ?? storedDays(read, field),
-              made: undefined,
-              refusal: undefined,
-              text: typed,
-            });
-          }}
-          unit="days"
-          value={text}
+  return (
+    <Inspector
+      action={
+        canChange && (
+          <OperatorControl operation={CHANGE_RETENTION}>
+            {(why) => <InspectorTrigger blocked={why} trigger={trigger} />}
+          </OperatorControl>
+        )
+      }
+      back={ways.back}
+      bar={
+        <RestBar
+          back={ways.backAfter}
+          draft={useWindowDraft(field, read)}
+          operation={CHANGE_RETENTION}
+          outcome={pending}
+          trigger={canChange ? trigger : undefined}
         />
-        {isDrafted && days !== undefined && (
-          <Consequence
-            days={days}
-            field={field}
-            isShorter={isShorter}
-            now={now}
-            previewed={previewed}
-            reach={reach}
-            read={read}
-          />
-        )}
-      </InspectorPart>
-    );
-  } else {
-    middle = (
+      }
+      heading={heading}
+      title={words.title}
+    >
+      {held !== undefined && (
+        <InspectorPart>
+          {chart(active, {
+            ends: now - active * DAY_MS,
+            standing: isWaiting ? 'applied' : 'rest',
+          })}
+        </InspectorPart>
+      )}
       <InspectorPart className="space-y-2">
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span>
-            Kept for <b className="font-semibold">{daysText(active)}</b>
-          </span>
-          {manager === null && <WindowOrigin field={field} read={read} />}
-        </p>
-        {manager !== null && isApproved && isDrafted && (
-          <LockedDraft
-            onTakeOut={() =>
-              updateRetention(field, {
-                base: undefined,
-                isEditing: false,
-                refusal: undefined,
-                text: undefined,
-              })
-            }
-          >
-            {text}
-          </LockedDraft>
-        )}
-        {held?.oldestAt != null && view !== undefined && (
+        {keptFor}
+        {!task.isEditing && lockedDraft}
+        {held?.oldestAt != null && inForce !== undefined && (
           <p className="text-muted-foreground">
-            {count(view.rows, field === 'rawVitalsDays' ? 'reading' : 'average')}, back to{' '}
+            {count(inForce.rows, field === 'rawVitalsDays' ? 'reading' : 'average')}, back to{' '}
             <Moment at={Date.parse(held.oldestAt)} now={now} />.
-            {view.parts[0]?.kind === 'empty' ? (
+            {inForce.parts[0]?.kind === 'empty' ? (
               <>
                 {' '}
                 The window is full on{' '}
@@ -827,65 +775,102 @@ export function RetentionInspector({
             ) : (
               !isWaiting && ' The Hub prunes older ones about once an hour.'
             )}
-            {isWaiting && !isMade && <> {prune}</>}
+            {isWaiting && (
+              <>
+                {' '}
+                <PruneText days={active} due={due} /> Until then, a longer window keeps it.
+              </>
+            )}
           </p>
         )}
       </InspectorPart>
-    );
-  }
-
-  return (
-    <Inspector
-      action={
-        isEditing
-          ? !isAsking && (
-              <button
-                aria-disabled={task.isPending}
-                className={TEXT_BUTTON}
-                onClick={() => {
-                  if (!task.isPending) {
-                    close();
-                  }
-                }}
-                type="button"
-              >
-                Close
-              </button>
-            )
-          : canChange && (
-              <OperatorControl operation={CHANGE_RETENTION}>
-                {(why) => (
-                  <InspectorTrigger blocked={why} trigger={{ ...trigger, ref: deskTrigger }} />
-                )}
-              </OperatorControl>
-            )
-      }
-      back={ways.back}
-      bar={bar}
-      heading={heading}
-      title={words.title}
-    >
-      {view !== undefined && (
-        <InspectorPart>
-          {held?.oldestAt == null ? (
-            <p className="text-muted-foreground">
-              The Hub holds no {field === 'rawVitalsDays' ? 'readings' : 'averages'} yet.
-            </p>
-          ) : (
-            <RetentionChart
-              cutoff={cutoff}
-              field={field}
-              now={now}
-              standing={standingOf({ isDraft: isEditing && isDrafted, isWaiting })}
-              view={view}
-            />
-          )}
-        </InspectorPart>
-      )}
-      {middle}
       {manager !== null && (
-        <WindowLock field={field} heading={heading} manager={manager} read={read} />
+        <WindowLock field={field} heading={heading} manager={manager} onMade={onMade} read={read} />
       )}
+      <SettingEditor
+        apply={`Keep ${days === undefined ? 'it' : daysText(days)}${isShorter ? '…' : ''}`}
+        applyRef={asked.trigger.ref}
+        blocked={blocked}
+        canApply={!isHeldBack}
+        draft={isUnsaved ? notApplied(1) : undefined}
+        heading={heading}
+        isOpen={task.isEditing}
+        isPending={task.isPending || isChecking}
+        isRevoked={state === 'hidden'}
+        onApply={() => {
+          void apply();
+        }}
+        onClose={() => close()}
+        onDiscard={discard}
+        opener={opener}
+        outcome={refusedWindow(task, { days, field, now, previewed, read }) ?? pending}
+        title={words.title}
+        {...(isChecking && { working: 'Counting what this would delete…' })}
+      >
+        <DraftNotice>
+          {isMoved && task.refusal?.kind !== 'stale' && task.base !== undefined && (
+            <>
+              <Moved field={field} now={now} read={read} was={task.base} />
+              <Kept days={days} />
+            </>
+          )}
+        </DraftNotice>
+        {held !== undefined &&
+          chart(days ?? active, { ends: cutoff, standing: isDrafted ? 'draft' : 'rest' })}
+        {manager === null ? (
+          <TextField
+            autoComplete="off"
+            data-retention={field}
+            error={error}
+            fact={
+              <>
+                {capitalized(standing === 'pending' ? 'stored' : 'active')}:{' '}
+                {daysText(standing === 'pending' ? storedDays(read, field) : active)},{' '}
+                <OriginWords field={field} read={read} />. {rangeText(field)}
+              </>
+            }
+            inputClassName="w-29 text-right tabular-nums"
+            inputMode="numeric"
+            isDraft={task.text !== undefined && isUnsaved}
+            isInline
+            label="Keep for"
+            onChange={(typed) => {
+              updateRetention(field, {
+                base: retentionTask(field).base ?? storedDays(read, field),
+                refusal: undefined,
+                text: typed,
+              });
+            }}
+            unit="days"
+            value={text}
+          />
+        ) : (
+          <div className="space-y-1">
+            {keptFor}
+            {lockedDraft}
+          </div>
+        )}
+        {isDrafted && days !== undefined && manager === null && (
+          <Consequence
+            days={days}
+            field={field}
+            isShorter={isShorter}
+            now={now}
+            previewed={previewed}
+            reach={reach}
+            read={read}
+          />
+        )}
+        {question !== undefined && (
+          <DeleteQuestion
+            {...question}
+            asked={asked}
+            field={field}
+            now={now}
+            onConfirm={() => send(question.days, question.preview.reviewedAt)}
+          />
+        )}
+      </SettingEditor>
     </Inspector>
   );
 }

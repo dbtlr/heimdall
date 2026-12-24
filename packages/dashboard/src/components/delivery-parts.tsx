@@ -6,8 +6,6 @@ import type { DeliveryDrafting, DeliveryRead } from '../lib/delivery-draft.ts';
 import { hostOf, originsOf } from '../lib/delivery-words.ts';
 import { SourceLabel } from './patterns/source-label.tsx';
 
-export const CHANGE_DELIVERY = 'change_delivery_settings';
-
 export const Literal = ({ children }: { children: ReactNode }) => (
   <span className="font-mono wrap-anywhere">{children}</span>
 );

@@ -1,15 +1,14 @@
 import { ChevronRight } from 'lucide-react';
-import { createContext, useContext, useEffect, useId } from 'react';
+import { createContext, useContext, useId, useRef } from 'react';
 import type { ComponentProps, ReactElement, ReactNode, RefObject } from 'react';
 
-import { keyboardInset } from '../../lib/keyboard-inset.ts';
 import { cn } from '../../lib/utils.ts';
 import { OperatorControl } from '../operator.tsx';
 import { BUTTON_LOOKS } from '../ui/button-look.ts';
 import { OutcomeLine } from './outcome-line.tsx';
 import type { Outcome } from './outcome-line.tsx';
 import { DraftLabel } from './source-label.tsx';
-import { TaskButtons } from './task-dialog.tsx';
+import { TaskButtons, TaskDialog } from './task-dialog.tsx';
 
 // A list whose rows open an inspector: beside the list from 1024 px, where the
 // inspector stays in view as the list scrolls, and in place of the list below
@@ -81,52 +80,13 @@ export function InspectorRow({
   );
 }
 
-// Keeps what sits at the foot of a phone page above the on-screen keyboard, and
-// takes the tab bar away while the keyboard is up. The page itself does not
-// shrink for it.
-const useKeyboardInset = () => {
-  useEffect(() => {
-    const viewport = globalThis.visualViewport;
-    if (viewport == null) {
-      return undefined;
-    }
-    const root = document.documentElement;
-    const follow = () => {
-      const inset = keyboardInset({
-        height: viewport.height,
-        isTyping: document.activeElement?.matches('input, textarea') === true,
-        offsetTop: viewport.offsetTop,
-        pageHeight: globalThis.innerHeight,
-        scale: viewport.scale,
-      });
-      root.toggleAttribute('data-keyboard', inset !== undefined);
-      if (inset === undefined) {
-        root.style.removeProperty('--keyboard-inset');
-      } else {
-        root.style.setProperty('--keyboard-inset', `${String(inset)}px`);
-        // Clear of the foot, which has just moved up over it.
-        if (document.activeElement instanceof HTMLInputElement) {
-          document.activeElement.scrollIntoView({ block: 'nearest' });
-        }
-      }
-    };
-    follow();
-    viewport.addEventListener('resize', follow);
-    viewport.addEventListener('scroll', follow);
-    return () => {
-      viewport.removeEventListener('resize', follow);
-      viewport.removeEventListener('scroll', follow);
-      root.removeAttribute('data-keyboard');
-      root.style.removeProperty('--keyboard-inset');
-    };
-  }, []);
-};
+type Focus = RefObject<HTMLElement | null>;
 
-const HeadingContext = createContext<RefObject<HTMLHeadingElement | null>>({ current: null });
+const AroundContext = createContext<Focus>({ current: null });
 
-// The title of the inspector around a control, which takes the focus of one that
-// removes itself and leaves nothing in its place.
-export const useInspectorHeading = () => useContext(HeadingContext);
+// What takes the focus of a control that removes itself and leaves nothing in its
+// place: the title of the inspector around it, or the editor it stands in.
+export const useAround = () => useContext(AroundContext);
 
 // The inspector: one card with its title pinned at the top and `bar` pinned at
 // the bottom, and only `children` between them scrolling. Below 1024 px it is a
@@ -154,12 +114,11 @@ export function Inspector({
   title: string;
 }) {
   const id = useId();
-  useKeyboardInset();
   return (
     <section
       aria-labelledby={id}
       className={cn(
-        'flex flex-col max-lg:-mb-8 max-lg:pb-[max(0px,var(--keyboard-inset,0px)-var(--tab-space))] max-lg:min-h-[calc(100dvh-3.25rem-env(safe-area-inset-top)-var(--tab-space))] lg:max-h-[calc(100dvh-11rem)] lg:overflow-hidden lg:rounded-xl lg:border lg:card-surface',
+        'flex flex-col max-lg:-mb-8 max-lg:min-h-[calc(100dvh-3.25rem-env(safe-area-inset-top)-var(--tab-space))] lg:max-h-[calc(100dvh-11rem)] lg:overflow-hidden lg:rounded-xl lg:border lg:card-surface',
         !isPlain && 'lg:border-t-[3px] lg:border-t-select',
       )}
     >
@@ -179,12 +138,12 @@ export function Inspector({
       <div
         className={cn(
           !isPlain && 'max-lg:border-t-[3px] max-lg:border-t-select',
-          'max-lg:mb-4 max-lg:rounded-xl max-lg:border max-lg:card-surface max-lg:[&_:is(a,button,input,select)]:scroll-mb-[calc(var(--keyboard-inset,0px)+11rem)] max-lg:[&_h3[tabindex]]:scroll-mb-96 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain',
+          'max-lg:mb-4 max-lg:rounded-xl max-lg:border max-lg:card-surface max-lg:[&_:is(a,button)]:scroll-mb-44 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain',
         )}
       >
-        <HeadingContext value={heading}>{children}</HeadingContext>
+        <AroundContext value={heading}>{children}</AroundContext>
       </div>
-      <div className="relative z-10 max-lg:sticky max-lg:bottom-[var(--keyboard-inset,var(--tab-space))] max-lg:-mx-3.5 max-lg:mt-auto max-lg:bg-background max-lg:shadow-[0_4px_0_var(--background)] sm:max-lg:-mx-[22px] lg:flex-none">
+      <div className="relative z-10 max-lg:sticky max-lg:bottom-(--tab-space) max-lg:-mx-3.5 max-lg:mt-auto max-lg:bg-background max-lg:shadow-[0_4px_0_var(--background)] sm:max-lg:-mx-[22px] lg:flex-none">
         {bar}
       </div>
     </section>
@@ -207,7 +166,7 @@ const BAR = 'px-4 py-3 sm:max-lg:px-[22px]';
 type Trigger = {
   isHeld?: boolean;
   label: string;
-  onOpen: () => void;
+  onOpen: (button: HTMLButtonElement) => void;
   ref?: RefObject<HTMLButtonElement | null>;
 };
 
@@ -224,9 +183,10 @@ export function InspectorTrigger({
   return (
     <button
       aria-disabled={isHeld}
+      aria-haspopup="dialog"
       className={cn(BUTTON_LOOKS.quiet, 'min-w-0 wrap-anywhere', className)}
       disabled={blocked !== undefined}
-      onClick={onOpen}
+      onClick={(event) => onOpen(event.currentTarget)}
       ref={ref}
       type="button"
     >
@@ -235,40 +195,44 @@ export function InspectorTrigger({
   );
 }
 
-// The foot of an inspector at rest: what came of the last change with the way
-// `back` to the list on a phone, why this inspector's controls are disabled, and on
-// a phone the trigger. `next` is what to do after the change instead, at every
-// width: it takes the trigger's place, which the feature then keeps in the
-// inspector's middle. With `isWide` the trigger stands here at every width, for a title
+// The foot of an inspector, which holds what is still true of its subject: `outcome`,
+// such as a change that the Hub has yet to take up, with the way `back` to the list on
+// a phone, the `draft` that was left, why this inspector's controls are disabled, and on
+// a phone the trigger. With `isWide` the trigger stands here at every width, for a title
 // row that has no room for it. It takes no room for a browser that can do no
 // `operation`, which is what the trigger starts. `isNews` is whether the outcome is of
 // something this page did, whose pressed button it then takes the focus of.
 export function RestBar({
   back,
-  isNews = true,
+  draft,
+  isNews = false,
   isWide = false,
-  next,
   operation,
   outcome,
   trigger,
 }: {
   back?: ReactNode;
+  draft?: string | undefined;
   isNews?: boolean;
   isWide?: boolean;
-  next?: ReactNode;
   operation: string;
   outcome: Outcome | undefined;
   trigger?: Trigger | undefined;
 }) {
-  const isSaying = outcome !== undefined;
+  const isSaying = outcome !== undefined || draft !== undefined;
   const isLast = !isSaying && trigger === undefined;
   return (
     <>
       <OutcomeLine
-        className={cn(isSaying && `${BAR} border-t`)}
+        className={cn(outcome !== undefined && `${BAR} border-t`)}
         keepsFocus={isNews}
         outcome={outcome}
       />
+      {draft !== undefined && (
+        <p className={cn(BAR, outcome === undefined ? 'border-t' : 'pt-0')}>
+          <DraftLabel>{draft}</DraftLabel>
+        </p>
+      )}
       <OperatorControl operation={operation}>
         {(blocked) =>
           blocked !== undefined && (
@@ -284,12 +248,11 @@ export function RestBar({
           )
         }
       </OperatorControl>
-      <div className={cn('flex items-center', next === undefined && !isWide && 'lg:hidden')}>
+      <div className={cn('flex items-center', !isWide && 'lg:hidden')}>
         {isSaying && back !== undefined && (
           <div className={cn(BAR, 'pt-0 pr-0 sm:max-lg:pr-0 lg:hidden')}>{back}</div>
         )}
-        {next !== undefined && <div className={cn(BAR, 'min-w-0 flex-1 pt-0')}>{next}</div>}
-        {next === undefined && trigger !== undefined && (
+        {trigger !== undefined && (
           <OperatorControl operation={operation}>
             {(blocked) => (
               <div
@@ -313,6 +276,27 @@ export function RestBar({
   );
 }
 
+const REVOKED: Outcome = {
+  kind: 'failed',
+  text: 'This browser is no longer approved, so nothing can be changed.',
+};
+
+type EditBarProps = {
+  apply: string;
+  // The apply button, for a question it opens to give focus back to.
+  applyRef?: RefObject<HTMLButtonElement | null>;
+  blocked: string | undefined;
+  canApply: boolean;
+  draft: string | undefined;
+  isPending: boolean;
+  isRevoked: boolean;
+  onApply: () => void;
+  onClose: () => void;
+  onDiscard: () => void;
+  outcome: Outcome | undefined;
+  working?: string;
+};
+
 // The foot of an editor in a task dialog: why the last attempt was refused, how much
 // is not applied with the way to discard it, then Close, which keeps the draft, and the
 // one button that sends it. `blocked` is why nothing can be sent now, and `working` what
@@ -326,29 +310,16 @@ export function EditBar({
   canApply,
   draft,
   isPending,
-  isRevoked = false,
+  isRevoked,
   onApply,
   onClose,
   onDiscard,
   outcome,
   working = 'Waiting for the Hub…',
-}: {
-  apply: string;
-  // The apply button, for a question it opens to give focus back to.
-  applyRef?: RefObject<HTMLButtonElement | null>;
-  blocked: string | undefined;
-  canApply: boolean;
-  draft: string | undefined;
-  isPending: boolean;
-  isRevoked?: boolean;
-  onApply: () => void;
-  onClose: () => void;
-  onDiscard: () => void;
-  outcome: Outcome | undefined;
-  working?: string;
-}) {
+}: EditBarProps) {
   const reason = useId();
   const isHeld = isPending || blocked !== undefined || !canApply;
+  const said = isRevoked ? (outcome ?? REVOKED) : outcome;
   const unlessPending = (act: () => void) => () => {
     if (!isPending) {
       act();
@@ -357,9 +328,10 @@ export function EditBar({
   return (
     <div className="space-y-1.5">
       <OutcomeLine
-        // Out of the layout while it is empty, and still there for a screen reader.
-        className="empty:m-0"
-        outcome={isPending ? { kind: 'working', text: working } : outcome}
+        // Out of the layout while it is empty, and still there for a screen reader. The
+        // mark stands beside the first line of a long reason.
+        className="empty:m-0 [&_svg]:mt-1 [&_svg]:self-start"
+        outcome={isPending ? { kind: 'working', text: working } : said}
       />
       {blocked !== undefined && !isRevoked && (
         <p className="text-[13px] text-muted-foreground" id={reason}>
@@ -396,9 +368,13 @@ export function EditBar({
           <button
             aria-describedby={blocked === undefined ? undefined : reason}
             aria-disabled={isHeld}
-            className={BUTTON_LOOKS.primary}
-            onClick={() => {
+            // It fills the row in the panel too.
+            className={cn(BUTTON_LOOKS.primary, 'lg:flex-1')}
+            onClick={({ currentTarget }) => {
               if (!isHeld) {
+                // A tap on a phone leaves the focus in the field, whose keyboard would
+                // cover the answer.
+                currentTarget.focus({ preventScroll: true });
                 onApply();
               }
             }}
@@ -410,5 +386,41 @@ export function EditBar({
         )}
       </TaskButtons>
     </div>
+  );
+}
+
+// The editor of the setting that an inspector shows, in a task dialog over it: the
+// evidence with the draft and the fields, over the foot that sends them. Closing it
+// gives the focus to `opener`, the button that was pressed, or to `heading` where the
+// change took that away.
+export function SettingEditor({
+  children,
+  heading,
+  isOpen,
+  opener,
+  title,
+  ...foot
+}: EditBarProps & {
+  children: ReactNode;
+  heading: Focus;
+  isOpen: boolean;
+  opener: Focus;
+  title: string;
+}) {
+  const body = useRef<HTMLDivElement>(null);
+  return (
+    <TaskDialog
+      foot={<EditBar {...foot} />}
+      isHeld={foot.isPending}
+      isOpen={isOpen}
+      onClose={foot.onClose}
+      placement="side"
+      returnTo={[opener, heading]}
+      title={title}
+    >
+      <div className="space-y-4 text-[13px] outline-none" ref={body} tabIndex={-1}>
+        <AroundContext value={body}>{children}</AroundContext>
+      </div>
+    </TaskDialog>
   );
 }
