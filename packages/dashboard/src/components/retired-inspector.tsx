@@ -506,7 +506,6 @@ export function RetiredInspector({
                 ? `Delete ${name}’s transcripts`
                 : `Purge ${name}${withTranscripts ? ' and transcripts' : ''}`
             }
-            foot={foot}
             lead={
               <>
                 <p className="-mt-2 font-semibold">This cannot be undone.</p>

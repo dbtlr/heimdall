@@ -616,7 +616,6 @@ export function SystemSilence() {
       {asking !== undefined && (
         <Confirmation
           asked={asked}
-          className={cn(asked.isOpen && CARD)}
           confirm="Clear silence"
           onConfirm={clear}
           onDone={({ change }) =>

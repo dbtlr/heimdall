@@ -166,7 +166,6 @@ function RevokeQuestion({
   return (
     <Confirmation
       asked={asked}
-      {...(className !== undefined && { className })}
       confirm="Revoke device"
       onConfirm={async () =>
         settleWith(
@@ -364,7 +363,6 @@ function WaitingRow({
       </div>
       <Confirmation
         asked={asked}
-        className="pt-1 pb-3"
         confirm="Withdraw code"
         onConfirm={async () =>
           settleWith(
@@ -434,13 +432,7 @@ export function DevicesCard({
     aside = <ApproveAnother read={read} say={say} />;
   }
   return (
-    <AccessCard
-      aside={aside}
-      heading={heading}
-      outcome={outcome}
-      section="devices"
-      {...(className !== undefined && { className })}
-    >
+    <AccessCard aside={aside} heading={heading} outcome={outcome} section="devices">
       {read.devices.length === 0 && (
         <div className="border-t px-4 py-3 text-sm">
           <p>No approved devices. To approve the first, get a code on the Hub’s System:</p>

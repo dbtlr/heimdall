@@ -246,7 +246,6 @@ function Consequence({
             </>
           }
           heading="h3"
-          isNarrow
           stays={staysOf(field, { cutoff, now })}
         />
         <Loses cutoff={cutoff} field={field} now={now} />
@@ -722,8 +721,6 @@ export function RetentionInspector({
             </>
           }
           confirm={`Delete and keep ${daysText(days)}`}
-          foot={foot}
-          isNarrow
           onConfirm={() => send(days, preview.reviewedAt)}
           // `send` says on the page what came of it.
           onRefused={() => focusShown(heading)}

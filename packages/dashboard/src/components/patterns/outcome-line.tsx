@@ -21,7 +21,7 @@ export const outcomeOf = (sent: Sent<unknown>): Outcome | undefined =>
     ? undefined
     : { kind: sent.kind === 'refused' ? 'failed' : 'unknown', text: sent.error };
 
-function OutcomeText({ kind, text }: Outcome) {
+export function OutcomeText({ kind, text }: Outcome) {
   switch (kind) {
     case 'done': {
       return <span>{text}</span>;

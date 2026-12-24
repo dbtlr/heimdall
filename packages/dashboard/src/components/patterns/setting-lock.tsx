@@ -50,7 +50,6 @@ export function SettingLock<T>({
       </div>
       <Confirmation
         asked={asked}
-        className="mt-2 mb-3 rounded-lg border p-3"
         confirm="Release the lock"
         isDestructive={false}
         onConfirm={onRelease}
