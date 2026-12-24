@@ -36,6 +36,24 @@ const tasks = ({ client, device }: { client: string; device: string }): Record<s
     path: '/access',
     shape: 'center',
   },
+  'change a price override': {
+    act: retype('2026-12-01'),
+    button: /^Change/u,
+    path: '/hub/settings/prices?item=model~claude-opus-5-5',
+    shape: 'side',
+  },
+  'change delivery': {
+    act: retype('https://ntfy.example.com'),
+    button: /^Change channel$/u,
+    path: '/hub/settings/delivery?item=channel',
+    shape: 'side',
+  },
+  'change disk limits': {
+    act: retype('71'),
+    button: /^Change disk limits$/u,
+    path: '/hub/settings/limits?item=disk',
+    shape: 'side',
+  },
   'change grants': {
     // Put back, because a draft that is left may show on the page.
     act: async (page) => {
@@ -46,6 +64,40 @@ const tasks = ({ client, device }: { client: string; device: string }): Record<s
     button: /^Change grants$/u,
     path: client,
     shape: 'side',
+  },
+  'change retention': {
+    act: retype('30'),
+    button: /^Change/u,
+    path: '/hub/settings/retention?item=raw',
+    shape: 'side',
+  },
+  'change the price source': {
+    button: /^Change price source$/u,
+    path: '/hub/settings/prices?item=source',
+    shape: 'side',
+  },
+  'delete kept transcripts': {
+    button: /^Delete its transcripts/u,
+    path: '/collectors?system=laptop-0',
+    shape: 'center',
+  },
+  'issue a code for a new System': {
+    act: fill('System name', 'server-9'),
+    button: /^Issue code for a new System$/u,
+    path: '/collectors',
+    shape: 'center',
+  },
+  'price another model': {
+    act: fill('Model id', 'some-model'),
+    button: /^Price another model$/u,
+    path: '/hub/settings/prices',
+    shape: 'center',
+  },
+  'purge a System': {
+    act: (page) => page.getByRole('dialog').getByRole('checkbox').click(),
+    button: /^Purge build-2/u,
+    path: '/collectors?system=build-2',
+    shape: 'center',
   },
   'rename a device': {
     act: fill('Name', 'Renamed browser'),
@@ -62,11 +114,35 @@ const tasks = ({ client, device }: { client: string; device: string }): Record<s
     path: '/systems/server-1',
     shape: 'center',
   },
+  'turn delivery off': {
+    button: /^Turn delivery off$/u,
+    path: '/hub/settings/delivery?item=channel',
+    shape: 'center',
+  },
+  'unpair a System': {
+    button: /^Unpair build-1$/u,
+    path: '/collectors?system=build-1',
+    shape: 'center',
+  },
 });
+
+// Types over what the first field of the dialog on top holds, then puts it back,
+// because a draft that is left may show on the page.
+const retype = (text: string) => async (page: Page) => {
+  const field = page.getByRole('dialog').getByRole('textbox').first();
+  const held = await field.inputValue();
+  await field.fill(text);
+  await field.fill(held);
+};
 
 const WIDTHS = [390, 768, 1024, 1440];
 const THEMES = ['dark', 'light'] as const;
 const HEIGHT = 844;
+// A phone's screen takes touch, which makes the dialog a sheet that can be swiped away.
+const screenOf = (width: number) => ({
+  viewport: { height: HEIGHT, width },
+  ...(width < 640 && { hasTouch: true, isMobile: true }),
+});
 
 const browser = await chromium.launch();
 const errors: string[] = [];
@@ -114,10 +190,29 @@ const assertStill = async (page: Page, before: readonly string[], when: string) 
   );
 };
 
+const dialogTop = (page: Page) =>
+  page.evaluate(() => document.querySelector('[role="dialog"]')?.getBoundingClientRect().top);
+
+const atRest = async (page: Page, last?: number): Promise<void> => {
+  await page.waitForTimeout(80);
+  const now = await dialogTop(page);
+  if (now !== last) {
+    await atRest(page, now);
+  }
+};
+
+// Waits for what moves by itself. A sheet's animations follow its scroll and never end,
+// so for one it waits until the dialog holds still.
 const settled = async (page: Page) => {
   await page.evaluate(() =>
-    Promise.allSettled(document.getAnimations().map((animation) => animation.finished)),
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter(({ timeline }) => timeline instanceof DocumentTimeline)
+        .map((animation) => animation.finished),
+    ),
   );
+  await atRest(page);
 };
 
 const shapeOf = async (page: Page, width: number): Promise<Shape | 'sheet'> => {
@@ -150,7 +245,7 @@ const check = async (name: string, task: Task, width: number, theme: string) => 
   // A visitor of its own, since pages of one visitor share the stored appearance.
   const visitor = await newVisitor({
     storageState: await context.storageState(),
-    viewport: { height: HEIGHT, width },
+    ...screenOf(width),
   });
   await visitor.addInitScript(
     ({ key, value }) => {
@@ -225,8 +320,11 @@ const landed = async (page: Page, notice: RegExp | undefined) => {
 
 // One person's work from start to end at one width, each change sent to the Hub.
 const work = async (width: number) => {
-  const page = await context.newPage();
-  await page.setViewportSize({ height: HEIGHT, width });
+  const visitor = await newVisitor({
+    storageState: await context.storageState(),
+    ...screenOf(width),
+  });
+  const page = await visitor.newPage();
   const visit = (path: string) =>
     page.goto(new URL(path, origin).href, { waitUntil: 'networkidle' });
   const press = (name: RegExp | string, within: Locator | Page = page) =>
@@ -297,7 +395,7 @@ const work = async (width: number) => {
   await dialog.getByText('Clear the silence on').waitFor();
   await press('Clear silence', dialog);
   await step('clearing a silence', /Silence cleared/u);
-  await page.close();
+  await visitor.close();
   return steps;
 };
 
@@ -326,8 +424,12 @@ await setUp.close();
 // The runs only read and cancel, so one task's widths and themes run together.
 const RUNS = WIDTHS.flatMap((width) => THEMES.map((theme) => ({ theme, width })));
 let failed = 0;
-for (const [name, task] of Object.entries(TASKS)) {
-  // oxlint-disable-next-line no-await-in-loop -- one task at a time keeps the pages few.
+const waiting = Object.entries(TASKS);
+const checkWaiting = async (): Promise<void> => {
+  const [name, task] = waiting.shift() ?? [];
+  if (name === undefined || task === undefined) {
+    return;
+  }
   const results = await Promise.allSettled(
     RUNS.map(({ theme, width }) => check(name, task, width, theme)),
   );
@@ -335,14 +437,16 @@ for (const [name, task] of Object.entries(TASKS)) {
     if (result.status === 'rejected') {
       failed += 1;
       const { theme, width } = RUNS[index]!;
-      const reason: unknown = result.reason;
       console.error(
-        `FAIL ${name}, ${String(width)} px, ${theme}: ${reason instanceof Error ? reason.message.slice(0, 600) : String(reason)}`,
+        `FAIL ${name}, ${String(width)} px, ${theme}: ${String(result.reason).split('\n').slice(0, 4).join(' ').slice(0, 500)}`,
       );
     }
   });
   console.log(`checked: ${name}`);
-}
+  await checkWaiting();
+};
+// Two tasks at a time, so a slow machine keeps up.
+await Promise.all([checkWaiting(), checkWaiting()]);
 for (const width of [390, 1440]) {
   try {
     // oxlint-disable-next-line no-await-in-loop -- both would change the same lists.

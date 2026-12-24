@@ -451,10 +451,18 @@ function OverrideList({
   read: PricesRead;
   task: Pick<ModelTask, 'drafts'>;
 }) {
+  const isDrafted = ({ field, manager }: StoredOverride) => {
+    const draft = task.drafts[field];
+    return (
+      draft !== undefined && manager === null && draftingOf(model.model, draft, overrides).isDrafted
+    );
+  };
   // What drafts began from and nothing stores any more.
   const gone = Object.values(task.drafts).flatMap((draft) => {
-    const { changed, isDrafted } = draftingOf(model.model, draft, overrides);
-    return draft.base !== null && changed === null && isDrafted ? [draft.base] : [];
+    const drafting = draftingOf(model.model, draft, overrides);
+    return draft.base !== null && drafting.changed === null && drafting.isDrafted
+      ? [draft.base]
+      : [];
   });
   if (overrides.length + gone.length === 0) {
     return null;
@@ -472,9 +480,7 @@ function OverrideList({
               <OverrideName {...override} />
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 {inOut(override)} <SourceLabel {...originOf(override)} />
-                {task.drafts[override.field] !== undefined && override.manager === null && (
-                  <DraftLabel>{notApplied(1)}</DraftLabel>
-                )}
+                {isDrafted(override) && <DraftLabel>{notApplied(1)}</DraftLabel>}
               </p>
               {isAwaited(read) && !isOverrideInUse(override, model.history ?? []) && <Pending />}
               <StrandedDraft

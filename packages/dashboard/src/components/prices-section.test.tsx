@@ -329,6 +329,18 @@ test('a decimal comma is refused on its field, and no price is drafted from it',
   expect(under('output')).toContain('Give a price of 0 or more.');
 });
 
+test('an override marks a draft that was left, and none once the price was typed back', async () => {
+  const p = await open();
+  await press(p.user, 'Change the override from 1 Dec 2026 for all prompts');
+  await fill(p.user, field('input'), '4.50');
+  await press(p.user, 'Close');
+  expect(words(inspector())).toContain('1 change not applied');
+  await press(p.user, 'Change the override from 1 Dec 2026 for all prompts');
+  await fill(p.user, field('input'), '4.80');
+  await press(p.user, 'Close');
+  expect(words(inspector())).not.toContain('not applied');
+});
+
 test('a drafted price names the active value under it, and the stored one while a change is pending', async () => {
   const p = await open();
   await press(p.user, 'Change the override from 1 Dec 2026 for all prompts');

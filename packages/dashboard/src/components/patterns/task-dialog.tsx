@@ -59,7 +59,7 @@ export function TaskDialog({
         <header
           className={cn(
             'flex items-center px-4 pt-5 sm:px-5',
-            placement === 'side' && 'min-h-14 border-b pb-3 sm:py-0',
+            placement === 'side' && 'min-h-14 border-b pb-3 sm:pt-3',
           )}
         >
           <DialogTitle className="min-w-0 wrap-anywhere">{title}</DialogTitle>
