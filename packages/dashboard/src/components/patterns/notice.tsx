@@ -1,4 +1,5 @@
 import { CircleCheck } from 'lucide-react';
+import { useEffect } from 'react';
 
 import { BUTTON_LOOKS } from '../ui/button-look.ts';
 import { createToaster, Toast, ToastClose, ToastRegion, ToastTitle } from '../ui/toast.tsx';
@@ -26,8 +27,14 @@ export const notify = (outcome: Outcome, { leavesAfterMs = LEAVES_AFTER_MS } = {
 const isOutcome = (data: unknown): data is Outcome =>
   typeof data === 'object' && data !== null && 'kind' in data && 'text' in data;
 
-// The one place notices show, in the page's layout.
+// The one place notices show, in the page's layout. Those still waiting leave with it.
 export function NoticeRegion() {
+  useEffect(
+    () => () => {
+      toaster.dismiss();
+    },
+    [],
+  );
   return (
     <ToastRegion toaster={toaster}>
       {({ data }) =>

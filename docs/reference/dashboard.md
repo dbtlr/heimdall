@@ -300,8 +300,7 @@ The browser keeps the names of the [operations](http.md#approval-endpoints) it c
 
 | Control | Where it appears |
 | --- | --- |
-| **Silence alerts** | In the header of a paired System that no silence holds, on every tab |
-| **Change end**, **Clear silence** | In the banner of a silenced System |
+| **Silence alerts**, or **Change silence** while one holds | In the header of a paired System, on every tab. **Clear silence now** is in the dialog of a silence that holds. |
 | **Change** and the name of a kind of limit | In that kind of [Condition limit](#condition-limits), unless no limit of that kind can be edited, for the fleet or on any paired System, or a change is still pending. With one System chosen, only its own limits count. |
 | **Set up delivery**, **Change channel**, or **Change dashboard address** | In the [ntfy channel](#delivery), unless every value is managed or a change is still pending |
 | **Turn delivery off**, **Turn delivery on** | In the ntfy channel, unless a manager holds whether delivery is on |
@@ -313,7 +312,7 @@ The browser keeps the names of the [operations](http.md#approval-endpoints) it c
 | **Release** | Beside each managed setting, for an approved device |
 | **Send test message** | On the **Delivery** card of **Hub settings** while delivery is on, or beside the outcome of a change to it |
 
-Every browser sees the banner, with who set the current end and when. The end that a panel shows follows the dashboard server’s clock, not the device’s. If a silence ends, is cleared, or is replaced while the page is open, the page says so and shows what holds now. A draft in an open panel stays.
+Under the header, every browser reads whether a silence holds, until when, and who set it. The end that the dialog shows follows the dashboard server’s clock, not the device’s. If a silence ends, is cleared, or is replaced while the dialog is open, the dialog says so, shows what holds now, and keeps what was typed.
 
 ## Page refresh and build updates
 
