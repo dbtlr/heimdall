@@ -10,7 +10,7 @@ type Focus = RefObject<HTMLElement | null>;
 // from 1024 px one with `placement="side"`, an editor, is a panel on the right. The
 // title and `foot`, which holds what decides, stay in view while the rest scrolls.
 // Escape and a press outside call `onClose`, unless `isHeld`, while a change is out.
-// `isKept` leaves out the press outside, for a value that is shown once. Focus goes
+// `isKept` leaves out the press outside and the swipe, for a value that is shown once. Focus goes
 // back to what opened it, or to the first of `returnTo` that is on the page. It starts on
 // the dialog itself, or with `startsInField` in the first field, except by touch.
 export function TaskDialog({
@@ -40,8 +40,10 @@ export function TaskDialog({
     <Dialog
       closeOnOutsidePress={!isKept}
       dismissible={!isHeld}
-      onOpenChange={(next) => {
-        if (!next) {
+      onOpenChange={(next, { cancel, reason }) => {
+        if (isKept && reason === 'swipe') {
+          cancel();
+        } else if (!next) {
           onClose();
         }
       }}

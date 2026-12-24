@@ -494,6 +494,14 @@ test('a draft outlives going back to the list and opening another section, and t
   expect(words(row('disk'))).not.toContain('not applied');
 });
 
+test('going back closes the editor of the kind that the section shows first', async () => {
+  const p = await open(START, { path: '/hub/settings/limits?item=disk' });
+  await press(p.user, 'Change disk limits');
+  await p.router.navigate({ params: { section: 'limits' }, to: '/hub/settings/$section' });
+  await settle();
+  expect(dialogs()).toEqual([]);
+});
+
 test('a lost answer keeps the draft, and says so once the page shows the change was made', async () => {
   const p = await open(START);
   await press(p.user, 'Change disk limits');
@@ -600,6 +608,7 @@ test('another System gets fields of its own from a question over the editor, and
 test('narrowed to one System, only its own fields are offered', async () => {
   const p = await open(pageOf([FLEET_ALERT, SERVER_WARNING], { system: 'server-2' }));
   await press(p.user, 'Change server-2’s disk limits');
+  expect(dialogs()).toEqual(['server-2’s disk limits']);
   const keys = [...dialog().querySelectorAll('[data-limit]')].map((each) =>
     each.getAttribute('data-limit'),
   );

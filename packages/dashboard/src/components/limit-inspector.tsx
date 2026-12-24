@@ -550,7 +550,7 @@ export function LimitInspector({
         onDiscard={() => close({ draft: undefined, refusal: undefined })}
         opener={opener}
         outcome={refusedLimits(drafting, now) ?? pending}
-        title={capitalized(subject)}
+        title={system === undefined ? capitalized(noun) : subject}
       >
         <Editor drafting={drafting} system={system} systems={systems} />
       </SettingEditor>

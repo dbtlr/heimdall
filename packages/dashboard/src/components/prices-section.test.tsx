@@ -625,6 +625,16 @@ test('a model that no Session used is asked for in a dialog, and opens its edito
   expect(field('validFrom').value).toBe('2026-12-22');
 });
 
+test('a browser revoked while it names a model reads why, and loses the button', async () => {
+  const p = await open();
+  await press(p.user, 'Price another model');
+  p.hub.self = () => refusal(401, 'unauthorized');
+  await p.askAgain();
+  await settle();
+  expect(words(dialog())).toContain('This browser is no longer approved');
+  expect(() => shownControl('Price this model')).toThrow();
+});
+
 test('a browser revoked while it edits keeps what it typed and the reason, without the button that applies', async () => {
   let self = approved;
   const p = await open(pricesOf(), {

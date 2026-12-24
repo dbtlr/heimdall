@@ -65,7 +65,7 @@ export const record = (operation: string): ChangeRecord => ({
 
 // Shows `node` at the last of `paths`, the ones before it being where the
 // person came from, or with `everywhere` at every address. `asked` holds every change sent, and none of the questions
-// about who the browser is.
+// about who the browser is, which `askAgain` asks once more.
 export const showRouted = async (
   node: ReactNode,
   {
@@ -114,7 +114,7 @@ export const showRouted = async (
     await router.navigate({ to });
   }
   await settle();
-  return { asked, container, router };
+  return { askAgain: session.ask, asked, container, router };
 };
 
 // The one button or link in the document that reads `name`.

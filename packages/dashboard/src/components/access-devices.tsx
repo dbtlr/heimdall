@@ -5,6 +5,7 @@ import { useId, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import { formatSince, issuerName, lastUsed, lastUsedText } from '../lib/access.ts';
+import { controlState } from '../lib/operator.ts';
 import { useHubChange } from '../lib/use-hub-change.ts';
 import type { AccessDevice, AccessRead, WaitingApproval } from '../server/access-types.ts';
 import { AccessCard, ROW_BUTTON, useRowTask } from './access-card.tsx';
@@ -67,13 +68,14 @@ export function RenameDevice({
   task: RowTask<AccessDevice>;
 }) {
   const change = useHubChange();
+  const canRename = controlState(useOperator().access, 'rename_device') === 'usable';
   const form = useId();
   const [draft, setDraft] = useState(device?.name ?? '');
   const [isPending, setPending] = useState(false);
   const [told, setTold] = useState<{ field?: string; outcome?: Outcome | undefined }>({});
   const isSame = draft === device?.name;
   const save = async () => {
-    if (device === undefined || isPending || isSame) {
+    if (device === undefined || isPending || isSame || !canRename) {
       return;
     }
     setPending(true);

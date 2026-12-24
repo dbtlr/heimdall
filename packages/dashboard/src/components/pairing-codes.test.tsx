@@ -157,6 +157,10 @@ const openPage = async (
   show(<RouterProvider router={router} />);
   await settle();
   return {
+    goTo: async (system: string) => {
+      await router.navigate({ search: { system }, to: '/collectors' });
+      await settle();
+    },
     leave: async () => {
       await router.navigate({ to: '/more' });
       await settle();
@@ -308,6 +312,25 @@ test('only its button or Escape closes a code, and the page shows it again while
   await press('Show code');
   expect(dialog()).toContain(CODE);
   expect(at.sent).toHaveLength(1);
+});
+
+test('a waiting code shows again after another System was on screen', async () => {
+  const both = [row('server-1', replacing('9')), row('server-2')];
+  const at = await openPage(
+    '/collectors?system=server-1',
+    { collectors: [row('server-1'), row('server-2')] },
+    () => {
+      void at.reads({ collectors: both }, false);
+      return issuedAs('server-1', { paired: true });
+    },
+  );
+  await press('Issue replacement code');
+  await press('Done');
+  await at.goTo('server-2');
+  expect(dialogs()).toEqual([]);
+  await at.goTo('server-1');
+  await press('Show code');
+  expect(dialog()).toContain(CODE);
 });
 
 test('an issue that is refused leaves the page as it was and says so in a notice', async () => {
@@ -516,6 +539,32 @@ test('unpairing lists what changes and what stays, then leaves the System select
   expect(said()).toBe('');
   expect(button('Issue Pairing code')).toBeDefined();
   expect(button('Unpair server-1')).toBeUndefined();
+});
+
+test('unpairing a System whose code waits tells of the unpairing, not of the code', async () => {
+  const at = await openPage(
+    '/collectors',
+    { collectors: [row('server-1', { ...replacing('4'), pairingId: '2' })] },
+    () => Response.json({ change: recordOf('unpair_system') }),
+  );
+  await press('Unpair server-1');
+  await press('Unpair server-1');
+  await at.reads({ collectors: [unpaired('server-1')] });
+  expect(notices()).toContain('server-1 is unpaired. Its history stays.');
+});
+
+test('a browser revoked while it names a new System is not offered the button again', async () => {
+  await openPage('/collectors', { collectors: [row('server-1')] }, () =>
+    Response.json({ code: 'unauthorized', error: 'x' }, { status: 401 }),
+  );
+  await press('Issue code for a new System');
+  await fill('server-9');
+  await press('Issue code');
+  document.querySelector('input')?.focus();
+  await fill('server-8');
+  expect(button('Issue code')).toBeUndefined();
+  expect(answered()).toContain('This browser is no longer approved');
+  expect(button('Close')).toBeDefined();
 });
 
 test('a System without a code or a silence is not told that one ends', async () => {

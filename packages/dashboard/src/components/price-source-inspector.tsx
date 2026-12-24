@@ -314,7 +314,7 @@ export function PriceSourceInspector({
     >
       <InspectorPart className="space-y-1">
         {inUse}
-        {!task.isEditing && lockedDraft}
+        {lockedDraft}
         <p className="text-muted-foreground">
           {active?.kind === 'off'
             ? 'The Hub fetches nothing. Prices it fetched before stay in use.'

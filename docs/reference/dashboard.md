@@ -309,7 +309,7 @@ The browser keeps the names of the [operations](http.md#approval-endpoints) it c
 | **Add an override** | In each model under **Prices** that an override can name, unless a change of prices is still pending |
 | **Change** | Beside each override that no manager holds, unless a change of prices is still pending. The form also has **Remove this override**. |
 | **Change** | In each [retention window](#retention-and-storage) that no manager holds, unless a change to it is still pending |
-| **Price another model** | Below the list of models under **Prices** |
+| **Price another model** | Above the list of models under **Prices** |
 | **Release** | Beside each managed setting, for an approved device |
 | **Send test message** | On the **Delivery** card of **Hub settings** while delivery is on |
 

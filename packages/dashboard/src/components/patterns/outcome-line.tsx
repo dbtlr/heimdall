@@ -45,19 +45,16 @@ export function OutcomeText({ kind, text }: Outcome) {
 
 // The line beside a command that says what came of it. Keep it rendered, with
 // no outcome, before the command runs: a screen reader hears only what changes
-// inside it. `reserve` holds two lines open, so the button below stays put.
-// With `keepsFocus`, an outcome that took the pressed button off the page takes
+// inside it. With `keepsFocus`, an outcome that took the pressed button off the page takes
 // the focus it held.
 export function OutcomeLine({
   className,
   keepsFocus = false,
   outcome,
-  reserve = false,
 }: {
   className?: string;
   keepsFocus?: boolean;
   outcome: Outcome | undefined;
-  reserve?: boolean;
 }) {
   const line = useRef<HTMLDivElement>(null);
   const takesFocus = keepsFocus && (outcome?.kind === 'failed' || outcome?.kind === 'unknown');
@@ -71,7 +68,6 @@ export function OutcomeLine({
       className={cn(
         'text-[13px]',
         keepsFocus && 'rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2',
-        reserve && 'min-h-10',
         className,
       )}
       ref={line}

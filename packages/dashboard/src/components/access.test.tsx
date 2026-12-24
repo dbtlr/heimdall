@@ -140,6 +140,25 @@ test('a browser revoked elsewhere learns it from its next change, and keeps the 
   expect(control('Approve this device')).toBeDefined();
 });
 
+test('while the Hub is unreachable, the button that sends a form does nothing', async () => {
+  let who = approvedAs('Desk Firefox');
+  const { asked } = await showRouted(page(), {
+    answer: answering(
+      () => who(),
+      () => {
+        who = () => refusal(502, 'hub_unreachable');
+        return refusal(502, 'hub_unreachable');
+      },
+    ),
+  });
+  await press('Rename iPhone');
+  await fill(userEvent.setup({ document }), document.querySelector('input')!, 'Phone');
+  await press('Save name');
+  expect(text()).toContain('can’t reach the Hub, so nothing can be changed');
+  await press('Save name');
+  expect(asked).toHaveLength(1);
+});
+
 test('a rename opens over its row, keeps a refused draft with the reason at the field, and closes once made', async () => {
   let refuses = true;
   const { asked } = await showRouted(page(), {

@@ -229,7 +229,10 @@ export function PricesSection({
       </>
     );
   } else {
-    inspector = <PriceSourceInspector {...ways} now={now} read={read} />;
+    // Going back to the list leaves the source.
+    inspector = (
+      <PriceSourceInspector {...ways} key={String(chosen !== undefined)} now={now} read={read} />
+    );
   }
   return (
     <ListInspector

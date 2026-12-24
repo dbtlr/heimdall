@@ -100,7 +100,15 @@ export function RetentionSection({
   const { retention } = read;
   return (
     <ListInspector
-      inspector={<RetentionInspector field={shown} key={shown} reach={reach} read={read} />}
+      inspector={
+        <RetentionInspector
+          field={shown}
+          // Going back to the list leaves the window it was on, even the first one.
+          key={`${shown} ${String(chosen !== undefined)}`}
+          reach={reach}
+          read={read}
+        />
+      }
       isOpen={chosen !== undefined}
       list={
         <section

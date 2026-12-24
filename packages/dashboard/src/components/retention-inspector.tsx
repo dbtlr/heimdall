@@ -764,7 +764,7 @@ export function RetentionInspector({
       )}
       <InspectorPart className="space-y-2">
         {keptFor}
-        {!task.isEditing && lockedDraft}
+        {lockedDraft}
         {held?.oldestAt != null && inForce !== undefined && (
           <p className="text-muted-foreground">
             {count(inForce.rows, field === 'rawVitalsDays' ? 'reading' : 'average')}, back to{' '}

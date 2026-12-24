@@ -296,10 +296,15 @@ test('turning delivery off asks once with what stays, and one button turns it on
 });
 
 test('delivery that the Hub did not turn on says so in a notice, and keeps its button', async () => {
-  const p = await open(deliveryOf({ on: false }), { answer: () => refusal(409, 'conflict') });
+  const answers = [refusal(409, 'conflict'), stored(4)];
+  const p = await open(deliveryOf({ on: false }), { answer: () => answers.shift()! });
   await press(p.user, 'Turn delivery on');
   expect(notices()).toContain('Refused: conflict.');
   expect(isHeld('Turn delivery on')).toBe(false);
+  await p.read(deliveryOf({ on: false }));
+  await press(p.user, 'Turn delivery on');
+  await p.read(deliveryOf({}, at(4)));
+  expect(notices()).toEqual([expect.stringContaining('Alerts go to ntfy.example.')]);
 });
 
 test('a managed channel shows its manager on each value without a field, leaves the dashboard address, and releases as one lock', async () => {
@@ -373,6 +378,18 @@ test('a draft that a manager locks whole can be taken out, in the editor and onc
   await press(p.user, 'Take it out');
   expect(words()).not.toContain('not applied');
   expect(document.activeElement?.textContent).toBe('ntfy channel');
+});
+
+test('opening the editor leaves a draft that cannot apply on the page', async () => {
+  const p = await open();
+  await press(p.user, 'Change channel');
+  await fill(p.user, field('channel.server'), 'https://other.example');
+  await press(p.user, 'Close');
+  await p.read(deliveryOf({ manager: 'provisioner' }, at(4)));
+  const before = words(inspector());
+  expect(before).toContain('cannot apply');
+  await press(p.user, 'Change dashboard address');
+  expect(words(inspector())).toBe(before);
 });
 
 test('a drafted token under a lock of the channel is promised nowhere, and taken out by itself', async () => {

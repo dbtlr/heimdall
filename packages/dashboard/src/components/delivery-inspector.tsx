@@ -375,7 +375,7 @@ function TurnOn({ heading, onMade, read }: SwitchProps) {
                 // This button leaves with the state it changed.
                 focusShown(heading);
               } else {
-                notify(failed);
+                notify(failed, { about: DELIVERY });
               }
             }}
             type="button"
@@ -387,6 +387,9 @@ function TurnOn({ heading, onMade, read }: SwitchProps) {
     </InspectorPart>
   );
 }
+
+// What the notices about delivery are about, so the latest one stands alone.
+const DELIVERY = 'delivery';
 
 const LOCKS = [
   {
@@ -524,7 +527,7 @@ export function DeliveryInspector({
   const drafting = useDeliveryDraft(read);
   const { drafted, isSetup, locked, outdated, task } = drafting;
   const { problem, storedVersion } = read.version;
-  const onMade = useMadeNotice(read.version, 'delivery');
+  const onMade = useMadeNotice(read.version, DELIVERY);
   const apply = useApply(drafting, read, onMade);
 
   const pending = pendingDelivery(read, now);
@@ -606,7 +609,6 @@ export function DeliveryInspector({
         <InspectorPart>
           <NextAlert drafting={drafting} isEditing={false} read={read} />
           {(state === 'usable' || state === 'blocked') &&
-            !task.isEditing &&
             locked.map((field) => (
               <LockedFieldDraft drafting={drafting} field={field} key={field} />
             ))}

@@ -35,6 +35,7 @@ import { Inspector, InspectorPart, RestBar } from './patterns/list-inspector.tsx
 import { notify } from './patterns/notice.tsx';
 import { outcomeOf } from './patterns/outcome-line.tsx';
 import type { Outcome } from './patterns/outcome-line.tsx';
+import { BUTTON_LOOKS } from './ui/button-look.ts';
 import { Checkbox } from './ui/checkbox.tsx';
 import { Field, FieldDescription, FieldLabel } from './ui/field.tsx';
 
@@ -203,14 +204,14 @@ const refusalText = (
               <DateTime at={Date.parse(issued.at)} format="clock" />.
             </>
           )}{' '}
+          Withdraw it first, then purge.
           <button
-            className="text-link underline underline-offset-2"
+            className={cn(BUTTON_LOOKS.text, '-ml-2 flex underline')}
             onClick={onWithdraw}
             type="button"
           >
             Withdraw it
-          </button>{' '}
-          first, then purge.
+          </button>
         </>
       );
     }

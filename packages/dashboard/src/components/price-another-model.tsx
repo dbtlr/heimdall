@@ -1,13 +1,14 @@
 import { overrideProblems } from '@heimdall/schema';
 import type { PricesRead } from '@heimdall/schema';
 import { useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import { controlState } from '../lib/operator.ts';
 import { NEW, updateModel } from '../lib/price-draft.ts';
 import { modelItem, unlistedItem } from '../lib/price-items.ts';
+import { FormFoot } from './form-foot.tsx';
 import { OperatorControl, useOperator } from './operator.tsx';
-import { TaskButtons, TaskDialog } from './patterns/task-dialog.tsx';
+import { TaskDialog } from './patterns/task-dialog.tsx';
 import { TextField } from './patterns/text-field.tsx';
 import { CHANGE_PRICES } from './price-parts.tsx';
 import { BUTTON_LOOKS } from './ui/button-look.ts';
@@ -16,15 +17,15 @@ import { BUTTON_LOOKS } from './ui/button-look.ts';
 // tomorrow, and leads to its prices with the editor open for its first override.
 export function PriceAnotherModel({ read }: { read: PricesRead }) {
   const navigate = useNavigate();
+  const form = useId();
   const isUsable = controlState(useOperator().access, CHANGE_PRICES) === 'usable';
   const [isAsking, setAsking] = useState(false);
   const [typed, setTyped] = useState('');
   const [error, setError] = useState<string>();
   const model = typed.trim();
-  const isHeld = model === '' || !isUsable;
   const close = () => setAsking(false);
   const open = () => {
-    if (isHeld) {
+    if (model === '' || !isUsable) {
       return;
     }
     const wrong = overrideProblems({ model }).find(({ part }) => part === 'model');
@@ -65,25 +66,22 @@ export function PriceAnotherModel({ read }: { read: PricesRead }) {
       </OperatorControl>
       <TaskDialog
         foot={
-          <TaskButtons>
-            <button className={BUTTON_LOOKS.quiet} onClick={close} type="button">
-              Cancel
-            </button>
-            <button
-              aria-disabled={isHeld}
-              className={BUTTON_LOOKS.primary}
-              onClick={open}
-              type="button"
-            >
-              Price this model
-            </button>
-          </TaskButtons>
+          <FormFoot
+            form={form}
+            isHeld={model === ''}
+            isPending={false}
+            onClose={close}
+            operation={CHANGE_PRICES}
+            outcome={undefined}
+            send="Price this model"
+          />
         }
         isOpen={isAsking}
         onClose={close}
         title="Price another model"
       >
         <form
+          id={form}
           onSubmit={(event) => {
             event.preventDefault();
             open();

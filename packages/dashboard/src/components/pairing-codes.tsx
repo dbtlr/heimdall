@@ -5,6 +5,7 @@ import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import { systemNamed } from '../lib/collectors.ts';
+import { controlState } from '../lib/operator.ts';
 import type { Sent } from '../lib/operator.ts';
 import {
   codeKind,
@@ -19,6 +20,7 @@ import type { CodeNotes, EndedCode } from '../lib/pairing-codes.ts';
 import { useIsHere } from '../lib/use-is-here.ts';
 import { cn } from '../lib/utils.ts';
 import type { CollectorsRead } from '../server/collectors-types.ts';
+import { FormFoot } from './form-foot.tsx';
 import { OperatorControl, useOperator } from './operator.tsx';
 import { Confirmation, useConfirmation } from './patterns/confirmation.tsx';
 import { notify } from './patterns/notice.tsx';
@@ -90,18 +92,32 @@ export const usePairingCodes = (
   }
   const notes = (system === undefined ? undefined : next.get(system)) ?? NO_NOTES;
   const [opened, setOpened] = useState<OpenedCode>();
-  const setOpen = (isOpen: boolean) => setOpened((code) => code && { ...code, isOpen });
+  const close = () => setOpened((code) => code && { ...code, isOpen: false });
+  // Shows the code that waits for the System on screen again.
+  const reopen = () => {
+    if (notes.waiting !== undefined && system !== undefined) {
+      const { id, replaces } = notes.waiting;
+      setOpened({ id, isOpen: true, replaces, system });
+    }
+  };
   // Another System on screen closes the dialog of this one's code.
   useEffect(
     () => () => setOpened((code) => (code?.system === system ? undefined : code)),
     [system],
   );
   const { ended } = notes;
-  // The code's own dialog says it while it is open.
+  // The code's own dialog says it while it is open. A replacement code that ended with
+  // the pairing this page ended is part of that, which has a notice of its own.
   const tell = useEffectEvent(() => {
+    const isUnpaired =
+      ended?.replaces === true &&
+      system !== undefined &&
+      system === unpaired &&
+      systemNamed(read, system).row?.pairingId === undefined;
     if (
       ended !== undefined &&
       system !== undefined &&
+      !isUnpaired &&
       !(opened?.isOpen === true && opened.id === ended.id)
     ) {
       notify(endedOutcome(ended, read, system), { about: system });
@@ -163,7 +179,7 @@ export const usePairingCodes = (
       withWithdrawal(before, { fate: isUsed ? 'used' : fate, id, system: name }),
     );
     if (isDone) {
-      setOpen(false);
+      close();
     }
     if (isUsed) {
       void router.invalidate();
@@ -171,13 +187,14 @@ export const usePairingCodes = (
     return { answer: undefined, kind: 'done' };
   };
   return {
+    close,
     issue,
     notes,
     opened,
     // The button that issues a code and then shows it again.
     opener: useRef<HTMLButtonElement>(null),
+    reopen,
     select,
-    setOpen,
     system,
     withdraw,
   };
@@ -265,7 +282,7 @@ export function PairingCodeDialog({
     notes: { ended, waiting },
     opened = { id: '', isOpen: false, replaces: false, system: '' },
     opener,
-    setOpen,
+    close,
   } = codes;
   const { id, isOpen, replaces, system } = opened;
   const withdrawal = useWithdrawal(codes, {
@@ -280,14 +297,14 @@ export function PairingCodeDialog({
     <TaskDialog
       foot={
         <TaskButtons>
-          <button className={BUTTON_LOOKS.primary} onClick={() => setOpen(false)} type="button">
+          <button className={BUTTON_LOOKS.primary} onClick={close} type="button">
             Done
           </button>
         </TaskButtons>
       }
       isKept
       isOpen={isOpen}
-      onClose={() => setOpen(false)}
+      onClose={close}
       returnTo={[opener, heading]}
       title={title}
     >
@@ -404,7 +421,7 @@ export function PairingCodeSection({
                   className={BUTTON_LOOKS.quiet}
                   onClick={() => {
                     if (isShowable) {
-                      codes.setOpen(true);
+                      codes.reopen();
                     } else if (!isHeld) {
                       void issue();
                     }
@@ -473,9 +490,9 @@ function NewSystem({
   const [asked, setAsked] = useState<string>();
   const name = typed.trim();
   const isReplacement = codeKind(systemNamed(read, name).row) === 'replacement';
-  const isRevoked = sent?.kind === 'refused' && sent.code === 'unauthorized';
+  const canIssue = controlState(useOperator().access, 'issue_pairing_code') === 'usable';
   const submit = async () => {
-    if (isPending || isRevoked) {
+    if (isPending || !canIssue) {
       return;
     }
     if (!SYSTEM_NAME.test(name)) {
@@ -494,44 +511,21 @@ function NewSystem({
       setAsked(undefined);
     }
   };
-  const cancel = () => {
-    if (!isPending) {
-      onClose();
-    }
-  };
   return (
     <TaskDialog
       foot={
-        <>
-          <OutcomeLine
-            className="not-empty:pb-3"
-            outcome={isPending ? WAITING : sent && issueOutcome(sent, name)}
-          />
-          <TaskButtons>
-            <button
-              aria-disabled={isPending}
-              className={BUTTON_LOOKS.quiet}
-              onClick={cancel}
-              type="button"
-            >
-              {isRevoked ? 'Close' : 'Cancel'}
-            </button>
-            {!isRevoked && (
-              <button
-                aria-disabled={isPending}
-                className={BUTTON_LOOKS.primary}
-                form={id}
-                type="submit"
-              >
-                {isReplacement ? 'Issue replacement code' : 'Issue code'}
-              </button>
-            )}
-          </TaskButtons>
-        </>
+        <FormFoot
+          form={id}
+          isPending={isPending}
+          onClose={onClose}
+          operation="issue_pairing_code"
+          outcome={isPending ? WAITING : sent && issueOutcome(sent, name)}
+          send={isReplacement ? 'Issue replacement code' : 'Issue code'}
+        />
       }
       isHeld={isPending}
       isOpen={isOpen}
-      onClose={cancel}
+      onClose={onClose}
       returnTo={[opener]}
       startsInField
       title="Issue a code for a new System"

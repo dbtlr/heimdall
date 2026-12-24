@@ -495,7 +495,8 @@ export function AddClient({
   returnTo: RefObject<HTMLElement | null>;
   task: RowTask<null>;
 }) {
-  const { send } = useOperator();
+  const { access, send } = useOperator();
+  const canAdd = controlState(access, 'create_client') === 'usable';
   const form = useId();
   const [name, setName] = useState('');
   const [isPending, setPending] = useState(false);
@@ -549,7 +550,7 @@ export function AddClient({
         id={form}
         onSubmit={(event) => {
           event.preventDefault();
-          if (!isPending) {
+          if (!isPending && canAdd) {
             void add();
           }
         }}

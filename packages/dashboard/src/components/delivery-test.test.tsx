@@ -7,13 +7,14 @@ import {
   RouterProvider,
 } from '@tanstack/react-router';
 import userEvent from '@testing-library/user-event';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { testOutcome } from '../lib/delivery-test.ts';
 import type { TestSent } from '../lib/delivery-test.ts';
 import { operatorSession } from '../lib/operator.ts';
 import { DeliveryTest } from './delivery-test.tsx';
 import { OperatorProvider } from './operator.tsx';
+import { NoticeRegion } from './patterns/notice.tsx';
 import { settle, show, useDocument } from './ui/test-dom.ts';
 
 useDocument();
@@ -68,6 +69,7 @@ test.each<[string, TestSent, ReturnType<typeof testOutcome>]>([
 });
 
 const button = () => document.querySelector('button');
+const noticed = () => document.querySelector('[data-slot="toast"]')?.textContent ?? '';
 const said = () => document.querySelector('[role="status"]')?.textContent;
 
 // The foot of the card for a browser with `operations`; `leave` moves between
@@ -99,7 +101,13 @@ const open = async (
   function Page() {
     const [page, setPage] = useState('index');
     move = setPage;
-    return page === 'gone' ? null : <DeliveryTest delivery={{ state }} key={page} />;
+    const card = useRef<HTMLElement>(null);
+    return page === 'gone' ? null : (
+      <section ref={card} tabIndex={-1}>
+        <DeliveryTest card={card} delivery={{ state }} key={page} />
+        <NoticeRegion />
+      </section>
+    );
   }
   const router = createRouter({
     history: createMemoryHistory({ initialEntries: ['/'] }),
@@ -147,6 +155,23 @@ test('one press sends one message, holds the button with its focus, and the resu
   expect(said()).toContain('Sends one real, low-priority message');
 });
 
+test('a test that the Hub refused or never answered says so in a notice, and the card as it was', async () => {
+  const answers = [Response.json({ code: 'conflict', error: 'Another test.' }, { status: 409 })];
+  const p = await open(
+    ['test_delivery'],
+    () => answers.shift() ?? Promise.reject(new Error('The Hub is down.')),
+  );
+  const before = said();
+  await p.user.click(button()!);
+  await settle();
+  expect(noticed()).toContain('Test not sent.Another test.');
+  expect(said()).toBe(before);
+  await p.user.click(button()!);
+  await settle();
+  expect(noticed()).toContain('The test may or may not have been sent.');
+  expect(document.querySelectorAll('[data-slot="toast"]')).toHaveLength(1);
+});
+
 test('a browser that cannot test sees nothing, one revoked by its test hears why, and delivery that is off says so', async () => {
   const reader = await open([]);
   expect(document.body.textContent).toBe('');
@@ -158,8 +183,8 @@ test('a browser that cannot test sees nothing, one revoked by its test hears why
   });
   await p.user.click(button()!);
   await settle();
-  expect(button()).toBeNull();
-  expect(said()).toContain('This browser is no longer approved');
+  expect(document.querySelector('[data-operation]')).toBeNull();
+  expect(noticed()).toContain('This browser is no longer approved');
   await p.move('gone');
 
   await open(['test_delivery'], undefined, 'off');

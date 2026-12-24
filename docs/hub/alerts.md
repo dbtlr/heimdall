@@ -117,7 +117,7 @@ The command prints `Could not send the test message` for both failed and unknown
 
 3. Check that **Heimdall test** arrived on your device.
 
-A test uses the channel in use, not a draft that you have not applied. If the test was not sent, or may have been sent, the card says why and what to check. The result stays until you leave the page. **Current** or **Failing** at the top of the card describes alerts, not your test.
+A test uses the channel in use, not a draft that you have not applied. If the test was not sent, or may have been sent, a notice says why and what to check, and stays until you select **Dismiss**. **Test sent at** stays on the card until you leave the page. **Current** or **Failing** at the top of the card describes alerts, not your test.
 
 ## Interpret a message
 
