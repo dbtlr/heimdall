@@ -158,7 +158,7 @@ test('a withdrawal that came too late says what the next read shows', () => {
   const ended = seen(late, readAt(1, replacing('6'))).get('server-1')?.ended;
   expect(ended).toEqual({ asked: 'late', fate: 'replaced', id: '5', replaces: true });
   expect(endedText(ended!, { isPaired: true, system: 'server-1' })).toBe(
-    'Not withdrawn: a newer code had already replaced that one.',
+    'Not withdrawn: a newer code for server-1 had already replaced that one.',
   );
 });
 
@@ -182,9 +182,9 @@ test('a System that left the page with its code stays shown while the address na
 test('the token a System holds is said to work only where it holds one', () => {
   const ended = { fate: 'expired', id: '5', replaces: true } as const;
   expect(endedText(ended, { isPaired: true, system: 'server-1' })).toBe(
-    'The code expired unused. The token server-1 has still works.',
+    'The code for server-1 expired unused. The token it has still works.',
   );
   expect(endedText(ended, { isPaired: false, system: 'laptop-3' })).toBe(
-    'The code expired unused.',
+    'The code for laptop-3 expired unused.',
   );
 });

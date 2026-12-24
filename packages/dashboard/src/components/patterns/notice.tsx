@@ -13,12 +13,16 @@ const needsAction = ({ detail, kind }: Outcome) => detail !== undefined || kind 
 
 // Says over the page what came of a change, from anywhere. One that only confirms
 // it leaves by itself. One with a `detail`, which is what to do next, and one that
-// failed or may have, stay until they are dismissed. The page itself must show what
-// holds now.
-export const notify = (outcome: Outcome, { leavesAfterMs = LEAVES_AFTER_MS } = {}) => {
+// failed or may have, stay until they are dismissed. A later one `about` the same
+// subject takes its place. The page itself must show what holds now.
+export const notify = (
+  outcome: Outcome,
+  { about, leavesAfterMs = LEAVES_AFTER_MS }: { about?: string; leavesAfterMs?: number } = {},
+) => {
   toaster({
     data: outcome,
     duration: needsAction(outcome) ? Number.POSITIVE_INFINITY : leavesAfterMs,
+    ...(about !== undefined && { id: about }),
     priority: outcome.kind === 'done' ? 'polite' : 'assertive',
   });
 };

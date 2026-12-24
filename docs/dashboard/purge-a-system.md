@@ -25,28 +25,28 @@ You can delete what the Hub keeps of a System you no longer use. The Hub counts 
 
 1. Open **More**, then **Collectors**. Under **Unpaired, history kept**, select the System.
 2. Select **Purge build-2…**, with your System’s name.
-3. Read **What is deleted** and **What stays**. To delete the transcripts now as well, select **Delete its transcripts too**. The page offers no such choice for a System without transcripts. If you deleted them earlier, their [paths](../sessions/archive.md) go with the monitoring history.
-4. Select **Purge build-2**, or **Purge build-2 and transcripts**. To keep everything, select **Cancel**.
+3. Read the list. Each row ends in **Deleted** or **Kept**. To delete the transcripts now as well, select **Delete its transcripts too**, and their rows change to **Deleted**. There is no such choice for a System without transcripts. If you deleted them earlier, their [paths](../sessions/archive.md) go with the monitoring history.
+4. Select **Purge build-2**, or **Purge with transcripts** if you chose them. To keep everything, select **Cancel**.
 
 The page says **Purging build-2…** until the Hub is done. A large System can take a few minutes. You can close the page. The purge goes on, and any browser that opens the System sees how it stands.
 
-Look for **build-2 is purged.** If you kept its transcripts, the System moves to **Purged, transcripts kept**.
+A notice says **build-2 is purged.** when it ends while the page is open. If you kept its transcripts, the System moves to **Purged, transcripts kept**.
 
 ## Delete the transcripts later
 
 1. On **Collectors**, under **Purged, transcripts kept**, select the System. A System that an earlier release purged is there too. If no record says when, the page says **Not recorded**.
-2. Select **Delete its transcripts…** and read what goes.
+2. Select **Delete its transcripts…** and read what is deleted.
 3. Select **Delete build-2’s transcripts**.
 
 ## If the System is not purged
 
 The Hub deletes everything you confirmed, or nothing.
 
-| The page says | What to do |
+| The dashboard says | What to do |
 | --- | --- |
 | Somebody issued a Pairing code | Select **Withdraw it** and [withdraw the code](../collectors/pair.md#withdraw-a-code), then purge. An expired code does not matter. |
 | The System is paired again | Check who paired it. Unpair it before you purge. |
-| It holds something that was not there when you reviewed it | An upload arrived, or somebody changed a limit of its own. The lists are new. Check them, then confirm again. |
+| It holds something that was not there when you reviewed it | An upload arrived, or somebody changed a limit of its own. The list is new. Check it, then confirm again. |
 | The Hub is purging another System | It runs one purge at a time. Try again when that one has finished. |
 | The purge stopped before it finished | The Hub or its database stopped. Nothing was deleted. Purge again. |
 | The purge failed | Nothing was deleted. For a purge from a browser, the [Hub’s log](../reference/services.md) says why. For one from the local CLI, the command does. |

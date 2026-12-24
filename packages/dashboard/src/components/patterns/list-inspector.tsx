@@ -203,7 +203,9 @@ export function InspectorPart({ className, ...props }: ComponentProps<'div'>) {
 
 const BAR = 'px-4 py-3 sm:max-lg:px-[22px]';
 
+// `isHeld` is while what the press asked for is on its way.
 type Trigger = {
+  isHeld?: boolean;
   label: string;
   onOpen: () => void;
   ref?: RefObject<HTMLButtonElement | null>;
@@ -213,7 +215,7 @@ type Trigger = {
 export function InspectorTrigger({
   blocked,
   className,
-  trigger: { label, onOpen, ref },
+  trigger: { isHeld, label, onOpen, ref },
 }: {
   blocked: string | undefined;
   className?: string;
@@ -221,6 +223,7 @@ export function InspectorTrigger({
 }) {
   return (
     <button
+      aria-disabled={isHeld}
       className={cn(BUTTON_LOOKS.quiet, 'min-w-0 wrap-anywhere', className)}
       disabled={blocked !== undefined}
       onClick={onOpen}

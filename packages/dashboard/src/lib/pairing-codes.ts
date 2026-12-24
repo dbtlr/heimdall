@@ -210,34 +210,34 @@ export const codeKind = (row: CollectorRow | undefined): CodeKind => {
   return row.pairedAt === undefined ? 'again' : 'replacement';
 };
 
-// What became of a code, in words. `isPaired` is whether the System holds a
+// What became of a code, in words that also stand over the page. `isPaired` is whether the System holds a
 // token now.
 export const endedText = (
   { asked, fate, replaces }: EndedCode,
   { isPaired, system }: { isPaired: boolean; system: string },
 ): string => {
-  const tokenStays = isPaired ? ` The token ${system} has still works.` : '';
+  const tokenStays = isPaired ? ' The token it has still works.' : '';
   switch (fate) {
     case 'used': {
       return asked === 'late'
-        ? 'Not withdrawn: a Collector had already used the code.'
+        ? `Not withdrawn: a Collector had already used the code for ${system}.`
         : `A Collector used the code, so ${system} is paired${replaces ? ' with a new token' : ''}.`;
     }
     case 'replaced': {
       return asked === 'late'
-        ? 'Not withdrawn: a newer code had already replaced that one.'
-        : 'A newer code replaced that one, which no longer works.';
+        ? `Not withdrawn: a newer code for ${system} had already replaced that one.`
+        : `A newer code for ${system} replaced that one, which no longer works.`;
     }
     case 'expired': {
-      return `The code expired unused.${tokenStays}`;
+      return `The code for ${system} expired unused.${tokenStays}`;
     }
     case 'withdrawn': {
       return asked === 'late'
-        ? `The code was already withdrawn.${tokenStays}`
-        : `Code withdrawn.${tokenStays}`;
+        ? `The code for ${system} was already withdrawn.${tokenStays}`
+        : `The code for ${system} is withdrawn.${tokenStays}`;
     }
     case 'over': {
-      return 'That code was no longer waiting.';
+      return `The code for ${system} was no longer waiting.`;
     }
     default: {
       const exhaustive: never = fate;

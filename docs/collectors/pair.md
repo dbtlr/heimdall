@@ -62,9 +62,9 @@ The code is a credential. **Whoever redeems it reports as that System.** The Hub
 **In an [approved browser](../hosting/approve-devices.md):**
 
 1. Open **More**, then **Collectors**. Select **Issue code for a new System**.
-2. Enter the System’s name and select **Issue code**. If the name is already paired, the button reads **Issue replacement code** and the current Collector keeps reporting until the code is redeemed.
-3. Select **Copy command**. **After you leave the page, nothing can show the code again.**
-4. Run the command on the new System, then [start the Collector there](#pair-the-collector). If the page is still open, the code disappears within about 15 seconds of its use, and the page says that the System is paired.
+2. Enter the System’s name and select **Issue code**. The code opens in a dialog of its own. If the name is already paired, the button reads **Issue replacement code** and the current Collector keeps reporting until the code is redeemed.
+3. Select **Copy command**. If you close the dialog, **Show code** opens it again while the code waits. **After you leave the page, nothing can show the code again.**
+4. Run the command on the new System, then [start the Collector there](#pair-the-collector). If the page is still open, the code disappears within about 15 seconds of its use, and the dialog says that the System is paired. If you closed the dialog, a notice says so.
 
 For a System that is already on the page, select it and then **Issue replacement code**, or **Issue Pairing code** if it is unpaired.
 
@@ -83,7 +83,7 @@ A System has one waiting code at most. A new code replaces the one that is waiti
 
 If you issued a code by mistake or it reached the wrong person, withdraw it before it is redeemed. A System that is already paired keeps its token and keeps reporting.
 
-**In an approved browser**, select the System on **Collectors**, then **Withdraw code**, and confirm. If the code was used, replaced, or withdrawn meanwhile, or it expired, the page says which.
+**In an approved browser**, select the System on **Collectors**, then **Withdraw code**, and confirm. The code’s own dialog has the same button. If the code was used, replaced, or withdrawn meanwhile, or it expired, a notice says which.
 
 **On the Hub’s System**, name the System.
 

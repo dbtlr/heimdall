@@ -18,7 +18,7 @@ export function ToastRegion({ className, ...props }: ComponentProps<typeof SdkTo
     <SdkToastRegion
       align="center"
       className={cn(
-        'pointer-events-none fixed inset-x-0 top-auto bottom-[calc(var(--tab-space,0px)+0.875rem)] z-40 m-0 flex w-full flex-col-reverse items-center gap-2 border-0 bg-transparent px-3.5 lg:bottom-6',
+        'pointer-events-none fixed inset-x-0 top-auto translate-none bottom-[calc(var(--tab-space,0px)+0.875rem)] z-40 m-0 flex w-full flex-col-reverse items-center gap-2 border-0 bg-transparent px-3.5 lg:bottom-6',
         className,
       )}
       expanded

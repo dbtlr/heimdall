@@ -1,89 +1,104 @@
 import { SystemUnpairedSchema } from '@heimdall/schema';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import type { Sent } from '../lib/operator.ts';
 import { unpairingText } from '../lib/unpairing.ts';
 import type { Unpairing } from '../lib/unpairing.ts';
+import { useHubChange } from '../lib/use-hub-change.ts';
 import { cn } from '../lib/utils.ts';
 import type { CollectorRow, CollectorsRead } from '../server/collectors-types.ts';
 import { DateTime } from './date-time.tsx';
-import { OperatorControl, useOperator } from './operator.tsx';
+import { OperatorControl } from './operator.tsx';
+import type { PairingCodes } from './pairing-codes.tsx';
 import { Confirmation, useConfirmation } from './patterns/confirmation.tsx';
-import { OutcomeLine } from './patterns/outcome-line.tsx';
+import { notify } from './patterns/notice.tsx';
 import { BUTTON_LOOKS } from './ui/button-look.ts';
 
-// The page's last unpairing, and the call that asks for one. It is about the
-// System on screen, so choosing another forgets it. It is kept from the moment
-// the Hub is asked, so a System that leaves with the change stays on screen, and
-// it says what came of it, except for a refusal, which the question shows.
-export const useUnpairing = (selected: string | undefined) => {
-  const { send } = useOperator();
+// What to do on a System that was unpaired, and where its history is.
+function StopCollector({ system }: { system: string }) {
+  return (
+    <>
+      If its Collector still runs, stop it on {system} with{' '}
+      <code className="font-mono text-[12.5px] wrap-anywhere" translate="no">
+        heimdall-collector service uninstall
+      </code>
+      .{' '}
+      <Link
+        className="flex min-h-11 w-fit items-center text-sm text-link hover:underline"
+        params={{ name: system }}
+        to="/systems/$name"
+      >
+        View its history
+      </Link>
+    </>
+  );
+}
+
+// The page's question before an unpairing, and what came of the last one. They belong to
+// the page, since unpairing a System takes away the inspector that asked. `last` is kept
+// from the moment the Hub is asked, so a System that leaves with the change stays on
+// screen. A notice says what came of it once a read no longer shows that pairing. An
+// answer that was lost stays with the question until a read shows no pairing.
+export const useUnpairing = (read: CollectorsRead) => {
+  const change = useHubChange();
+  const asked = useConfirmation();
+  const [target, setTarget] = useState<CollectorRow>();
   const [last, setLast] = useState<Unpairing>();
-  const current = last?.system === selected ? last : undefined;
-  if (current !== last) {
-    setLast(current);
-  }
-  const unpair = async (system: string, pairingId: string): Promise<Sent<unknown>> => {
+  const rowNow = read.collectors.find(({ name }) => name === target?.name);
+  const isOver = rowNow?.pairingId === undefined;
+  const isSettled =
+    last !== undefined &&
+    last.outcome !== 'asked' &&
+    (last.outcome === 'unknown' ? asked.isOpen && isOver : rowNow?.pairingId !== last.pairingId);
+  const tell = useEffectEvent(() => {
+    const said = last && unpairingText(last, read);
+    if (said !== undefined && last !== undefined) {
+      const hasHistory = rowNow !== undefined && isOver;
+      notify(
+        { ...said, ...(hasHistory && { detail: <StopCollector system={last.system} /> }) },
+        { about: last.system },
+      );
+    }
+  });
+  useEffect(() => {
+    if (isSettled) {
+      tell();
+    }
+  }, [isSettled, last]);
+  const unpair = async ({ name: system, pairingId = '' }: CollectorRow): Promise<Sent<unknown>> => {
     setLast({ outcome: 'asked', pairingId, system });
-    const sent = await send({
+    const sent = await change({
       answers: SystemUnpairedSchema,
       method: 'DELETE',
       path: `/pairings/${pairingId}`,
     });
     if (sent.kind === 'refused') {
       setLast(undefined);
-      return sent;
+    } else {
+      const answered = sent.kind === 'done' && sent.answer.change !== null ? 'done' : 'nothing';
+      setLast({ outcome: sent.kind === 'unknown' ? 'unknown' : answered, pairingId, system });
     }
-    const answered = sent.kind === 'done' && sent.answer.change !== null ? 'done' : 'nothing';
-    setLast({ outcome: sent.kind === 'unknown' ? 'unknown' : answered, pairingId, system });
-    return { answer: undefined, kind: 'done' };
+    return sent;
   };
-  return { last: current, unpair };
+  return {
+    ask: (row: CollectorRow) => {
+      setTarget(row);
+      setLast(undefined);
+      asked.open();
+    },
+    asked,
+    // Whether the System the question is about holds no token any more.
+    isMoot: isOver && last?.outcome !== 'asked',
+    last,
+    // As the page shows the pairing now, or as it was when the question was asked.
+    target: rowNow?.pairingId === target?.pairingId ? rowNow : target,
+    unpair,
+  };
 };
 
-// What came of the unpairing, at the top of the System it was about.
-export function UnpairedLine({
-  last,
-  read,
-}: {
-  last: Unpairing | undefined;
-  read: CollectorsRead;
-}) {
-  const said = last === undefined ? undefined : unpairingText(last, read);
-  const hasHistory = read.collectors.some(
-    ({ name, pairingId }) => name === last?.system && pairingId === undefined,
-  );
-  return (
-    <OutcomeLine
-      className="not-empty:pt-1"
-      outcome={
-        said && {
-          ...said,
-          ...(hasHistory && {
-            detail: (
-              <>
-                If its Collector still runs, stop it on {last?.system} with{' '}
-                <code className="font-mono text-[12.5px] wrap-anywhere" translate="no">
-                  heimdall-collector service uninstall
-                </code>
-                .{' '}
-                <Link
-                  className="flex min-h-11 w-fit items-center text-sm text-link hover:underline"
-                  params={{ name: last?.system ?? '' }}
-                  to="/systems/$name"
-                >
-                  View its history
-                </Link>
-              </>
-            ),
-          }),
-        }
-      }
-    />
-  );
-}
+type Unpair = ReturnType<typeof useUnpairing>;
 
 const changesOf = (row: CollectorRow, now: number): ReactNode[] => [
   'The Collector’s token stops working. Its next Report is refused.',
@@ -111,58 +126,74 @@ const staysOf = ({ lastSeenAt, name }: CollectorRow): string[] =>
         `Pairing ${name} again continues the same history.`,
       ];
 
-// The last part of a paired System's inspector: it asks once, then ends the
-// pairing the question was about, and never one that replaced it meanwhile.
-// `card` is the look of a part of the inspector. A reader sees nothing.
+// The last part of a paired System's inspector, which asks. `card` is the look of a part
+// of the inspector. A reader sees nothing.
 export function UnpairSystem({
   card,
-  heading,
-  now,
-  onConfirm,
   row,
+  unpairing: { ask, asked },
 }: {
   card: string;
+  row: CollectorRow;
+  unpairing: Unpair;
+}) {
+  return (
+    <OperatorControl operation="unpair_system">
+      {(blocked) => (
+        <div className={cn(card, 'mt-3 px-4 py-4 sm:px-5 lg:mt-0')}>
+          <button
+            {...asked.trigger}
+            className={cn(BUTTON_LOOKS.quiet, 'wrap-anywhere max-sm:w-full')}
+            disabled={blocked !== undefined}
+            onClick={() => ask(row)}
+          >
+            Unpair {row.name}
+          </button>
+        </div>
+      )}
+    </OperatorControl>
+  );
+}
+
+// Asks once, then ends the pairing the question was about, and never one that replaced
+// it meanwhile. A System that somebody else unpairs, or that leaves the screen, takes the
+// question with it.
+export function UnpairQuestion({
+  codes: { select, system },
+  heading,
+  now,
+  unpairing: { asked, isMoot, target, unpair },
+}: {
+  codes: PairingCodes;
   heading: RefObject<HTMLHeadingElement | null>;
   now: number;
-  onConfirm: (pairingId: string) => Promise<Sent<unknown>>;
-  row: CollectorRow;
+  unpairing: Unpair;
 }) {
-  const asked = useConfirmation();
-  const [target, setTarget] = useState<string>();
-  const { name, pairingId } = row;
-  const part = cn(card, 'mt-3 px-4 py-4 sm:px-5 lg:mt-0');
+  const { close, isOpen } = asked;
+  const isLeft = isMoot || system !== target?.name;
+  useEffect(() => {
+    if (isOpen && isLeft) {
+      close(heading);
+    }
+  }, [close, heading, isLeft, isOpen]);
+  if (target === undefined) {
+    return null;
+  }
+  const { name } = target;
   return (
-    <div className={cn(asked.isOpen && part)}>
-      <Confirmation
-        asked={asked}
-        changes={changesOf(row, now)}
-        confirm={`Unpair ${name}`}
-        onConfirm={() => onConfirm(target ?? '')}
-        returnTo={heading}
-        stays={staysOf(row)}
-        title={`Unpair ${name}?`}
-      >
-        This does not stop or remove the Collector on {name}. Do that on {name} itself.
-      </Confirmation>
-      {!asked.isOpen && pairingId !== undefined && (
-        <OperatorControl operation="unpair_system">
-          {(blocked) => (
-            <div className={part}>
-              <button
-                {...asked.trigger}
-                className={cn(BUTTON_LOOKS.quiet, 'wrap-anywhere max-sm:w-full')}
-                disabled={blocked !== undefined}
-                onClick={() => {
-                  setTarget(pairingId);
-                  asked.trigger.onClick();
-                }}
-              >
-                Unpair {name}
-              </button>
-            </div>
-          )}
-        </OperatorControl>
-      )}
-    </div>
+    <Confirmation
+      asked={asked}
+      changes={changesOf(target, now)}
+      confirm={`Unpair ${name}`}
+      onConfirm={async () => {
+        await select(name, { isOpening: false });
+        return unpair(target);
+      }}
+      returnTo={heading}
+      stays={staysOf(target)}
+      title={`Unpair ${name}?`}
+    >
+      This does not stop or remove the Collector on {name}. Do that on {name} itself.
+    </Confirmation>
   );
 }
