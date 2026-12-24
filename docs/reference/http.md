@@ -115,7 +115,7 @@ The Hub accepts one credential, `Authorization: Bearer <token>`. It identifies a
 | Provisioner | Calls the Hub directly with its client token. |
 | Local CLI | Works on the database without this API, under the same recording rules. |
 
-The dashboard waits up to 30 seconds and follows no redirect. It returns the Hub’s status, body, and `Retry-After` to a browser, except for the token in a redemption. A client’s new token does reach the browser, because the operator has to copy it. An MCP tool that makes a change instead answers as [every MCP tool does](#mcp-server): a refusal or failure is a tool result with `isError`, holding the Hub’s `error` and `code`. A [delivery test](#test-alert-delivery) that did not succeed holds its `change` instead.
+The dashboard connects straight to the Hub’s address for these calls. It ignores proxy settings such as `http_proxy` and `HTTPS_PROXY`, so the caller’s token never goes to that proxy. It waits up to 30 seconds and follows no redirect. It returns the Hub’s status, body, and `Retry-After` to a browser, except for the token in a redemption. A client’s new token does reach the browser, because the operator has to copy it. An MCP tool that makes a change instead answers as [every MCP tool does](#mcp-server): a refusal or failure is a tool result with `isError`, holding the Hub’s `error` and `code`. A [delivery test](#test-alert-delivery) that did not succeed holds its `change` instead.
 
 Devices, clients, grants, waiting codes, and change records are ordinary dashboard reads. They never include a token, a code, or a hash.
 

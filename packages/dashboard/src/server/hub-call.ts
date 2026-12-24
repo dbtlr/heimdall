@@ -97,6 +97,8 @@ export const hubCaller =
             ...(authorization === undefined ? {} : { authorization }),
           },
           method,
+          // Straight to the Hub, so the token never goes to a proxy the environment names.
+          proxy: false,
           redirect: 'manual',
           signal: AbortSignal.timeout(timeoutMs),
         },
