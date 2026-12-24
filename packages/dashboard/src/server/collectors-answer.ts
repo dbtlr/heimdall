@@ -1,4 +1,9 @@
-import { COLLECTORS_MAX_CODES, COLLECTORS_MAX_SYSTEMS } from '@heimdall/schema';
+import {
+  COLLECTORS_MAX_CODES,
+  COLLECTORS_MAX_PURGED,
+  COLLECTORS_MAX_PURGES,
+  COLLECTORS_MAX_SYSTEMS,
+} from '@heimdall/schema';
 import type {
   CollectorsQuery,
   CollectorsRead as CollectorsAnswer,
@@ -59,9 +64,9 @@ const systemOf = (row: CollectorRow, now: number): CollectorsSystem => ({
       : { bytes: row.spool.bytes, oldestAt: isoOrNull(row.spool.oldestAt) },
 });
 
-// Every System and waiting code, or those of `query.system`, in one
+// Every System, waiting code and purge, or those of `query.system`, in one
 // snapshot, each list capped with a count of what it left out. Undefined when
-// the narrowed System has neither a row nor a code.
+// none of them is of the narrowed System.
 export const readCollectorsAnswer = async (
   sql: SQL,
   { now, query }: { now: number; query: CollectorsQuery },
@@ -71,7 +76,13 @@ export const readCollectorsAnswer = async (
     query.system === undefined ? items : items.filter((item) => name(item) === query.system);
   const systems = named(read.collectors, (row) => row.name);
   const codes = named(read.newSystemCodes, (code) => code.system);
-  if (query.system !== undefined && systems.length === 0 && codes.length === 0) {
+  const purged = named(read.purged, (each) => each.name);
+  // The newest first, so a cap leaves out the oldest.
+  const purges = named(read.purges, (purge) => purge.system).toSorted((a, b) => b.at - a.at);
+  if (
+    query.system !== undefined &&
+    [systems, codes, purged, purges].every((found) => found.length === 0)
+  ) {
     return undefined;
   }
   return {
@@ -83,8 +94,28 @@ export const readCollectorsAnswer = async (
     now: new Date(now).toISOString(),
     omitted: {
       newSystemCodes: Math.max(0, codes.length - COLLECTORS_MAX_CODES),
+      purged: Math.max(0, purged.length - COLLECTORS_MAX_PURGED),
+      purges: Math.max(0, purges.length - COLLECTORS_MAX_PURGES),
       systems: Math.max(0, systems.length - COLLECTORS_MAX_SYSTEMS),
     },
+    purged: purged
+      .slice(0, COLLECTORS_MAX_PURGED)
+      .map(({ bytes, files, name, purged: last, sessions }) => ({
+        purgedAt: isoOrNull(last?.at),
+        purgedBy: last?.by ?? null,
+        system: name,
+        transcripts: { bytes, files, sessions },
+      })),
+    purges: purges
+      .slice(0, COLLECTORS_MAX_PURGES)
+      .map(({ at, by, id, outcome, reason, system }) => ({
+        by,
+        changeId: id,
+        outcome,
+        reason: reason ?? null,
+        startedAt: new Date(at).toISOString(),
+        system,
+      })),
     systems: systems.slice(0, COLLECTORS_MAX_SYSTEMS).map((row) => systemOf(row, now)),
   };
 };

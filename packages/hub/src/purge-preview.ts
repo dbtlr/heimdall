@@ -12,14 +12,15 @@ import { digest } from './tokens.ts';
 export type PurgeMarks = Record<PurgeScope | 'settings', string | null>;
 
 // Every Report, taken or rejected, and every transcript upload rewrites the System's
-// row, so the transaction that wrote it last (`xmin`) marks them all. A generation's id is
+// row, so the transaction that wrote it last (`xmin`) marks them all. One transaction
+// can have written many Systems, as a restore does, so the mark names its System too. A generation's id is
 // random, so the sum of the ids says which ones are held: the same files uploaded again
 // after a purge are not the ones reviewed. Deleted generations keep their rows, so a
 // transcript delete changes nothing here, while an upload adds length, a row, or a source.
 export const readPurgeMarks = async (sql: SQL, system: string): Promise<PurgeMarks> => {
   const [row]: PurgeMarks[] = await sql`
-    SELECT (SELECT xmin::text FROM systems WHERE name = ${system}) AS monitoring,
-      (SELECT string_agg(concat_ws(' ', area, field, xmin), ',' ORDER BY area, field)
+    SELECT (SELECT concat_ws(' ', name, xmin) FROM systems WHERE name = ${system}) AS monitoring,
+      (SELECT string_agg(concat_ws(' ', system, area, field, xmin), ',' ORDER BY area, field)
        FROM hub_settings WHERE system = ${system}) AS settings,
       (SELECT nullif(concat_ws(' ', count(*), sum(id), sum(held),
          (SELECT count(*) FROM transcript_source_harnesses WHERE system = ${system})), '0 0')

@@ -22,6 +22,7 @@ import type {
   OperatorErrorCode,
   OperatorSelf,
   PairingCodeIssued,
+  PurgeScope,
   RetentionWindows,
 } from '@heimdall/schema';
 import { readCapped } from '@heimdall/service';
@@ -39,7 +40,7 @@ import {
   revokeDevice,
   withdrawApprovalCode,
 } from './approvals.ts';
-import { CLIENTS_ONLY, mayPerform } from './authority.ts';
+import { CLIENTS_ONLY, lackedBy, mayPerform } from './authority.ts';
 import type { Caller } from './authority.ts';
 import { recordRefusal } from './change-records.ts';
 import type { OperationName } from './change-records.ts';
@@ -256,6 +257,8 @@ type Run = (
   tx: SQL,
   context: RunningAreas & {
     actor: OperatorCaller;
+    // The same caller with its grants, for a change whose grant depends on what is stored.
+    caller: Caller;
     // The Hub's clock in epoch milliseconds, for work that outlasts the answer.
     clock: () => number;
     id: string;
@@ -275,10 +278,15 @@ type PurgeRun = Parameters<Parameters<Parameters<Purges['begin']>[0]>[1]>[0];
 // What the Hub can send with the delivery settings it uses.
 type OpenDelivery = (settings: DeliverySettings) => Promise<OpenedDelivery>;
 
+// A change that a request's body asks for. A client needs every grant in `needs` for it,
+// if the body alone says which.
+type Asked = { needs?: readonly ClientGrant[]; run: Run };
+
 type Operation = {
   // The one grant that lets a client make this change, or null for a change
-  // only an approved device makes.
-  grant: ClientGrant | null;
+  // only an approved device makes. Where it depends on what the change does, any of
+  // these lets the client ask, and `Asked` or `run` decides.
+  grant: ClientGrant | null | readonly ClientGrant[];
   // Taken in the change's transaction before the caller is held, so a wait
   // for it never keeps a revocation of the caller waiting.
   lock: (tx: SQL) => Promise<void>;
@@ -290,7 +298,7 @@ type Operation = {
   // or a System's name.
   path: RegExp;
   // The change a request's body asks for, or undefined for a body it does not take.
-  read: (request: Request) => Promise<Run | undefined>;
+  read: (request: Request) => Promise<Asked | undefined>;
 };
 
 const done = (change: ChangeRecord | null, fields?: Record<string, unknown>): Outcome =>
@@ -313,16 +321,20 @@ const readInput = async <T>(request: Request, schema: z.ZodType<T>): Promise<T |
 
 // An operation's `read` when it takes a JSON body, or none at all.
 const taking =
-  <T>(schema: z.ZodType<T>, run: (input: T) => Run): Operation['read'] =>
+  <T>(
+    schema: z.ZodType<T>,
+    run: (input: T) => Run,
+    needs: (input: T) => readonly ClientGrant[] = () => [],
+  ): Operation['read'] =>
   async (request) => {
     const input = await readInput(request, schema);
-    return input === undefined ? undefined : run(input);
+    return input === undefined ? undefined : { needs: needs(input), run: run(input) };
   };
 
 const takingNothing =
   (run: Run): Operation['read'] =>
   async (request) =>
-    (await readCapped(request, MAX_OPERATOR_BYTES)) === '' ? run : undefined;
+    (await readCapped(request, MAX_OPERATOR_BYTES)) === '' ? { run } : undefined;
 
 // The refusal that stands for a change to settings that stored nothing.
 const settingsRefusal = (
@@ -351,7 +363,13 @@ const REVIEW_MS = 10 * 60_000;
 
 const NO_SHORTENING: Withheld = {
   code: 'forbidden',
-  reason: 'This client cannot shorten a retention window, so nothing changed.',
+  reason:
+    'This client cannot shorten a retention window without the shorten_retention grant, so nothing changed.',
+};
+const ONLY_SHORTENING: Withheld = {
+  code: 'forbidden',
+  reason:
+    'This client can shorten a retention window but not change one otherwise, so nothing changed. That needs the retention grant.',
 };
 const REVIEW_FIRST: Withheld = {
   code: 'review_required',
@@ -359,17 +377,23 @@ const REVIEW_FIRST: Withheld = {
     'This change deletes history, and its preview is missing, too old, or later than the Hub’s clock. Review what goes, then confirm.',
 };
 
-// Whether `actor` may shorten a retention window: an approved device that reviewed at
-// `reviewedAt` what goes. No client has a grant for it yet.
+// Whether `caller` may shorten a retention window: a client with the grant for exactly
+// that, or an approved device that reviewed at `reviewedAt` what goes.
 const shorteningOf = (
-  { kind }: OperatorCaller,
+  caller: Caller,
   { now, reviewedAt }: { now: number; reviewedAt?: string | undefined },
 ): Shortening => {
-  if (kind !== 'device') {
-    return NO_SHORTENING;
+  if (caller.actor.kind !== 'device') {
+    return mayPerform(caller, 'shorten_retention') ? 'allowed' : NO_SHORTENING;
   }
   const age = reviewedAt === undefined ? Number.NaN : now - Date.parse(reviewedAt);
   return age >= 0 && age <= REVIEW_MS ? 'allowed' : REVIEW_FIRST;
+};
+
+// The grant that a client needs to purge each part of a System's history.
+const PURGE_GRANTS: Record<PurgeScope, ClientGrant> = {
+  monitoring: 'purge_monitoring',
+  transcripts: 'purge_transcripts',
 };
 
 // Has the running Hub take up the stored `version` of an area, and answers
@@ -727,7 +751,7 @@ const OPERATIONS: readonly Operation[] = [
     ),
   },
   {
-    grant: 'retention',
+    grant: ['retention', 'shorten_retention'],
     lock: limitRowWaits,
     method: 'PUT',
     name: 'change_retention',
@@ -735,15 +759,16 @@ const OPERATIONS: readonly Operation[] = [
     read: taking(
       ChangeRetentionInputSchema,
       ({ edits, reviewedAt, version: readVersion }) =>
-        async (tx, { actor, now, retention }) => {
+        async (tx, { actor, caller, now, retention }) => {
           const result = await changeSettings(tx, retention.area, {
             actor,
             edits: retentionEdits(edits),
             now,
             operation: 'change_retention',
+            otherwise: mayPerform(caller, 'retention') ? 'allowed' : ONLY_SHORTENING,
             readVersion,
             section: retention.section,
-            shortening: shorteningOf(actor, { now, reviewedAt }),
+            shortening: shorteningOf(caller, { now, reviewedAt }),
           });
           return result.kind === 'stored'
             ? activating(result.change, async () => ({
@@ -764,7 +789,7 @@ const OPERATIONS: readonly Operation[] = [
     read: taking(
       ConfigurationDocumentSchema,
       (document) =>
-        async (tx, { actor, delivery, limits, now, prices, retention }) => {
+        async (tx, { actor, caller, delivery, limits, now, prices, retention }) => {
           const manager = actor.name;
           const result = await applyDocument(
             tx,
@@ -780,7 +805,7 @@ const OPERATIONS: readonly Operation[] = [
                 area: retention.area,
                 document: documentRetention(document),
                 section: retention.section,
-                shortening: shorteningOf(actor, { now }),
+                shortening: shorteningOf(caller, { now }),
               },
             ],
             { actor, manager, now },
@@ -832,7 +857,7 @@ const OPERATIONS: readonly Operation[] = [
     ),
   },
   {
-    grant: null,
+    grant: Object.values(PURGE_GRANTS),
     lock: limitRowWaits,
     method: 'POST',
     name: 'purge_system',
@@ -861,19 +886,37 @@ const OPERATIONS: readonly Operation[] = [
             }
           }
         },
+      ({ scope }) => scope.map((part) => PURGE_GRANTS[part]),
     ),
   },
 ];
 
-// Why `caller` may not make a change, or undefined when it may.
-const denial = (caller: Caller | undefined, { grant }: Operation): Refusal | undefined => {
+// Whether `caller` may ask for `operation`.
+const mayAsk = (caller: Caller, { grant }: Operation): boolean =>
+  grant === null || typeof grant === 'string'
+    ? mayPerform(caller, grant)
+    : grant.some((each) => mayPerform(caller, each));
+
+// Why `caller` may not make a change, or undefined when it may. `needs` are the grants
+// that the request's body asks for, once it is read.
+const denial = (
+  caller: Caller | undefined,
+  operation: Operation,
+  needs: readonly ClientGrant[] = [],
+): Refusal | undefined => {
   if (caller === undefined) {
     return UNAUTHORIZED;
   }
-  if (mayPerform(caller, grant)) {
-    return undefined;
+  if (!mayAsk(caller, operation)) {
+    return caller.actor.kind === 'device' ? FORBIDDEN_TO_DEVICES : FORBIDDEN;
   }
-  return caller.actor.kind === 'device' ? FORBIDDEN_TO_DEVICES : FORBIDDEN;
+  const lacked = lackedBy(caller, needs);
+  return lacked === undefined
+    ? undefined
+    : {
+        code: 'forbidden',
+        error: `This client cannot make that change without the ${lacked} grant.`,
+      };
 };
 
 // The caller `token` names, held until `tx` ends: an approved device or a
@@ -957,7 +1000,7 @@ export const createOperator = ({
       operations:
         caller === undefined
           ? []
-          : OPERATIONS.filter(({ grant }) => mayPerform(caller, grant)).map(({ name }) => name),
+          : OPERATIONS.filter((operation) => mayAsk(caller, operation)).map(({ name }) => name),
     };
     return ok(answer);
   };
@@ -972,24 +1015,30 @@ export const createOperator = ({
     if (denied !== undefined || caller === undefined || token === undefined) {
       return deny(caller?.actor, operation.name, denied ?? UNAUTHORIZED);
     }
-    const run = await operation.read(request);
-    if (run === undefined) {
+    const asked = await operation.read(request);
+    if (asked === undefined) {
       return refuse(INVALID_REQUEST);
+    }
+    const { needs, run } = asked;
+    const lacking = denial(caller, operation, needs);
+    if (lacking !== undefined) {
+      return deny(caller.actor, operation.name, lacking);
     }
     const work = async (tx: SQL, purge: (run: PurgeRun) => void): Promise<Outcome> => {
       await operation.lock(tx);
       const held = await holdCaller(tx, token);
-      const late = denial(held, operation);
+      const late = denial(held, operation, needs);
       return held === undefined || late !== undefined
         ? refused(late ?? UNAUTHORIZED)
         : run(tx, {
             actor: held.actor,
+            caller: held,
             clock: now,
             delivery,
             id,
             limits,
             mayStill: async (later) => {
-              const still = denial(await holdCaller(later, token), operation);
+              const still = denial(await holdCaller(later, token), operation, needs);
               return still === undefined ? undefined : { denied: LOST_AUTHORITY };
             },
             now: now(),

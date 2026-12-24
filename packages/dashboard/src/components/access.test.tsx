@@ -307,6 +307,9 @@ test('grants stay a draft with its count until the Hub has them, through a refus
     'false',
     'false',
     'false',
+    'false',
+    'false',
+    'false',
   ]);
   await user.click([...document.querySelectorAll<HTMLElement>('[role="checkbox"]')][3]!);
   await settle();
@@ -416,6 +419,9 @@ test('what another device changes is never this browser’s to save', async () =
     'false',
     'false',
     'false',
+    'false',
+    'false',
+    'false',
   ]);
   expect(text()).not.toContain('not saved');
   refresh([client('1', 'maintenance-agent')]);
@@ -506,6 +512,38 @@ test('a client’s address marks Clients as the one current section', async () =
   expect(current.map((each) => each.textContent)).toEqual(['Clients']);
 });
 
+test('the grants that delete history stand in a group of their own that says so', async () => {
+  const { asked } = await openClient(() =>
+    Response.json({
+      change: record('set_client_grants'),
+      client: { grants: ['silence', 'purge_transcripts'], id: '1', name: 'maintenance-agent' },
+    }),
+  );
+  const lists = [...document.querySelectorAll('ul[aria-describedby]')];
+  expect(lists).toHaveLength(1);
+  const [group] = lists;
+  const named = (attribute: string) =>
+    document.getElementById(group?.getAttribute(attribute) ?? '')?.textContent;
+  expect(named('aria-labelledby')).toBe('History this client may delete');
+  expect(named('aria-describedby')).toContain('for good');
+  expect([...(group?.querySelectorAll('label') ?? [])].map((each) => each.textContent)).toEqual([
+    'Shorten retention windows',
+    'Purge monitoring history',
+    'Purge transcripts',
+  ]);
+
+  await tick(11);
+  expect(text()).toContain('1 grant not saved');
+  await press('Save grants');
+  expect(asked).toEqual([
+    {
+      body: { grants: ['silence', 'purge_transcripts'] },
+      method: 'PUT',
+      path: '/clients/1/grants',
+    },
+  ]);
+});
+
 test('a reader sees what each client may change, and no token or control', async () => {
   await showRouted(<ClientsPage />, { answer: reader, paths: ['/here'] });
   expect(text()).toContain('Silence Systems: not allowed');
@@ -537,8 +575,11 @@ test('a draft stays a draft while the Hub is away, in boxes that nobody can tick
     'false',
     'false',
     'false',
+    'false',
+    'false',
+    'false',
   ]);
-  expect(document.querySelectorAll('[role="checkbox"][aria-disabled="true"]')).toHaveLength(9);
+  expect(document.querySelectorAll('[role="checkbox"][aria-disabled="true"]')).toHaveLength(12);
   expect(text()).toContain('1 grant not saved');
 });
 

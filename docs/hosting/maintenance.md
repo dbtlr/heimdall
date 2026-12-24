@@ -81,7 +81,7 @@ Each of these names one pairing by its `id`, so a late request cannot end a newe
 
 ## Delete a retired System’s history
 
-**A purge permanently deletes history.** Check the System name and back up the database first. If you only need to stop Reports, finish at the unpair step. An [approved browser](approve-devices.md) can [purge a System on **Collectors**](../dashboard/purge-a-system.md), and shows first what goes. No agent or provisioner can.
+**A purge permanently deletes history.** Check the System name and back up the database first. If you only need to stop Reports, finish at the unpair step. An [approved browser](approve-devices.md) can [purge a System on **Collectors**](../dashboard/purge-a-system.md), and shows first what goes. An [agent](../integrations/agents.md#purge-a-retired-system) or a [provisioner](../integrations/clients.md#purge-a-system-you-retired) can purge one too, if you grant its client that.
 
 The command below shows no preview and asks nothing.
 

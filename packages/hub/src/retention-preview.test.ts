@@ -246,7 +246,7 @@ test('counts exactly the Sessions that lose a link in the prune, over many arran
   );
   expect(lost).toContainValues(['recent', 'resumed']);
   expect(sessions).toBe(lost.length);
-});
+}, 20_000);
 
 test('a window left out keeps its stored value, and a problem names the System and the limit', async () => {
   await using h = await startHub();

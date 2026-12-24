@@ -2,6 +2,7 @@ import {
   CLIENT_GRANTS,
   ClientChangedSchema,
   ClientTokenSchema,
+  DELETING_GRANTS,
   RemovedSchema,
 } from '@heimdall/schema';
 import type { ClientGrant } from '@heimdall/schema';
@@ -111,6 +112,54 @@ function GrantRow({
   );
 }
 
+// The grants that only change what the Hub holds, then those that delete history.
+const isDeleting = (grant: ClientGrant) => DELETING_GRANTS.some((each) => each === grant);
+const GRANT_GROUPS: readonly { grants: readonly ClientGrant[]; note?: string; title: string }[] = [
+  {
+    grants: CLIENT_GRANTS.filter((grant) => !isDeleting(grant)),
+    title: 'Changes this client may make',
+  },
+  {
+    grants: DELETING_GRANTS,
+    note: 'Each of these deletes history for good, and nobody is asked first.',
+    title: 'History this client may delete',
+  },
+];
+
+function GrantGroup({
+  children,
+  look,
+  note,
+  title,
+}: {
+  children: ReactNode;
+  look: Look;
+  note?: string | undefined;
+  title: string;
+}) {
+  const id = useId();
+  const isPage = look === 'page';
+  return (
+    <div>
+      <h4 className={cn('font-semibold', isPage ? 'pt-2 text-base' : 'text-sm')} id={id}>
+        {title}
+      </h4>
+      {note !== undefined && (
+        <p className="pt-0.5 text-[13px] text-muted-foreground" id={`${id}-note`}>
+          {note}
+        </p>
+      )}
+      <ul
+        aria-describedby={note === undefined ? undefined : `${id}-note`}
+        aria-labelledby={id}
+        className={cn('divide-y', isPage && 'mt-2 rounded-xl border px-4 card-surface')}
+      >
+        {children}
+      </ul>
+    </div>
+  );
+}
+
 function TokenPanel({ look, token }: { look: Look; token: ClientToken }) {
   return (
     <ShownOnce
@@ -182,7 +231,6 @@ function ClientDetail({
 }) {
   const { access } = useOperator();
   const change = useHubChange();
-  const heading = useId();
   const replace = useConfirmation();
   const revoke = useConfirmation();
   const [isPending, setPending] = useState(false);
@@ -263,18 +311,9 @@ function ClientDetail({
         </div>
       )}
       {token !== undefined && <TokenPanel look={look} token={token} />}
-      <div>
-        <h4
-          className={cn('font-semibold', isPage ? 'pt-2 pb-2 text-base' : 'text-sm')}
-          id={heading}
-        >
-          Changes this client may make
-        </h4>
-        <ul
-          aria-labelledby={heading}
-          className={cn('divide-y', isPage && 'rounded-xl border px-4 card-surface')}
-        >
-          {CLIENT_GRANTS.map((grant) => (
+      {GRANT_GROUPS.map((group) => (
+        <GrantGroup key={group.title} look={look} note={group.note} title={group.title}>
+          {group.grants.map((grant) => (
             <GrantRow
               grant={grant}
               isBlocked={grants === 'blocked'}
@@ -293,8 +332,8 @@ function ClientDetail({
               }
             />
           ))}
-        </ul>
-      </div>
+        </GrantGroup>
+      ))}
       <OperatorControl operation="set_client_grants">
         {(blocked) => (
           <div

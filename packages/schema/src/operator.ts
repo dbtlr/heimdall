@@ -71,9 +71,19 @@ export const CLIENT_GRANTS = [
   'delivery_settings',
   'prices',
   'retention',
+  'shorten_retention',
+  'purge_monitoring',
+  'purge_transcripts',
 ] as const;
 export const ClientGrantSchema = z.enum(CLIENT_GRANTS);
 export type ClientGrant = z.infer<typeof ClientGrantSchema>;
+
+// The ones that delete history for good. No other grant includes one.
+export const DELETING_GRANTS = [
+  'shorten_retention',
+  'purge_monitoring',
+  'purge_transcripts',
+] as const satisfies readonly ClientGrant[];
 
 // 1 to 40 characters, none a control character or half of a broken pair.
 const DISPLAY_NAME = /^[^\p{Cc}\p{Cs}]{1,40}$/u;

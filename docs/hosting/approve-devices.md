@@ -2,7 +2,7 @@
 
 Anyone on your private network can read the dashboard. In a browser, only an **approved device**, which is one browser that you approved, can change what the Hub holds. A program needs a [client](../integrations/clients.md) with a grant for that change. Issue an approval code, check which devices are approved, and revoke one you lost.
 
-The dashboard does this under **More › Access**. The Hub’s command line does the same, and it is the only way to approve the first device or to recover when every device is lost. An approved device can also [silence a System’s alerts](../hub/alerts.md#silence-a-system-from-the-dashboard), [test alert delivery](../hub/alerts.md#test-from-the-dashboard), [issue or withdraw a Pairing code](../collectors/pair.md#issue-a-code-without-the-hubs-command-line), and [unpair a System](maintenance.md#unpair-without-the-hubs-command-line).
+The dashboard does this under **More › Access**. The Hub’s command line does the same, and it is the only way to approve the first device or to recover when every device is lost. An approved device can also [silence a System’s alerts](../hub/alerts.md#silence-a-system-from-the-dashboard), [test alert delivery](../hub/alerts.md#test-from-the-dashboard), [issue or withdraw a Pairing code](../collectors/pair.md#issue-a-code-without-the-hubs-command-line), and [unpair a System](maintenance.md#unpair-without-the-hubs-command-line). It can change [Condition limits](../dashboard/change-a-limit.md), alert delivery, prices, and [how long history is kept](../dashboard/change-retention.md), and [purge a retired System](../dashboard/purge-a-system.md).
 
 ## Before you start
 
@@ -72,9 +72,11 @@ heimdall-hub access revoke 2
 Revoked iPhone. The Hub refuses its next request.
 ```
 
-The devices it approved and the clients it created keep working. If you revoke a stolen device, check both lists for what it added and revoke that too. It can also have replaced the token or changed the grants of **any** client, whoever created it. Check every client’s grants, then replace its token or revoke it.
+The devices it approved and the clients it created keep working. If you revoke a stolen device, check both lists for what it added and revoke that too. It can also have replaced the token or changed the grants of **any** client, whoever created it. Check every client’s grants, first those under **History this client may delete**, then replace its token or revoke it.
 
 A Pairing code it issued still works until it is used or expires. Withdraw any that waits under **Collectors**. Then check **Recent changes** for each System it issued a code for, and unpair any you did not pair yourself.
+
+A retention window that it shortened stays shorter, and the next prune, within about an hour, deletes by it. Check **Retention** under **Hub settings**, and set the longer window again before then to keep the history.
 
 ## Revoke a client
 
@@ -86,7 +88,7 @@ A [client](../integrations/clients.md) is a program, such as an agent or a provi
    heimdall-hub access clients
    ```
 
-   Each line starts with the client’s `id` and name, then shows what it is granted.
+   Each line starts with the client’s `id` and name, then shows what it is granted. A client with `shorten_retention`, `purge_monitoring`, or `purge_transcripts` can delete history.
 
    ```text
    1  deploy-agent, granted silence unpair, created 2026-12-22T12:10:00.000Z by Desk Firefox, last used 2026-12-22T18:00:00.000Z

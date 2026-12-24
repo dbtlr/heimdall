@@ -26,6 +26,7 @@ import {
   IssuePairingCodeInputSchema,
   PairingCodeIssuedSchema,
   PairingCodeWithdrawnSchema,
+  PurgeSystemToolInputSchema,
   PricesChangedSchema,
   PricesQuerySchema,
   PricesReadSchema,
@@ -39,6 +40,9 @@ import {
   SilenceSetSchema,
   SystemJobsQuerySchema,
   SystemJobsReadSchema,
+  SystemPurgePreviewQuerySchema,
+  SystemPurgePreviewSchema,
+  SystemPurgeStartedSchema,
   SystemServicesQuerySchema,
   SystemServicesReadSchema,
   SystemUnpairedSchema,
@@ -96,8 +100,10 @@ const COLLECTORS_DESCRIPTION = [
   '(unknown for a pairing older than the recording), its last accepted Report and Last seen, which a',
   'rejected Report or a transcript upload also moves, Collector version and platform, clock offset,',
   'transcripts waiting, the Hub’s Stale System and Reports rejected Conditions, and whether sleep is',
-  'inferred. A code is named by its System, expiry and id, never its value. Read-only. At most 100',
-  'Systems and 100 codes, counting what was omitted; pass system to narrow, where the same caps apply.',
+  'inferred. A code is named by its System, expiry and id, never its value. purged lists the Systems whose',
+  'monitoring history was purged and whose transcripts are kept, and purges how the latest purge of each',
+  'System ended: running, applied, or failed with the reason. Read-only. At most 100 of each,',
+  'counting what was omitted; pass system to narrow, where the same caps apply.',
 ].join(' ');
 
 const SET_SILENCE_DESCRIPTION = [
@@ -211,16 +217,42 @@ const PREVIEW_RETENTION_DESCRIPTION = [
   'nothing, and needs no token. hub_settings has the windows in use.',
 ].join(' ');
 const CHANGE_RETENTION_DESCRIPTION = [
-  'Keep raw Vitals, five-minute rollups or both for longer, all of the edits or none. First read',
-  'hub_settings: pass its retention.version.storedVersion as version. A null value clears a window, so the',
-  'built-in default applies again. Nothing pruned earlier comes back. The Hub refuses any client that',
-  'shortens a window, which deletes history: the error is forbidden, and an operator can do it on Hub',
-  'settings after reviewing what goes. The running Hub uses the change, without a restart, once',
-  'retention.active is true. The error invalid_settings changed nothing: problems names each value or limit',
-  'at fault. The error stale_version means that somebody changed the windows since, and locked that a',
-  "manager holds one. Needs a client token with the retention grant in the MCP connection's Authorization",
-  'header. An error is JSON with error and code. After hub_unreachable or unavailable the outcome is',
-  'unknown: read hub_settings before trying again.',
+  'Change how long the Hub keeps raw Vitals, five-minute rollups or both, all of the edits or none.',
+  'Shortening a window deletes history for good: the next prune, within about an hour, deletes what is',
+  'older, for every System, and nobody is asked first. Setting the longer window back before then keeps',
+  'it. Sessions keep their requests, costs and project. Call preview_retention first, which counts what',
+  'would go, and pass its version. A null value clears a window, so the built-in default applies again,',
+  'which can be a shortening too. A longer window never brings back what was pruned. The running Hub uses',
+  'the change, without a restart, once retention.active is true. The error invalid_settings changed',
+  'nothing: problems names each value or limit at fault. The error stale_version means that somebody',
+  'changed the windows since, and locked that a manager holds one. Needs a client token in the MCP',
+  "connection's Authorization header: with the shorten_retention grant to shorten a window, with the",
+  'retention grant for any other edit, and with both for a call that does both. An error is JSON with',
+  'error and code. After hub_unreachable or unavailable the outcome is unknown: read hub_settings before',
+  'trying again.',
+].join(' ');
+const PREVIEW_SYSTEM_PURGE_DESCRIPTION = [
+  'What a purge of one unpaired System would delete, exact at the time in at. monitoring counts what its',
+  'Reports left and names the Hub settings it has for itself, with any manager whose lock goes too.',
+  'transcripts counts its transcript files, the Sessions derived from them and their list-price cost, a',
+  'lower bound if unpricedRequests is above 0. A part that holds nothing is null. refusal says why the Hub',
+  'would refuse now: the System is paired, a Pairing code waits for it, or another purge runs. Pass review,',
+  'unchanged, to purge_system. Read-only: it changes nothing, and needs no token.',
+].join(' ');
+const PURGE_SYSTEM_DESCRIPTION = [
+  'Delete the history of one unpaired System for good. Nothing brings it back, and nobody is asked first.',
+  'scope names what goes. monitoring is everything its Reports left: Vitals, Conditions, job runs, Service',
+  'stops, records and Harness processes, with the Hub settings it has for itself and any locks on them.',
+  'transcripts is its transcripts, with every Session and cost derived from them. A part you do not name',
+  'stays, and so do Hub capacity history and change records. First call preview_system_purge, and pass its',
+  'review unchanged. The error review_required deleted nothing: the System holds something new since, so',
+  'preview it again before you decide. The error conflict means that it is paired, that a Pairing code waits',
+  'for it, or that another purge runs. The answer says that the purge started, with outcome unknown: read',
+  'purges in collectors for how it ended, in the entry whose changeId is the id of change. A null change',
+  'means that nothing in the scope was left. Needs a',
+  "client token in the MCP connection's Authorization header with the purge_monitoring grant for monitoring,",
+  'the purge_transcripts grant for transcripts, and both for both. An error is JSON with error and code.',
+  'After hub_unreachable or unavailable the outcome is unknown: read collectors before trying again.',
 ].join(' ');
 const APPLY_DOCUMENT_DESCRIPTION = [
   'Apply a configuration document of Hub settings under your own client name, its manager: all of it',
@@ -229,7 +261,9 @@ const APPLY_DOCUMENT_DESCRIPTION = [
   'else can change it. The document states everything you manage: a setting you managed before and leave',
   'out is released and keeps its value, so leaving out managed releases all of yours. A delivery channel',
   'is given whole and has one lock; give a secret as {"localFile": true} to keep it out of your transcript.',
-  'To change one limit without locking it, use change_condition_limits. A document that shortens a retention window is refused whole. The answer gives each setting as it is now, with left',
+  'To change one limit without locking it, use change_condition_limits. A document that shortens a retention',
+  'window deletes history for good, as change_retention does. It also needs the shorten_retention grant, and',
+  'without it the whole document is refused. The answer gives each setting as it is now, with left',
   'saying why the document did not change it. The error locked means that another manager holds a setting',
   'you manage, and invalid_settings that settings do not hold together; both changed nothing. Needs a client token with',
   "the configuration_document grant in the MCP connection's Authorization header. An error is JSON with",
@@ -262,8 +296,8 @@ type McpInput = {
   onError: (error: unknown) => void;
 };
 
-// The tools for one request, whose `Authorization` header only a change tool
-// uses, and only to pass it to the Hub.
+// The tools for one request, whose `Authorization` header only the tools that the Hub
+// answers use, every change and the two previews, and only to pass it on.
 const server = (
   { callHub, database, now, onError }: McpInput,
   authorization: string | undefined,
@@ -301,10 +335,12 @@ const server = (
   };
   // Asks the Hub for a change and answers what it says, in the fields `schema`
   // names: a newer Hub can add others. A change the Hub attempted outside its
-  // database, and that did not succeed as far as it knows, is an error too.
+  // database, and that did not succeed as far as it knows, is an error too, unless
+  // the change `outlasts` its answer, which then only says that it started.
   const change = async (
     request: Omit<HubRequest, 'authorization'>,
     schema: z.ZodType<Record<string, unknown>>,
+    { outlasts = false }: { outlasts?: boolean } = {},
   ): Promise<CallToolResult> => {
     const { body, status } = await callHub({ ...request, authorization });
     if (status !== 200) {
@@ -316,7 +352,7 @@ const server = (
       return changeRefusal(NO_ANSWER.body);
     }
     const outcome = field(parsed.data.change, 'outcome');
-    return outcome === 'failed' || outcome === 'unknown'
+    return outcome === 'failed' || (outcome === 'unknown' && !outlasts)
       ? { ...answered(parsed.data), isError: true }
       : answered(parsed.data);
   };
@@ -467,6 +503,24 @@ const server = (
         RetentionPreviewSchema,
       );
     },
+  );
+  mcp.registerTool(
+    'preview_system_purge',
+    {
+      annotations,
+      description: PREVIEW_SYSTEM_PURGE_DESCRIPTION,
+      inputSchema: SystemPurgePreviewQuerySchema,
+      outputSchema: SystemPurgePreviewSchema,
+      title: 'Preview a System purge',
+    },
+    ({ system }) =>
+      change(
+        {
+          method: 'GET',
+          path: `/system-purge-preview?${new URLSearchParams({ system }).toString()}`,
+        },
+        SystemPurgePreviewSchema,
+      ),
   );
   mcp.registerTool(
     'session_costs',
@@ -659,7 +713,8 @@ const server = (
   mcp.registerTool(
     'change_retention',
     {
-      // It replaces windows. A repeat is refused, since the version has moved on.
+      // It replaces windows, and a shorter one deletes history. A repeat is refused, since
+      // the version has moved on.
       annotations: {
         destructiveHint: true,
         idempotentHint: true,
@@ -669,7 +724,7 @@ const server = (
       description: CHANGE_RETENTION_DESCRIPTION,
       inputSchema: ChangeRetentionInputSchema.omit({ reviewedAt: true }),
       outputSchema: RetentionChangedSchema,
-      title: 'Lengthen retention windows',
+      title: 'Change retention windows',
     },
     (input) => {
       const body = { bytes: JSON.stringify(input), type: 'application/json' };
@@ -697,6 +752,28 @@ const server = (
         { body, method: 'PUT', path: '/configuration-document' },
         DocumentAppliedSchema,
       );
+    },
+  );
+  mcp.registerTool(
+    'purge_system',
+    {
+      // It deletes history. A repeat finds nothing left in the scope.
+      annotations: {
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+        readOnlyHint: false,
+      },
+      description: PURGE_SYSTEM_DESCRIPTION,
+      inputSchema: PurgeSystemToolInputSchema,
+      outputSchema: SystemPurgeStartedSchema,
+      title: 'Purge a System',
+    },
+    (input) => {
+      const body = { bytes: JSON.stringify(input), type: 'application/json' };
+      return change({ body, method: 'POST', path: '/system-purges' }, SystemPurgeStartedSchema, {
+        outlasts: true,
+      });
     },
   );
   return mcp;

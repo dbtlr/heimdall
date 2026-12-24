@@ -1,10 +1,11 @@
 import {
   BUILTIN_RETENTION,
   CLIENT_GRANTS,
+  PURGE_SCOPES,
   readOverrideField,
   RETENTION_FIELDS,
 } from '@heimdall/schema';
-import type { ClientGrant, RetentionField } from '@heimdall/schema';
+import type { ClientGrant, PurgeScope, RetentionField } from '@heimdall/schema';
 
 import type { AccessChange, ChangeCursor, Issuer } from '../server/access-types.ts';
 import { capitalized, FIELD_NAMES } from './delivery-words.ts';
@@ -86,10 +87,25 @@ export const GRANT_WORDS: Record<ClientGrant, { does: string; hint: string; labe
     hint: 'The price source and each dated override.',
     label: 'Change prices',
   },
+  purge_monitoring: {
+    does: 'purge monitoring history',
+    hint: 'Deletes all that an unpaired System’s Reports left, with its own Hub settings.',
+    label: 'Purge monitoring history',
+  },
+  purge_transcripts: {
+    does: 'purge transcripts',
+    hint: 'Deletes an unpaired System’s transcripts, with their Sessions and costs.',
+    label: 'Purge transcripts',
+  },
   retention: {
     does: 'lengthen retention windows',
     hint: 'How long raw Vitals and rollups are kept. It cannot shorten one, which deletes history.',
     label: 'Lengthen retention windows',
+  },
+  shorten_retention: {
+    does: 'shorten retention windows',
+    hint: 'Deletes every System’s raw Vitals or rollups from before the new window.',
+    label: 'Shorten retention windows',
   },
   silence: {
     does: 'silence Systems',
@@ -155,7 +171,7 @@ const textIn = (value: unknown, key: string): string | undefined => {
 
 // The settings that a change of Hub settings edited, with the values the Hub recorded.
 // It records no secret, and an address without its query, but no text here gives one.
-const editsIn = (detail: AccessChange['detail']) =>
+const editsIn = (detail: { edits?: unknown } | null) =>
   Array.isArray(detail?.edits)
     ? detail.edits.map((edit) => ({
         field: textIn(edit, 'field') ?? '',
@@ -195,20 +211,49 @@ const windowName = (field: RetentionField) => `${WINDOW_WORDS[field].name} windo
 
 // Each retention window that changed, from what to what. One without a value has the
 // built-in length.
-const retentionChanged = (detail: AccessChange['detail']): string => {
+const windowChanges = (detail: { edits?: unknown } | null) => {
   const edits = editsIn(detail);
-  const changed = RETENTION_FIELDS.flatMap((field) => {
+  return RETENTION_FIELDS.flatMap((field) => {
     const edit = edits.find((each) => each.field === field);
     const daysOf = (value: unknown) =>
       typeof value === 'number' ? value : BUILTIN_RETENTION[field];
     const [was, days] = [daysOf(edit?.previous), daysOf(edit?.value)];
     if (edit === undefined || days === was) {
-      return edit === undefined ? [] : [`${windowName(field)} kept at ${daysText(days)}`];
+      return edit === undefined
+        ? []
+        : [{ shortens: false, text: `${windowName(field)} kept at ${daysText(days)}` }];
     }
-    const did = days < was ? 'shortened' : 'lengthened';
-    return [`${windowName(field)} ${did} from ${was.toLocaleString('en-US')} to ${daysText(days)}`];
+    const shortens = days < was;
+    const did = shortens ? 'shortened' : 'lengthened';
+    const text = `${windowName(field)} ${did} from ${was.toLocaleString('en-US')} to ${daysText(days)}`;
+    return [{ shortens, text }];
   });
-  return capitalized(LIST.format(changed));
+};
+const retentionChanged = (detail: AccessChange['detail']): string =>
+  capitalized(LIST.format(windowChanges(detail).map(({ text }) => text)));
+
+// A configuration document that was applied. It can hold any setting, so only a
+// deletion is named.
+const documentApplied = (name: string, detail: AccessChange['detail']): string => {
+  const retention = detailOf(detailOf(detail, 'areas'), 'retention');
+  const shortened = windowChanges({ edits: detailOf(retention, 'edits') }).filter(
+    ({ shortens }) => shortens,
+  );
+  const applied = `Configuration document of ${name} applied`;
+  return shortened.length === 0
+    ? applied
+    : `${applied}, with the ${LIST.format(shortened.map(({ text }) => text))}`;
+};
+
+const PURGED: Record<PurgeScope, string> = {
+  monitoring: 'monitoring history',
+  transcripts: 'transcripts',
+};
+// What a purge covers: "Monitoring history and transcripts of server-1".
+const purgeSubject = (name: string, detail: AccessChange['detail']): string => {
+  const scope = detailOf(detail, 'scope');
+  const parts = PURGE_SCOPES.filter((part) => Array.isArray(scope) && scope.includes(part));
+  return `${capitalized(LIST.format(parts.map((part) => PURGED[part])) || 'history')} of ${name}`;
 };
 
 // A released setting, in words where it is one of delivery, prices, or retention.
@@ -229,7 +274,7 @@ const releasedName = (detail: AccessChange['detail']): string => {
 
 // What each operation did, by the names the Hub recorded.
 const DID: Record<string, (name: string, change: AccessChange) => string> = {
-  apply_configuration_document: (name) => `Configuration document of ${name} applied`,
+  apply_configuration_document: (name, { detail }) => documentApplied(name, detail),
   approve_device: (name) => `Device ${name} approved`,
   change_condition_limits: (_, { detail }) => {
     const edits = editsIn(detail).length;
@@ -243,6 +288,7 @@ const DID: Record<string, (name: string, change: AccessChange) => string> = {
   issue_approval_code: () => 'Approval code issued',
   issue_pairing_code: (name, { detail }) =>
     `Pairing code issued for ${name}${detail?.replaced ? ', replacing the one waiting' : ''}`,
+  purge_system: (name, { detail }) => `${purgeSubject(name, detail)} purged`,
   release_setting: (_, { detail }) =>
     `${releasedName(detail)} released from ${textIn(detail, 'manager') ?? 'its manager'}`,
   rename_device: (name, { detail }) =>
@@ -285,6 +331,7 @@ const TRIED: Record<string, string> = {
   create_client: 'add a client',
   issue_approval_code: 'issue an approval code',
   issue_pairing_code: 'issue a Pairing code',
+  purge_system: 'purge a System',
   release_setting: 'release a managed setting',
   rename_device: 'rename a device',
   replace_client_token: 'replace a client’s token',
@@ -316,6 +363,11 @@ const whatHappened = (change: AccessChange): string => {
   if (outcome === 'applied') {
     return did ?? `${spelled(operation)}${target?.name ? `: ${target.name}` : ''}`;
   }
+  // A purge outlasts its request, and is only recorded as applied once it is done.
+  if (operation === 'purge_system') {
+    const subject = purgeSubject(target?.name ?? 'unknown', detail);
+    return `${subject} ${outcome === 'failed' ? 'not purged' : 'being purged'}`;
+  }
   // Only a delivery test acts outside the Hub, so only it can end otherwise.
   const subject = operation === 'test_delivery' ? 'Delivery test' : spelled(operation);
   const [failed, unknown] =
@@ -338,7 +390,8 @@ export const changeWords = (
       : `by ${actor.name ?? `the ${HUB_COMMAND_LINE}`}`;
   return {
     by,
-    // The words of a refusal for want of authority already say why.
+    // The words of a refusal for want of authority say that the caller was not allowed.
+    // Which grant was missing stays in the record.
     reason: outcome === 'refused' && detail === null ? undefined : (reason ?? undefined),
     text: whatHappened(change),
   };

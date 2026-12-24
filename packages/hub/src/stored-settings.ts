@@ -355,8 +355,8 @@ export type SettingsChange =
   | StoredChange
   | WithheldChange;
 
-// Why a caller may not make a change that deletes history: it has no permission for
-// one, or it did not review what goes.
+// Why a caller may not make a change: it has no permission for one of that kind, or it
+// did not review what a deletion takes.
 export type Withheld = { code: 'forbidden' | 'review_required'; reason: string };
 
 // What a caller may do with a change that deletes history. One that does not say may
@@ -368,14 +368,24 @@ const NOT_PERMITTED: Withheld = {
   reason: 'This change shortens a retention window, which needs a permission of its own.',
 };
 
+// Why `edits` may not be made. Each one either deletes history, which `shortening` allows,
+// or does not, which `otherwise` allows. No field is edited twice.
 const withhold = (
   { shortened }: SettingsRules,
-  shortening: Shortening,
+  {
+    otherwise = 'allowed',
+    shortening,
+  }: { otherwise?: 'allowed' | Withheld; shortening: Shortening },
   { edits, stored }: { edits: readonly SettingEdit[]; stored: readonly SettingEdit[] },
-): WithheldChange | undefined =>
-  shortening === 'allowed' || (shortened?.(edits, stored) ?? []).length === 0
-    ? undefined
-    : { ...shortening, kind: 'withheld' };
+): WithheldChange | undefined => {
+  const deleting = (shortened?.(edits, stored) ?? []).length;
+  if (deleting > 0 && shortening !== 'allowed') {
+    return { ...shortening, kind: 'withheld' };
+  }
+  return edits.length > deleting && otherwise !== 'allowed'
+    ? { ...otherwise, kind: 'withheld' }
+    : undefined;
+};
 
 // Who makes a change, and what a change record says of it.
 type Change = {
@@ -524,6 +534,7 @@ export const changeSettings = async (
     edits,
     now,
     operation,
+    otherwise = 'allowed',
     readVersion,
     section,
     shortening = NOT_PERMITTED,
@@ -533,6 +544,7 @@ export const changeSettings = async (
     edits: readonly SettingEdit[];
     now: number;
     operation: OperationName;
+    otherwise?: 'allowed' | Withheld;
     readVersion?: number | undefined;
     section: unknown;
     shortening?: Shortening;
@@ -569,7 +581,7 @@ export const changeSettings = async (
   if (changed.length === 0) {
     return { change: null, kind: 'stored', version };
   }
-  const withheld = withhold(area, shortening, { edits: changed, stored });
+  const withheld = withhold(area, { otherwise, shortening }, { edits: changed, stored });
   if (withheld !== undefined) {
     return withheld;
   }
@@ -694,7 +706,7 @@ export const applyDocument = async (
       problems: [...given, ...unsettled],
       stored,
       version,
-      withheld: withhold(area, shortening, { edits: plan.writes, stored }),
+      withheld: withhold(area, { shortening }, { edits: plan.writes, stored }),
     });
   }
   const refusedShortening = planned.find(({ withheld }) => withheld !== undefined)?.withheld;

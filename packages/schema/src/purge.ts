@@ -17,8 +17,7 @@ const SystemNameSchema = z
   .regex(SYSTEM_NAME)
   .describe('The unpaired System, by its exact name.');
 
-// What starting one takes. An approved device sends the `review` of the preview it
-// confirms.
+// What starting one takes. `review` is that of the preview the caller goes by.
 export const PurgeSystemInputSchema = z.strictObject({
   review: z.string().max(100).optional(),
   scope: z
@@ -31,6 +30,14 @@ export const PurgeSystemInputSchema = z.strictObject({
   system: SystemNameSchema,
 });
 export type PurgeSystemInput = z.infer<typeof PurgeSystemInputSchema>;
+
+// The input of the MCP tool, which never asks without a review.
+export const PurgeSystemToolInputSchema = PurgeSystemInputSchema.extend({
+  review: z
+    .string()
+    .max(100)
+    .describe('review of the preview_system_purge answer this request goes by, unchanged.'),
+});
 
 // The answer that a purge started, whose record says `unknown` until it ends. A null
 // `change` had nothing to delete.
