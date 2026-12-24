@@ -460,6 +460,15 @@ const lockForDeliveryTest = async (tx: SQL) => {
   await lockDeliveryTest(tx);
 };
 
+const GrantListSchema = z.array(ClientGrantSchema);
+// Every grant a client is to have, or only the ones to add and to remove, none in both.
+const GrantEditSchema = z.union([
+  z.strictObject({ grants: GrantListSchema }),
+  z
+    .strictObject({ added: GrantListSchema, removed: GrantListSchema })
+    .refine(({ added, removed }) => !added.some((grant) => removed.includes(grant))),
+]);
+
 // Every operation a caller's credential can authorize. An operation belongs
 // here once: its route, its authority, and its place in `GET /self` follow.
 const OPERATIONS: readonly Operation[] = [
@@ -547,14 +556,10 @@ const OPERATIONS: readonly Operation[] = [
     method: 'PUT',
     name: 'set_client_grants',
     path: /^\/clients\/(?<id>[^/]+)\/grants$/u,
-    read: taking(
-      z.strictObject({ grants: z.array(ClientGrantSchema) }),
-      ({ grants }) =>
-        async (tx, context) => {
-          const set = await setClientGrants(tx, { ...context, grants, id: rowId(context.id) });
-          return set === undefined ? refused(NO_CLIENT) : done(set.change, { client: set.client });
-        },
-    ),
+    read: taking(GrantEditSchema, (edit) => async (tx, context) => {
+      const set = await setClientGrants(tx, { ...context, edit, id: rowId(context.id) });
+      return set === undefined ? refused(NO_CLIENT) : done(set.change, { client: set.client });
+    }),
   },
   {
     grant: null,

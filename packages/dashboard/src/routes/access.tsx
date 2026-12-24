@@ -36,7 +36,6 @@ function Access() {
       <AccessContent
         isLatest={before === undefined}
         read={Route.useLoaderData()}
-        reread={() => getAccess({ data: { after: undefined } })}
         view={viewOf(useParams({ strict: false }))}
       />
       <Outlet />

@@ -110,10 +110,12 @@ const UNKNOWN: Sent<never> = {
   kind: 'unknown',
 };
 
+export const HUB_TOO_OLD = 'This Hub version cannot do that, so nothing changed. Upgrade the Hub.';
+
 // The page's own words where the Hub's sentence speaks to a program.
 const WORDS: Partial<Record<OperatorErrorCode, string>> = {
   unauthorized: 'This browser is no longer approved, so nothing changed.',
-  unknown_operation: 'This Hub version cannot do that, so nothing changed. Upgrade the Hub.',
+  unknown_operation: HUB_TOO_OLD,
 };
 
 // Longer than the 30 seconds the dashboard waits for the Hub.

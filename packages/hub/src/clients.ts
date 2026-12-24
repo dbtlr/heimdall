@@ -88,23 +88,31 @@ export const createClient = async (
   return { change, client, kind: 'created', token };
 };
 
-// Makes `grants` all that client `id` holds. The ones it already has change
-// nothing, so `change` is null. Undefined when no client has that id.
+// What a client's grants become: exactly `grants`, or the ones it holds with `added` and
+// without `removed`.
+export type GrantEdit =
+  | { added: readonly ClientGrant[]; removed: readonly ClientGrant[] }
+  | { grants: readonly ClientGrant[] };
+
+// The grants that `edit` leaves, each once. Adding and removing keeps every other one
+// `held`, even one that only a later Hub knows.
+const editedGrants = (held: readonly ClientGrant[], edit: GrantEdit): ClientGrant[] =>
+  'grants' in edit
+    ? CLIENT_GRANTS.filter((grant) => edit.grants.includes(grant))
+    : [...new Set([...held.filter((grant) => !edit.removed.includes(grant)), ...edit.added])];
+
+// Makes `edit` to the grants that client `id` holds now. When it leaves them as they
+// are, `change` is null. Undefined when no client has that id.
 export const setClientGrants = async (
   tx: SQL,
-  {
-    actor,
-    grants,
-    id,
-    now,
-  }: { actor: Actor; grants: readonly ClientGrant[]; id: string; now: number },
+  { actor, edit, id, now }: { actor: Actor; edit: GrantEdit; id: string; now: number },
 ): Promise<{ change: ChangeRecord | null; client: Client } | undefined> => {
   const [held]: Client[] =
     await tx`SELECT id::text, name, grants FROM clients WHERE id = ${id}::bigint`;
   if (held === undefined) {
     return undefined;
   }
-  const wanted = CLIENT_GRANTS.filter((grant) => grants.includes(grant));
+  const wanted = editedGrants(held.grants, edit);
   const added = wanted.filter((grant) => !held.grants.includes(grant));
   const removed = held.grants.filter((grant) => !wanted.includes(grant));
   const client = { ...held, grants: wanted };

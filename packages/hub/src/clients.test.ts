@@ -35,6 +35,9 @@ const startWithDesk = async (options?: { fresh?: boolean }) => {
     h,
     replace: (id: string) => operate(h.hub, ['POST', `/clients/${id}/token`], { body: {}, token }),
     revoke: (id: string) => operate(h.hub, ['DELETE', `/clients/${id}`], { token }),
+    // Sends `body` to the grants of client `id`, by default as the desk.
+    setGrants: (id: string, body: unknown, by = desk) =>
+      operate(h.hub, ['PUT', `/clients/${id}/grants`], { body, token: by.token }),
     [Symbol.asyncDispose]: () => h[Symbol.asyncDispose](),
   };
 };
@@ -109,6 +112,84 @@ test('grants are set as the complete list, and the record says what was added an
     // oxlint-disable-next-line no-await-in-loop -- one request at a time.
     expect(await refusalOf(w.replace(missing))).toEqual([404, 'not_found']);
   }
+});
+
+test('a grant another device removes after a list was read stays removed when a change drafted from that list arrives', async () => {
+  await using w = await startWithDesk();
+  const { id } = await createClient(w.h, w.desk, 'agent');
+  const phone = await approveDevice(w.h, 'iPhone');
+  await w.grant(id, ['silence', 'unpair', 'purge_transcripts']);
+  await w.setGrants(id, { added: [], removed: ['purge_transcripts'] }, phone);
+
+  const { body } = await answerOf(w.setGrants(id, { added: ['prices'], removed: ['unpair'] }));
+  expect(body).toMatchObject({
+    change: {
+      actor: { name: 'Desk Firefox' },
+      detail: { added: ['prices'], removed: ['unpair'] },
+      operation: 'set_client_grants',
+    },
+    client: { grants: ['silence', 'prices'], id, name: 'agent' },
+  });
+  expect(await w.h.db.sql`SELECT grants FROM clients`).toEqual([{ grants: ['silence', 'prices'] }]);
+});
+
+test('adding and removing records only what changed, each grant once, and nothing when nothing did', async () => {
+  await using w = await startWithDesk();
+  const { id } = await createClient(w.h, w.desk, 'agent');
+  await w.grant(id, ['silence']);
+  const asked = { added: ['silence', 'prices', 'prices'], removed: ['unpair', 'unpair'] };
+
+  const { body } = await answerOf(w.setGrants(id, asked));
+  expect(body).toMatchObject({
+    change: { detail: { added: ['prices'], removed: [] } },
+    client: { grants: ['silence', 'prices'] },
+  });
+  const records = () => w.h.db.sql`SELECT id FROM change_records ORDER BY id`;
+  const before = await records();
+  for (const again of [asked, { added: [], removed: [] }]) {
+    // oxlint-disable-next-line no-await-in-loop -- one request at a time.
+    expect((await answerOf(w.setGrants(id, again))).body).toEqual({
+      change: null,
+      client: { grants: ['silence', 'prices'], id, name: 'agent' },
+    });
+  }
+  expect(await records()).toEqual(before);
+});
+
+test('adding and removing leaves a grant that only a later Hub knows', async () => {
+  await using w = await startWithDesk();
+  const { id } = await createClient(w.h, w.desk, 'agent');
+  await w.h.db.sql`UPDATE clients SET grants = '{from_a_later_hub,silence}'`;
+  const { body } = await answerOf(w.setGrants(id, { added: ['unpair'], removed: ['silence'] }));
+  expect(body).toMatchObject({
+    change: { detail: { added: ['unpair'], removed: ['silence'] } },
+    client: { grants: ['from_a_later_hub', 'unpair'] },
+  });
+});
+
+test('grants are set by one whole form or refused, and a request is read before its client is looked up', async () => {
+  await using w = await startWithDesk();
+  const { id } = await createClient(w.h, w.desk, 'agent');
+  for (const body of [
+    {},
+    { added: ['silence'] },
+    { removed: ['silence'] },
+    { added: ['silence'], grants: ['silence'], removed: [] },
+    { added: ['silence'], removed: ['silence'] },
+    { added: ['purge'], removed: [] },
+    { added: [], removed: ['purge'] },
+  ]) {
+    // oxlint-disable-next-line no-await-in-loop -- one request at a time.
+    expect(await refusalOf(w.setGrants(id, body))).toEqual([400, 'invalid_request']);
+  }
+  expect(await refusalOf(w.setGrants('999', { added: ['purge'], removed: [] }))).toEqual([
+    400,
+    'invalid_request',
+  ]);
+  expect(await refusalOf(w.setGrants('999', { added: ['silence'], removed: [] }))).toEqual([
+    404,
+    'not_found',
+  ]);
 });
 
 test('a new token ends the old one at once and keeps the client, and a lost one is replaced by asking again', async () => {
@@ -274,7 +355,7 @@ test('a change that starts while its client loses a grant or its token goes by w
     return held;
   };
   expect(
-    await heldDuring((tx) => setClientGrants(tx, { ...context, grants: ['unpair'] })),
+    await heldDuring((tx) => setClientGrants(tx, { ...context, edit: { grants: ['unpair'] } })),
   ).toMatchObject({ grants: ['unpair'] });
   expect(await heldDuring((tx) => replaceClientToken(tx, context))).toBeUndefined();
 });
