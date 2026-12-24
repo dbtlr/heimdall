@@ -28,9 +28,16 @@ const readOf = (pairingId: string | undefined): CollectorsRead => {
     stale: undefined,
     version: undefined,
   };
-  return { collectors: [row], newSystemCodes: [], now: NOW };
+  return { collectors: [row], newSystemCodes: [], now: NOW, purged: [], purges: [], retired: [] };
 };
-const NOTHING: CollectorsRead = { collectors: [], newSystemCodes: [], now: NOW };
+const NOTHING: CollectorsRead = {
+  collectors: [],
+  newSystemCodes: [],
+  now: NOW,
+  purged: [],
+  purges: [],
+  retired: [],
+};
 
 const said = (outcome: Unpairing['outcome'], read: CollectorsRead) =>
   unpairingText({ outcome, pairingId: '2', system: 'server-2' }, read)?.text;
@@ -39,7 +46,12 @@ test('a System that was unpaired keeps its history, unless it had none, until it
   expect(said('done', readOf(undefined))).toBe('server-2 is unpaired. Its history stays.');
   // The read that shows it unpaired may still be on its way.
   expect(said('done', readOf('2'))).toBe('server-2 is unpaired. Its history stays.');
-  expect(said('done', NOTHING)).toContain('keeps no history of it');
+  expect(said('done', NOTHING)).toBe('server-2 is unpaired. The Hub keeps no history of it.');
+  // An earlier purge kept the transcripts of what was paired under the name before.
+  const kept = { bytes: 1, files: 1, name: 'server-2', purged: undefined, sessions: 1 };
+  expect(said('done', { ...NOTHING, purged: [kept] })).toBe(
+    'server-2 is unpaired. The Hub keeps the transcripts it has under that name.',
+  );
   expect(said('done', readOf('3'))).toBeUndefined();
 });
 

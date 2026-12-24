@@ -30,6 +30,7 @@ import { PRICES_AREA, readPriceInputs } from './price-settings.ts';
 import type { PriceInputs } from './price-settings.ts';
 import { projectionNotes, projectTranscripts } from './projection.ts';
 import { prunePass } from './prune-pass.ts';
+import { settleLostPurges } from './purge-run.ts';
 import { RETENTION_AREA, storedWindows } from './retention-settings.ts';
 import { PRUNE_BUDGET_MS } from './retention.ts';
 import { collectScale, refreshWithHistory } from './scale-history.ts';
@@ -69,6 +70,10 @@ const PRICES_INTERVAL_MS = 3_600_000;
 // How often serve looks for a newer stored version of the Hub settings, which
 // the local CLI or another Hub can store. One look reads one row.
 const SETTINGS_INTERVAL_MS = 2000;
+
+// How often serve looks for a purge that stopped before it recorded how it ended. One
+// that a stopped Hub left can outlast the start by the statement it was running.
+const LOST_PURGES_INTERVAL_MS = 30_000;
 
 // Each timer pass's interval and budget, which the Hub status row records so
 // the dashboard can tell a late pass from a slow one. A refresh stops taking
@@ -267,6 +272,7 @@ const serveUntilStopped = async ({
     let stopRefreshing: (() => Promise<void>) | undefined;
     let stopChecking: (() => Promise<void>) | undefined;
     let stopPricing: (() => Promise<void>) | undefined;
+    let stopSettlingPurges: (() => Promise<void>) | undefined;
     const outdatedLogged = new Set<string>();
     try {
       // Only a Hub that listens replaces the status row and the limits the
@@ -338,6 +344,14 @@ const serveUntilStopped = async ({
       // the reason until it has some.
       await retention.start().catch((error: unknown) => {
         warn(`Could not load the retention windows: ${describeError(error)}`);
+      });
+      const settlePurges = async () => {
+        if ((await settleLostPurges(sql)) > 0) {
+          warn('A System purge stopped before it finished, so it deleted nothing.');
+        }
+      };
+      await settlePurges().catch((error: unknown) => {
+        warn(`Could not record how a purge ended: ${describeError(error)}`);
       });
       const exposure = await box.exposure();
       if (exposure !== undefined) {
@@ -487,10 +501,19 @@ const serveUntilStopped = async ({
           await look();
         },
       });
+      stopSettlingPurges = every({
+        intervalMs: LOST_PURGES_INTERVAL_MS,
+        onError: (error) => {
+          warn(`Could not record how a purge ended: ${describeError(error)}`);
+        },
+        task: settlePurges,
+      });
       if (!signal.aborted) {
         await once(signal, 'abort');
       }
     } finally {
+      await hub.purges.stop();
+      await stopSettlingPurges?.();
       // Let every active timer pass finish before closing the database.
       await stopListening?.();
       await stopRefreshingSettings?.();

@@ -30,7 +30,7 @@ The page shows the delivery server’s address, never the ntfy topic or token. I
 
 ## Check a Collector's pairing
 
-Open **More** and select **Collectors**. The page lists every paired System by what it needs next, then the Pairing codes waiting and the Systems unpaired with their history kept. An [approved browser](../hosting/approve-devices.md) can also [issue and withdraw codes](../collectors/pair.md#issue-a-code-without-the-hubs-command-line) and [unpair a System](../hosting/maintenance.md#unpair-without-the-hubs-command-line) here.
+Open **More** and select **Collectors**. The page lists every paired System by what it needs next, then the Pairing codes waiting, the Systems unpaired with their history kept, and the Systems purged with their transcripts kept. An [approved browser](../hosting/approve-devices.md) can also [issue and withdraw codes](../collectors/pair.md#issue-a-code-without-the-hubs-command-line), [unpair a System](../hosting/maintenance.md#unpair-without-the-hubs-command-line), and [purge an unpaired one](purge-a-system.md) here.
 
 1. Check **Needs a look** first. **Stale for** follows the Hub's Stale System Condition. **Awaiting first Report** means the Hub has accepted no Report since the System paired, even if **Last seen** is recent.
 2. Select the System to read its pairing steps and facts. On a phone, select it to open it. If its Reports are rejected, read the reason and select **View intake** for the Hub's processing.

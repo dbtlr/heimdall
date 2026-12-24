@@ -88,6 +88,33 @@ const holdCodeRow = async (
   return row;
 };
 
+// Keeps `system` from being paired until `tx` ends, and answers why its history may
+// not go: it is paired, or a code waits that could pair it. An expired code pairs
+// nothing, so it is cleared away.
+export const holdUnpaired = async (
+  tx: SQL,
+  system: string,
+  now: number,
+): Promise<'code_waiting' | 'paired' | undefined> => {
+  const code = await holdCodeRow(tx, {
+    codeHash: digest(newToken()),
+    expiresAt: new Date(now),
+    system,
+  });
+  const paired: unknown[] = await tx`
+    SELECT 1 FROM paired_systems WHERE system = ${system} FOR UPDATE
+  `;
+  const waiting = !code.fresh && code.expires_at.getTime() > now;
+  if (!waiting) {
+    // Deleting it here still keeps others waiting for this transaction.
+    await tx`DELETE FROM pairing_codes WHERE system = ${system}`;
+  }
+  if (paired.length > 0) {
+    return 'paired';
+  }
+  return waiting ? 'code_waiting' : undefined;
+};
+
 // Issues a Pairing code for `system` at `now` (epoch milliseconds), replacing
 // the one the System has waiting, whoever issued it. The replacement gets its
 // own id, so withdrawing the old one never touches it. The Hub keeps only the

@@ -20,6 +20,7 @@ export type OperationName =
   | 'create_client'
   | 'issue_approval_code'
   | 'issue_pairing_code'
+  | 'purge_system'
   | 'release_setting'
   | 'rename_device'
   | 'replace_client_token'
@@ -88,16 +89,20 @@ export const recordAttempt = (
   { reason, ...change }: Change & { reason: string },
 ): Promise<ChangeRecord> => insertRecord(tx, change, { outcome: 'unknown', reason });
 
-// Replaces the `unknown` of `attempt` with what came of it.
+// Replaces the `unknown` of `attempt` with what came of it. One that already has a
+// result keeps it, and this throws.
 export const settleAttempt = async (
   sql: SQL,
   attempt: ChangeRecord,
   { outcome, reason }: Result,
 ): Promise<ChangeRecord> => {
-  await sql`
+  const settled: unknown[] = await sql`
     UPDATE change_records SET outcome = ${outcome}, reason = ${reason}
-    WHERE id = ${attempt.id}::bigint
+    WHERE id = ${attempt.id}::bigint AND outcome = 'unknown' RETURNING 1
   `;
+  if (settled.length === 0) {
+    throw new Error(`The change record ${attempt.id} already has a result.`);
+  }
   return { ...attempt, outcome, reason };
 };
 

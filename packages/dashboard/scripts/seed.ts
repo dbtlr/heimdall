@@ -12,7 +12,7 @@ import {
   unpair,
 } from '@heimdall/hub/testing';
 import type { RequestFixture, SubagentFixture, ToolCallFixture } from '@heimdall/hub/testing';
-// Fills a scratch Hub database with seven paired Systems and one unpaired, a week
+// Fills a scratch Hub database with seven paired Systems and some retired ones, a week
 // of Vitals, agent Sessions, the records, runs, checks, and Harness installs a
 // provisioner and Collector would report for some of them, and Conditions, so
 // the dashboard has a fleet to show during development. It writes through the Hub's own ingest and migration code, so
@@ -27,6 +27,7 @@ import { readFleetGlance } from '../src/server/fleet-overview.ts';
 import {
   COLLECTOR_SYSTEMS,
   seedCollectors,
+  seedRetired,
   SLEEPING_SYSTEM,
   STALE_SINCE_MS,
   STALE_SYSTEM,
@@ -1512,6 +1513,9 @@ const TABLES = [
   'systems',
   'paired_systems',
   'pairing_codes',
+  'change_records',
+  'kept_repositories',
+  'transcript_generations',
   'projected_sessions',
   'projected_subagents',
   'projected_requests',
@@ -1598,6 +1602,7 @@ const fill = async (sql: SQL) => {
   await seedRoleSplit(sql, now);
   await seedLaunchTree(sql, now);
   await unpair(sql, UNPAIRED_SYSTEM, now);
+  await seedRetired(sql, now, UNPAIRED_SYSTEM);
   await seedCollectors(sql, now);
   // Stores the seeded Sessions' stretches and totals, as a running Hub would.
   await refreshSessionInsight(sql, { budgetMs: Number.POSITIVE_INFINITY });

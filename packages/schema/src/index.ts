@@ -400,6 +400,21 @@ export type {
   RetentionPreview,
   RetentionPreviewQuery,
 } from './retention.ts';
+export {
+  PURGE_SCOPES,
+  PurgeRefusalSchema,
+  PurgeSystemInputSchema,
+  SystemPurgePreviewQuerySchema,
+  SystemPurgePreviewSchema,
+  SystemPurgeStartedSchema,
+} from './purge.ts';
+export type {
+  PurgeRefusal,
+  PurgeScope,
+  PurgeSystemInput,
+  SystemPurgePreview,
+  SystemPurgeStarted,
+} from './purge.ts';
 export { RunningSettingsSchema, SettingOriginSchema } from './setting-origin.ts';
 export type { RunningSettings, SettingOrigin } from './setting-origin.ts';
 export {

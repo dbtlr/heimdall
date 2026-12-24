@@ -24,6 +24,9 @@ import { DELIVERY_LOCK } from './delivery.ts';
 // 5. The System's row in `silences`.
 // 6. The System's open rows in `deliveries`.
 // 7. The area's row in `hub_settings_areas`, then its rows in `hub_settings`.
+// A purge takes 4 first and 3 only at its end, so that it never keeps a revocation
+// waiting for as long as it runs. Nothing that holds 3 waits for the System of a purge
+// for longer than the row waits of the operator API.
 
 // Waits up to `waitMs` for a delivery pass in progress, then keeps new ones
 // from starting until `tx` ends. The wait can outlast the pool's statement

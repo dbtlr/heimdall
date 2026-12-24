@@ -10,6 +10,7 @@ import {
   rowDetail,
   rowStatus,
   selection,
+  namesIn,
 } from './collectors.ts';
 import { phraseText } from './phrase.ts';
 import type { Phrase } from './phrase.ts';
@@ -66,6 +67,9 @@ const read = (collectors: CollectorRow[], codes: string[] = []): CollectorsRead 
     system,
   })),
   now: NOW,
+  purged: [],
+  purges: [],
+  retired: [],
 });
 
 test('the Hub’s open Stale System Condition makes a System stale, whatever else holds', () => {
@@ -125,13 +129,7 @@ test('sleep is inferred from a System that sleeps and has been quiet, and says s
 test('a replacement code shows on the reporting System it replaces, not among new Systems', () => {
   const server = row('server-1', { replacementExpiresAt: NOW + 8 * MINUTE });
   const groups = collectorGroups(read([server], ['nas-1']));
-  expect(
-    groups.map((g) => [
-      g.key,
-      g.title,
-      g.key === 'codes' ? g.codes.map((c) => c.system) : g.rows.map((r) => r.name),
-    ]),
-  ).toEqual([
+  expect(groups.map((g) => [g.key, g.title, namesIn(g)])).toEqual([
     ['codes', 'Pairing codes for new Systems', ['nas-1']],
     ['reporting', 'Reporting', ['server-1']],
   ]);
@@ -160,10 +158,7 @@ test('groups come in order, only when they hold something, with every Pairing co
     'Unpaired, history kept',
   ]);
   const [attention, codes] = groups;
-  expect(attention?.key === 'codes' ? [] : attention?.rows.map((r) => r.name)).toEqual([
-    'build-1',
-    'pi-1',
-  ]);
+  expect(attention && namesIn(attention)).toEqual(['build-1', 'pi-1']);
   expect(codes?.key === 'codes' ? codes.codes.map((c) => c.system) : []).toEqual([
     'nas-1',
     'laptop-2',

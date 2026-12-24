@@ -5,7 +5,6 @@ import { SilenceSetSchema, SystemUnpairedSchema } from '@heimdall/schema';
 import { raise } from './conditions.ts';
 import { DELIVERY_LOCK, deliverAlerts } from './delivery.ts';
 import type { Message } from './delivery.ts';
-import { purgeSystem } from './purge.ts';
 import {
   answerOf,
   approveDevice,
@@ -24,6 +23,7 @@ import {
   startHub,
   unpair,
   whileLocked,
+  purgeSystem,
 } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 

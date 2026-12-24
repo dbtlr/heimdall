@@ -5,9 +5,8 @@ import type { SQL } from 'bun';
 
 import { CLI_ACTOR } from './change-records.ts';
 import { documentLimits, LIMITS_AREA } from './limit-settings.ts';
-import { purgeSystem } from './purge.ts';
 import { applyDocument, changeSettings, readSettingsVersion } from './stored-settings.ts';
-import { NOW, startHub, unpair, lockWaits } from './testing/hub.ts';
+import { NOW, startHub, unpair, lockWaits, purgeSystem } from './testing/hub.ts';
 import { migratedDatabase } from './testing/postgres.ts';
 
 const alert = (value: number) => ({ conditions: { disk: { alert: value } } });

@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 
 import { migrate, MIGRATIONS } from './migrations.ts';
-import { storeReport } from './store.ts';
 import {
   issue,
   lockWaits,
@@ -11,6 +10,7 @@ import {
   redeem,
   report,
   startHub,
+  storeReport,
 } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 import { testDatabase } from './testing/postgres.ts';

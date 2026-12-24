@@ -1,4 +1,13 @@
-import { issueCode, recordRejection, storeToken, timeline } from '@heimdall/hub/testing';
+import {
+  issueCode,
+  purgeSystem,
+  recordRejection,
+  report,
+  storeReport,
+  storeToken,
+  timeline,
+  unpair,
+} from '@heimdall/hub/testing';
 import type { SQL } from 'bun';
 
 // What the Collectors page has to tell apart in the sample fleet: Pairing
@@ -6,13 +15,20 @@ import type { SQL } from 'bun';
 // pairing whose only Report was rejected, a pairing older than the Hub's
 // recording of first Reports, a System the Hub judged stale once its hold
 // after an outage ended, and a laptop asleep now. Unpaired history comes from
-// the main seed's build-2.
+// the main seed's build-2 and a System with a long name, and one more is purged
+// with its transcripts kept.
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
+const DAY = 24 * 60 * MINUTE;
+
+// The System whose name is as long as a page has to take.
+const LONG_NAME = 'workstation-studio-upstairs-spare-2';
+// The System whose monitoring history is purged.
+const PURGED_SYSTEM = 'laptop-0';
 
 // The Systems this seed adds beside the main seed's profiles.
-export const COLLECTOR_SYSTEMS = ['pi-1'] as const;
+export const COLLECTOR_SYSTEMS = ['pi-1', LONG_NAME, PURGED_SYSTEM] as const;
 
 // The seeded laptop that has been asleep for hours.
 export const SLEEPING_SYSTEM = 'laptop-3';
@@ -58,4 +74,50 @@ export const seedCollectors = async (sql: SQL, now: number) => {
     reason: `Not heard from since ${utcMinute(now - STALE_SINCE_MS)}, more than 10 minutes ago.`,
     system: STALE_SYSTEM,
   });
+};
+
+// The retired Systems: Sessions for the unpaired ones and the purged one, which count on
+// Agents whatever becomes of the rest, and the purge itself.
+export const seedRetired = async (sql: SQL, now: number, unpaired: string) => {
+  const { addSession } = timeline(now);
+  for (const [system, daysAgo] of [
+    [LONG_NAME, 12],
+    [PURGED_SYSTEM, 9],
+  ] as const) {
+    const at = now - daysAgo * DAY;
+    const times = Array.from({ length: 40 }, (_, i) => at - i * 5 * MINUTE);
+    /* oxlint-disable no-await-in-loop -- two Systems. */
+    await storeToken(sql, { pairedAt: at - DAY, system, token: `seed-token-${system}` });
+    await storeReport(sql, {
+      onWarn: () => {},
+      receivedAt: at,
+      report: { ...report(system, times.toReversed()), sentAt: at },
+      token: `seed-token-${system}`,
+    });
+    /* oxlint-enable no-await-in-loop */
+  }
+  for (const [system, ago] of [
+    [unpaired, 2],
+    [LONG_NAME, 13],
+    [PURGED_SYSTEM, 10],
+  ] as const) {
+    for (const n of [1, 2, 3]) {
+      const at = -(ago * DAY) / SECOND - n * 3600;
+      // oxlint-disable-next-line no-await-in-loop -- nine Sessions.
+      await addSession(sql, {
+        id: `${system}-${String(n)}`,
+        inputTokens: 900_000,
+        outputTokens: 60_000,
+        requests: [at, at + 60, at + 200],
+        system,
+      });
+    }
+  }
+  await sql`
+    UPDATE transcript_generations SET held = 900000000, stored_bytes = 140000000
+    WHERE system IN (${unpaired}, ${LONG_NAME}, ${PURGED_SYSTEM})
+  `;
+  await unpair(sql, LONG_NAME, now - 11 * DAY);
+  await unpair(sql, PURGED_SYSTEM, now - 8 * DAY);
+  await purgeSystem(sql, { now: now - 7 * DAY, system: PURGED_SYSTEM, transcripts: false });
 };

@@ -21,8 +21,9 @@ export const randomGenerationId = (): number => {
 // unless every generation already at its path was deleted on purpose.
 // A path with no generation, or with one surviving, opens.
 // `newId` draws the generation's id, again while the one drawn is taken.
-export const openGeneration = (
-  sql: SQL,
+// `tx` is the upload's own transaction.
+export const openGeneration = async (
+  tx: SQL,
   {
     newId = randomGenerationId,
     now,
@@ -30,37 +31,36 @@ export const openGeneration = (
     source,
     system,
   }: OpenGeneration & { newId?: () => number; now: number; system: string },
-): Promise<Opened> =>
-  sql.begin(async (tx) => {
-    // Locking the path's generations waits out a delete that is marking them,
-    // then reads them as it left them, so a path it refused stays refused.
-    // Generation rows lock before the System's row everywhere, so uploads
-    // cannot deadlock.
-    const existing: { deleted_at: Date | null }[] = await tx`
+): Promise<Opened> => {
+  // Locking the path's generations waits out a delete that is marking them,
+  // then reads them as it left them, so a path it refused stays refused.
+  // Generation rows lock before the System's row everywhere, so uploads
+  // cannot deadlock.
+  const existing: { deleted_at: Date | null }[] = await tx`
       SELECT deleted_at FROM transcript_generations
       WHERE system = ${system} AND source = ${source} AND md5(path) = md5(${path}) AND path = ${path}
       ORDER BY id
       FOR UPDATE
     `;
-    await seeSystem(tx, { at: now, system });
-    if (existing.length > 0 && existing.every((row) => row.deleted_at !== null)) {
-      return { kind: 'deleted' };
-    }
-    const at = new Date(now);
-    for (;;) {
-      const id = newId();
-      // oxlint-disable-next-line no-await-in-loop -- draws again only while the id is taken.
-      const opened: unknown[] = await tx`
+  await seeSystem(tx, { at: now, system });
+  if (existing.length > 0 && existing.every((row) => row.deleted_at !== null)) {
+    return { kind: 'deleted' };
+  }
+  const at = new Date(now);
+  for (;;) {
+    const id = newId();
+    // oxlint-disable-next-line no-await-in-loop -- draws again only while the id is taken.
+    const opened: unknown[] = await tx`
         INSERT INTO transcript_generations (id, system, source, path, opened_at, last_upload_at)
         VALUES (${id}, ${system}, ${source}, ${path}, ${at}, ${at})
         ON CONFLICT (id) DO NOTHING
         RETURNING id
       `;
-      if (opened.length > 0) {
-        return { generation: id, kind: 'opened' };
-      }
+    if (opened.length > 0) {
+      return { generation: id, kind: 'opened' };
     }
-  });
+  }
+};
 
 // One chunk of a generation's content: `content` is gzipped, as uploaded, and
 // unpacks to `length` bytes of the file, starting at `offset`.
@@ -80,56 +80,55 @@ export type Appended =
   | { kind: 'unknown' };
 
 // Stores a chunk at the offset the Hub holds for its generation and answers
-// the new total, in one transaction, so what the Hub acknowledges it holds.
+// the new total. `tx` is the upload's own transaction, so what the Hub acknowledges it holds.
 // A chunk the Hub holds already changes nothing; one at any other
 // offset is answered with what the Hub holds. A generation `system` did not
 // open is unknown, and one deleted on purpose refuses chunks. The System is
 // seen at `now` whatever the answer.
-export const appendChunk = (
-  sql: SQL,
+export const appendChunk = async (
+  tx: SQL,
   { content, generation, length, now, offset, system }: Chunk,
-): Promise<Appended> =>
-  sql.begin(async (tx) => {
-    // The generation's row lock orders its chunks, so two deliveries of a
-    // chunk cannot both append it. It is taken before the System's row, so a
-    // delete holding the generation does not hold up the System's Reports.
-    // Bun binds a number of 2^51 or more as a double, which the primary key's
-    // index cannot match, so each id is cast back to bigint.
-    const [row]: { deleted_at: Date | null; held: string; system: string }[] = await tx`
+): Promise<Appended> => {
+  // The generation's row lock orders its chunks, so two deliveries of a
+  // chunk cannot both append it. It is taken before the System's row, so a
+  // delete holding the generation does not hold up the System's Reports.
+  // Bun binds a number of 2^51 or more as a double, which the primary key's
+  // index cannot match, so each id is cast back to bigint.
+  const [row]: { deleted_at: Date | null; held: string; system: string }[] = await tx`
       SELECT system, held, deleted_at FROM transcript_generations
       WHERE id = ${generation}::bigint
       FOR UPDATE
     `;
-    await seeSystem(tx, { at: now, system });
-    if (row === undefined || row.system !== system) {
-      return { kind: 'unknown' };
-    }
-    if (row.deleted_at !== null) {
-      return { kind: 'deleted' };
-    }
-    const held = Number(row.held);
-    if (offset < held && offset + length <= held) {
-      return { held, kind: 'held' };
-    }
-    if (offset !== held) {
-      return { held, kind: 'mismatch' };
-    }
-    if (length === 0) {
-      return { held, kind: 'held' };
-    }
-    await tx`
+  await seeSystem(tx, { at: now, system });
+  if (row === undefined || row.system !== system) {
+    return { kind: 'unknown' };
+  }
+  if (row.deleted_at !== null) {
+    return { kind: 'deleted' };
+  }
+  const held = Number(row.held);
+  if (offset < held && offset + length <= held) {
+    return { held, kind: 'held' };
+  }
+  if (offset !== held) {
+    return { held, kind: 'mismatch' };
+  }
+  if (length === 0) {
+    return { held, kind: 'held' };
+  }
+  await tx`
       INSERT INTO transcript_chunks (generation, offset_bytes, length, content)
       VALUES (${generation}, ${offset}, ${length}, ${content})
     `;
-    await tx`
+  await tx`
       UPDATE transcript_generations SET
         held = held + ${length},
         stored_bytes = stored_bytes + ${content.byteLength},
         last_upload_at = GREATEST(last_upload_at, ${new Date(now)})
       WHERE id = ${generation}::bigint
     `;
-    return { held: held + length, kind: 'held' };
-  });
+  return { held: held + length, kind: 'held' };
+};
 
 // Which generations a delete removes: those matching every filter given.
 // `before` compares each generation's last upload, in epoch milliseconds.
@@ -276,6 +275,12 @@ const deleteOnce = (
     // Runs after the relinking above, so it reads where each generation's
     // progress rows ended up.
     await deleteKeysOfSessionsLeftBare(tx);
+    await tx`
+      DELETE FROM kept_repositories k WHERE NOT EXISTS (
+        SELECT 1 FROM transcript_generations g
+        WHERE g.system = k.system AND g.deleted_at IS NULL
+      )
+    `;
     return removedOf(marked);
   });
 

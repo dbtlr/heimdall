@@ -12,10 +12,11 @@ import { BUILTIN_RETENTION } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
 // The `[conditions]` section the sample Hub reads from hub.toml: a fleet
-// default for disk, and two Systems with limits of their own.
+// default for disk, and three Systems with limits of their own, one of them unpaired.
 const CONDITIONS = {
   disk: { alert: 92, warning: 85 },
   systems: {
+    'build-2': { disk: { alert: 95, warning: 88 } },
     'laptop-1': { clock: { warning: 150 } },
     'workstation-1': { memory: { percent: 80 } },
   },

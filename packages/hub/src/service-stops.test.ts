@@ -2,8 +2,7 @@ import { expect, test } from 'bun:test';
 
 import type { SentServiceStop } from '@heimdall/schema';
 
-import { storeReport } from './store.ts';
-import { NOW, report, startHub } from './testing/hub.ts';
+import { NOW, report, startHub, storeReport } from './testing/hub.ts';
 import { plainRows } from './testing/postgres.ts';
 
 const STOP: SentServiceStop = {

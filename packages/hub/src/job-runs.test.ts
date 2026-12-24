@@ -3,8 +3,7 @@ import { expect, test } from 'bun:test';
 import type { SentJobRun } from '@heimdall/schema';
 
 import { pruneJobRuns } from './retention.ts';
-import { storeReport } from './store.ts';
-import { NOW, push, report, startHub } from './testing/hub.ts';
+import { NOW, push, report, startHub, storeReport } from './testing/hub.ts';
 import { plainRows } from './testing/postgres.ts';
 
 const DAY = 86_400_000;

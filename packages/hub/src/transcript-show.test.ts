@@ -38,12 +38,9 @@ type Db = Awaited<ReturnType<typeof testDatabase>>;
 // Stores `content` at `path` of laptop-1's claude-code source, one line per
 // chunk as a Collector might send it, and answers its generation.
 const store = async (db: Db, path: string, content: string | Uint8Array) => {
-  const opened = await openGeneration(db.sql, {
-    now: NOW,
-    path,
-    source: 'claude-code',
-    system: 'laptop-1',
-  });
+  const opened = await db.sql.begin((tx) =>
+    openGeneration(tx, { now: NOW, path, source: 'claude-code', system: 'laptop-1' }),
+  );
   if (opened.kind !== 'opened') {
     throw new Error(`Could not open ${path}.`);
   }
@@ -54,14 +51,16 @@ const store = async (db: Db, path: string, content: string | Uint8Array) => {
     // oxlint-disable-next-line no-await-in-loop -- chunks go in order, as the Collector sends them.
     const packed = await gzip(line);
     // oxlint-disable-next-line no-await-in-loop -- chunks go in order, as the Collector sends them.
-    await appendChunk(db.sql, {
-      content: packed,
-      generation: opened.generation,
-      length,
-      now: NOW,
-      offset,
-      system: 'laptop-1',
-    });
+    await db.sql.begin((tx) =>
+      appendChunk(tx, {
+        content: packed,
+        generation: opened.generation,
+        length,
+        now: NOW,
+        offset,
+        system: 'laptop-1',
+      }),
+    );
     offset += length;
   }
   return opened.generation;

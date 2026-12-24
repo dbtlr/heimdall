@@ -3,6 +3,7 @@ import type { PairingCodeIssued } from '@heimdall/schema';
 import type { CodeExpiry } from '../components/patterns/shown-once.tsx';
 import type { CollectorRow, CollectorsRead } from '../server/collectors-types.ts';
 import { selection } from './collectors.ts';
+import { purgeOf } from './purging.ts';
 
 // What the Collectors page remembers of Pairing codes between reads, so it can
 // say what became of one: the code issued here, whose value only this page ever
@@ -181,7 +182,8 @@ export const withWithdrawal = (
 
 // The System the page shows: the one the address names, also when only the
 // page's own notes know it, else the one the page selects. `unpaired` is the
-// one it unpaired last, which leaves the read when it had no history.
+// one it unpaired last, which leaves the read when it had no history. One that a purge
+// left nothing of stays on screen for as long as the page speaks of that purge.
 export const shownSystem = (
   read: CollectorsRead,
   {
@@ -193,7 +195,7 @@ export const shownSystem = (
   const chosen = selection(read, selected)?.name;
   return selected !== undefined &&
     chosen !== selected &&
-    (watch.has(selected) || unpaired === selected)
+    (watch.has(selected) || unpaired === selected || purgeOf(read, selected) !== undefined)
     ? selected
     : chosen;
 };

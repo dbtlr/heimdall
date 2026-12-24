@@ -3,10 +3,10 @@ import { beforeAll, expect, test } from 'bun:test';
 import { tempHome } from '@heimdall/service/testing';
 import { SQL } from 'bun';
 
-import { purgeSystem } from './purge.ts';
 import { collectScale, refreshWithHistory, summarizePasses } from './scale-history.ts';
 import type { RefreshPass } from './scale-history.ts';
 import { configArgs, hubConfig, invoke } from './testing/cli.ts';
+import { purgeSystem } from './testing/hub.ts';
 import { migratedDatabase, startTestServer } from './testing/postgres.ts';
 import { timeline } from './testing/timeline.ts';
 import { deleteTranscripts } from './transcripts.ts';

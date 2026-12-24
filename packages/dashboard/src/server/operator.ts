@@ -27,9 +27,9 @@ const refuse = (status: number, body: OperatorError) => answer({ body, retryAfte
 const METHODS = new Set(['DELETE', 'GET', 'POST', 'PUT']);
 // A path the Hub could route, so nothing encoded in it can leave the base path.
 const PATH = /^(?:\/[A-Za-z0-9_-]+)+$/u;
-// The one read whose question is in its query, of plain names and values. Nothing else
+// The reads whose question is in their query, of plain names and values. Nothing else
 // of an address goes on.
-const ASKS = '/retention-preview';
+const ASKS = new Set(['/retention-preview', '/system-purge-preview']);
 const QUERY = /^(?:\?[A-Za-z0-9_=&-]{0,200})?$/u;
 
 // Gives the browser's cookie its full age again when a page asks who it is and
@@ -62,7 +62,7 @@ export const operatorHandler =
     const { method } = request;
     const { pathname, search } = new URL(request.url);
     const path = pathname.slice(OPERATOR_PATH.length);
-    const query = method === 'GET' && path === ASKS ? search : '';
+    const query = method === 'GET' && ASKS.has(path) ? search : '';
     if (!METHODS.has(method) || !PATH.test(path) || !QUERY.test(query)) {
       return refuse(404, {
         code: 'unknown_operation',

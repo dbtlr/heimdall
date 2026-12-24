@@ -860,13 +860,17 @@ export const releaseSetting = async (
   });
 };
 
-// Deletes what a purged System set for itself, in the purge's transaction `tx`,
-// and answers how many settings that was. It is a new version, so the running
-// Hub stops using them and a draft that names them is refused.
-export const purgeSystemSettings = async (tx: SQL, system: string): Promise<number> => {
-  const areas: { area: string; version: number }[] = await tx`
-    SELECT area, version FROM hub_settings_areas ORDER BY area FOR UPDATE
-  `;
+// Holds every area until `tx` ends, in the order that a change to several takes them.
+export const holdEveryArea = async (tx: SQL): Promise<void> => {
+  await tx`SELECT 1 FROM hub_settings_areas ORDER BY area FOR UPDATE`;
+};
+
+// Deletes what a purged System set for itself, in the purge's transaction `tx`, which
+// holds every area. It is a new version, so the running Hub stops using them and a
+// draft that names them is refused.
+export const purgeSystemSettings = async (tx: SQL, system: string): Promise<void> => {
+  const areas: { area: string; version: number }[] =
+    await tx`SELECT area, version FROM hub_settings_areas ORDER BY area`;
   const deleted: { area: string }[] = await tx`
     DELETE FROM hub_settings WHERE system = ${system} RETURNING area
   `;
@@ -876,7 +880,6 @@ export const purgeSystemSettings = async (tx: SQL, system: string): Promise<numb
       await setVersion(tx, area, version + 1);
     }
   }
-  return deleted.length;
 };
 
 // How long the running Hub waits for each lock as it takes up a version, so a

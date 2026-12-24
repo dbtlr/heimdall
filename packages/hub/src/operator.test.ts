@@ -85,6 +85,7 @@ test('an approved device issues a code that a second browser redeems, and each c
       'change_prices',
       'change_retention',
       'release_setting',
+      'purge_system',
     ],
   });
   expect((await records(h)).slice(2)).toMatchObject([

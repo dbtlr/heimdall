@@ -49,6 +49,6 @@ The Hub tracks a file’s continuous content as a **generation**. A replacement 
 
 Deleting transcripts leaves the original Harness files, existing backups, and [aggregate Hub scale history](../dashboard/check-the-hub.md#check-capacity-in-doctor) intact. To stop future collection from other paths, [remove the source](capture.md#stop-reading-a-source).
 
-[Retiring a System](../hosting/maintenance.md#retire-a-system) follows different rules. By default, a [System purge](../hosting/maintenance.md#delete-a-retired-systems-history) preserves its transcripts. A purge with `--transcripts` removes the path history too.
+[Retiring a System](../hosting/maintenance.md#retire-a-system) follows different rules. By default, a [System purge](../dashboard/purge-a-system.md) preserves its transcripts, and their Sessions keep their cost and their project. Deleting the transcripts too, then or later, removes the path history with them.
 
 [Sessions and transcripts](README.md) · [Read raw lines by locator](../insight-reader.md#from-a-locator-to-the-raw-lines)
