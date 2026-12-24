@@ -7,6 +7,7 @@ import type { ConditionLimits, DiskLimits } from './condition-limits.ts';
 import { clear, evaluateEach, raise } from './conditions.ts';
 import { whenListening } from './listening.ts';
 import { pairedSystems, whenPaired } from './tokens.ts';
+import { unlessPurging } from './uploads.ts';
 
 // Stale time limits and measurement limits used by each evaluation pass.
 export type SystemConditionThresholds = ConditionLimits & {
@@ -264,7 +265,7 @@ export const evaluateSystem = (
   clock: () => number,
   thresholds: SystemConditionThresholds,
 ) =>
-  sql.begin(async (tx) => {
+  unlessPurging(sql, system, async (tx) => {
     const pairedAtMs = await whenPaired(tx, system);
     if (pairedAtMs === undefined) {
       await withdraw(tx, { now: new Date(clock()), system });

@@ -9,6 +9,7 @@ import type { Kind, Level, Reading } from './load-windows.ts';
 import { CARRIER_MAX_AGE_MS, holdersAt } from './memory-holders.ts';
 import { replayFrom, trackEpisodeSample } from './sampled-history.ts';
 import { pairedSystems, whenPaired } from './tokens.ts';
+import { unlessPurging } from './uploads.ts';
 
 const KINDS: Kind[] = ['high_cpu', 'high_memory'];
 
@@ -102,7 +103,7 @@ export const judgeLoadConditions = (facts: LoadConditionFacts, now: number) => {
 // Reads and applies replay under the System's row lock, ordering with Reports.
 // Missing samples, a cursor ahead of them, or unchanged evidence judge nothing.
 const judgeSystem = (sql: SQL, system: string, clock: () => number, limits: ConditionLimits) =>
-  sql.begin(async (tx) => {
+  unlessPurging(sql, system, async (tx) => {
     const paired = await whenPaired(tx, system);
     await tx`SELECT 1 FROM systems WHERE name = ${system} FOR UPDATE`;
     const now = clock();

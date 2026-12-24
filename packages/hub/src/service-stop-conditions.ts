@@ -1,6 +1,7 @@
 import type { SQL } from 'bun';
 
 import { clear, evaluateEach, raise } from './conditions.ts';
+import { unlessPurging } from './uploads.ts';
 
 const QUIET_MS = 24 * 60 * 60_000;
 
@@ -78,7 +79,7 @@ export const judgeServiceStops = (
 // orders evaluation with Reports and purges, and the Hub's clock is read after
 // locking. A System with no row is left alone.
 const evaluateSystem = (sql: SQL, system: string, clock: () => number) =>
-  sql.begin(async (tx) => {
+  unlessPurging(sql, system, async (tx) => {
     const [held]: { name: string }[] = await tx`
       SELECT name FROM systems WHERE name = ${system} FOR UPDATE
     `;

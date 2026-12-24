@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { compareCodeUnits } from './compare.ts';
 import { clear, evaluateEach, raise } from './conditions.ts';
+import { unlessPurging } from './uploads.ts';
 
 const DRIFT: ConditionKind = 'drift';
 
@@ -179,7 +180,7 @@ export const judgeDrift = (facts: DriftFacts): Map<string, Exclude<Verdict, 'unk
 // or the Hub cannot read the stored checks, since then nothing says what the
 // files are now.
 const evaluateSystem = (sql: SQL, system: string, clock: () => number) =>
-  sql.begin(async (tx) => {
+  unlessPurging(sql, system, async (tx) => {
     const [held]: { name: string }[] = await tx`
       SELECT name FROM systems WHERE name = ${system} FOR UPDATE
     `;

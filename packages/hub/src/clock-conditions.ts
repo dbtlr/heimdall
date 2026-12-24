@@ -7,6 +7,7 @@ import type { Bands } from './condition-limits.ts';
 import { clear, evaluateEach, raise } from './conditions.ts';
 import type { SystemConditionThresholds } from './system-conditions.ts';
 import { whenPaired } from './tokens.ts';
+import { unlessPurging } from './uploads.ts';
 
 // A System within this of the Hub's clock reads true; off Systems whose
 // offsets lie this close together share one error, the Hub's own.
@@ -190,7 +191,7 @@ const evaluateSystem = (
     thresholds: SystemConditionThresholds;
   },
 ) =>
-  sql.begin(async (tx) => {
+  unlessPurging(sql, system, async (tx) => {
     await tx`SELECT 1 FROM systems WHERE name = ${system} FOR UPDATE`;
     const now = new Date(clock());
     const heldRows: { level: ConditionLevel; subject: string }[] = await tx`

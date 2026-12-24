@@ -14,6 +14,7 @@ import type { ConditionLimits } from './condition-limits.ts';
 import { clear, evaluateEach, raise } from './conditions.ts';
 import { pairedSystems, whenPaired } from './tokens.ts';
 import { clearEmptySource, updateRecovered } from './update-observations.ts';
+import { unlessPurging } from './uploads.ts';
 
 const KINDS = ['pending_update', 'reboot_required'] as const;
 const DAY = 86400000;
@@ -183,7 +184,7 @@ export const evaluateUpdateSystem = (
   clock: () => number,
   limits: ConditionLimits,
 ) =>
-  sql.begin(async (tx) => {
+  unlessPurging(sql, system, async (tx) => {
     const pairedAt = await whenPaired(tx, system);
     await tx`SELECT 1 FROM systems WHERE name = ${system} FOR UPDATE`;
     const now = clock();
