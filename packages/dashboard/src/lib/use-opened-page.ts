@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { MouseEvent } from 'react';
+import type { FocusEvent, MouseEvent } from 'react';
 
 const isShown = (element: Element | null) => element?.checkVisibility() === true;
 
@@ -11,8 +11,18 @@ const isShown = (element: Element | null) => element?.checkVisibility() === true
 export const useOpenedPage = (isOpen: boolean) => {
   const list = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLDivElement>(null);
-  const row = useRef<HTMLElement>(null);
+  // Where the row's link leads, since a change can redraw the row elsewhere in the list.
+  const row = useRef<string>(null);
   const wasOpen = useRef(isOpen);
+  // The link that going back focused, for as long as it holds the focus.
+  const returned = useRef<HTMLElement>(null);
+  const focusRow = () => {
+    returned.current =
+      [...(list.current?.querySelectorAll('a') ?? [])].find(
+        (each) => each.getAttribute('href') === row.current,
+      ) ?? null;
+    returned.current?.focus({ preventScroll: true });
+  };
   useEffect(() => {
     if (wasOpen.current === isOpen) {
       return;
@@ -25,15 +35,29 @@ export const useOpenedPage = (isOpen: boolean) => {
     ) {
       return;
     }
-    const next = isOpen
-      ? page.current?.querySelector<HTMLElement>('h2[tabindex="-1"]')
-      : row.current;
-    next?.focus({ preventScroll: true });
+    if (isOpen) {
+      page.current?.querySelector<HTMLElement>('h2[tabindex="-1"]')?.focus({ preventScroll: true });
+    } else {
+      focusRow();
+    }
   }, [isOpen]);
+  // The list shows as it was held at first, and a read after that can redraw the row in
+  // another part of it, which takes the focus off the page.
+  useEffect(() => {
+    if (returned.current?.isConnected === false) {
+      focusRow();
+    }
+  });
   return {
     list: {
+      onBlurCapture: ({ target }: FocusEvent) => {
+        if (target === returned.current && target.isConnected) {
+          returned.current = null;
+        }
+      },
       onClickCapture: ({ target }: MouseEvent) => {
-        row.current = target instanceof Element ? target.closest('a') : null;
+        row.current =
+          target instanceof Element ? (target.closest('a')?.getAttribute('href') ?? null) : null;
       },
       ref: list,
     },

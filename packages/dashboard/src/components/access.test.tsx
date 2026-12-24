@@ -224,6 +224,60 @@ test('a waiting code can be shown again, and withdrawing it is a question over i
   expect(buttons()).not.toContain('Show code');
 });
 
+// Issues a code, asks to withdraw it, and has another device withdraw it meanwhile.
+const loseCode = async (answer: Answer) => {
+  const shown: { read?: (read: AccessRead) => void } = {};
+  function Page() {
+    const [read, setRead] = useState(accessRead({ now: NOW + 1, waiting: [WAITING] }));
+    shown.read = setRead;
+    return page(read);
+  }
+  await showRouted(<Page />, {
+    answer: answering(approvedAs('Desk Firefox'), answer),
+  });
+  await press('Approve another device');
+  await press('Withdraw code');
+  expect(dialogs()).toEqual(['Approve another device', 'Withdraw this code?']);
+  shown.read?.(accessRead({ now: NOW + 2 }));
+  await settle();
+};
+
+test('a question about a code that is gone never comes back for the next one', async () => {
+  const next = { code: '9ABC-DEFG', expiresAt: '2026-12-22T12:10:00.000Z', id: '6' };
+  const answers = [
+    issuing(),
+    Response.json({
+      approvalCode: next,
+      change: { ...record('issue_approval_code'), at: '2026-12-22T12:01:00.000Z' },
+    }),
+  ];
+  await loseCode(() => answers.shift()!);
+  expect(dialogs()).toEqual(['Approve another device']);
+  await press('Issue another code');
+  expect(text()).toContain('9ABC-DEFG');
+  expect(dialogs()).toEqual(['Approve another device']);
+});
+
+test('Done waits while another code is issued, so a refusal is read where it was asked for', async () => {
+  const answer = Promise.withResolvers<Response>();
+  let isFirst = true;
+  await loseCode(() => {
+    if (isFirst) {
+      isFirst = false;
+      return issuing();
+    }
+    return answer.promise;
+  });
+  await press('Issue another code');
+  await press('Done');
+  answer.resolve(refusal(409, 'conflict'));
+  await settle();
+  expect(dialogs()).toEqual(['Approve another device']);
+  expect(text()).toContain('Refused: conflict.');
+  await press('Done');
+  expect(dialogs()).toEqual([]);
+});
+
 test('a code the Hub did not issue is said in a notice, since no dialog is open', async () => {
   await showRouted(page(), {
     answer: answering(approvedAs('Desk Firefox'), () => refusal(409, 'conflict')),

@@ -147,6 +147,8 @@ export function ApprovalCodeDialog({
   const change = useHubChange();
   const withdraw = useConfirmation();
   const [isWithdrawing, setWithdrawing] = useState(false);
+  // The code that the question is about, which another one can replace meanwhile.
+  const [askedId, setAskedId] = useState<string>();
   const [expiredId, setExpiredId] = useState<string>();
   const { expiry, id, value } = issued;
   const standing = codeStanding(read, issued);
@@ -192,7 +194,16 @@ export function ApprovalCodeDialog({
             }
           />
           <TaskButtons>
-            <button className={BUTTON_LOOKS.primary} onClick={code.hide} type="button">
+            <button
+              aria-disabled={code.isPending}
+              className={BUTTON_LOOKS.primary}
+              onClick={() => {
+                if (!code.isPending) {
+                  code.hide();
+                }
+              }}
+              type="button"
+            >
               Done
             </button>
           </TaskButtons>
@@ -221,7 +232,15 @@ export function ApprovalCodeDialog({
           {isWaiting ? (
             <OperatorControl operation="withdraw_approval_code">
               {(blocked) => (
-                <button {...withdraw.trigger} className={COMMAND} disabled={blocked !== undefined}>
+                <button
+                  {...withdraw.trigger}
+                  className={COMMAND}
+                  disabled={blocked !== undefined}
+                  onClick={() => {
+                    setAskedId(id);
+                    withdraw.open();
+                  }}
+                >
                   Withdraw code
                 </button>
               )}
@@ -249,8 +268,12 @@ export function ApprovalCodeDialog({
         {status}
       </p>
       <Confirmation
-        // A code that was used or ran out meanwhile leaves nothing to ask about.
-        asked={{ ...withdraw, isOpen: withdraw.isOpen && (isWaiting || isWithdrawing) }}
+        // A code that was used or ran out meanwhile leaves nothing to ask about, and the
+        // question is never about the next one.
+        asked={{
+          ...withdraw,
+          isOpen: withdraw.isOpen && (isWithdrawing || (isWaiting && askedId === id)),
+        }}
         confirm="Withdraw code"
         onConfirm={async () => {
           setWithdrawing(true);
