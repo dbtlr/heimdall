@@ -18,94 +18,112 @@ import {
   issuerName,
   lastUsedText,
   toggledDraft,
-  unsavedDraft,
 } from '../lib/access.ts';
 import type { GrantDraft } from '../lib/access.ts';
-import { controlState } from '../lib/operator.ts';
+import { controlState, HUB_UNREACHABLE } from '../lib/operator.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
 import { useHubChange } from '../lib/use-hub-change.ts';
 import { cn } from '../lib/utils.ts';
 import type { AccessClient, AccessRead } from '../server/access-types.ts';
-import { AccessCard, settleWith } from './access-card.tsx';
+import { AccessCard } from './access-card.tsx';
+import type { RowTask } from './access-card.tsx';
 import { Since } from './access-devices.tsx';
+import { FormFoot } from './form-foot.tsx';
 import { OperatorControl, useOperator } from './operator.tsx';
-import { Confirmation, useConfirmation } from './patterns/confirmation.tsx';
-import { OutcomeLine, outcomeOf } from './patterns/outcome-line.tsx';
+import { Confirmation } from './patterns/confirmation.tsx';
+import { EditBar } from './patterns/list-inspector.tsx';
+import { notify } from './patterns/notice.tsx';
+import { outcomeOf } from './patterns/outcome-line.tsx';
 import type { Outcome } from './patterns/outcome-line.tsx';
 import { ShownOnce } from './patterns/shown-once.tsx';
+import { DraftLabel } from './patterns/source-label.tsx';
+import { TaskButtons, TaskDialog } from './patterns/task-dialog.tsx';
 import { TextField } from './patterns/text-field.tsx';
 import { BUTTON_LOOKS } from './ui/button-look.ts';
 import { Checkbox } from './ui/checkbox.tsx';
 import { Field, FieldDescription, FieldLabel } from './ui/field.tsx';
 
-// A client's token in the one place it is ever shown, by the client it is for.
+// A client's token, by the client it is for.
 export type ClientToken = { client: { id: string; name: string }; value: string };
 
-// What the page keeps of its clients while it is open: the tokens just issued,
-// and the grants changed but not saved, by client. `readGrants` asks what the
-// Hub holds now, and answers undefined when that cannot be read.
-export type ClientsState = {
-  drafts: Readonly<Record<string, GrantDraft>>;
-  onRevoked: (client: AccessClient, outcome: Outcome) => void;
-  onToken: (token: ClientToken) => void;
-  // Takes a client's token off the page: it ended, or may have.
-  onTokenLost: (id: string) => void;
-  readGrants: (id: string) => Promise<readonly ClientGrant[] | undefined>;
-  setDraft: (id: string, draft: GrantDraft) => void;
-  tokens: Readonly<Record<string, ClientToken>>;
-};
+// What a page can do to a client, each from the button that was pressed.
+export type ClientCommands = Record<
+  'changeGrants' | 'replaceToken' | 'revoke',
+  (client: AccessClient, button: HTMLButtonElement) => void
+>;
+
+// A client whose grants are being changed, and how many the page already said were not
+// saved.
+export type Granting = { client: AccessClient; unsaved: number };
+
+// How many of a client's grants a closed editor left unsaved, by the client's id.
+type Unsaved = (id: string) => number;
 
 type Look = 'card' | 'page';
 
 const NO_DRAFT: GrantDraft = {};
 
-// One grant, to tick or, without `onToggle`, to read. Both take the same space,
-// so the row stays where it is when the Hub says which it is.
-function GrantRow({
+const unsavedText = (count: number) => `${grantCount(count)} not saved`;
+
+const BOX = 'mt-px size-[18px] flex-none';
+
+// One grant, to read.
+function GrantRow({ grant, isGranted }: { grant: ClientGrant; isGranted: boolean }) {
+  const { hint, label } = GRANT_WORDS[grant];
+  const Mark = isGranted ? Check : Minus;
+  return (
+    <li className="flex min-h-11 gap-3.5 py-2.5">
+      <Mark
+        aria-hidden="true"
+        className={cn(BOX, isGranted ? 'text-foreground' : 'text-muted-foreground')}
+      />
+      <span className="min-w-0">
+        <span className="block text-sm">
+          {label}
+          <span className="sr-only">: {isGranted ? 'allowed' : 'not allowed'}</span>
+        </span>
+        <span className="block pt-0.5 text-xs text-muted-foreground">{hint}</span>
+      </span>
+    </li>
+  );
+}
+
+// One grant, to tick. A dashed box is not saved, and says what the Hub holds.
+function GrantBox({
+  drafted,
   grant,
-  isBlocked,
+  isDisabled,
   isGranted,
   onToggle,
 }: {
+  drafted: boolean | undefined;
   grant: ClientGrant;
-  isBlocked: boolean;
+  isDisabled: boolean;
   isGranted: boolean;
-  onToggle: (() => void) | undefined;
+  onToggle: () => void;
 }) {
   const { hint, label } = GRANT_WORDS[grant];
-  const box = 'mt-px size-[18px] flex-none';
-  if (onToggle === undefined) {
-    const Mark = isGranted ? Check : Minus;
-    return (
-      <li className="flex min-h-11 gap-3.5 py-2.5">
-        <Mark
-          aria-hidden="true"
-          className={cn(box, isGranted ? 'text-foreground' : 'text-muted-foreground')}
-        />
-        <span className="min-w-0">
-          <span className="block text-sm">
-            {label}
-            <span className="sr-only">: {isGranted ? 'allowed' : 'not allowed'}</span>
-          </span>
-          <span className="block pt-0.5 text-xs text-muted-foreground">{hint}</span>
-        </span>
-      </li>
-    );
-  }
   return (
     <li>
       <Field className="relative min-h-11 flex-row gap-3.5 py-2.5">
         <Checkbox
-          checked={isGranted}
-          className={cn(box, 'relative z-10')}
-          disabled={isBlocked}
+          checked={drafted ?? isGranted}
+          className={cn(
+            BOX,
+            'relative z-10',
+            drafted !== undefined && 'border-dashed border-foreground',
+          )}
+          disabled={isDisabled}
           onCheckedChange={onToggle}
         />
         <span className="min-w-0">
           <FieldLabel className="block pb-0 text-sm text-foreground after:absolute after:inset-0">
             {label}
           </FieldLabel>
-          <FieldDescription className="pt-0.5">{hint}</FieldDescription>
+          <FieldDescription className="pt-0.5">
+            {hint}
+            {drafted !== undefined && ` Active: ${isGranted ? 'allowed' : 'not allowed'}.`}
+          </FieldDescription>
         </span>
       </Field>
     </li>
@@ -160,32 +178,56 @@ function GrantGroup({
   );
 }
 
-function TokenPanel({ look, token }: { look: Look; token: ClientToken }) {
+// A client's token in the one place it is ever shown. Closing it drops the token.
+export function TokenDialog({
+  onClose,
+  returnTo,
+  token,
+}: {
+  onClose: () => void;
+  returnTo: readonly RefObject<HTMLElement | null>[];
+  token: ClientToken | undefined;
+}) {
   return (
-    <ShownOnce
-      className="wrap-anywhere"
-      copyLabel="Copy token"
-      // A second token takes focus as the first did.
-      key={token.value}
-      kind="token"
-      label={`Token for ${token.client.name}`}
-      on={look}
-      value={token.value}
+    <TaskDialog
+      foot={
+        <TaskButtons>
+          <button className={BUTTON_LOOKS.primary} onClick={onClose} type="button">
+            Done
+          </button>
+        </TaskButtons>
+      }
+      isKept
+      isOpen={token !== undefined}
+      onClose={onClose}
+      returnTo={returnTo}
+      title={`Token for ${token?.client.name ?? ''}`}
     >
-      Put it in the client’s configuration. If it is lost, replace the token: the old one stops
-      working at once.
-    </ShownOnce>
+      {token !== undefined && (
+        <ShownOnce
+          className="wrap-anywhere"
+          copyLabel="Copy token"
+          kind="token"
+          label={`Token for ${token.client.name}`}
+          value={token.value}
+        >
+          Put it in the client’s configuration. It works until you replace or revoke it. If it is
+          lost, use Replace token to get another.
+        </ShownOnce>
+      )}
+    </TaskDialog>
   );
 }
 
-function ReplaceQuestion({
-  asked,
-  client,
-  state,
+// Asks before a client's token is replaced. The new one goes to `onToken`.
+export function ReplaceToken({
+  heading,
+  onToken,
+  task: { asked, subject: client },
 }: {
-  asked: ReturnType<typeof useConfirmation>;
-  client: AccessClient;
-  state: ClientsState;
+  heading: RefObject<HTMLElement | null>;
+  onToken: (token: ClientToken) => void;
+  task: RowTask<AccessClient>;
 }) {
   const { send } = useOperator();
   return (
@@ -196,60 +238,94 @@ function ReplaceQuestion({
         'It can change nothing until it has the new token.',
       ]}
       confirm="Replace token"
-      onConfirm={async () => {
-        const sent = await send({
+      // Not `useHubChange`: the token shows even if the page cannot be read again.
+      onConfirm={() =>
+        send({
           answers: ClientTokenSchema,
           body: {},
           method: 'POST',
-          path: `/clients/${client.id}/token`,
-        });
-        if (sent.kind === 'unknown') {
-          state.onTokenLost(client.id);
-        }
-        return sent;
-      }}
-      onDone={(answer) => state.onToken({ client: answer.client, value: answer.token })}
+          path: `/clients/${client?.id ?? ''}/token`,
+        })
+      }
+      onDone={(answer) => onToken({ client: answer.client, value: answer.token })}
+      returnTo={heading}
       stays={['Its name and grants.', 'What it can read, which needs no token.']}
-      title={`Replace the token of ${client.name}?`}
+      title={`Replace the token of ${client?.name ?? ''}?`}
     >
       The new token shows once. If it does not appear, replace the token again.
     </Confirmation>
   );
 }
 
-// One client: its token while it shows, what it may change, and the rest.
-function ClientDetail({
+// Asks before it revokes a client. `onGone` moves to a page that outlives the client.
+export function RevokeClient({
+  heading,
+  onGone,
+  task: { asked, subject: client },
+}: {
+  heading: RefObject<HTMLElement | null>;
+  onGone: () => Promise<void>;
+  task: RowTask<AccessClient>;
+}) {
+  const change = useHubChange();
+  const name = client?.name ?? '';
+  return (
+    <Confirmation
+      asked={asked}
+      confirm="Revoke client"
+      onConfirm={async () => {
+        const sent = await change({
+          answers: RemovedSchema,
+          method: 'DELETE',
+          path: `/clients/${client?.id ?? ''}`,
+        });
+        if (sent.kind === 'done') {
+          await onGone();
+        }
+        return sent;
+      }}
+      onDone={() => notify({ kind: 'done', text: `${name} revoked.` })}
+      returnTo={heading}
+      title={`Revoke ${name}?`}
+    >
+      Its token stops working at once, for good. It can still read. To let it make changes again,
+      add it as a new client. What it already changed stays. A Pairing code it issued still works
+      until it is used or expires. You can withdraw it under Collectors.
+    </Confirmation>
+  );
+}
+
+// The editor of a client's grants. Its draft is the page's, which keeps it when the
+// editor closes. `readGrants` asks what the Hub holds now, and answers undefined when
+// that cannot be read.
+export function EditGrants({
   client,
-  look,
-  now,
-  state,
+  draft = NO_DRAFT,
+  heading,
+  onDraft,
+  readGrants,
+  task: { asked },
 }: {
   client: AccessClient;
-  look: Look;
-  now: number;
-  state: ClientsState;
+  draft: GrantDraft | undefined;
+  heading: RefObject<HTMLElement | null>;
+  onDraft: (draft: GrantDraft) => void;
+  readGrants: () => Promise<readonly ClientGrant[] | undefined>;
+  task: RowTask<Granting>;
 }) {
   const { access } = useOperator();
   const change = useHubChange();
-  const replace = useConfirmation();
-  const revoke = useConfirmation();
   const [isPending, setPending] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>();
-  const draft = state.drafts[client.id] ?? NO_DRAFT;
-  const unsaved = Object.keys(unsavedDraft(client.grants, draft)).length;
-  const token = state.tokens[client.id];
-  const grants = controlState(access, 'set_client_grants');
-  // A draft shows only in boxes to tick. Everyone else reads what the Hub holds.
-  const isDraft = grants === 'usable' || grants === 'blocked';
+  const unsaved = Object.keys(draft).length;
+  const state = controlState(access, 'set_client_grants');
+  const isRevoked = state === 'hidden';
   const save = async () => {
-    if (isPending || unsaved === 0) {
-      return;
-    }
     setPending(true);
     setOutcome(undefined);
     // The Hub takes the whole list, so the changes go on top of the one it holds
     // now: the page's can miss a grant that another device just removed.
-    const held = await state.readGrants(client.id);
+    const held = await readGrants();
     if (held === undefined) {
       setPending(false);
       setOutcome({
@@ -266,42 +342,106 @@ function ClientDetail({
     });
     setPending(false);
     if (sent.kind === 'done') {
-      state.setDraft(client.id, NO_DRAFT);
-      setOutcome({ kind: 'done', text: 'Grants saved.' });
+      onDraft(NO_DRAFT);
+      asked.close();
+      notify({ kind: 'done', text: `Grants of ${client.name} saved.` });
     } else {
       setOutcome(outcomeOf(sent));
     }
   };
-  const isPage = look === 'page';
-  const wide = isPage ? 'w-full' : '';
-  // Beside Save in the card. On a phone they stand below what came of it.
-  const others = (
-    <>
-      <OperatorControl operation="replace_client_token">
-        {(blocked) => (
-          <button
-            {...replace.trigger}
-            className={BUTTON_LOOKS.quiet}
-            disabled={blocked !== undefined}
-          >
-            Replace token
-          </button>
-        )}
-      </OperatorControl>
-      <OperatorControl operation="revoke_client">
-        {(blocked) => (
-          <button
-            {...revoke.trigger}
-            className={BUTTON_LOOKS.quiet}
-            disabled={blocked !== undefined}
-          >
-            Revoke client
-          </button>
-        )}
-      </OperatorControl>
-    </>
+  return (
+    <TaskDialog
+      foot={
+        <EditBar
+          apply="Save grants"
+          blocked={state === 'blocked' ? HUB_UNREACHABLE : undefined}
+          canApply={unsaved > 0}
+          draft={unsaved === 0 ? undefined : unsavedText(unsaved)}
+          isPending={isPending}
+          isRevoked={isRevoked}
+          onApply={() => {
+            void save();
+          }}
+          onClose={asked.close}
+          onDiscard={() => {
+            setOutcome(undefined);
+            onDraft(NO_DRAFT);
+          }}
+          outcome={
+            outcome ??
+            (isRevoked
+              ? { kind: 'failed', text: 'This browser is no longer approved, so nothing changed.' }
+              : undefined)
+          }
+          working="Saving grants…"
+        />
+      }
+      isHeld={isPending}
+      isOpen={asked.isOpen}
+      onClose={asked.close}
+      placement="side"
+      returnTo={[asked.trigger.ref, heading]}
+      title={`Grants of ${client.name}`}
+    >
+      {GRANT_GROUPS.map((group) => (
+        <GrantGroup key={group.title} look="card" note={group.note} title={group.title}>
+          {group.grants.map((grant) => (
+            <GrantBox
+              drafted={draft[grant]}
+              grant={grant}
+              isDisabled={state === 'blocked' || isRevoked}
+              isGranted={client.grants.includes(grant)}
+              key={grant}
+              onToggle={() => {
+                // What is being saved holds still until its answer.
+                if (!isPending) {
+                  setOutcome(undefined);
+                  onDraft(toggledDraft(client.grants, draft, grant));
+                }
+              }}
+            />
+          ))}
+        </GrantGroup>
+      ))}
+    </TaskDialog>
   );
-  const count = unsaved === 0 ? undefined : `${grantCount(unsaved)} not saved`;
+}
+
+// One client: what it may change, and what this browser can do to it.
+function ClientDetail({
+  client,
+  commands,
+  look,
+  now,
+  unsaved,
+}: {
+  client: AccessClient;
+  commands: ClientCommands;
+  look: Look;
+  now: number;
+  unsaved: number;
+}) {
+  const isPage = look === 'page';
+  const command = (
+    operation: string,
+    label: string,
+    run: ClientCommands['revoke'],
+    className?: string,
+  ) => (
+    <OperatorControl operation={operation}>
+      {(blocked) => (
+        <button
+          aria-haspopup="dialog"
+          className={cn(BUTTON_LOOKS.quiet, className)}
+          disabled={blocked !== undefined}
+          onClick={({ currentTarget }) => run(client, currentTarget)}
+          type="button"
+        >
+          {label}
+        </button>
+      )}
+    </OperatorControl>
+  );
   return (
     <div className={cn('space-y-3', isPage ? 'pt-3' : 'p-4 pt-3')}>
       {!isPage && (
@@ -310,111 +450,28 @@ function ClientDetail({
           <AddedBy client={client} now={now} />
         </div>
       )}
-      {token !== undefined && <TokenPanel look={look} token={token} />}
       {GRANT_GROUPS.map((group) => (
         <GrantGroup key={group.title} look={look} note={group.note} title={group.title}>
           {group.grants.map((grant) => (
-            <GrantRow
-              grant={grant}
-              isBlocked={grants === 'blocked'}
-              isGranted={(isDraft ? draft[grant] : undefined) ?? client.grants.includes(grant)}
-              key={grant}
-              onToggle={
-                isDraft
-                  ? () => {
-                      // What is being saved holds still until its answer.
-                      if (!isPending) {
-                        setOutcome(undefined);
-                        state.setDraft(client.id, toggledDraft(client.grants, draft, grant));
-                      }
-                    }
-                  : undefined
-              }
-            />
+            <GrantRow grant={grant} isGranted={client.grants.includes(grant)} key={grant} />
           ))}
         </GrantGroup>
       ))}
-      <OperatorControl operation="set_client_grants">
-        {(blocked) => (
-          <div
-            className={cn(
-              'flex flex-wrap items-center gap-2',
-              isPage ? 'flex-col items-start' : 'border-t pt-3',
-            )}
-          >
-            {isPage && (
-              <span className="min-h-5 text-[13px]" role="status">
-                {count}
-              </span>
-            )}
-            <button
-              aria-disabled={isPending || unsaved === 0 || blocked !== undefined}
-              className={cn(BUTTON_LOOKS.primary, wide)}
-              onClick={() => {
-                if (blocked === undefined) {
-                  void save();
-                }
-              }}
-              type="button"
-            >
-              Save grants
-            </button>
-            <button
-              aria-disabled={isPending || unsaved === 0}
-              className={cn(BUTTON_LOOKS.quiet, wide)}
-              disabled={blocked !== undefined}
-              onClick={() => {
-                if (!isPending) {
-                  state.setDraft(client.id, NO_DRAFT);
-                }
-              }}
-              type="button"
-            >
-              Discard
-            </button>
-            {!isPage && (
-              <span className="pl-1 text-[13px]" role="status">
-                {count}
-              </span>
-            )}
-            {!isPage && <span className="ml-auto flex gap-2">{others}</span>}
-          </div>
-        )}
-      </OperatorControl>
-      <OutcomeLine
-        className="not-empty:pt-3"
-        keepsFocus
-        outcome={isPending ? { kind: 'working', text: 'Saving grants…' } : outcome}
-      />
-      {isPage && (
-        <OperatorControl operation="set_client_grants">
-          {() => <div className="mt-3 grid grid-cols-2 gap-2">{others}</div>}
-        </OperatorControl>
+      {unsaved > 0 && (
+        <p>
+          <DraftLabel>{unsavedText(unsaved)}</DraftLabel>
+        </p>
       )}
-      <ReplaceQuestion asked={replace} client={client} state={state} />
-      <Confirmation
-        asked={revoke}
-        confirm="Revoke client"
-        onConfirm={async () =>
-          settleWith(
-            await change({
-              answers: RemovedSchema,
-              method: 'DELETE',
-              path: `/clients/${client.id}`,
-            }),
-            {
-              done: `${client.name} revoked.`,
-              lost: `${client.name} may or may not be revoked`,
-              say: (said) => state.onRevoked(client, said),
-            },
-          )
-        }
-        title={`Revoke ${client.name}?`}
-      >
-        Its token stops working at once, for good. It can still read. To let it make changes again,
-        add it as a new client. What it already changed stays. A Pairing code it issued still works
-        until it is used or expires. You can withdraw it under Collectors.
-      </Confirmation>
+      <div className={cn('gap-2 empty:hidden', isPage ? 'grid grid-cols-2' : 'flex flex-wrap')}>
+        {command(
+          'set_client_grants',
+          'Change grants',
+          commands.changeGrants,
+          isPage ? 'col-span-2' : 'mr-auto',
+        )}
+        {command('replace_client_token', 'Replace token', commands.replaceToken)}
+        {command('revoke_client', 'Revoke client', commands.revoke)}
+      </div>
     </div>
   );
 }
@@ -427,15 +484,18 @@ function AddedBy({ client, now }: { client: AccessClient; now: number }) {
   );
 }
 
-// Names a new client. Its token shows on the client's own page.
-function AddClientForm({
+// Names a new client. Its token goes to `onAdded`.
+export function AddClient({
   onAdded,
-  onCancel,
+  returnTo,
+  task: { asked },
 }: {
   onAdded: (token: ClientToken) => void;
-  onCancel: () => void;
+  returnTo: RefObject<HTMLElement | null>;
+  task: RowTask<null>;
 }) {
   const { send } = useOperator();
+  const form = useId();
   const [name, setName] = useState('');
   const [isPending, setPending] = useState(false);
   const [error, setError] = useState<string>();
@@ -452,10 +512,11 @@ function AddClientForm({
     });
     setPending(false);
     if (sent.kind === 'done') {
+      asked.close();
       onAdded({ client: sent.answer.client, value: sent.answer.token });
     } else if (sent.kind === 'unknown') {
       setOutcome({
-        detail: `If ${name} is in the list, its token is lost. Revoke it, then add it again.`,
+        detail: `If ${name} is in the list, its token is lost. Open it and use Replace token.`,
         kind: 'unknown',
         text: 'The Hub did not answer, so the client may have been added.',
       });
@@ -466,45 +527,47 @@ function AddClientForm({
     }
   };
   return (
-    <form
-      className="space-y-3 border-t p-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!isPending) {
-          void add();
-        }
-      }}
-    >
-      <TextField
-        autoCapitalize="none"
-        autoComplete="off"
-        autoFocus
-        className="max-w-md"
-        error={error}
-        hint="Name it after the program, such as deploy-agent. It cannot be renamed."
-        label="Client name"
-        onChange={(next) => {
-          setName(next);
-          setError(undefined);
-        }}
-        required
-        value={name}
-      />
-      <div>
-        <div className="flex flex-wrap gap-2 max-sm:flex-col">
-          <button aria-disabled={isPending} className={BUTTON_LOOKS.primary} type="submit">
-            Add client
-          </button>
-          <button className={BUTTON_LOOKS.quiet} onClick={onCancel} type="button">
-            Cancel
-          </button>
-        </div>
-        <OutcomeLine
-          className="not-empty:pt-2"
+    <TaskDialog
+      foot={
+        <FormFoot
+          form={form}
+          isPending={isPending}
+          onClose={asked.close}
+          operation="create_client"
           outcome={isPending ? { kind: 'working', text: 'Adding the client…' } : outcome}
+          send="Add client"
         />
-      </div>
-    </form>
+      }
+      isHeld={isPending}
+      isOpen={asked.isOpen}
+      onClose={asked.close}
+      returnTo={[asked.trigger.ref, returnTo]}
+      title="Add a client"
+    >
+      <form
+        id={form}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!isPending) {
+            void add();
+          }
+        }}
+      >
+        <TextField
+          autoCapitalize="none"
+          autoComplete="off"
+          error={error}
+          hint="Name it after the program, such as deploy-agent. It cannot be renamed."
+          label="Client name"
+          onChange={(next) => {
+            setName(next);
+            setError(undefined);
+          }}
+          required
+          value={name}
+        />
+      </form>
+    </TaskDialog>
   );
 }
 
@@ -512,10 +575,12 @@ function ClientRow({
   client,
   isSelected,
   now,
+  unsaved,
 }: {
   client: AccessClient;
   isSelected: boolean;
   now: number;
+  unsaved: number;
 }) {
   const grants = client.grants.length === 0 ? 'Read only' : grantCount(client.grants.length);
   const used = lastUsedText(client.lastUsedAt, now);
@@ -539,6 +604,7 @@ function ClientRow({
             <span className="lg:hidden">{used} · </span>
             {grants}
           </span>
+          {unsaved > 0 && <DraftLabel>{unsavedText(unsaved)}</DraftLabel>}
         </span>
         <span className="hidden flex-none self-start pt-0.5 text-xs text-muted-foreground lg:block">
           {used}
@@ -555,39 +621,45 @@ function ClientRow({
 // Every client, with the selected one beside the list from 1024 px. On a phone
 // a client opens its own page.
 export function ClientsCard({
+  added,
   className,
+  commands,
   heading,
   isWanted,
-  onAdded,
-  outcome,
+  onAdd,
   read,
-  say,
   selected,
-  state,
+  unsaved,
 }: {
+  // The client whose token shows, which the page may not have read yet.
+  added: string | undefined;
   className?: string;
+  commands: ClientCommands;
   heading: RefObject<HTMLHeadingElement | null>;
   // Whether the address names the selected client.
   isWanted: boolean;
-  onAdded: (token: ClientToken) => void;
-  outcome: Outcome | undefined;
+  onAdd: (button: HTMLButtonElement) => void;
   read: AccessRead;
-  say: (outcome: Outcome | undefined) => void;
   selected: string | undefined;
-  state: ClientsState;
+  unsaved: Unsaved;
 }) {
   const isWide = useDesktopWide();
-  const [isAdding, setAdding] = useState(false);
   const client = read.clients.find(({ id }) => id === selected);
   const more = read.omitted.clients;
   let detail: ReactNode = null;
   if (isWide !== false) {
     if (client !== undefined) {
       detail = (
-        <ClientDetail client={client} key={client.id} look="card" now={read.now} state={state} />
+        <ClientDetail
+          client={client}
+          commands={commands}
+          look="card"
+          now={read.now}
+          unsaved={unsaved(client.id)}
+        />
       );
-    } else if (isWanted) {
-      detail = <MissingClient look="card" token={state.tokens[selected ?? '']} />;
+    } else if (isWanted && added !== selected) {
+      detail = <p className="p-4 text-sm text-muted-foreground">{NO_CLIENT}</p>;
     }
   }
   return (
@@ -596,13 +668,10 @@ export function ClientsCard({
         <OperatorControl operation="create_client">
           {(blocked) => (
             <button
-              aria-expanded={isAdding}
+              aria-haspopup="dialog"
               className={BUTTON_LOOKS.quiet}
               disabled={blocked !== undefined}
-              onClick={() => {
-                say(undefined);
-                setAdding(!isAdding);
-              }}
+              onClick={({ currentTarget }) => onAdd(currentTarget)}
               type="button"
             >
               Add client
@@ -611,7 +680,6 @@ export function ClientsCard({
         </OperatorControl>
       }
       heading={heading}
-      outcome={outcome}
       section="clients"
       {...(className !== undefined && { className })}
     >
@@ -619,18 +687,6 @@ export function ClientsCard({
         MCP clients and provisioners, each with its own token. A new client can only read until a
         device grants it a change.
       </p>
-      {isAdding && (
-        <AddClientForm
-          onAdded={(token) => {
-            setAdding(false);
-            onAdded(token);
-          }}
-          onCancel={() => {
-            setAdding(false);
-            heading.current?.focus();
-          }}
-        />
-      )}
       {read.clients.length === 0 && detail === null ? (
         <p className="border-t px-4 py-3 text-sm text-muted-foreground">
           No clients yet. Reading needs none.
@@ -645,6 +701,7 @@ export function ClientsCard({
                   isSelected={each.id === selected}
                   key={each.id}
                   now={read.now}
+                  unsaved={unsaved(each.id)}
                 />
               ))}
             </ul>
@@ -663,58 +720,58 @@ export function ClientsCard({
   );
 }
 
-// An address whose client is not in what the page last read: revoked, or added
-// a moment ago with its token still to show.
-function MissingClient({ look, token }: { look: Look; token: ClientToken | undefined }) {
-  return (
-    <div className={cn('space-y-3', look === 'card' && 'p-4')}>
-      {token === undefined ? (
-        <p className="text-sm text-muted-foreground">
-          No client is at this address. It may have been revoked.
-        </p>
-      ) : (
-        <>
-          <p className="text-base font-semibold wrap-anywhere">{token.client.name}</p>
-          <TokenPanel look={look} token={token} />
-        </>
-      )}
-    </div>
-  );
-}
+const NO_CLIENT = 'No client is at this address. It may have been revoked.';
 
 // A client's own page on a phone.
 export function ClientPage({
+  added,
+  commands,
+  heading,
   id,
   read,
-  state,
+  unsaved,
 }: {
+  // The client whose token shows, which the page may not have read yet.
+  added: ClientToken['client'] | undefined;
+  commands: ClientCommands;
+  heading: RefObject<HTMLHeadingElement | null>;
   id: string;
   read: AccessRead;
-  state: ClientsState;
+  unsaved: Unsaved;
 }) {
   const isWide = useDesktopWide();
   const client = read.clients.find((each) => each.id === id);
   if (isWide === true) {
     return null;
   }
-  if (client === undefined) {
-    return (
-      <>
-        <h1 className="pt-1 pb-1 text-2xl font-semibold">
-          {state.tokens[id] === undefined ? 'Client not found' : 'New client'}
-        </h1>
-        <MissingClient look="page" token={state.tokens[id]} />
-      </>
-    );
-  }
+  const name = client?.name ?? (added?.id === id ? added.name : undefined);
   return (
     <>
-      <h1 className="pt-1 text-2xl font-semibold wrap-anywhere">{client.name}</h1>
-      <p className="mt-1">
-        <AddedBy client={client} now={read.now} />
-      </p>
-      <p className="text-xs text-muted-foreground">{lastUsedText(client.lastUsedAt, read.now)}.</p>
-      <ClientDetail client={client} key={client.id} look="page" now={read.now} state={state} />
+      <h1
+        className="rounded-sm pt-1 text-2xl font-semibold wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-4"
+        ref={heading}
+        tabIndex={-1}
+      >
+        {name ?? 'Client not found'}
+      </h1>
+      {name === undefined && <p className="mt-1 text-sm text-muted-foreground">{NO_CLIENT}</p>}
+      {client !== undefined && (
+        <>
+          <p className="mt-1">
+            <AddedBy client={client} now={read.now} />
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {lastUsedText(client.lastUsedAt, read.now)}.
+          </p>
+          <ClientDetail
+            client={client}
+            commands={commands}
+            look="page"
+            now={read.now}
+            unsaved={unsaved(client.id)}
+          />
+        </>
+      )}
     </>
   );
 }

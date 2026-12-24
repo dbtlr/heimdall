@@ -9,7 +9,7 @@ import { useRouter } from '@tanstack/react-router';
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
-import { controlState, HUB_UNREACHABLE } from '../lib/operator.ts';
+import { controlState } from '../lib/operator.ts';
 import {
   dayAndClock,
   isSameSilence,
@@ -27,14 +27,14 @@ import type { Silence } from '../server/silences-types.ts';
 import type { SystemDetail } from '../server/system-detail-types.ts';
 import { browser } from './auto-refresh.tsx';
 import { DateTime, InZone } from './date-time.tsx';
+import { FormFoot } from './form-foot.tsx';
 import { OperatorControl, useOperator } from './operator.tsx';
 import { Confirmation, useConfirmation } from './patterns/confirmation.tsx';
 import { ExclusiveChoice } from './patterns/exclusive-choice.tsx';
 import { notify } from './patterns/notice.tsx';
-import { OutcomeLine } from './patterns/outcome-line.tsx';
 import type { Outcome } from './patterns/outcome-line.tsx';
 import { DraftNotice } from './patterns/setting-outcome.tsx';
-import { TaskButtons, TaskDialog } from './patterns/task-dialog.tsx';
+import { TaskDialog } from './patterns/task-dialog.tsx';
 import { TextField } from './patterns/text-field.tsx';
 import { BUTTON_LOOKS } from './ui/button-look.ts';
 
@@ -249,14 +249,12 @@ function SilenceDialog({
   // The end whose request got no usable answer.
   const [lost, setLost] = useState<number>();
   const field = useRef<HTMLInputElement>(null);
-  const wayOut = useRef<HTMLButtonElement>(null);
 
   const { name: system, paired } = detail;
   const typed = other.trim();
   const ms = parseDuration(typed === '' ? preset : typed);
   const until = ms === undefined ? undefined : now + ms;
-  const canSet = paired && controlState(access, 'set_silence') !== 'hidden';
-  const isBlocked = access.kind === 'unreachable';
+  const canSet = paired && controlState(access, 'set_silence') === 'usable';
   const shown = { current, now, paired, system, timeZone };
 
   const finish = (end: number) => {
@@ -272,7 +270,7 @@ function SilenceDialog({
   }, [hasTurnedUp]);
 
   const submit = async () => {
-    if (isPending || isBlocked || !canSet) {
+    if (isPending || !canSet) {
       return;
     }
     if (until === undefined) {
@@ -317,11 +315,8 @@ function SilenceDialog({
     };
   } else if (lost !== undefined) {
     outcome = unconfirmedOutcome(shown);
-  } else if (refusal !== undefined || !canSet) {
-    outcome = {
-      kind: 'failed',
-      text: refusal ?? 'This browser is no longer approved, so nothing changed.',
-    };
+  } else if (refusal !== undefined) {
+    outcome = { kind: 'failed', text: refusal };
   }
   let action = current === undefined ? 'Silence alerts' : 'Change silence';
   if (until !== undefined) {
@@ -334,40 +329,15 @@ function SilenceDialog({
   return (
     <TaskDialog
       foot={
-        <>
-          <OutcomeLine className="not-empty:pb-3" outcome={outcome} />
-          {isBlocked && (
-            <p className="pb-3 text-[13px] text-muted-foreground" id={`${formId}-blocked`}>
-              {HUB_UNREACHABLE}
-            </p>
-          )}
-          <TaskButtons>
-            <button
-              aria-disabled={isPending}
-              className={BUTTON_LOOKS.quiet}
-              onClick={() => {
-                if (!isPending) {
-                  onClose();
-                }
-              }}
-              ref={wayOut}
-              type="button"
-            >
-              {canSet ? 'Cancel' : 'Close'}
-            </button>
-            {canSet && (
-              <button
-                aria-describedby={isBlocked ? `${formId}-blocked` : undefined}
-                aria-disabled={isPending || isBlocked}
-                className={BUTTON_LOOKS.primary}
-                form={formId}
-                type="submit"
-              >
-                {action}
-              </button>
-            )}
-          </TaskButtons>
-        </>
+        <FormFoot
+          form={formId}
+          isOver={!paired}
+          isPending={isPending}
+          onClose={onClose}
+          operation="set_silence"
+          outcome={outcome}
+          send={action}
+        />
       }
       isHeld={isPending}
       isOpen={isOpen}
@@ -380,7 +350,7 @@ function SilenceDialog({
       <DraftNotice className="text-[13px]">
         {!isPending && !isSameSilence(opened, current) && overtakenLine(opened, shown)}
       </DraftNotice>
-      <ClearSilence onCleared={onClose} returnTo={wayOut} timeZone={timeZone} />
+      <ClearSilence onCleared={onClose} timeZone={timeZone} />
       <form
         className="space-y-3"
         id={formId}
@@ -437,28 +407,12 @@ function SilenceDialog({
 // In the dialog of a silence that holds: who set it, when it ends, and the command
 // that ends it now, which asks first. A question about a silence that is gone or
 // replaced meanwhile closes, unless its answer is still out.
-function ClearSilence({
-  onCleared,
-  returnTo,
-  timeZone,
-}: {
-  onCleared: () => void;
-  returnTo: RefObject<HTMLElement | null>;
-  timeZone: string;
-}) {
+function ClearSilence({ onCleared, timeZone }: { onCleared: () => void; timeZone: string }) {
   const { current, detail, now, onAnswer } = useSilence();
   const { send } = useOperator();
   const asked = useConfirmation();
   const [asking, setAsking] = useState<Silence>();
   const [isOut, setOut] = useState(false);
-  const isOvertaken = asked.isOpen && !isOut && !isSameSilence(asking, current);
-  const { close } = asked;
-  useEffect(() => {
-    if (isOvertaken) {
-      close();
-    }
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `close` is new with every render.
-  }, [isOvertaken]);
   return (
     <>
       {current !== undefined && (
@@ -486,7 +440,7 @@ function ClearSilence({
         </div>
       )}
       <Confirmation
-        asked={asked}
+        asked={{ ...asked, isOpen: asked.isOpen && (isOut || isSameSilence(asking, current)) }}
         confirm="Clear silence"
         onConfirm={async () => {
           setOut(true);
@@ -507,7 +461,6 @@ function ClearSilence({
             notify({ kind: 'done', text: `Silence cleared.${resumedText(detail)}` });
           }
         }}
-        returnTo={returnTo}
         title={`Clear the silence on ${detail.name}?`}
       >
         {asking !== undefined && `It would end ${dayAndClock(asking.until, now, timeZone)}. `}
