@@ -1,7 +1,7 @@
 import { overrideProblems } from '@heimdall/schema';
 import type { PricesRead } from '@heimdall/schema';
 import { useNavigate } from '@tanstack/react-router';
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 
 import { controlState } from '../lib/operator.ts';
 import { NEW, updateModel } from '../lib/price-draft.ts';
@@ -18,6 +18,7 @@ import { BUTTON_LOOKS } from './ui/button-look.ts';
 export function PriceAnotherModel({ read }: { read: PricesRead }) {
   const navigate = useNavigate();
   const form = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
   const isUsable = controlState(useOperator().access, CHANGE_PRICES) === 'usable';
   const [isAsking, setAsking] = useState(false);
   const [typed, setTyped] = useState('');
@@ -58,6 +59,7 @@ export function PriceAnotherModel({ read }: { read: PricesRead }) {
               setError(undefined);
               setAsking(true);
             }}
+            ref={trigger}
             type="button"
           >
             Price another model
@@ -78,6 +80,7 @@ export function PriceAnotherModel({ read }: { read: PricesRead }) {
         }
         isOpen={isAsking}
         onClose={close}
+        returnTo={[trigger]}
         title="Price another model"
       >
         <form
