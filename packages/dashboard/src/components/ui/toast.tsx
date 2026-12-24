@@ -1,5 +1,4 @@
 import {
-  createToaster,
   Toast as SdkToast,
   ToastClose as SdkToastClose,
   ToastRegion as SdkToastRegion,
@@ -9,7 +8,7 @@ import type { ComponentProps } from 'react';
 
 import { cn } from '../../lib/utils.ts';
 
-export { createToaster };
+export { createToaster } from '@ui-sdk/react/toast';
 
 // Where messages over the page show: at the bottom, above the phone's tab bar.
 // Each keeps its own height, the newest at the foot. The region is a landmark, F6

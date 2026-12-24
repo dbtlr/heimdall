@@ -32,7 +32,7 @@ import { useOperator } from './operator.tsx';
 import { PairingCodeSection, withdrawAnchor } from './pairing-codes.tsx';
 import type { PairingCodes } from './pairing-codes.tsx';
 import { Confirmation, useConfirmation } from './patterns/confirmation.tsx';
-import { AskBar, Inspector, InspectorPart, RestBar } from './patterns/list-inspector.tsx';
+import { Inspector, InspectorPart, RestBar } from './patterns/list-inspector.tsx';
 import { outcomeOf } from './patterns/outcome-line.tsx';
 import type { Outcome } from './patterns/outcome-line.tsx';
 import { Checkbox } from './ui/checkbox.tsx';
@@ -240,7 +240,6 @@ export function RetiredInspector({
   const { access } = useOperator();
   const change = useHubChange();
   const asked = useConfirmation();
-  const [foot, setFoot] = useState<HTMLDivElement | null>(null);
   const [isChecking, setChecking] = useState(false);
   const [withTranscripts, setWithTranscripts] = useState(false);
   // What came of the last attempt, unless it started a purge.
@@ -404,7 +403,7 @@ export function RetiredInspector({
       />
     );
   } else if (isAsking) {
-    bar = <AskBar ref={setFoot} />;
+    bar = undefined;
   } else {
     bar = (
       <RestBar

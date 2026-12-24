@@ -147,7 +147,6 @@ function RenameForm({
 // device left.
 function RevokeQuestion({
   asked,
-  className,
   device,
   heading,
   isLast,
@@ -155,7 +154,6 @@ function RevokeQuestion({
   onRevoked,
 }: {
   asked: ReturnType<typeof useConfirmation>;
-  className?: string;
   device: AccessDevice;
   heading: RefObject<HTMLElement | null>;
   isLast: boolean;
@@ -314,7 +312,6 @@ function DeviceRow({
         )}
         <RevokeQuestion
           asked={revoke}
-          className="px-4 pt-1 pb-4"
           device={device}
           heading={heading}
           isLast={isLast}
@@ -432,7 +429,13 @@ export function DevicesCard({
     aside = <ApproveAnother read={read} say={say} />;
   }
   return (
-    <AccessCard aside={aside} heading={heading} outcome={outcome} section="devices">
+    <AccessCard
+      aside={aside}
+      heading={heading}
+      outcome={outcome}
+      section="devices"
+      {...(className !== undefined && { className })}
+    >
       {read.devices.length === 0 && (
         <div className="border-t px-4 py-3 text-sm">
           <p>No approved devices. To approve the first, get a code on the Hub’s System:</p>
@@ -555,7 +558,6 @@ function FoundDevice({
       <div className={cn(!revoke.isOpen && 'contents')}>
         <RevokeQuestion
           asked={revoke}
-          className={PHONE_CARD}
           device={device}
           heading={heading}
           isLast={isLast}

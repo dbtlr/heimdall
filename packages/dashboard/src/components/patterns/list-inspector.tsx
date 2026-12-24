@@ -9,6 +9,7 @@ import { BUTTON_LOOKS } from '../ui/button-look.ts';
 import { OutcomeLine } from './outcome-line.tsx';
 import type { Outcome } from './outcome-line.tsx';
 import { DraftLabel } from './source-label.tsx';
+import { TaskButtons } from './task-dialog.tsx';
 
 // A list whose rows open an inspector: beside the list from 1024 px, where the
 // inspector stays in view as the list scrolls, and in place of the list below
@@ -309,16 +310,12 @@ export function RestBar({
   );
 }
 
-// The foot of an inspector while it asks a question: an empty bar that a `Confirmation`
-// puts its buttons in, by `foot`.
-export const AskBar = ({ ref }: { ref: (foot: HTMLDivElement | null) => void }) => (
-  <div className={cn(BAR, 'border-t')} ref={ref} />
-);
-
-// The foot of an inspector while it edits: why the last attempt was refused, how
-// much is not applied, the way out and the one button that sends it. `blocked` is
-// why nothing can be sent now, and `working` what it does while it is held, if not
-// waiting for the Hub to store it.
+// The foot of an editor in a task dialog: why the last attempt was refused, how much
+// is not applied with the way to discard it, then Close, which keeps the draft, and the
+// one button that sends it. `blocked` is why nothing can be sent now, and `working` what
+// it does while it is held, if not waiting for the Hub to store it. A browser that was
+// revoked while it edits (`isRevoked`) keeps the reason and what it typed, and loses the
+// button.
 export function EditBar({
   apply,
   applyRef,
@@ -326,6 +323,7 @@ export function EditBar({
   canApply,
   draft,
   isPending,
+  isRevoked = false,
   onApply,
   onClose,
   onDiscard,
@@ -339,6 +337,7 @@ export function EditBar({
   canApply: boolean;
   draft: string | undefined;
   isPending: boolean;
+  isRevoked?: boolean;
   onApply: () => void;
   onClose: () => void;
   onDiscard: () => void;
@@ -347,50 +346,66 @@ export function EditBar({
 }) {
   const reason = useId();
   const isHeld = isPending || blocked !== undefined || !canApply;
-  const leave = draft === undefined ? onClose : onDiscard;
+  const unlessPending = (act: () => void) => () => {
+    if (!isPending) {
+      act();
+    }
+  };
   return (
-    <div className={cn(BAR, 'space-y-2.5 border-t')}>
+    <div className="space-y-1.5">
       <OutcomeLine
         // Out of the layout while it is empty, and still there for a screen reader.
         className="empty:m-0"
         outcome={isPending ? { kind: 'working', text: working } : outcome}
       />
-      {blocked !== undefined && (
+      {blocked !== undefined && !isRevoked && (
         <p className="text-[13px] text-muted-foreground" id={reason}>
           {blocked}
         </p>
       )}
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <p className="mr-auto text-[13px] font-semibold max-sm:w-full">
-          {draft ?? (outcome === undefined && 'Nothing changed yet')}
-        </p>
+      <div className="flex min-h-11 items-center justify-between gap-2 text-[13px]">
+        {draft === undefined ? (
+          <span className="text-muted-foreground">Nothing changed yet</span>
+        ) : (
+          <>
+            <DraftLabel>{draft}</DraftLabel>
+            <button
+              aria-disabled={isPending}
+              className={cn(BUTTON_LOOKS.text, '-mr-2 underline')}
+              onClick={unlessPending(onDiscard)}
+              type="button"
+            >
+              Discard
+            </button>
+          </>
+        )}
+      </div>
+      <TaskButtons>
         <button
           aria-disabled={isPending}
-          className={cn(BUTTON_LOOKS.quiet, draft === undefined && 'lg:hidden')}
-          onClick={() => {
-            if (!isPending) {
-              leave();
-            }
-          }}
+          className={BUTTON_LOOKS.quiet}
+          onClick={unlessPending(onClose)}
           type="button"
         >
-          {draft === undefined ? 'Close' : 'Discard'}
+          Close
         </button>
-        <button
-          aria-describedby={blocked === undefined ? undefined : reason}
-          aria-disabled={isHeld}
-          className={cn(BUTTON_LOOKS.primary, 'min-w-0 wrap-anywhere max-sm:flex-1')}
-          onClick={() => {
-            if (!isHeld) {
-              onApply();
-            }
-          }}
-          ref={applyRef}
-          type="button"
-        >
-          {apply}
-        </button>
-      </div>
+        {!isRevoked && (
+          <button
+            aria-describedby={blocked === undefined ? undefined : reason}
+            aria-disabled={isHeld}
+            className={BUTTON_LOOKS.primary}
+            onClick={() => {
+              if (!isHeld) {
+                onApply();
+              }
+            }}
+            ref={applyRef}
+            type="button"
+          >
+            {apply}
+          </button>
+        )}
+      </TaskButtons>
     </div>
   );
 }

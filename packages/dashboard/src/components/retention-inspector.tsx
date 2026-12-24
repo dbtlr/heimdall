@@ -40,7 +40,6 @@ import { LockedDraft, TEXT_BUTTON } from './limit-fields.tsx';
 import { OperatorControl, useOperator } from './operator.tsx';
 import { Confirmation, FactLists, useConfirmation } from './patterns/confirmation.tsx';
 import {
-  AskBar,
   EditBar,
   Inspector,
   InspectorPart,
@@ -454,7 +453,6 @@ export function RetentionInspector({
   const heading = useRef<HTMLHeadingElement>(null);
   const deskTrigger = useRef<HTMLButtonElement>(null);
   const phoneTrigger = useRef<HTMLButtonElement>(null);
-  const [foot, setFoot] = useState<HTMLDivElement | null>(null);
   // Whether the counts are being read afresh for the question.
   const [isChecking, setChecking] = useState(false);
   const asked = useConfirmation();
@@ -668,7 +666,7 @@ export function RetentionInspector({
 
   let bar: ReactNode;
   if (isAsking) {
-    bar = <AskBar ref={setFoot} />;
+    bar = undefined;
   } else if (isEditing) {
     bar = (
       <EditBar
