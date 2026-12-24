@@ -38,12 +38,14 @@ export function TaskDialog({
 }) {
   return (
     <Dialog
-      closeOnOutsidePress={!isKept}
-      dismissible={!isHeld}
-      onOpenChange={(next, { cancel, reason }) => {
-        if (isKept && reason === 'swipe') {
-          cancel();
-        } else if (!next) {
+      dismissible={!isHeld && !isKept}
+      onDismissAttempt={({ reason }) => {
+        if (isKept && !isHeld && reason === 'escape-key') {
+          onClose();
+        }
+      }}
+      onOpenChange={(next) => {
+        if (!next) {
           onClose();
         }
       }}

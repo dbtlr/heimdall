@@ -333,14 +333,49 @@ type Work = {
   width: number;
 };
 
+// Drags the sheet on top down by its handle, and lets go.
+const swipeDown = async (page: Page) => {
+  const box = await page.getByRole('dialog').last().boundingBox();
+  assert(box, 'the sheet has a box');
+  const session = await page.context().newCDPSession(page);
+  const touch = (type: 'touchEnd' | 'touchMove' | 'touchStart', y?: number) =>
+    session.send('Input.dispatchTouchEvent', {
+      touchPoints: y === undefined ? [] : [{ x: box.x + box.width / 2, y }],
+      type,
+    });
+  const start = box.y + 10;
+  await touch('touchStart', start);
+  for (let moved = 25; moved <= 350; moved += 25) {
+    // oxlint-disable no-await-in-loop -- a finger moves one step after another.
+    await touch('touchMove', start + moved);
+    await page.waitForTimeout(16);
+    // oxlint-enable no-await-in-loop
+  }
+  await touch('touchEnd');
+  await page.waitForTimeout(800);
+};
+
 // Changes who may change what.
 const workOnAccess = async ({ dialog, page, press, step, visit, width }: Work) => {
   const client = `agent-${String(width)}-${code.slice(0, 4).toLowerCase()}`;
 
   await visit('/access');
+  if (width < 640) {
+    await press('Add client');
+    await settled(page);
+    await swipeDown(page);
+    assert.equal(await page.getByRole('dialog').count(), 0, 'a swipe closes a sheet');
+  }
   await press('Add client');
   await dialog.getByLabel('Client name').fill(client);
   await press('Add client', dialog);
+  await page.getByText('Put it in the client’s configuration').waitFor();
+  if (width < 640) {
+    await settled(page);
+    const before = await dialog.boundingBox();
+    await swipeDown(page);
+    assert.deepEqual(await dialog.boundingBox(), before, 'a swipe leaves a token where it was');
+  }
   await press('Done', dialog);
   await step('adding a client');
 
