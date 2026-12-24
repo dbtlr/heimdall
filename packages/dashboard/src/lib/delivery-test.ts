@@ -34,6 +34,10 @@ export const testOutcome = (sent: TestSent, timeZone: string): Outcome => {
   };
 };
 
+// Whether ntfy took the message.
+export const isAccepted = (sent: TestSent) =>
+  sent.kind === 'done' && sent.answer.change.outcome === 'applied';
+
 export type DeliveryTestState = 'ready' | 'sending' | { sent: TestSent };
 
 // One test for the page, however many cards show it: a phone and a desktop
@@ -66,7 +70,7 @@ export const deliveryTest = {
       path: '/delivery-tests',
     });
     if (mine === visit) {
-      show({ sent });
+      show(isAccepted(sent) ? { sent } : 'ready');
     }
     return sent;
   },

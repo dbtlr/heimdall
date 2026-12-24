@@ -77,7 +77,7 @@ export const notApplied = (count: number, one = 'change', many = `${one}s`): str
 // a field and on a chart too.
 export function DraftLabel({ children }: { children: ReactNode }) {
   return (
-    <span className="inline-block rounded-full border border-dashed border-foreground px-2 text-xs leading-5 text-muted-foreground">
+    <span className="inline-block rounded-full border border-dashed border-foreground px-2 text-xs leading-5 text-foreground">
       {children}
     </span>
   );

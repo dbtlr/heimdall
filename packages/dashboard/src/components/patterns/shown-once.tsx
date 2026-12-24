@@ -121,10 +121,10 @@ export function CopyButton({
 
 // A code or a token in the one place it is ever shown. `children` says what it
 // is for or how to recover it, and `expiry` counts down a code. A `command` that
-// carries the code stands beside Copy and is what Copy takes. On a page the
-// panel is a card of its own; on a card it takes the page's surface. It takes
-// focus when it appears, except in a dialog, which places focus itself. Keep the
-// value in the state of the page that asked for it, so leaving drops it.
+// carries the code stands beside Copy and is what Copy takes. Open it in a task dialog
+// with `isKept`. It takes focus when it appears, except in a dialog, which places focus
+// itself. Keep the value in the state of the page that asked for it, so leaving drops
+// it.
 export function ShownOnce({
   align = 'start',
   children,
@@ -135,7 +135,6 @@ export function ShownOnce({
   expiry,
   kind,
   label,
-  on = 'card',
   value,
 }: {
   align?: 'center' | 'start';
@@ -147,7 +146,6 @@ export function ShownOnce({
   expiry?: CodeExpiry;
   kind: 'code' | 'token';
   label: string;
-  on?: 'card' | 'page';
   value: string;
 }) {
   const panel = useRef<HTMLDivElement>(null);
@@ -163,8 +161,7 @@ export function ShownOnce({
     <div
       aria-label={label}
       className={cn(
-        'space-y-2 border p-4 text-[13px] focus-visible:outline-2 focus-visible:outline-offset-2',
-        on === 'page' ? 'card-surface rounded-xl' : 'rounded-lg bg-background',
+        'space-y-2 rounded-lg border bg-background p-4 text-[13px] focus-visible:outline-2 focus-visible:outline-offset-2',
         align === 'center' && 'text-center',
         className,
       )}

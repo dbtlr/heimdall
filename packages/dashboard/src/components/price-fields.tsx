@@ -1,6 +1,7 @@
 import type { StoredOverride } from '@heimdall/schema';
 
 import type { standingOf } from '../lib/hub-settings.ts';
+import { capitalized } from '../lib/limit-words.ts';
 import { isSameText, textsOf } from '../lib/price-draft.ts';
 import type { OverrideDraft, OverridePart, OverrideTexts } from '../lib/price-draft.ts';
 import { TextField } from './patterns/text-field.tsx';
@@ -66,7 +67,7 @@ export function PriceFields({
         error={errors.get(part)}
         fact={
           isDraft && now !== undefined
-            ? `${standing}: ${now[part] === '' ? (placeholder ?? 'none').toLowerCase() : now[part]}`
+            ? `${capitalized(standing)}: ${now[part] === '' ? (placeholder ?? 'none').toLowerCase() : now[part]}`
             : undefined
         }
         hint={hint}
@@ -85,8 +86,8 @@ export function PriceFields({
   };
   return (
     <>
-      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">{WHERE.map(field)}</div>
-      <div className="grid grid-cols-2 gap-x-2.5 gap-y-3 xl:grid-cols-3">{PRICES.map(field)}</div>
+      <div className="grid items-start gap-3 sm:grid-cols-2">{WHERE.map(field)}</div>
+      <div className="grid grid-cols-2 items-start gap-3">{PRICES.map(field)}</div>
       <p className="text-xs text-muted-foreground">
         Prices in dollars per million tokens. A request that uses a price left empty is unpriced.
       </p>

@@ -1,54 +1,46 @@
 import { useRouter } from '@tanstack/react-router';
-import { useEffect, useId, useRef, useSyncExternalStore } from 'react';
+import { useId, useSyncExternalStore } from 'react';
+import type { RefObject } from 'react';
 
 import type { DeliveryRead } from '../lib/delivery-draft.ts';
-import { deliveryTest, testOutcome } from '../lib/delivery-test.ts';
+import { deliveryTest, isAccepted, testOutcome } from '../lib/delivery-test.ts';
 import type { DeliveryTestState } from '../lib/delivery-test.ts';
+import { focusShown } from '../lib/focus-shown.ts';
 import { controlState } from '../lib/operator.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import { cn } from '../lib/utils.ts';
 import { OperatorControl, useOperator } from './operator.tsx';
+import { notify } from './patterns/notice.tsx';
 import { OutcomeLine } from './patterns/outcome-line.tsx';
 import type { Outcome } from './patterns/outcome-line.tsx';
 import { BUTTON_LOOKS } from './ui/button-look.ts';
 
 const FOOT = 'border-t px-4 py-3 text-[13px]';
 
-const ready = (isDrafting: boolean): Outcome => ({
-  kind: 'done',
-  text: (
-    <span className="text-muted-foreground">
-      Sends one real, low-priority message to everyone who receives these alerts.
-      {isDrafting && ' It uses the active channel, not your draft.'}
-    </span>
-  ),
-});
+const Ready = ({ isDrafting }: { isDrafting: boolean }) => (
+  <span className="text-muted-foreground">
+    Sends one real, low-priority message to everyone who receives these alerts.
+    {isDrafting && ' It uses the active channel, not your draft.'}
+  </span>
+);
 
-// What the last test came to, or what one does. The result stays until the page
-// is left, and speaks of the test alone: the card's status is about alerts.
-function Result({ before, test }: { before: Outcome | undefined; test: DeliveryTestState }) {
+// What a test does, or what became of one: that it is on its way, or that ntfy took it,
+// which stays until the page is left. It speaks of the test alone: the card's status is
+// about alerts. It keeps the height of the first, so the button below stays put.
+function Result({ isDrafting, test }: { isDrafting: boolean; test: DeliveryTestState }) {
   const timeZone = useTimeZone();
-  let outcome = before;
+  let outcome: Outcome = { kind: 'done', text: <Ready isDrafting={isDrafting} /> };
   if (test === 'sending') {
     outcome = { kind: 'working', text: 'Sending a test message…' };
   } else if (test !== 'ready' && timeZone !== undefined) {
     outcome = testOutcome(test.sent, timeZone);
   }
-  return <OutcomeLine outcome={outcome} reserve={before !== undefined} />;
-}
-
-// A result whose button left with this browser's approval. It takes the focus
-// that the button held.
-function LastResult({ test }: { test: DeliveryTestState }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (document.activeElement === document.body) {
-      ref.current?.focus();
-    }
-  }, []);
   return (
-    <div className={FOOT} ref={ref} tabIndex={-1}>
-      <Result before={undefined} test={test} />
+    <div className="grid min-h-10 *:[grid-area:1/1]">
+      <OutcomeLine outcome={outcome} />
+      <p aria-hidden="true" className="invisible">
+        <Ready isDrafting={isDrafting} />
+      </p>
     </div>
   );
 }
@@ -59,23 +51,23 @@ const NO_TEST: Partial<Record<DeliveryRead['state'], string>> = {
   off: 'Turn delivery on to send a test message.',
 };
 
-// Sends a test and says what came of it: in the foot of the Delivery card, where
-// it first says what a test does, or `isNext` beside the outcome of a change, which
-// has said it. `isDrafting` is whether a change is typed that a test would not use.
+// Sends a test, in the foot of the Delivery card, where it first says what a test does.
+// One that was refused, failed or lost its answer says so in a notice. `card` takes the
+// focus when this browser's approval, and the button with it, turns out to be gone.
+// `isDrafting` is whether a change is typed that a test would not use.
 export function DeliveryTest({
-  className,
+  card,
   delivery: { state },
   isDrafting = false,
-  isNext = false,
 }: {
-  className?: string;
+  card: RefObject<HTMLElement | null>;
   delivery: Pick<DeliveryRead, 'state'>;
   isDrafting?: boolean;
-  isNext?: boolean;
 }) {
   const { access, send } = useOperator();
   const router = useRouter();
   const blockedId = useId();
+  const timeZone = useTimeZone() ?? 'UTC';
   const test = useSyncExternalStore(
     deliveryTest.subscribe,
     deliveryTest.current,
@@ -88,16 +80,22 @@ export function DeliveryTest({
   if (why !== undefined) {
     return (
       <OperatorControl operation="test_delivery">
-        {() => <p className={cn(FOOT, 'text-muted-foreground', className)}>{why}</p>}
+        {() => <p className={cn(FOOT, 'text-muted-foreground')}>{why}</p>}
       </OperatorControl>
     );
   }
   if (controlState(access, 'test_delivery') === 'hidden') {
-    return typeof test === 'string' || isNext ? null : <LastResult test={test} />;
+    return null;
   }
   const run = async () => {
     const sent = await deliveryTest.send(send);
+    if (sent !== undefined && !isAccepted(sent)) {
+      notify(testOutcome(sent, timeZone), { about: 'delivery-test' });
+    }
     if (sent?.kind === 'refused') {
+      if (sent.code === 'unauthorized') {
+        focusShown(card);
+      }
       // The Hub can deliver nothing where this page still shows a channel.
       void router.invalidate();
     }
@@ -105,9 +103,9 @@ export function DeliveryTest({
   return (
     <OperatorControl operation="test_delivery">
       {(blocked) => (
-        <div className={cn(isNext ? 'min-w-0 flex-1 text-[13px]' : FOOT, className)}>
-          <Result before={isNext ? undefined : ready(isDrafting)} test={test} />
-          <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1', !isNext && 'mt-2')}>
+        <div className={FOOT}>
+          <Result isDrafting={isDrafting} test={test} />
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
             <button
               aria-describedby={blocked === undefined ? undefined : blockedId}
               aria-disabled={test === 'sending' || blocked !== undefined}

@@ -9,6 +9,7 @@ import type {
   ExplainedChoiceExample,
   FilterPatternsExample,
   ListInspectorExample,
+  NoticeExample,
   OperatorExample,
   OutcomeLineExample,
   SecretFieldExample,
@@ -17,6 +18,7 @@ import type {
   ShownOnceExample,
   SourceLabelExample,
   StatusLabelExample,
+  TaskDialogExample,
   TextFieldExample,
   TopBarPanelExample,
   ViewLinksExample,
@@ -68,6 +70,7 @@ type Examples = {
   ExplainedChoiceExample: typeof ExplainedChoiceExample;
   FilterPatternsExample: typeof FilterPatternsExample;
   ListInspectorExample: typeof ListInspectorExample;
+  NoticeExample: typeof NoticeExample;
   OperatorExample: typeof OperatorExample;
   OutcomeLineExample: typeof OutcomeLineExample;
   SecretFieldExample: typeof SecretFieldExample;
@@ -76,6 +79,7 @@ type Examples = {
   ShownOnceExample: typeof ShownOnceExample;
   SourceLabelExample: typeof SourceLabelExample;
   StatusLabelExample: typeof StatusLabelExample;
+  TaskDialogExample: typeof TaskDialogExample;
   TextFieldExample: typeof TextFieldExample;
   TopBarPanelExample: typeof TopBarPanelExample;
   ViewLinksExample: typeof ViewLinksExample;
@@ -99,6 +103,8 @@ function Gallery({
   SettingFieldExample: Fields,
   SettingOutcomeExample: Settled,
   SourceLabelExample: Sources,
+  TaskDialogExample: Task,
+  NoticeExample: Notices,
 }: Examples) {
   const { item, range } = Route.useSearch();
   return (
@@ -138,8 +144,14 @@ function Gallery({
       <Section title="What became of a setting">
         <Settled />
       </Section>
-      <Section title="Inline confirmation">
+      <Section title="Task dialog">
+        <Task />
+      </Section>
+      <Section title="Confirmation">
         <Confirm />
+      </Section>
+      <Section title="Notice">
+        <Notices />
       </Section>
       <Section title="A value shown once">
         <Once />

@@ -30,22 +30,6 @@ export const dayAndClock = (t: number, now: number, timeZone: string): string =>
   return `${near ?? `on ${date}`} at ${formatClock(t, timeZone)}`;
 };
 
-const UNITS = [
-  ['day', 24 * 60],
-  ['hour', 60],
-  ['minute', 1],
-] as const;
-
-// A duration of whole minutes in words: "2 hours", "1 day 12 hours".
-export const durationWords = (ms: number): string => {
-  let left = Math.round(ms / 60_000);
-  return UNITS.flatMap(([unit, minutes]) => {
-    const n = Math.floor(left / minutes);
-    left %= minutes;
-    return n === 0 ? [] : [`${String(n)} ${unit}${n === 1 ? '' : 's'}`];
-  }).join(' ');
-};
-
 const setterName = ({ setBy: { kind, name } }: Silence): string | undefined => {
   switch (kind) {
     case 'cli': {
@@ -63,15 +47,24 @@ const setterName = ({ setBy: { kind, name } }: Silence): string | undefined => {
   }
 };
 
-// Who set the end that holds now and when, in one sentence for every browser.
-// Alerts may have been held since before that, under an earlier end.
-export const setLine = (silence: Silence, now: number, timeZone: string): string => {
-  const at = dayAndClock(silence.setAt, now, timeZone).replace(/^today /u, '');
+// Who set the end that holds now, and when, as the two parts of one sentence for
+// every browser. Alerts may have been held since before that, under an earlier end.
+export const setParts = (
+  silence: Silence,
+  now: number,
+  timeZone: string,
+): { at: string; by: string } => {
+  const at = `${dayAndClock(silence.setAt, now, timeZone).replace(/^today /u, '')}.`;
   const setter = setterName(silence);
   if (setter === undefined) {
-    return `Set ${at}. The Hub did not record who set it.`;
+    return { at: `${at} The Hub did not record who set it.`, by: 'Set' };
   }
-  return `Set ${silence.setBy.kind === 'cli' ? 'from' : 'by'} ${setter} ${at}.`;
+  return { at, by: `Set ${silence.setBy.kind === 'cli' ? 'from' : 'by'} ${setter}` };
+};
+
+export const setLine = (silence: Silence, now: number, timeZone: string): string => {
+  const { at, by } = setParts(silence, now, timeZone);
+  return `${by} ${at}`;
 };
 
 // Whether two reads show one silence. A replacement has its own id.
@@ -87,13 +80,13 @@ type Now = {
 };
 
 // What ends with a silence. The Hub sends nothing for an unpaired System.
-const resumed = ({ paired, system }: Now) =>
-  paired ? ` Alerts for ${system} can send again.` : '';
+export const resumedText = ({ name, paired }: { name: string; paired: boolean }): string =>
+  paired ? ` Alerts for ${name} can send again.` : '';
 
 // What became of `was` when it no longer holds: it ended, it is gone, or
 // another took its place.
 export const overtakenLine = (was: Silence | undefined, shown: Now): string => {
-  const { current, now, system, timeZone } = shown;
+  const { current, now, paired, system, timeZone } = shown;
   if (current !== undefined) {
     // A sentence starts with a capital, but a device's name stays as it is written.
     const who = (setterName(current) ?? 'Somebody').replace(
@@ -105,40 +98,18 @@ export const overtakenLine = (was: Silence | undefined, shown: Now): string => {
       ? `${who} silenced ${system} meanwhile. That silence ends ${until}.`
       : `${who} replaced the silence meanwhile. It now ends ${until}.`;
   }
+  const resumed = resumedText({ name: system, paired });
   return was !== undefined && was.until <= now
-    ? `The silence ended ${dayAndClock(was.until, now, timeZone).replace(/^today /u, '')}.${resumed(shown)}`
-    : `That silence no longer holds.${resumed(shown)}`;
+    ? `The silence ended ${dayAndClock(was.until, now, timeZone).replace(/^today /u, '')}.${resumed}`
+    : `That silence no longer holds.${resumed}`;
 };
 
-// What the page says once a task about a silence is over, or could not finish.
-// `unconfirmed` is a silence whose request got no usable answer.
-export type SilenceNote =
-  | { error: string; kind: 'refused' }
-  | { kind: 'cleared' }
-  | { kind: 'overtaken'; was: Silence | undefined }
-  | { kind: 'unconfirmed'; until: number };
-
-export const noteOutcome = (note: SilenceNote, shown: Now): Outcome => {
-  switch (note.kind) {
-    case 'refused': {
-      return { kind: 'failed', text: note.error };
-    }
-    case 'cleared': {
-      return { kind: 'done', text: `Silence cleared.${resumed(shown)}` };
-    }
-    case 'overtaken': {
-      return { kind: 'done', text: overtakenLine(note.was, shown) };
-    }
-    default: {
-      const until = shown.current?.until;
-      return {
-        detail:
-          until === undefined
-            ? 'This page shows no silence. Alert messages that are still being sent can delay one, so wait a minute before you try again.'
-            : `This page shows alerts silenced until ${dayAndClock(until, shown.now, shown.timeZone).replace(/^today at /u, '')}.`,
-        kind: 'unknown',
-        text: 'The Hub did not confirm this, so the silence may or may not be set.',
-      };
-    }
-  }
-};
+// What to say of a silence whose request got no usable answer.
+export const unconfirmedOutcome = ({ current, now, timeZone }: Now): Outcome => ({
+  detail:
+    current === undefined
+      ? 'This page shows no silence. Alert messages that are still being sent can delay one, so wait a minute before you try again.'
+      : `This page shows alerts silenced until ${dayAndClock(current.until, now, timeZone).replace(/^today at /u, '')}.`,
+  kind: 'unknown',
+  text: 'The Hub did not confirm this, so the silence may or may not be set.',
+});

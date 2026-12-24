@@ -17,9 +17,9 @@ Reading needs no client.
 ## Create a client
 
 1. Open **More › Access**. Under **Clients**, select **Add client**.
-2. Name it after the program that will use it, such as `deploy-agent`, then select **Add client** under the name. A client cannot be renamed.
-3. Copy the token into the program’s secret storage before you leave **Access**. **Anyone who holds the token can make every change you grant to this client.**
-4. Under **Changes this client may make** and **History this client may delete**, check only the changes the program needs. The Hub and its API use the names in the second column.
+2. Name it after the program that will use it, such as `deploy-agent`, then select **Add client** beside **Cancel**. A client cannot be renamed.
+3. Copy the token into the program’s secret storage, then select **Done**. The dashboard never shows that token again. **Anyone who holds the token can make every change you grant to this client.**
+4. On the client’s page, select **Change grants**. Under **Changes this client may make** and **History this client may delete**, check only the changes the program needs. The Hub and its API use the names in the second column.
 
    | On the page | Grant | Allows |
    | --- | --- | --- |
@@ -38,9 +38,9 @@ Reading needs no client.
 
    **The last three delete history for good, and nobody is asked first.** Grant one only to a program that you trust to choose what goes. None of them includes another.
 
-5. Select **Save grants**. Nothing changes until **Grants saved** shows. A save changes only the boxes you changed, so it keeps what another device set meanwhile.
+5. Select **Save grants**. The grants are saved once the editor closes. A save changes only the boxes you changed, so it keeps what another device set meanwhile. If you select **Close** instead, the client’s page says how many grants are not saved, until you leave **Access**.
 
-To change the grants later, select the client in the list and repeat steps 4 and 5. If the token never appeared, revoke the client and create it again. Until you revoke it, it holds its name.
+To change the grants later, select the client in the list and repeat steps 4 and 5. If the token never appeared, or you closed it too soon, [replace it](#replace-a-token).
 
 To connect a coding agent, continue with [its MCP configuration](agents.md#give-the-agent-its-own-identity). A provisioner sends the token to the Hub itself.
 
@@ -271,7 +271,7 @@ To set limits and delivery at once, give starting values, or lock settings again
 Replace a token that may have leaked, or on your own schedule. The client keeps its name and grants. **The old token stops working at once**, so the program cannot make changes until it has the new one. Its reads continue.
 
 1. If the program must not fail partway through its work, stop it first. If the token leaked, do not wait.
-2. Under **More › Access**, select the client, then **Replace token**. Confirm with **Replace token**, and copy the new token into the program’s secret storage.
+2. Under **More › Access**, select the client, then **Replace token**. Confirm with **Replace token**, copy the new token into the program’s secret storage, and select **Done**.
 3. Restart the program if it reads its secrets only when it starts.
 4. [Check the new token](#check-the-token).
 

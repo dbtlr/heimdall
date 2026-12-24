@@ -46,21 +46,25 @@ import {
 } from '../lib/price-words.ts';
 import { FOUND } from '../lib/setting-refusal.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
+import { useHeld } from '../lib/use-held.ts';
 import { useHubChange } from '../lib/use-hub-change.ts';
+import { useMadeNotice } from '../lib/use-made-notice.ts';
 import { useSettingChange } from '../lib/use-setting-change.ts';
 import { DateTime } from './date-time.tsx';
 import { LockedDraft, TEXT_BUTTON } from './limit-fields.tsx';
 import { OperatorControl, useOperator } from './operator.tsx';
 import {
-  EditBar,
   Inspector,
   InspectorPart,
   InspectorTrigger,
   RestBar,
+  SettingEditor,
+  useAround,
 } from './patterns/list-inspector.tsx';
+import { notify } from './patterns/notice.tsx';
 import type { Outcome } from './patterns/outcome-line.tsx';
 import { SettingLock } from './patterns/setting-lock.tsx';
-import { activeOutcome, DraftNotice, refusedOutcome } from './patterns/setting-outcome.tsx';
+import { DraftNotice, refusedOutcome } from './patterns/setting-outcome.tsx';
 import { DraftLabel, notApplied, SourceLabel } from './patterns/source-label.tsx';
 import { PriceFields } from './price-fields.tsx';
 import { PriceHistoryChart } from './price-history.tsx';
@@ -74,6 +78,8 @@ import {
   RecalculationLine,
   stalePrices,
 } from './price-parts.tsx';
+
+const NO_DRAFTS: Pick<ModelTask, 'drafts'> = { drafts: {} };
 
 const PATH = { method: 'PUT', path: '/prices' } as const;
 const PART_NAMES: Partial<Record<OverridePart, string>> = {
@@ -95,8 +101,8 @@ const versionOf = (read: PricesRead) => read.version.storedVersion ?? 0;
 const isPriceable = (model: string) =>
   !overrideProblems({ model }).some(({ part }) => part === 'model');
 
-// How many drafts of a model differ from what is stored, and what a row says of them.
-export const draftWords = (
+// How many drafts of a model differ from what is stored, as the page says it.
+const draftWords = (
   model: string,
   task: ModelTask,
   overrides: readonly StoredOverride[],
@@ -110,6 +116,22 @@ export const draftWords = (
   return drafted.every(([key]) => key === NEW)
     ? notApplied(drafted.length, 'new override')
     : notApplied(drafted.length);
+};
+
+// What the page says of the drafts of a model that this browser can apply, or undefined.
+// While the editor is open it says what it did before.
+export const useModelDraft = (model: string, { overrides }: PricesRead): string | undefined => {
+  const { access } = useOperator();
+  const task = useModelTask(model);
+  const words =
+    controlState(access, CHANGE_PRICES) === 'hidden'
+      ? undefined
+      : draftWords(
+          model,
+          task,
+          overrides.filter((each) => each.model === model),
+        );
+  return useHeld(words, task.open !== undefined);
 };
 
 const applyText = ({ draft: { base, isRemoved, texts } }: OverrideDrafting) => {
@@ -275,7 +297,7 @@ const errorsOf = (
 const useApply = (
   model: string,
   read: PricesRead,
-  { drafting, onDone }: { drafting: OverrideDrafting | undefined; onDone: () => void },
+  { drafting, onMade }: { drafting: OverrideDrafting; onMade: ReturnType<typeof useMadeNotice> },
 ) => {
   const change = useSettingChange<OverrideDraft | undefined>();
   const { open, refusal } = useModelTask(model);
@@ -288,14 +310,12 @@ const useApply = (
   useEffect(() => {
     if (isFound && open !== undefined && sentLost !== undefined) {
       settleOverride(model, { key: open, sent: sentLost });
-      updateModel(model, {
-        made: { text: FOUND, version: storedVersion ?? 0 },
-        refusal: undefined,
-      });
+      updateModel(model, { refusal: undefined });
+      onMade({ text: FOUND }, storedVersion ?? 0);
     }
-  }, [isFound, model, open, sentLost, storedVersion]);
+  }, [isFound, model, onMade, open, sentLost, storedVersion]);
   return async () => {
-    if (drafting === undefined || open === undefined) {
+    if (open === undefined) {
       return;
     }
     const { draft: sent, duplicate, input, problems } = drafting;
@@ -304,12 +324,7 @@ const useApply = (
       return;
     }
     const text = doneText(drafting);
-    updateModel(model, {
-      isPending: true,
-      made: undefined,
-      refusal: undefined,
-      shownAt: read.latest?.at,
-    });
+    updateModel(model, { isPending: true, refusal: undefined, shownAt: read.latest?.at });
     const result = await change(sent, {
       ...PATH,
       answers: PricesChangedSchema,
@@ -320,10 +335,8 @@ const useApply = (
       return;
     }
     settleOverride(model, { key: open, sent });
-    updateModel(model, { isPending: false, made: { text, version: result.answer.prices.version } });
-    if (modelTask(model).open === undefined) {
-      onDone();
-    }
+    updateModel(model, { isPending: false });
+    onMade({ text }, result.answer.prices.version);
   };
 };
 
@@ -431,17 +444,25 @@ function OverrideList({
   canChange: boolean;
   model: PricedModel;
   now: number;
-  onOpen: (override: StoredOverride) => void;
+  onOpen: (override: StoredOverride, button: HTMLButtonElement) => void;
   // Drops the draft of one that a manager has locked since, or somebody removed.
   onTakeOut: (override: StoredOverride) => void;
   overrides: readonly StoredOverride[];
   read: PricesRead;
-  task: ModelTask;
+  task: Pick<ModelTask, 'drafts'>;
 }) {
+  const isDrafted = ({ field, manager }: StoredOverride) => {
+    const draft = task.drafts[field];
+    return (
+      draft !== undefined && manager === null && draftingOf(model.model, draft, overrides).isDrafted
+    );
+  };
   // What drafts began from and nothing stores any more.
   const gone = Object.values(task.drafts).flatMap((draft) => {
-    const { changed, isDrafted } = draftingOf(model.model, draft, overrides);
-    return draft.base !== null && changed === null && isDrafted ? [draft.base] : [];
+    const drafting = draftingOf(model.model, draft, overrides);
+    return draft.base !== null && drafting.changed === null && drafting.isDrafted
+      ? [draft.base]
+      : [];
   });
   if (overrides.length + gone.length === 0) {
     return null;
@@ -459,9 +480,7 @@ function OverrideList({
               <OverrideName {...override} />
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 {inOut(override)} <SourceLabel {...originOf(override)} />
-                {task.drafts[override.field] !== undefined && override.manager === null && (
-                  <DraftLabel>{notApplied(1)}</DraftLabel>
-                )}
+                {isDrafted(override) && <DraftLabel>{notApplied(1)}</DraftLabel>}
               </p>
               {isAwaited(read) && !isOverrideInUse(override, model.history ?? []) && <Pending />}
               <StrandedDraft
@@ -474,9 +493,10 @@ function OverrideList({
               <OperatorControl operation={CHANGE_PRICES}>
                 {(blocked) => (
                   <button
+                    aria-haspopup="dialog"
                     className={TEXT_BUTTON}
                     disabled={blocked !== undefined}
-                    onClick={() => onOpen(override)}
+                    onClick={({ currentTarget }) => onOpen(override, currentTarget)}
                     type="button"
                   >
                     Change
@@ -507,45 +527,158 @@ function OverrideList({
 }
 
 // Drops a drafted removal of an override that somebody else has removed already, and
-// closes its form with that said. A change of this browser's own, still out or with its
-// answer lost, settles by itself.
-const useSettledRemovals = (
-  model: string,
-  { onClosed, read, task }: { onClosed: () => void; read: PricesRead; task: ModelTask },
-) => {
+// closes the editor of one that is gone with nothing typed, with that said. A change of
+// this browser's own, still out or with its answer lost, settles by itself.
+const useSettledRemovals = (model: string, { overrides }: PricesRead, task: ModelTask) => {
   const isOut = task.isPending || task.refusal?.kind === 'lost';
+  const isStored = (key: string | undefined) => overrides.some(({ field }) => field === key);
   const settled = isOut
     ? undefined
-    : Object.entries(task.drafts).find(
-        ([, { base, isRemoved }]) =>
-          isRemoved && !read.overrides.some(({ field }) => field === base?.field),
-      )?.[0];
-  const { storedVersion } = read.version;
+    : (Object.entries(task.drafts).find(
+        ([, { base, isRemoved }]) => isRemoved && !isStored(base?.field),
+      )?.[0] ??
+      (task.open === undefined ||
+      task.open === NEW ||
+      task.open in task.drafts ||
+      isStored(task.open)
+        ? undefined
+        : task.open));
   useEffect(() => {
     if (settled === undefined) {
       return;
     }
     const { drafts, open } = modelTask(model);
-    const { [settled]: draft, ...others } = drafts;
-    if (open !== settled || draft?.base == null) {
-      updateModel(model, { drafts: others });
-      return;
-    }
+    const { [settled]: _dropped, ...others } = drafts;
     updateModel(model, {
       drafts: others,
-      made: {
-        text: `The override ${reachOf(draft.base)} was removed already.`,
-        version: storedVersion ?? 0,
-      },
-      open: undefined,
-      refusal: undefined,
+      ...(open === settled && { open: undefined, refusal: undefined }),
     });
-    onClosed();
-  }, [settled]);
+    if (open === settled) {
+      notify({ kind: 'done', text: 'Somebody else has removed this override already.' });
+    }
+  }, [model, settled]);
 };
 
-// One model: its prices by day, tier and source, its overrides, and for a browser
-// that can change them, the form for one beside that.
+const without = (drafts: ModelTask['drafts'], key: string): ModelTask['drafts'] => {
+  const { [key]: _dropped, ...others } = drafts;
+  return others;
+};
+
+// What the editor of one override holds: the history with the draft, and the fields.
+function OverrideForm({
+  drafting,
+  model,
+  now,
+  onKeep,
+  onTakeOut,
+  read,
+  stored,
+  typed,
+}: {
+  drafting: OverrideDrafting;
+  model: PricedModel;
+  now: number;
+  onKeep: (draft: OverrideDraft) => void;
+  onTakeOut: () => void;
+  read: PricesRead;
+  // The override as the Hub stores it now, or undefined for one it does not.
+  stored: StoredOverride | undefined;
+  // The draft, or undefined while nothing is typed.
+  typed: OverrideDraft | undefined;
+}) {
+  const task = useModelTask(model.model);
+  const around = useAround();
+  // Removing and keeping stand in one place, so focus passes from one to the other.
+  const removal = useRef<HTMLButtonElement>(null);
+  const { draft, duplicate, isDrafted } = drafting;
+  return (
+    <>
+      <ChangedSince drafting={drafting} now={now} read={read} />
+      <PriceHistoryChart
+        draft={typed !== undefined && isDrafted ? draftPrice(drafting) : undefined}
+        now={now}
+        prices={model.history}
+      />
+      {task.refusal?.kind === 'invalid' && duplicate !== undefined && (
+        <div className="text-muted-foreground">
+          Change that override, or give this one another date or prompt tier.
+          {duplicate.manager === null ? (
+            <button
+              className={`${TEXT_BUTTON} -mx-2 block`}
+              onClick={() => {
+                updateModel(model.model, { open: duplicate.field, refusal: undefined });
+                focusShown(around);
+              }}
+              type="button"
+            >
+              Change the existing override
+            </button>
+          ) : (
+            ` That one is managed by ${duplicate.manager}.`
+          )}
+        </div>
+      )}
+      {stored?.manager != null && (
+        <div className="space-y-0.5">
+          <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            {inOut(stored)} <SourceLabel {...originOf(stored)} />
+          </p>
+          <StrandedDraft draft={typed} onTakeOut={onTakeOut} override={stored} />
+        </div>
+      )}
+      {stored?.manager == null && draft.isRemoved && (
+        <div>
+          <p>
+            <b className="border-b border-dashed border-foreground font-semibold">
+              Removed, once this applies.
+            </b>{' '}
+            Requests from {longDay(draft.base?.validFrom ?? '')} on then take the next price in
+            line, or read as unpriced without one.
+          </p>
+          <button
+            className={`${TEXT_BUTTON} -mx-2`}
+            onClick={() => {
+              onKeep({ ...draft, isRemoved: false });
+              focusShown(removal);
+            }}
+            ref={removal}
+            type="button"
+          >
+            Keep the override
+          </button>
+        </div>
+      )}
+      {stored?.manager == null && !draft.isRemoved && (
+        <>
+          <PriceFields
+            draft={typed}
+            errors={errorsOf(drafting, task)}
+            onType={(part, text) => onKeep({ ...draft, texts: { ...draft.texts, [part]: text } })}
+            standing={standingOf(read.version)}
+            stored={stored}
+            texts={draft.texts}
+          />
+          {stored !== undefined && (
+            <button
+              className={`${TEXT_BUTTON} -mx-2`}
+              onClick={() => {
+                onKeep({ ...draft, isRemoved: true });
+                focusShown(removal);
+              }}
+              ref={removal}
+              type="button"
+            >
+              Remove this override
+            </button>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+// One model: its prices by day, tier and source, its overrides, and for a browser that
+// can change them, the buttons that open the editor of one.
 export function PriceInspector({
   back,
   backAfter,
@@ -561,10 +694,7 @@ export function PriceInspector({
 }) {
   const name = model.model;
   const heading = useRef<HTMLHeadingElement>(null);
-  const deskTrigger = useRef<HTMLButtonElement>(null);
-  const phoneTrigger = useRef<HTMLButtonElement>(null);
-  // Removing and keeping stand in one place, so focus passes from one to the other.
-  const removal = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement>(null);
   const wide = useDesktopWide();
   const { access } = useOperator();
   const device = access.kind === 'approved' ? access.device.id : undefined;
@@ -574,177 +704,94 @@ export function PriceInspector({
   const history = model.history ?? [];
   const today = new Date(now).toISOString().slice(0, 10);
 
-  const { activeSince, activeVersion, problem, storedVersion } = read.version;
+  const { problem, storedVersion } = read.version;
   const pending = pendingPrices(read, now);
   const state = controlState(access, CHANGE_PRICES);
   const canUse =
     storedVersion !== null && isPriceable(name) && (state === 'usable' || state === 'blocked');
   // A change the Hub has yet to take up is waited for before another one starts,
-  // unless the Hub cannot load it.
+  // unless the Hub cannot load it. An open editor stays open.
   const canChange = canUse && (pending === undefined || problem !== null);
 
-  // The form that is open, whose texts are the stored ones until something is typed.
-  const openOverride = overrides.find(({ field }) => field === open);
-  const isEditing =
-    open !== undefined &&
-    canUse &&
-    (openOverride?.manager ?? null) === null &&
-    (open === NEW || openOverride !== undefined || drafts[open] !== undefined);
+  // What the editor holds, which stays while it closes. Its texts are the stored ones
+  // until something is typed.
+  const key = useHeld(open ?? NEW, open === undefined);
+  const stored = overrides.find(({ field }) => field === key);
   const contextWindow = (inUseAt(history, null, today) ?? history[0])?.contextWindow;
-  const initial: OverrideDraft = {
-    base: openOverride ?? null,
+  const draft: OverrideDraft = drafts[key] ?? {
+    base: stored ?? null,
     isRemoved: false,
-    texts: openOverride === undefined ? newTexts(today, contextWindow) : textsOf(openOverride),
+    texts: stored === undefined ? newTexts(today, contextWindow) : textsOf(stored),
   };
-  const draft = isEditing ? drafts[open] : undefined;
-  const drafting = isEditing ? draftingOf(name, draft ?? initial, overrides, device) : undefined;
-  const isDrafted = draft !== undefined && drafting?.isDrafted === true;
+  const drafting = draftingOf(name, draft, overrides, device);
+  const isDrafted = key in drafts && drafting.isDrafted;
 
-  const isFormOpen = open !== undefined;
-  useEffect(() => {
-    // The button that led here to an open form went with its own page.
-    if (isFormOpen && document.activeElement === document.body) {
-      heading.current?.focus({ preventScroll: true });
-    }
-  }, []);
+  const onMade = useMadeNotice(read.version, `prices-${name}`);
+  const apply = useApply(name, read, { drafting, onMade });
+  useSettledRemovals(name, read, task);
   useEffect(
-    // What came of a change belongs to this visit.
+    // Leaving the page closes the editor, and keeps its drafts.
     () => () => {
-      if (modelTasks.get(name)?.made !== undefined) {
-        updateModel(name, { made: undefined });
+      if (modelTasks.get(name)?.open !== undefined) {
+        updateModel(name, { open: undefined });
       }
     },
     [name],
   );
 
-  const close = () => {
-    updateModel(name, { open: undefined, refusal: undefined });
-    focusShown(deskTrigger, phoneTrigger, heading);
+  const edit = (which: string) => (button: HTMLButtonElement) => {
+    opener.current = button;
+    updateModel(name, { open: which, refusal: undefined });
   };
-  const apply = useApply(name, read, {
-    drafting,
-    onDone: () => focusShown(deskTrigger, phoneTrigger, heading),
-  });
-  useSettledRemovals(name, {
-    onClosed: () => focusShown(deskTrigger, phoneTrigger, heading),
-    read,
-    task,
-  });
-  const openForm = (key: string) => {
-    updateModel(name, { made: undefined, open: key, refusal: undefined });
-    focusShown(heading);
-  };
-  const keep = (next: OverrideDraft | undefined) => {
-    if (open === undefined) {
-      return;
-    }
-    const { [open]: _dropped, ...others } = modelTask(name).drafts;
+  const close = () => updateModel(name, { open: undefined });
+  const drop = (which: string) =>
     updateModel(name, {
-      drafts: next === undefined ? others : { ...others, [open]: next },
-      made: undefined,
+      drafts: without(modelTask(name).drafts, which),
+      open: undefined,
       refusal: undefined,
     });
-  };
+  const trigger = { label: 'Add an override', onOpen: edit(NEW) };
 
-  const words = draftWords(name, task, overrides);
-  const refused = refusedPrice(drafting?.duplicate, { model: name, now, read, task });
-  const made =
-    pending === undefined && task.made !== undefined && activeVersion === task.made.version
-      ? activeOutcome({
-          now,
-          since: activeSince === null ? undefined : Date.parse(activeSince),
-          text: task.made.text,
-        })
-      : undefined;
-  const trigger = { label: 'Add an override', onOpen: () => openForm(NEW) };
-
-  let action: ReactNode;
-  if (isEditing) {
-    action = (
-      <button
-        aria-disabled={task.isPending}
-        className={TEXT_BUTTON}
-        onClick={() => {
-          if (!task.isPending) {
-            close();
-          }
-        }}
-        type="button"
-      >
-        Close
-      </button>
-    );
-  } else if (canChange) {
-    action = (
-      <OperatorControl operation={CHANGE_PRICES}>
-        {(blocked) => (
-          <InspectorTrigger blocked={blocked} trigger={{ ...trigger, ref: deskTrigger }} />
-        )}
-      </OperatorControl>
-    );
+  let blocked: string | undefined;
+  if (state === 'blocked') {
+    blocked = HUB_UNREACHABLE;
+  } else if (stored?.manager != null) {
+    blocked = `${stored.manager} manages this override now.`;
+  } else if (isDrafted && drafting.missing.length > 0) {
+    blocked = `Give the ${listNames(drafting.missing.map(partName))}.`;
   }
+  const title =
+    draft.base === null ? `New override for ${name}` : `Change the override ${reachOf(draft.base)}`;
 
-  let bar: ReactNode;
-  if (drafting !== undefined) {
-    const { missing } = drafting;
-    const isMissing = isDrafted && missing.length > 0;
-    let blocked: string | undefined;
-    if (state === 'blocked') {
-      blocked = HUB_UNREACHABLE;
-    } else if (isMissing) {
-      blocked = `Give the ${listNames(missing.map(partName))}.`;
-    }
-    bar = (
-      <EditBar
-        apply={applyText(drafting)}
-        blocked={blocked}
-        canApply={isDrafted}
-        draft={isDrafted ? notApplied(1, open === NEW ? 'new override' : 'change') : undefined}
-        isPending={task.isPending}
-        onApply={() => {
-          void apply();
-        }}
-        onClose={close}
-        onDiscard={() => {
-          keep(undefined);
-          close();
-        }}
-        outcome={refused ?? pending ?? made}
-      />
-    );
-  } else {
-    bar = (
-      <RestBar
-        back={backAfter}
-        operation={CHANGE_PRICES}
-        outcome={
-          // A browser revoked while it edits has no form left to hear it from.
-          refused ??
-          pending ??
-          made ??
-          (words !== undefined && canUse
-            ? { kind: 'done', text: <DraftLabel>{words}</DraftLabel> }
-            : undefined)
-        }
-        trigger={canChange ? { ...trigger, ref: phoneTrigger } : undefined}
-      />
-    );
-  }
-
-  const held = overrides.filter(({ manager }) => manager !== null);
   return (
-    <Inspector action={action} back={back} bar={bar} heading={heading} title={name}>
+    <Inspector
+      action={
+        canChange && (
+          <OperatorControl operation={CHANGE_PRICES}>
+            {(why) => <InspectorTrigger blocked={why} trigger={trigger} />}
+          </OperatorControl>
+        )
+      }
+      back={back}
+      bar={
+        <RestBar
+          back={backAfter}
+          draft={useModelDraft(name, read)}
+          operation={CHANGE_PRICES}
+          outcome={pending}
+          trigger={canChange ? trigger : undefined}
+        />
+      }
+      heading={heading}
+      title={name}
+    >
       {isRecalculating(read.recalculation) && wide !== true && (
         <InspectorPart className="lg:hidden">
           <RecalculationLine {...read.recalculation} />
         </InspectorPart>
       )}
       <InspectorPart>
-        <PriceHistoryChart
-          draft={isDrafted && drafting !== undefined ? draftPrice(drafting) : undefined}
-          now={now}
-          prices={model.history}
-        />
+        <PriceHistoryChart draft={undefined} now={now} prices={model.history} />
         {model.unpricedRequests > 0 && (
           <p className="mt-3 text-muted-foreground">
             {count(model.unpricedRequests, 'request')}{' '}
@@ -761,111 +808,61 @@ export function PriceInspector({
           </p>
         )}
       </InspectorPart>
-      {drafting !== undefined && open !== undefined && (
-        <InspectorPart className="space-y-3">
-          <h3 className="text-[13px] font-semibold">
-            {open === NEW
-              ? 'New override'
-              : `Change the override ${reachOf(drafting.draft.base ?? openOverride!)}`}
-          </h3>
-          <ChangedSince drafting={drafting} now={now} read={read} />
-          {task.refusal?.kind === 'invalid' && drafting.duplicate !== undefined && (
-            <div className="text-muted-foreground">
-              Change that override, or give this one another date or prompt tier. Your draft is
-              kept.
-              {drafting.duplicate.manager === null ? (
-                <button
-                  className={`${TEXT_BUTTON} -mx-2 block`}
-                  onClick={() => openForm(drafting.duplicate?.field ?? NEW)}
-                  type="button"
-                >
-                  Change the existing override
-                </button>
-              ) : (
-                ` That one is managed by ${drafting.duplicate.manager}.`
-              )}
-            </div>
-          )}
-          {drafting.draft.isRemoved ? (
-            <div>
-              <p>
-                <b className="border-b border-dashed border-foreground font-semibold">
-                  Removed, once this applies.
-                </b>{' '}
-                Requests from {longDay(drafting.draft.base?.validFrom ?? today)} on then take the
-                next price in line, or read as unpriced without one.
-              </p>
-              <button
-                className={`${TEXT_BUTTON} -mx-2`}
-                onClick={() => {
-                  keep({ ...drafting.draft, isRemoved: false });
-                  focusShown(removal);
-                }}
-                ref={removal}
-                type="button"
-              >
-                Keep the override
-              </button>
-            </div>
-          ) : (
-            <>
-              <PriceFields
-                draft={draft}
-                errors={errorsOf(drafting, task)}
-                onType={(part, text) => {
-                  const from = modelTask(name).drafts[open] ?? initial;
-                  keep({ ...from, texts: { ...from.texts, [part]: text } });
-                }}
-                standing={standingOf(read.version)}
-                stored={openOverride}
-                texts={drafting.draft.texts}
-              />
-              {openOverride !== undefined && (
-                <button
-                  className={`${TEXT_BUTTON} -mx-2`}
-                  onClick={() => {
-                    keep({ ...drafting.draft, isRemoved: true });
-                    focusShown(removal);
-                  }}
-                  ref={removal}
-                  type="button"
-                >
-                  Remove this override
-                </button>
-              )}
-            </>
-          )}
-        </InspectorPart>
-      )}
-      {!isEditing && (
-        <>
-          <OverrideList
-            canChange={canChange}
-            model={model}
-            now={now}
-            onOpen={({ field }) => openForm(field)}
-            onTakeOut={({ field }) => {
-              const { [field]: _dropped, ...others } = drafts;
-              updateModel(name, {
-                drafts: others,
-                open: open === field ? undefined : open,
-                refusal: undefined,
-              });
-            }}
-            overrides={overrides}
-            read={read}
-            task={canUse ? task : { ...task, drafts: {} }}
-          />
-          <PriceLocks
-            heading={heading}
-            held={held}
-            onReleased={(text, version) =>
-              updateModel(name, { made: { text, version }, refusal: undefined })
-            }
-            version={versionOf(read)}
-          />
-        </>
-      )}
+      <OverrideList
+        canChange={canChange}
+        model={model}
+        now={now}
+        onOpen={({ field }, button) => edit(field)(button)}
+        onTakeOut={({ field }) => drop(field)}
+        overrides={overrides}
+        read={read}
+        task={useHeld(canUse ? task : NO_DRAFTS, open !== undefined)}
+      />
+      <PriceLocks
+        heading={heading}
+        held={overrides.filter(({ manager }) => manager !== null)}
+        onReleased={(text, version) => {
+          onMade({ text }, version);
+          updateModel(name, { refusal: undefined });
+        }}
+        version={versionOf(read)}
+      />
+      <SettingEditor
+        apply={applyText(drafting)}
+        blocked={blocked}
+        canApply={isDrafted}
+        draft={
+          isDrafted ? notApplied(1, draft.base === null ? 'new override' : 'change') : undefined
+        }
+        heading={heading}
+        isOpen={open !== undefined}
+        isPending={task.isPending}
+        isRevoked={state === 'hidden'}
+        onApply={() => {
+          void apply();
+        }}
+        onClose={close}
+        onDiscard={() => drop(key)}
+        opener={opener}
+        outcome={refusedPrice(drafting.duplicate, { model: name, now, read, task }) ?? pending}
+        title={title}
+      >
+        <OverrideForm
+          drafting={drafting}
+          model={model}
+          now={now}
+          onKeep={(next) =>
+            updateModel(name, {
+              drafts: { ...modelTask(name).drafts, [key]: next },
+              refusal: undefined,
+            })
+          }
+          onTakeOut={() => drop(key)}
+          read={read}
+          stored={stored}
+          typed={drafts[key]}
+        />
+      </SettingEditor>
     </Inspector>
   );
 }

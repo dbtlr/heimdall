@@ -135,6 +135,21 @@ To compare what a change costs, run the [route measurement](scripts/measure-rout
 bun packages/dashboard/scripts/measure-routes.ts http://127.0.0.1:3000
 ```
 
+## Check the dialogs
+
+This check changes what the Hub holds: it adds and revokes clients and devices, issues and withdraws codes, sets and clears silences, and changes Hub settings. Run it only against a disposable Hub with the sample fleet, never a live one. Set `HEIMDALL_DATABASE_URL` and `HEIMDALL_HUB_URL` to the disposable database and Hub, serve the production build, and issue a code with `heimdall-hub access approve` against the same database.
+
+```sh
+bun packages/dashboard/scripts/check-dialogs.ts http://127.0.0.1:3000 <approval code>
+```
+
+The [check](scripts/check-dialogs.ts) has two parts:
+
+- It opens each dialog from the keyboard at 390, 768, 1024 and 1440 px in Dusk and Daylight, types in it, and presses Escape. It fails if anything on the page moves when a dialog opens or closes, or once the typing in an editor is undone, if the dialog is not a sheet or a side panel where the width calls for one, or is one where it does not, if it passes the edge of the screen, if a button in it is under 44 px tall, or if focus does not return to the button that opened it.
+- It makes each change at 390 and 1440 px and prints where focus lands. It fails if focus is lost, if the notice is cut off, or if a swipe on a phone closes a token that shows once. It also opens a row of each settings list and of **Collectors** and goes back, and fails if focus does not follow.
+
+To keep a picture of each dialog and each result, pass a directory after the code. To run only some parts, pass part of their name after the directory, such as `purge` or `workOnSettings`.
+
 ## Check recovery from a failed read
 
 Use the same seeded production build. From the repository root, pass the local dashboard URL to the check.

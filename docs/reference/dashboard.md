@@ -175,7 +175,7 @@ The page shows the server and the dashboard address in use. It shows only whethe
 
 ### Prices
 
-**Prices** lists the price source and each model that Sessions used, most requests first. `item` opens one: `source`, `other` to price a model that is not listed, or `model~` and the model’s id. From 1024 px it opens beside the list, which shows the source without an `item`. Below 1024 px it opens as a page.
+**Prices** lists the price source and each model that Sessions used, most requests first. `item` opens one: `source`, or `model~` and the model’s id. From 1024 px it opens beside the list, which shows the source without an `item`. Below 1024 px it opens as a page.
 
 | In the list | Meaning |
 | --- | --- |
@@ -258,13 +258,14 @@ An [approved browser](../hosting/approve-devices.md) also gets controls. Any oth
 | --- | --- | --- |
 | **Issue code for a new System** | The page header | [Issues a code](../collectors/pair.md#issue-a-code-without-the-hubs-command-line) by System name |
 | **Issue replacement code**, **Issue Pairing code**, **Issue another code** | After the pairing's steps | Issues a code for the selected System and replaces any code that waits for it |
-| **Withdraw code** | Beside it, while a code waits | Asks once, then [ends that code](../collectors/pair.md#withdraw-a-code) and leaves the System's token alone |
+| **Show code** | In the same place, while a code that this page issued waits | Opens the code again |
+| **Withdraw code** | Beside it, and in the code's dialog, while a code waits | Asks once, then [ends that code](../collectors/pair.md#withdraw-a-code) and leaves the System's token alone |
 | **Unpair**, with the System's name | Last in a paired System's inspector | Asks once, then [ends the pairing](../hosting/maintenance.md#unpair-without-the-hubs-command-line). The System stays selected, now under **Unpaired, history kept** |
 | **Purge**, with the System's name, or **Delete its transcripts** | At the foot of an unpaired or a purged System's inspector | Counts what goes and what stays, asks once, then [purges the System](../dashboard/purge-a-system.md) |
 
-A new code shows once, in the page that issued it, with the command to run and how long it works. It stays while that page is open, even after you select another System. The page never puts it in the address or in the browser's storage. When the code is used, replaced, withdrawn, or expires, the page drops it and says which.
+A new code opens in a dialog, with the command to run and how long it works. Only **Done** or Escape closes it. The page that issued it keeps the code while it waits, even after you select another System, and **Show code** opens it again. The page never puts it in the address or in the browser's storage. When the code is used, replaced, withdrawn, or expires, the page drops it. The open dialog says which, or else a notice does.
 
-While a purge runs, every browser that opens the System sees **Purging** with its name, and the page reads it again every 2 seconds. For a day after it was asked for, the inspector tells a purge that failed, and one that left nothing of the System.
+While a purge runs, every browser that opens the System sees **Purging** with its name, and the page reads it again every 2 seconds. A page that is open when the purge ends says so in a notice. For a day after it was asked for, the inspector tells a purge that failed, and keeps a System that a purge left nothing of.
 
 With no System paired, no code waiting, no unpaired System with history, and none with kept transcripts, the page shows the first-setup drawing with a link to the pairing guide.
 
@@ -300,8 +301,7 @@ The browser keeps the names of the [operations](http.md#approval-endpoints) it c
 
 | Control | Where it appears |
 | --- | --- |
-| **Silence alerts** | In the header of a paired System that no silence holds, on every tab |
-| **Change end**, **Clear silence** | In the banner of a silenced System |
+| **Silence alerts**, or **Change silence** while one holds | In the header of a paired System, on every tab. **Clear silence now** is in the dialog of a silence that holds. |
 | **Change** and the name of a kind of limit | In that kind of [Condition limit](#condition-limits), unless no limit of that kind can be edited, for the fleet or on any paired System, or a change is still pending. With one System chosen, only its own limits count. |
 | **Set up delivery**, **Change channel**, or **Change dashboard address** | In the [ntfy channel](#delivery), unless every value is managed or a change is still pending |
 | **Turn delivery off**, **Turn delivery on** | In the ntfy channel, unless a manager holds whether delivery is on |
@@ -309,11 +309,11 @@ The browser keeps the names of the [operations](http.md#approval-endpoints) it c
 | **Add an override** | In each model under **Prices** that an override can name, unless a change of prices is still pending |
 | **Change** | Beside each override that no manager holds, unless a change of prices is still pending. The form also has **Remove this override**. |
 | **Change** | In each [retention window](#retention-and-storage) that no manager holds, unless a change to it is still pending |
-| **Price another model** | Below the list of models under **Prices** |
+| **Price another model** | Above the list of models under **Prices** |
 | **Release** | Beside each managed setting, for an approved device |
-| **Send test message** | On the **Delivery** card of **Hub settings** while delivery is on, or beside the outcome of a change to it |
+| **Send test message** | On the **Delivery** card of **Hub settings** while delivery is on |
 
-Every browser sees the banner, with who set the current end and when. The end that a panel shows follows the dashboard server’s clock, not the device’s. If a silence ends, is cleared, or is replaced while the page is open, the page says so and shows what holds now. A draft in an open panel stays.
+Under the header, every browser reads whether a silence holds, until when, and who set it. The end that the dialog shows follows the dashboard server’s clock, not the device’s. If a silence ends, is cleared, or is replaced while the dialog is open, the dialog says so, shows what holds now, and keeps what was typed.
 
 ## Page refresh and build updates
 

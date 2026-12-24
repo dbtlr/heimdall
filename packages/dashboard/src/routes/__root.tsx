@@ -15,6 +15,7 @@ import { AutoRefresh } from '../components/auto-refresh.tsx';
 import { NavigationProgress } from '../components/navigation-progress.tsx';
 import { OperatorProvider, OperatorScript } from '../components/operator.tsx';
 import { RefreshNotice } from '../components/page-states.tsx';
+import { NoticeRegion } from '../components/patterns/notice.tsx';
 import { TopBar } from '../components/top-bar.tsx';
 import { UpdateWatcher } from '../components/update-notice.tsx';
 import { fleetSummary } from '../lib/fleet.ts';
@@ -110,6 +111,7 @@ export const Route = createRootRoute({
         <OperatorProvider>
           <UpdateWatcher>{children}</UpdateWatcher>
         </OperatorProvider>
+        <NoticeRegion />
         <Scripts />
       </body>
     </html>

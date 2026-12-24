@@ -14,6 +14,7 @@ import type {
   SystemPurge,
 } from '../server/collectors-types.ts';
 import { CollectorsContent } from './collectors.tsx';
+import { NoticeRegion, notify } from './patterns/notice.tsx';
 import { control, reader, record, refusal, showRouted } from './routed-dom.tsx';
 import type { Answer } from './routed-dom.tsx';
 import { settle, useDocument } from './ui/test-dom.ts';
@@ -113,20 +114,20 @@ const PREVIEW: SystemPurgePreview = {
 };
 const LATER = { ...PREVIEW, monitoring: null, review: 'none.two' };
 
-const startedPurge = () =>
+const startedPurge = (id = '9') =>
   Response.json({
-    change: { ...record('purge_system'), outcome: 'unknown', reason: 'It has not finished.' },
+    change: { ...record('purge_system'), id, outcome: 'unknown', reason: 'It has not finished.' },
   });
 
 const open = async (
   first: CollectorsRead = UNPAIRED,
   {
-    change = startedPurge,
+    change = () => startedPurge(),
     preview = () => PREVIEW,
     self = () => approved(),
   }: {
     change?: Answer;
-    preview?: () => SystemPurgePreview | undefined;
+    preview?: () => Promise<SystemPurgePreview> | SystemPurgePreview | undefined;
     self?: () => Response;
   } = {},
 ) => {
@@ -141,18 +142,27 @@ const open = async (
       () => read,
     );
     const { system } = useLocation().search as { system?: string };
-    return <CollectorsContent read={shown} selected={system ?? 'build-2'} />;
+    return (
+      <>
+        <div id="page">
+          <CollectorsContent read={shown} selected={system ?? 'build-2'} />
+        </div>
+        <NoticeRegion />
+      </>
+    );
   }
-  const answer: Answer = (asked) => {
+  const answer: Answer = async (asked) => {
     if (asked.path === '/self') {
       return self();
     }
     if (asked.path.startsWith('/system-purge-preview')) {
-      const body = preview();
+      const body = await preview();
       return body === undefined ? refusal(503, 'unavailable') : Response.json(body);
     }
     return change(asked);
   };
+  // Takes the place of what an earlier test left.
+  notify({ kind: 'done', text: 'Nothing yet.' }, { about: 'build-2' });
   const at = await showRouted(<Page />, { answer, everywhere: true });
   return {
     ...at,
@@ -179,51 +189,69 @@ const confirm = async (name: string) => {
 const has = (name: string) =>
   [...document.querySelectorAll('button')].some((each) => each.textContent === name);
 const text = () => document.body.textContent ?? '';
-const said = () =>
-  [...document.querySelectorAll('[role="status"]')].map((each) => each.textContent).join('');
-const lists = () =>
-  [...document.querySelectorAll('[role="group"] ul')].map((list) =>
-    [...list.querySelectorAll('li')].map((item) =>
-      item.textContent?.replace(/, [^,]+ to .+$/u, ''),
-    ),
+const page = () => document.querySelector('#page')?.textContent ?? '';
+const dialog = () => document.querySelector('[role="dialog"][data-open]');
+const saidIn = (part: Element | null) =>
+  [...(part?.querySelectorAll('[role="status"]') ?? [])].map((each) => each.textContent).join('');
+// What stands in the open question's line, and in the page's own.
+const refused = () => saidIn(dialog());
+const said = () => saidIn(document.querySelector('#page'));
+const notices = () =>
+  [...document.querySelectorAll('[data-slot="toast"]')].map((each) => each.textContent).join('');
+// Each row of the question's list, without the dates, and what becomes of it.
+const rows = () =>
+  [...(dialog()?.querySelectorAll('li') ?? [])].map((item) =>
+    [...item.children].map((part) => part.textContent?.replace(/, [^,]+ to .+$/u, '')).join(': '),
   );
 const focused = () => document.activeElement?.textContent;
 
-test('it asks once what goes and what stays, and cancelling sends nothing', async () => {
+const MONITORING = [
+  '612,480 Vitals readings and averages: Deleted',
+  '38 Conditions and their history: Deleted',
+  '1,204 job runs and 17 Service stops: Deleted',
+  'Its records and 1 Condition limit of its own: Deleted',
+];
+const ALWAYS = ['Hub capacity history: Kept', 'The record of this change: Kept'];
+
+test('it asks once what is deleted and what is kept, over a page that stays as it was', async () => {
   const at = await open();
-  expect(text()).toContain('by desk browser');
+  const before = page();
+  expect(before).toContain('by desk browser');
   await press('Purge build-2…');
-  expect(focused()).toBe('Purge build-2?');
-  expect(text()).toContain('This cannot be undone.');
-  expect(lists()).toEqual([
-    [
-      '612,480 Vitals readings and averages',
-      '38 Conditions and their history',
-      '1,204 job runs and 17 Service stops',
-      'Its records and 1 Condition limit of its own',
-    ],
-    [
-      '318 transcripts, 402 MiB',
-      '96 Sessions and their $214.80 list-price cost',
-      'Hub capacity history',
-      'The record of this change',
-    ],
+  expect(dialog()?.textContent).toStartWith('Purge build-2?This cannot be undone.');
+  expect(rows()).toEqual([
+    ...MONITORING,
+    '318 transcripts, 402 MiB: Kept',
+    '96 Sessions and their $214.80 list-price cost: Kept',
+    ...ALWAYS,
   ]);
+  expect(page()).toBe(before);
   await userEvent.setup({ document }).keyboard('{Escape}');
   await settle();
-  expect(document.querySelector('[role="group"]')).toBeNull();
-  expect(focused()).toBe('Purge build-2…');
+  expect(dialog()).toBeNull();
+  expect(page()).toBe(before);
   expect(at.changes()).toEqual([]);
 });
 
-test('transcripts go only when chosen, and the question then says so', async () => {
+test('choosing the transcripts changes only words, in the list and on the button', async () => {
   const at = await open();
   await press('Purge build-2…');
+  const asked = dialog()?.textContent ?? '';
   await userEvent.setup({ document }).click(document.querySelector('[role="checkbox"]')!);
   await settle();
-  expect(text()).toContain('Purge build-2 and its transcripts?');
-  expect(lists()[1]).toEqual(['Hub capacity history', 'The record of this change']);
-  await confirm('Purge build-2 and transcripts');
+  expect(rows()).toEqual([
+    ...MONITORING,
+    '318 transcripts, 402 MiB: Deleted',
+    '96 Sessions and their $214.80 list-price cost: Deleted',
+    ...ALWAYS,
+  ]);
+  expect(dialog()?.textContent).toBe(
+    asked
+      .replace('402 MiBKept', '402 MiBDeleted')
+      .replace('list-price costKept', 'list-price costDeleted')
+      .replace(/Purge build-2$/u, 'Purge with transcripts'),
+  );
+  await confirm('Purge with transcripts');
   expect(at.changes()).toEqual([
     {
       body: { review: 'one.two', scope: ['monitoring', 'transcripts'], system: 'build-2' },
@@ -231,6 +259,20 @@ test('transcripts go only when chosen, and the question then says so', async () 
       path: '/system-purges',
     },
   ]);
+});
+
+test('while the Hub counts, the button waits where it is and the page says nothing new', async () => {
+  const counted = Promise.withResolvers<SystemPurgePreview>();
+  await open(UNPAIRED, { preview: () => counted.promise });
+  const before = page();
+  await press('Purge build-2…');
+  expect(control('Purge build-2…').getAttribute('aria-disabled')).toBe('true');
+  expect(page()).toBe(before);
+  expect(dialog()).toBeNull();
+  counted.resolve(PREVIEW);
+  await settle();
+  expect(dialog()).not.toBeNull();
+  expect(control('Purge build-2…').getAttribute('aria-disabled')).toBe('false');
 });
 
 test('a second press that comes with the question is no answer to it', async () => {
@@ -249,6 +291,8 @@ test('a purge that started is told until the Hub records its end, and then what 
     scope: ['monitoring'],
     system: 'build-2',
   });
+  expect(dialog()).toBeNull();
+  expect(notices()).toContain('Purging build-2. This goes on if you leave.');
   // The page has not read the record yet.
   expect(said()).toContain('Purging build-2…');
   expect(has('Purge build-2…')).toBe(false);
@@ -256,10 +300,22 @@ test('a purge that started is told until the Hub records its end, and then what 
   expect(said()).toContain('Purging build-2…');
 
   await at.reads(PURGED);
-  expect(said()).toContain('build-2 is purged.Its 96 Sessions stay on Agents.');
+  expect(said()).toBe('');
+  expect(notices()).toContain('build-2 is purged. Its 96 Sessions stay on Agents.');
   expect(text()).toContain('Purged, transcripts kept');
   expect(text()).toContain('96 Sessions still count on Agents');
   expect(has('Delete its transcripts…')).toBe(true);
+});
+
+test('a purge that ended before its answer came is not told as running', async () => {
+  const answer = Promise.withResolvers<Response>();
+  const at = await open(UNPAIRED, { change: () => answer.promise });
+  await press('Purge build-2…');
+  await confirm('Purge build-2');
+  await at.reads(PURGED);
+  answer.resolve(startedPurge());
+  await settle();
+  expect(notices()).toBe('build-2 is purged. Its 96 Sessions stay on Agents.');
 });
 
 test('a page loaded while a purge runs tells it, and then how it ended', async () => {
@@ -279,7 +335,7 @@ test('a purge that failed before the page was opened is told and takes no focus'
 });
 
 test('later, only the transcripts are left to delete, and then the page says that nothing is', async () => {
-  const at = await open(PURGED, { preview: () => LATER });
+  const at = await open(PURGED, { change: () => startedPurge('10'), preview: () => LATER });
   expect(said()).toBe('');
   await press('Delete its transcripts…');
   expect(document.querySelector('[role="checkbox"]')).toBeNull();
@@ -291,9 +347,8 @@ test('later, only the transcripts are left to delete, and then the page says tha
     system: 'build-2',
   });
   await at.reads({ ...PURGED, purged: [], purges: [purge({ id: '10' })] });
-  expect(said()).toContain(
-    'build-2 is purged.The Hub holds no monitoring history or transcripts of it.',
-  );
+  expect(notices()).toContain('build-2 is purged. The Hub holds nothing more of it.');
+  expect(page()).toContain('No history or transcripts');
   expect(has('Delete its transcripts…')).toBe(false);
 });
 
@@ -301,8 +356,7 @@ test('a System without transcripts is offered no choice, and what the Hub keeps 
   const at = await open(UNPAIRED, { preview: () => ({ ...PREVIEW, transcripts: null }) });
   await press('Purge build-2…');
   expect(document.querySelector('[role="checkbox"]')).toBeNull();
-  expect(text()).not.toContain('these Sessions belong to it');
-  expect(lists()[1]).toEqual(['Hub capacity history', 'The record of this change']);
+  expect(rows()).toEqual([...MONITORING, ...ALWAYS]);
   await confirm('Purge build-2');
   expect(at.changes()[0]?.body).toMatchObject({ scope: ['monitoring', 'transcripts'] });
 });
@@ -336,14 +390,16 @@ test('a waiting code is named with who issued it, and leads to the button that w
   });
   await press('Purge build-2…');
   await confirm('Purge build-2');
-  expect(said()).toContain('Not purged.workstation browser issued a Pairing code for build-2 at');
+  expect(refused()).toContain(
+    'Not purged.workstation browser issued a Pairing code for build-2 at',
+  );
   await at.reads({
     ...UNPAIRED,
     newSystemCodes: [{ expiresAt: NOW + 600_000, id: '5', system: 'build-2' }],
   });
   await press('Withdraw it');
-  await Bun.sleep(30);
-  expect(focused()).toBe('Withdraw code');
+  expect(dialog()).toBeNull();
+  expect(has('Withdraw code')).toBe(true);
 });
 
 test('a review that went stale shows what is there now before it asks again', async () => {
@@ -357,8 +413,8 @@ test('a review that went stale shows what is there now before it asks again', as
   });
   await press('Purge build-2…');
   await confirm('Purge build-2');
-  expect(said()).toContain('build-2 holds something that was not there when you reviewed it.');
-  expect(lists()[1]).toHaveLength(2);
+  expect(refused()).toContain('build-2 holds something that was not there when you reviewed it.');
+  expect(rows()).toEqual([...MONITORING, ...ALWAYS]);
   await confirm('Purge build-2');
   expect(at.changes()[1]?.body).toMatchObject({ review: 'three.two' });
 });
@@ -367,10 +423,10 @@ test('a lost answer says so, and the record that the page then reads settles it'
   const at = await open(UNPAIRED, { change: () => refusal(503, 'unavailable') });
   await press('Purge build-2…');
   await confirm('Purge build-2');
-  expect(said()).toContain('may or may not have happened');
+  expect(refused()).toContain('may or may not have happened');
   await at.reads(RUNNING);
   expect(said()).toContain('Purging build-2…');
-  expect(document.querySelector('[role="group"]')).toBeNull();
+  expect(dialog()).toBeNull();
 });
 
 test('a purge that ends while the question is open answers it, whoever asked for it', async () => {
@@ -378,9 +434,8 @@ test('a purge that ends while the question is open answers it, whoever asked for
   await press('Purge build-2…');
   await at.reads(RUNNING);
   await at.reads(PURGED);
-  expect(document.querySelector('[role="group"]')).toBeNull();
-  expect(said()).toContain('build-2 is purged.');
-  expect(focused()).toBe('build-2');
+  expect(dialog()).toBeNull();
+  expect(notices()).toContain('build-2 is purged.');
 });
 
 test('a lost answer is settled by a purge that was over before the page read it', async () => {
@@ -388,16 +443,15 @@ test('a lost answer is settled by a purge that was over before the page read it'
   await press('Purge build-2…');
   await confirm('Purge build-2');
   await at.reads(PURGED);
-  expect(document.querySelector('[role="group"]')).toBeNull();
-  expect(said()).toContain('build-2 is purged.');
-  expect(said()).not.toContain('may or may not');
+  expect(dialog()).toBeNull();
+  expect(notices()).toContain('build-2 is purged.');
 });
 
 test('a Hub that gives no preview is no reason to ask', async () => {
   await open(UNPAIRED, { preview: () => undefined });
   await press('Purge build-2…');
-  expect(said()).toContain('The Hub could not say what a purge would delete.');
-  expect(document.querySelector('[role="group"]')).toBeNull();
+  expect(notices()).toContain('The Hub could not say what a purge of build-2 would delete.');
+  expect(dialog()).toBeNull();
 });
 
 test('a browser that cannot purge reads what is left and sees no control', async () => {
@@ -406,7 +460,7 @@ test('a browser that cannot purge reads what is left and sees no control', async
   expect(has('Purge build-2…')).toBe(false);
 });
 
-test('a browser revoked at the question is told, and keeps no way to purge', async () => {
+test('a browser revoked at the question keeps it with the reason, and no way to purge', async () => {
   let isKnown = true;
   await open(UNPAIRED, {
     change: () => {
@@ -417,7 +471,8 @@ test('a browser revoked at the question is told, and keeps no way to purge', asy
   });
   await press('Purge build-2…');
   await confirm('Purge build-2');
-  expect(said()).toContain('This browser is no longer approved, so nothing changed.');
+  expect(refused()).toContain('This browser is no longer approved, so nothing changed.');
+  expect(rows()).toHaveLength(8);
   expect(has('Purge build-2')).toBe(false);
   expect(has('Purge build-2…')).toBe(false);
 });
@@ -430,6 +485,6 @@ test('a System paired again at the question takes it away and keeps focus on its
     collectors: [{ ...row, firstReport: { kind: 'pending' }, pairedAt: NOW, pairingId: '7' }],
     retired: [],
   });
-  expect(document.querySelector('[role="group"]')).toBeNull();
+  expect(dialog()).toBeNull();
   expect(focused()).toBe('build-2');
 });

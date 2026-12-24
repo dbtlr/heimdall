@@ -142,7 +142,8 @@ export function LimitsSection({ item, page }: { item: string | undefined; page: 
             '‹ Back to Condition limits',
             'inline-flex min-h-11 items-center text-sm text-link',
           )}
-          key={kind.key}
+          // Going back to the list leaves the kind it was on, even the first one.
+          key={`${kind.key} ${String(chosen !== undefined)}`}
           kind={kind}
           now={Date.parse(read.now)}
           system={system}

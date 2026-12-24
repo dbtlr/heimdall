@@ -23,13 +23,13 @@ An **override** prices one model from a UTC day on. It wins over fetched and bun
 Use a browser that is an [approved device](../hosting/approve-devices.md).
 
 1. On **Hub settings › Prices**, select the model. For a model that no Session has used, select **Price another model** and enter its exact id without a date at the end.
-2. Select **Add an override**.
+2. Select **Add an override**. After **Price another model**, its editor is open already.
 3. In **From, UTC day**, enter the first day the price applies. An earlier day also corrects past estimates.
 4. Leave **Prompts over** empty to cover every prompt. If the provider charges more for long prompts, enter the threshold, such as `200000`, and add one override for each tier.
 5. Enter the prices and the context window. A request that uses a kind of token without a price is unpriced, not free.
 6. Check the dashed bar on the history, then select **Add override from** with your day.
 
-The line at the foot reads **Active** once the Hub uses the price. **Session totals recalculating** then counts the Sessions whose stored totals have caught up. Only Sessions that used the model and were active on or after that day are recalculated. Until it finishes, costs on other pages can still use the earlier price.
+The editor closes, and a notice names the override once the Hub uses it. **Session totals recalculating** then counts the Sessions whose stored totals have caught up. Only Sessions that used the model and were active on or after that day are recalculated. Until it finishes, costs on other pages can still use the earlier price.
 
 If the model already has an override for that day and tier, the form says so and leads to it. To change or remove an override, select **Change** beside it.
 

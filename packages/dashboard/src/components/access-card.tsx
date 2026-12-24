@@ -1,53 +1,59 @@
+import { useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import { ACCESS_SECTIONS } from '../lib/access.ts';
 import type { AccessSection } from '../lib/access.ts';
-import type { Sent } from '../lib/operator.ts';
 import { cn } from '../lib/utils.ts';
-import { OutcomeLine } from './patterns/outcome-line.tsx';
-import type { Outcome } from './patterns/outcome-line.tsx';
+import { useConfirmation } from './patterns/confirmation.tsx';
 import { BUTTON_LOOKS } from './ui/button-look.ts';
 
 // A row's own command, narrower than one that stands alone.
 export const ROW_BUTTON = cn(BUTTON_LOOKS.quiet, 'px-3');
 
-// Ends a question about something that leaves the page with its answer. What
-// came of it goes to `say`, for a line that stays: `done`, or that `lost` may be
-// true when the Hub did not answer. Only a refusal stays in the question.
-export const settleWith = (
-  sent: Sent<unknown>,
-  { done, lost, say }: { done: string; lost: string; say: (outcome: Outcome) => void },
-): Sent<unknown> => {
-  if (sent.kind === 'refused') {
-    return sent;
-  }
-  say(
-    sent.kind === 'done'
-      ? { kind: 'done', text: done }
-      : {
-          detail: 'Check what the page shows now before you try again.',
-          kind: 'unknown',
-          text: `The Hub did not answer, so ${lost}.`,
-        },
-  );
-  return { answer: undefined, kind: 'done' };
+// A dialog about one row, held above the rows: a change can take its row off the page
+// while the dialog still has something to say. `opening` tells one opening from the
+// next, for a form that starts afresh.
+export const useRowTask = <T,>() => {
+  const asked = useConfirmation();
+  const [{ opening, subject }, setTask] = useState<{ opening: number; subject?: T }>({
+    opening: 0,
+  });
+  return {
+    asked,
+    open: (next: T, button: HTMLButtonElement) => {
+      asked.trigger.ref.current = button;
+      setTask({ opening: opening + 1, subject: next });
+      asked.open();
+    },
+    opening,
+    subject,
+  };
 };
 
+export type RowTask<T> = ReturnType<typeof useRowTask<T>>;
+
+// The first of `places` that this width shows, to take the focus of a removed button.
+export const firstShown = (
+  ...places: readonly RefObject<HTMLElement | null>[]
+): RefObject<HTMLElement | null> => ({
+  get current() {
+    return places.find(({ current }) => current?.checkVisibility() === true)?.current ?? null;
+  },
+});
+
 // One section of Access: its heading, which takes focus after a change removes
-// what held it, what it offers, and the line that says what came of a change.
+// what held it, and what it offers.
 export function AccessCard({
   aside,
   children,
   className,
   heading,
-  outcome,
   section,
 }: {
   aside?: ReactNode;
   children: ReactNode;
   className?: string;
   heading?: RefObject<HTMLHeadingElement | null>;
-  outcome?: Outcome | undefined;
   section: AccessSection;
 }) {
   return (
@@ -67,7 +73,6 @@ export function AccessCard({
         </h2>
         {aside}
       </header>
-      <OutcomeLine className="px-4 not-empty:pb-3" keepsFocus outcome={outcome} />
       {children}
     </section>
   );

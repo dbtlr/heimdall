@@ -16,14 +16,10 @@ export type LimitTask = {
   draft?: LimitDraft | undefined;
   isEditing: boolean;
   isPending: boolean;
-  // The last change this browser made here, as the store's `version`.
-  made?: { text: string; version: number } | undefined;
-  // Systems opened by hand.
-  opened: readonly string[];
   refusal?: LimitRefusal | undefined;
 };
 
-export const NO_TASK: LimitTask = { isEditing: false, isPending: false, opened: [] };
+export const NO_TASK: LimitTask = { isEditing: false, isPending: false };
 
 export const limitTasks = taskStore<LimitTask>();
 
@@ -55,7 +51,6 @@ export const typeLimits = (
             base: task.draft?.base ?? view.stored.own,
             typed: Object.fromEntries(typed),
           },
-    made: undefined,
     refusal: undefined,
   });
 };

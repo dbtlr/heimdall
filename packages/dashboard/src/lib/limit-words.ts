@@ -39,10 +39,12 @@ const levelNames = (names: readonly string[], limit = 3): string =>
     ? listNames(names)
     : `${names.slice(0, limit - 1).join(', ')} and ${String(names.length - limit + 1)} more Systems`;
 
-// "3 Systems inherit every limit, 1 more would inherit alert 88%": how far a
-// draft of the fleet default reaches.
+const FEW = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+
+// "Reaches five Systems. server-2 keeps its own warning.": how far a change to the fleet
+// default goes, for the limits in `edits`, or for any limit while nothing is drafted.
 export const reachText = (
-  kind: LimitKind,
+  { fields }: LimitKindSpec,
   {
     config,
     edits,
@@ -53,21 +55,29 @@ export const reachText = (
     paired: readonly string[];
   },
 ): string => {
-  const fleet = edits.filter(({ system }) => system === null);
-  const { all } = limitReach(kind, config, { fields: [], paired });
-  const every = `${systems(all)} ${all === 1 ? 'inherits' : 'inherit'} every limit`;
-  const byCount = new Map<number, string[]>();
-  for (const { field } of fleet) {
-    const { more } = limitReach(kind, config, { fields: [field], paired });
-    if (more > 0) {
-      const value = `${fieldSpec(field).spec.name} ${limitText(field, valueIn(config, null, field))}`;
-      byCount.set(more, [...(byCount.get(more) ?? []), value]);
-    }
-  }
-  const more = [...byCount].map(
-    ([count, values]) => `${String(count)} more would inherit ${listNames(values)}`,
+  const changed = fields.filter(({ field }) =>
+    edits.some((edit) => edit.system === null && edit.field === field),
   );
-  return [every, ...more].join(', ');
+  const at = changed.length === 0 ? fields : changed;
+  const kept = paired
+    .map((system) => ({
+      names: at
+        .filter(({ field }) => ownValue(config, system, field) !== undefined)
+        .map(({ name }) => name),
+      system,
+    }))
+    .filter(({ names }) => names.length > 0);
+  const reached = paired.length - kept.filter(({ names }) => names.length === at.length).length;
+  const some = `${FEW[reached] ?? String(reached)} ${reached === 1 ? 'System' : 'Systems'}`;
+  const [first] = kept;
+  let keeps = '';
+  if (first !== undefined) {
+    keeps =
+      kept.length === 1
+        ? ` ${first.system} keeps its own ${listNames(first.names)}.`
+        : ` ${levelNames(kept.map(({ system }) => system))} keep limits of their own.`;
+  }
+  return `Reaches ${reached > 0 && reached === paired.length ? 'every System' : some}.${keeps}`;
 };
 
 // "own warning", "own note and alert", or nothing for a System that sets none.
@@ -89,13 +99,12 @@ const besideText = (field: string, gap: number, other: string): string => {
   if (gap === 0) {
     return `The same as ${other}`;
   }
-  const timed = isTiming(field);
-  const [above, below] = timed ? ['longer than', 'shorter than'] : ['above', 'below'];
+  const [above, below] = isTiming(field) ? ['longer than', 'shorter than'] : ['above', 'below'];
   return `${distanceText(field, Math.abs(gap))} ${gap > 0 ? above : below} ${other}`;
 };
 
 // The conflict drawn on the ladder or under the sentences, before it is sent.
-export const conflictText = ({ gap, inclusive, lower, margin, upper }: GapProblem): string => {
+export const conflictText = ({ gap, inclusive, lower, upper }: GapProblem): string => {
   const [low, high] = [fieldSpec(lower.field).spec, fieldSpec(upper.field).spec];
   if (isTiming(lower.field)) {
     const [one, two] = [limitText(lower.field, lower.value), limitText(upper.field, upper.value)];
@@ -104,51 +113,119 @@ export const conflictText = ({ gap, inclusive, lower, margin, upper }: GapProble
       : `The ${low.name}, ${one}, must be shorter than the ${high.name}, ${two}.`;
   }
   if (low.level === undefined) {
-    return `The ${low.name} must be less than the ${high.name} level`;
+    return `the ${low.name} must be less than the ${high.name} level`;
   }
   return gap <= 0
-    ? `${capitalized(high.name)} must be above ${low.name}`
-    : `${distanceText(upper.field, gap)} apart, needs more than ${String(margin)}`;
+    ? `${high.name} must be above ${low.name}`
+    : `only ${distanceText(upper.field, gap)} apart`;
 };
 
-const conflictHeadline = (problem: GapProblem, config: LimitConfig): string => {
-  const { gap, inclusive, lower, system, upper } = problem;
-  const [low, high] = [fieldSpec(lower.field).spec, fieldSpec(upper.field).spec];
-  const [one, two] = [limitText(lower.field, lower.value), limitText(upper.field, upper.value)];
-  // "its own" stands before the limit named last: the window of a time, or the lower
-  // of two levels.
-  const last = isTiming(lower.field) ? upper : lower;
-  const isOwn = system !== null && holderOf(config, system, last.field) === system;
-  const own = isOwn ? 'own ' : '';
+type Side = GapProblem['lower'];
+
+const levelKey = ({ field }: Side, { config, system }: { config: LimitConfig; system: Scope }) =>
+  limitKey(holderOf(config, system, field), field);
+
+const named = ({ field, value }: Side) =>
+  `${fieldSpec(field).spec.name} of ${limitText(field, value)}`;
+
+const conflictSentence = (
+  { gap, lower, system, upper }: GapProblem,
+  { config, drafted }: { config: LimitConfig; drafted: ReadonlySet<string> },
+): string => {
+  const isDrafted = (side: Side) => drafted.has(levelKey(side, { config, system }));
+  // The one that was drafted first. A time stands before its window.
+  const isLowerFirst = isTiming(lower.field) || (isDrafted(lower) && !isDrafted(upper));
+  const [first, last] = isLowerFirst ? [lower, upper] : [upper, lower];
+  const subject =
+    system === null ? `The fleet default ${named(first)}` : `On ${system}, the ${named(first)}`;
   // A System's own limit is its own, and the fleet default has only its own.
-  const its = isOwn || system === null ? 'its' : 'the';
-  const on = system === null ? 'The fleet' : `On ${system},`;
+  let whose = 'its';
+  if (system !== null) {
+    whose = holderOf(config, system, last.field) === system ? 'its own' : 'the';
+  }
+  let is: string;
   if (isTiming(lower.field)) {
-    return `${on} ${low.name} ${one} is ${inclusive || gap < 0 ? 'longer than' : 'as long as'} ${its} ${own}${high.name} of ${two}.`;
+    is = gap === 0 ? 'as long as' : 'longer than';
+  } else if (gap === 0) {
+    is = 'the same as';
+  } else {
+    const isAbove = gap > 0 !== isLowerFirst;
+    is = `${distanceText(upper.field, Math.abs(gap))} ${isAbove ? 'above' : 'below'}`;
   }
-  if (gap === 0) {
-    return `${on} ${high.name} ${two} is the same as ${its} ${own}${low.name}.`;
-  }
-  return `${on} ${high.name} ${two} is ${gap < 0 ? '' : 'only '}${distanceText(upper.field, Math.abs(gap))} ${gap < 0 ? 'below' : 'above'} ${its} ${own}${low.name} of ${one}.`;
+  return `${subject} is ${is} ${whose} ${named(last)}.`;
 };
 
 const isGap = (problem: LimitProblem): problem is GapProblem =>
   problem.kind === 'gap' && isKnownField(problem.lower.field) && isKnownField(problem.upper.field);
 
-// What was refused, in one sentence that names the System and both limits.
-export const refusalHeadline = (problems: readonly LimitProblem[], config: LimitConfig): string => {
-  const [first, ...rest] = problems;
-  if (first === undefined) {
-    return 'The limits would not hold together.';
+const ruleText = ({ gap, lower, margin, upper }: GapProblem): string => {
+  const [low, high] = [fieldSpec(lower.field).spec, fieldSpec(upper.field).spec];
+  if (isTiming(lower.field)) {
+    return 'A time must fit its window, and a note must come before a warning.';
   }
-  if (first.kind === 'window' && isKnownField(first.limit)) {
+  if (low.level === undefined) {
+    return 'The recovery margin must be less than the note level.';
+  }
+  const distance = distanceText(lower.field, margin)
+    .replace(/ s$/u, '-second')
+    .replace(/ points?$/u, '-point');
+  return gap > 0
+    ? `The gap must be more than the ${distance} recovery margin.`
+    : `A ${low.name} must be more than the ${distance} recovery margin below ${high.name === 'alert' ? 'an' : 'a'} ${high.name}.`;
+};
+
+type Refused = { config: LimitConfig; drafted: ReadonlySet<string>; view: LimitsView };
+
+// A value for each side of a conflict that would work by itself: what was drafted, or
+// both sides where two levels hold them, so the way out can be either one.
+const fixText = (
+  kind: LimitKind,
+  { lower, system, upper }: GapProblem,
+  { config, drafted, view }: Refused,
+): string => {
+  const sides = [
+    { bound: 'or less', holder: holderOf(config, system, lower.field), side: lower },
+    { bound: 'or more', holder: holderOf(config, system, upper.field), side: upper },
+  ];
+  const isSplit = sides[0]?.holder !== sides[1]?.holder;
+  const fixes = sides.flatMap(({ bound, holder, side: { field } }) => {
+    const isOffered = isSplit || drafted.has(limitKey(holder, field));
+    const value =
+      isOffered && managerOf(view, holder, field) === null
+        ? workingValue(kind, config, { field, system: holder })
+        : undefined;
+    if (value === undefined) {
+      return [];
+    }
+    const { name } = fieldSpec(field).spec;
+    const to = `${limitText(field, value)} ${bound}`;
+    if (holder !== null) {
+      return [`${/^[aeiou]/u.test(name) ? 'an' : 'a'} ${name} of ${to} on ${holder}`];
+    }
+    return [
+      isSplit ? `a fleet ${name} of ${to}` : `a${name === 'alert' ? 'n' : ''} ${name} of ${to}`,
+    ];
+  });
+  return fixes.length === 0 ? '' : ` Try ${fixes.join(', or ')}.`;
+};
+
+// What was refused, in words that follow "Not applied.": the fleet default or the
+// System, both values, the rule they break, and values that would work.
+export const refusalText = (
+  kind: LimitKind,
+  problems: readonly LimitProblem[],
+  refused: Refused,
+): string => {
+  const [first] = problems;
+  if (first?.kind === 'window' && isKnownField(first.limit)) {
     const { leastDays, limit, minutes, system } = first;
-    return `${capitalized(limitName(system, limit))} of ${limitText(limit, minutes)} needs raw Vitals kept for ${String(leastDays)} days or more.`;
+    return `${capitalized(limitName(system, limit))} of ${limitText(limit, minutes)} needs raw Vitals kept for ${String(leastDays)} days or more. The Hub judges a window from raw Vitals, which must stay a day longer. Shorten the window, or first keep raw Vitals for longer under Retention and storage.`;
   }
-  if (!isGap(first)) {
-    return first.kind === 'value' && isKnownField(first.field)
-      ? `${capitalized(limitName(first.system, first.field))} is not a value the Hub takes.`
-      : 'The limits would not hold together.';
+  if (first?.kind === 'value' && isKnownField(first.field)) {
+    return `${capitalized(limitName(first.system, first.field))} is not a value the Hub takes.`;
+  }
+  if (first === undefined || !isGap(first)) {
+    return 'The limits would not hold together.';
   }
   const alike = problems.filter(
     (each): each is GapProblem =>
@@ -156,63 +233,24 @@ export const refusalHeadline = (problems: readonly LimitProblem[], config: Limit
       each.upper.field === first.upper.field &&
       each.lower.field === first.lower.field,
   );
+  let said = conflictSentence(first, refused);
   if (alike.length > 1) {
     const [low, high] = [fieldSpec(first.lower.field).spec, fieldSpec(first.upper.field).spec];
     const names = levelNames(alike.map(({ system }) => system ?? 'the fleet default'));
-    return `On ${names}, ${high.name} is too close to ${low.name}.`;
+    said = `On ${names}, ${high.name} is too close to ${low.name}.`;
   }
-  const more = rest.length === 0 ? '' : ` ${String(rest.length)} more below.`;
-  return `${conflictHeadline(first, config)}${more}`;
-};
-
-const ruleText = ({ lower, margin }: GapProblem): string => {
-  if (isTiming(lower.field)) {
-    return 'A time must fit its window, and a note must come before a warning.';
-  }
-  return fieldSpec(lower.field).spec.level === undefined
-    ? 'The recovery margin must be less than the note level.'
-    : `Levels must be more than the ${distanceText(lower.field, margin)
-        .replace(/ s$/u, '-second')
-        .replace(/ points?$/u, '-point')} recovery margin apart.`;
-};
-
-// Why it was refused, what became of the draft, and one value for each side of
-// the first conflict that would work by itself.
-export const refusalExplanation = (
-  kind: LimitKind,
-  problems: readonly LimitProblem[],
-  { config, view }: { config: LimitConfig; view: LimitsView },
-): string => {
-  const kept = 'Nothing in this change took effect, and your draft is kept.';
-  const first = problems.find((each) => isGap(each));
-  if (first === undefined) {
-    return problems.some((each) => each.kind === 'window')
-      ? `The Hub judges a window from raw Vitals, which must stay a day longer. ${kept} Shorten the window, or first keep raw Vitals for longer under Retention and storage.`
-      : kept;
-  }
-  const fixes = [first.lower, first.upper].flatMap(({ field }) => {
-    const system = holderOf(config, first.system, field);
-    if (managerOf(view, system, field) !== null) {
-      return [];
-    }
-    const value = workingValue(kind, config, { field, system });
-    if (value === undefined) {
-      return [];
-    }
-    const name =
-      system === null
-        ? `the fleet ${fieldSpec(field).spec.name}`
-        : `${system}’s ${fieldSpec(field).spec.name}`;
-    return [`set ${name} to ${limitText(field, value)}`];
-  });
-  const fix = fixes.length === 0 ? '' : ` ${capitalized(fixes.join(', or '))}.`;
-  return `${ruleText(first)} ${kept}${fix}`;
+  const more = problems.length - alike.length;
+  const others = more === 0 ? '' : ` ${String(more)} more ${more === 1 ? 'is' : 'are'} marked.`;
+  return `${said} ${ruleText(first)}${fixText(kind, first, refused)}${others}`;
 };
 
 // "the alert", or whose it is where another level holds it.
 const otherLimit = (from: Scope, to: Scope, field: string): string => {
   const { name } = fieldSpec(field).spec;
-  return to !== from && to !== null ? `${to}’s ${name}` : `the ${name}`;
+  if (to === from) {
+    return `the ${name}`;
+  }
+  return to === null ? `the fleet ${name}` : `${to}’s ${name}`;
 };
 
 // The words under each text field a refusal concerns, by limit. Both sides of a
@@ -249,8 +287,14 @@ export const refusalMarks = (
         return isShown(holder) ? holder : system;
       };
       const [low, high] = [holds(lower), holds(upper)];
-      mark(high, upper.field, besideText(upper.field, gap, otherLimit(high, low, lower.field)));
-      mark(low, lower.field, besideText(lower.field, -gap, otherLimit(low, high, upper.field)));
+      // Two levels in order stand too close. Anything else is the wrong way round.
+      const isClose = gap > 0 && !isTiming(lower.field);
+      const words = (side: Side, by: number, other: string) =>
+        isClose
+          ? `Too close to ${other.replace(/^the (?!fleet)/u, '')}`
+          : besideText(side.field, by, other);
+      mark(high, upper.field, words(upper, gap, otherLimit(high, low, lower.field)));
+      mark(low, lower.field, words(lower, -gap, otherLimit(low, high, upper.field)));
     }
   }
   return new Map(
@@ -261,13 +305,15 @@ export const refusalMarks = (
   );
 };
 
-export const lockedHeadline = (locked: readonly LockedSetting[]): string => {
+const WAY_OUT =
+  'Take the managed limit out of your draft, or close this and release it under Managed settings.';
+export const lockedText = (locked: readonly LockedSetting[]): string => {
   const [first] = locked;
   if (first === undefined || !isKnownField(first.field)) {
-    return 'A manager holds one of these limits.';
+    return `A manager holds one of these limits. ${WAY_OUT}`;
   }
   const more = locked.length === 1 ? '' : ` It names ${String(locked.length)} locked limits.`;
-  return `${first.manager} manages ${limitName(first.system, first.field)}.${more}`;
+  return `${first.manager} manages ${limitName(first.system, first.field)}.${more} ${WAY_OUT}`;
 };
 
 // "The fleet disk warning is now 82%, shown here."
@@ -347,8 +393,8 @@ export const resetText = (
   return `${system}’s ${listNames(goes)}.${rest}`;
 };
 
-// What an applied change made: "Fleet disk alert is 88% and server-2’s disk
-// warning is 82%."
+// What an applied change made: "Disk alert is now 88%.", or beside a System's own
+// "Fleet disk alert is now 88% and server-2’s disk warning is now 82%."
 export const appliedText = (
   kind: LimitKindSpec,
   view: LimitsView,
@@ -362,13 +408,14 @@ export const appliedText = (
     return `${String(edits.length)} ${kind.noun} changed.`;
   }
   const config = withEdits(view.stored, edits);
+  const isFleetOnly = edits.every(({ system }) => system === null);
   const said = edits.map(({ field, system, value }) => {
     const now = limitText(field, valueIn(config, system, field));
-    const name = limitName(system, field).replace(/^the fleet/u, 'fleet');
+    const name = limitName(system, field).replace(/^the fleet /u, isFleetOnly ? '' : 'fleet ');
     if (value !== null) {
-      return `${name} is ${now}`;
+      return `${name} is now ${now}`;
     }
-    return system === null ? `${name} is the built-in ${now}` : `${name} inherits ${now}`;
+    return system === null ? `${name} is now the built-in ${now}` : `${name} now inherits ${now}`;
   });
   return `${capitalized(listNames(said))}.`;
 };

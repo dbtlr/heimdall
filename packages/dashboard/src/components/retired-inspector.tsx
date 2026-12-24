@@ -1,7 +1,7 @@
 import { SystemPurgeStartedSchema } from '@heimdall/schema';
 import type { PurgeScope, SystemPurgePreview, SystemPurgeStarted } from '@heimdall/schema';
 import { useRouter } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import type { Selection } from '../lib/collectors.ts';
@@ -21,7 +21,6 @@ import {
 import { isLoadRunning } from '../lib/refresh.ts';
 import { offsetText, sizeText } from '../lib/size.ts';
 import { formatSpanShort } from '../lib/time.ts';
-import { useHubChange } from '../lib/use-hub-change.ts';
 import { usePurgePreview } from '../lib/use-purge-preview.ts';
 import { cn } from '../lib/utils.ts';
 import type { ChangedBy, CollectorsRead } from '../server/collectors-types.ts';
@@ -32,13 +31,13 @@ import { useOperator } from './operator.tsx';
 import { PairingCodeSection, withdrawAnchor } from './pairing-codes.tsx';
 import type { PairingCodes } from './pairing-codes.tsx';
 import { Confirmation, useConfirmation } from './patterns/confirmation.tsx';
-import { AskBar, Inspector, InspectorPart, RestBar } from './patterns/list-inspector.tsx';
+import { Inspector, InspectorPart, RestBar } from './patterns/list-inspector.tsx';
+import { notify } from './patterns/notice.tsx';
 import { outcomeOf } from './patterns/outcome-line.tsx';
 import type { Outcome } from './patterns/outcome-line.tsx';
+import { BUTTON_LOOKS } from './ui/button-look.ts';
 import { Checkbox } from './ui/checkbox.tsx';
 import { Field, FieldDescription, FieldLabel } from './ui/field.tsx';
-import { UnpairedLine } from './unpair-system.tsx';
-import type { useUnpairing } from './unpair-system.tsx';
 
 const PURGE_SYSTEM = 'purge_system';
 
@@ -79,16 +78,17 @@ const notPurged = (detail: ReactNode): Outcome => ({
   text: <span className="font-semibold">Not purged.</span>,
 });
 
-const ALWAYS_STAYS = ['Hub capacity history', 'The record of this change'];
-
 // What a System holds that never sent more than its name and state.
 const LITTLE = 'What its Collector last reported';
 
-const goesOf = (
-  { monitoring, transcripts }: SystemPurgePreview,
-  { isLater, now, withTranscripts }: { isLater: boolean; now: number; withTranscripts: boolean },
-): ReactNode[] => [
-  ...(monitoring === null || isLater
+type Row = { isDeleted: boolean; what: ReactNode };
+
+const fate =
+  (isDeleted: boolean) =>
+  (what: ReactNode): Row => ({ isDeleted, what });
+
+const monitoringOf = (monitoring: SystemPurgePreview['monitoring'], now: number): ReactNode[] =>
+  monitoring === null
     ? []
     : [
         ...(vitalsRows(monitoring) === 0
@@ -109,26 +109,50 @@ const goesOf = (
               </>,
             ]),
         ...historyTexts(monitoring),
-      ]),
-  ...(transcripts === null || !withTranscripts
-    ? []
-    : [
-        filesText(transcripts),
-        ...(transcripts.sessions === 0
-          ? []
-          : [`${sessionsText(transcripts)}${isLater ? ', on Agents and in project totals' : ''}`]),
-      ]),
-];
+      ];
 
-const staysOf = (
-  { transcripts }: SystemPurgePreview,
-  withTranscripts: boolean,
-): readonly string[] => [
-  ...(transcripts === null || withTranscripts
+const transcriptsOf = (transcripts: SystemPurgePreview['transcripts']): string[] =>
+  transcripts === null
     ? []
-    : [filesText(transcripts), ...(transcripts.sessions === 0 ? [] : [sessionsText(transcripts)])]),
-  ...ALWAYS_STAYS,
-];
+    : [filesText(transcripts), ...(transcripts.sessions === 0 ? [] : [sessionsText(transcripts)])];
+
+// Everything the purge concerns and what becomes of it. The choice changes what becomes
+// of the transcripts, never the rows. Later, the transcripts are all there is.
+const rowsOf = (
+  { monitoring, transcripts }: SystemPurgePreview,
+  { isLater, now, withTranscripts }: { isLater: boolean; now: number; withTranscripts: boolean },
+): Row[] => {
+  const kept = transcriptsOf(transcripts);
+  const goes = isLater ? kept : monitoringOf(monitoring, now);
+  return [
+    ...(goes.length === 0 ? [LITTLE] : goes).map(fate(true)),
+    ...(isLater ? [] : kept.map(fate(withTranscripts))),
+    ...['Hub capacity history', 'The record of this change'].map(fate(false)),
+  ];
+};
+
+// The one list of the question. The last word of a row keeps its width, so nothing
+// moves when it changes.
+function Fates({ rows }: { rows: readonly Row[] }) {
+  return (
+    <ul className="divide-y">
+      {rows.map(({ isDeleted, what }, index) => (
+        // oxlint-disable-next-line react/no-array-index-key -- the rows never change places.
+        <li className="flex justify-between gap-3.5 py-2" key={index}>
+          <span className="min-w-0 wrap-anywhere">{what}</span>
+          <span
+            className={cn(
+              'w-14 flex-none text-right',
+              isDeleted ? 'font-semibold' : 'text-muted-foreground',
+            )}
+          >
+            {isDeleted ? 'Deleted' : 'Kept'}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 // The separate choice to delete the transcripts too. The whole box is the target.
 function TranscriptsChoice({
@@ -142,26 +166,20 @@ function TranscriptsChoice({
 }) {
   const { sessions } = transcripts;
   return (
-    <Field
-      className={cn(
-        'relative min-h-11 flex-row gap-2.5 rounded-lg border p-3',
-        isChosen && 'bg-secondary',
-      )}
-    >
+    <Field className="relative min-h-11 flex-row gap-2.5 rounded-lg border p-3">
       <Checkbox
         checked={isChosen}
         className="relative z-10"
         onCheckedChange={(next) => onChange(next === true)}
       />
       <span className="min-w-0">
-        <FieldLabel className="block pb-0 font-semibold text-foreground after:absolute after:inset-0">
+        <FieldLabel className="block pb-0 text-sm font-semibold text-foreground after:absolute after:inset-0">
           Delete its transcripts too
         </FieldLabel>
         <FieldDescription className="pt-0.5 text-[13px]">
-          Deletes {filesText(transcripts)}
-          {sessions > 0 &&
-            `, and takes their ${countOf(sessions, 'Session')} and cost out of Agents and project totals`}
-          .
+          {sessions === 0
+            ? 'No Session on Agents comes from them.'
+            : `Takes ${countOf(sessions, 'Session')} and ${sessions === 1 ? 'its' : 'their'} cost out of Agents and project totals.`}
         </FieldDescription>
       </span>
     </Field>
@@ -186,14 +204,14 @@ const refusalText = (
               <DateTime at={Date.parse(issued.at)} format="clock" />.
             </>
           )}{' '}
+          Withdraw it first, then purge.
           <button
-            className="text-link underline underline-offset-2"
+            className={cn(BUTTON_LOOKS.text, '-ml-2 flex underline')}
             onClick={onWithdraw}
             type="button"
           >
             Withdraw it
-          </button>{' '}
-          first, then purge.
+          </button>
         </>
       );
     }
@@ -215,8 +233,22 @@ const refusalText = (
   }
 };
 
+// The words of the red button, over the hidden ones of the other choice, so it keeps the
+// size of the longer.
+function PurgeWords({ name, withTranscripts }: { name: string; withTranscripts: boolean }) {
+  const words = [`Purge ${name}`, 'Purge with transcripts'];
+  return (
+    <span
+      className="grid after:invisible after:[grid-area:1/1] after:content-[attr(data-other)]"
+      data-other={words[withTranscripts ? 0 : 1]}
+    >
+      <span className="[grid-area:1/1]">{words[withTranscripts ? 1 : 0]}</span>
+    </span>
+  );
+}
+
 // A System that sends nothing any more: what the Hub still holds of it, and for a browser
-// that can purge it, what a purge would delete, and the question before it. A purge
+// that can purge it, the question that says what a purge would delete. A purge
 // outlasts its request, so what the page says of it comes from the Hub's record, on every
 // browser and after a reload.
 export function RetiredInspector({
@@ -225,7 +257,6 @@ export function RetiredInspector({
   heading,
   read,
   shown: { code, name, purged, row },
-  unpairing,
 }: {
   // What else the page shows of its Collector.
   children?: ReactNode;
@@ -233,18 +264,15 @@ export function RetiredInspector({
   heading: RefObject<HTMLHeadingElement | null>;
   read: CollectorsRead;
   shown: Selection;
-  unpairing: ReturnType<typeof useUnpairing>;
 }) {
   const { now } = read;
   const router = useRouter();
-  const { access } = useOperator();
-  const change = useHubChange();
+  const { access, send } = useOperator();
   const asked = useConfirmation();
-  const [foot, setFoot] = useState<HTMLDivElement | null>(null);
   const [isChecking, setChecking] = useState(false);
   const [withTranscripts, setWithTranscripts] = useState(false);
-  // What came of the last attempt, unless it started a purge.
-  const [said, setSaid] = useState<'nothing' | 'stale' | 'unreadable' | Outcome>();
+  // Why the last attempt started no purge.
+  const [said, setSaid] = useState<'stale' | Outcome>();
   // The purge that this page asked for or saw begin, whose end it tells.
   const [followed, setFollowed] = useState<string>();
   const [startedId, setStartedId] = useState<string>();
@@ -262,7 +290,6 @@ export function RetiredInspector({
   const isNew = isOpen && purge !== undefined && purge.id !== asksAfter;
   if (purge !== undefined && followed !== purge.id && (purge.outcome === 'running' || isNew)) {
     setFollowed(purge.id);
-    setSaid(undefined);
   }
   useEffect(() => {
     if (isNew) {
@@ -274,7 +301,27 @@ export function RetiredInspector({
   const isLater = row === undefined;
   const isGone = isLater && purged === undefined;
   const isApproved = controlState(access, PURGE_SYSTEM) !== 'hidden';
-  const isAsking = isOpen && !isNew && isApproved && preview !== undefined && !isRunning && !isGone;
+  const tell = (outcome: Outcome) => notify(outcome, { about: name });
+
+  const endedId = purge?.outcome === 'applied' && purge.id === followed ? purge.id : undefined;
+  // A small purge can end, and be told, before the Hub's answer that it started.
+  const toldEnd = useRef<string>(undefined);
+  const tellEnd = useEffectEvent(() => {
+    toldEnd.current = endedId;
+    const sessions = purged?.sessions ?? 0;
+    let left = '';
+    if (isGone) {
+      left = ' The Hub holds nothing more of it.';
+    } else if (sessions > 0) {
+      left = ` Its ${countOf(sessions, 'Session')} ${sessions === 1 ? 'stays' : 'stay'} on Agents.`;
+    }
+    tell({ kind: 'done', text: `${name} is purged.${left}` });
+  });
+  useEffect(() => {
+    if (endedId !== undefined) {
+      tellEnd();
+    }
+  }, [endedId]);
 
   useEffect(
     () =>
@@ -298,7 +345,10 @@ export function RetiredInspector({
     const fresh = await again();
     setChecking(false);
     if (fresh === undefined) {
-      setSaid('unreadable');
+      tell({
+        kind: 'failed',
+        text: `The Hub could not say what a purge of ${name} would delete. Try again in a moment.`,
+      });
     } else {
       setAsksAfter(purge?.id);
       asked.open();
@@ -313,7 +363,7 @@ export function RetiredInspector({
   ];
   const confirm = async (): Promise<Sent<SystemPurgeStarted>> => {
     setSaid(undefined);
-    const sent = await change({
+    const sent = await send({
       answers: SystemPurgeStartedSchema,
       body: { review: preview?.review, scope, system: name },
       method: 'POST',
@@ -323,7 +373,11 @@ export function RetiredInspector({
       const { change: record } = sent.answer;
       setStartedId(record?.id);
       setFollowed(record?.id);
-      setSaid(record === null ? 'nothing' : undefined);
+      if (record === null) {
+        tell({ kind: 'done', text: `The Hub held nothing more of ${name} to delete.` });
+      } else if (toldEnd.current !== record.id) {
+        tell({ kind: 'done', text: `Purging ${name}. This goes on if you leave.` });
+      }
       return sent;
     }
     setSaid(sent.kind === 'refused' && sent.code === 'review_required' ? 'stale' : outcomeOf(sent));
@@ -334,15 +388,18 @@ export function RetiredInspector({
     return sent;
   };
 
-  const withdraw = () => {
-    asked.close(heading);
-    setSaid(undefined);
-    requestAnimationFrame(() => document.getElementById(withdrawAnchor(name))?.focus());
-  };
   const whyNot =
-    preview === undefined || !isAsking
-      ? undefined
-      : refusalText(preview, { now, onWithdraw: withdraw });
+    preview &&
+    refusalText(preview, {
+      now,
+      onWithdraw: () => {
+        close({
+          get current() {
+            return document.getElementById(withdrawAnchor(name));
+          },
+        });
+      },
+    });
   let outcome: Outcome | undefined;
   if (whyNot !== undefined) {
     outcome = notPurged(whyNot);
@@ -350,87 +407,22 @@ export function RetiredInspector({
     outcome = notPurged(
       `${name} holds something that was not there when you reviewed it. What stands above is new. Check it, then purge.`,
     );
-  } else if (said === 'unreadable') {
-    outcome = {
-      kind: 'failed',
-      text: 'The Hub could not say what a purge would delete. Try again in a moment.',
-    };
-  } else if (said === 'nothing') {
-    outcome = { kind: 'done', text: `The Hub held nothing more of ${name} to delete.` };
   } else {
     outcome = said?.kind === 'failed' ? notPurged(said.text) : said;
   }
 
-  const ended = (): Outcome | undefined => {
-    if (purge === undefined || purge.outcome === 'running') {
-      return undefined;
-    }
-    if (purge.outcome === 'failed') {
-      return notPurged(purge.reason ?? 'The purge failed, so nothing was deleted.');
-    }
-    if (isGone) {
-      return {
-        detail: 'The Hub holds no monitoring history or transcripts of it.',
-        kind: 'done',
-        text: <b className="font-semibold">{name} is purged.</b>,
-      };
-    }
-    if (purge.id !== followed || purged === undefined) {
-      return undefined;
-    }
-    const { sessions } = purged;
-    return {
-      ...(sessions > 0 && {
-        detail: `Its ${countOf(sessions, 'Session')} ${sessions === 1 ? 'stays' : 'stay'} on Agents.`,
-      }),
-      kind: 'done',
-      text: <b className="font-semibold">{name} is purged.</b>,
-    };
-  };
-
   const label = isLater ? 'Delete its transcripts…' : `Purge ${name}…`;
   const back = <BackToCollectors name={name} />;
-  let bar: ReactNode;
+  let standing: Outcome | undefined;
   if (isRunning) {
-    bar = (
-      <RestBar
-        operation={PURGE_SYSTEM}
-        outcome={{
-          detail:
-            'This can take a few minutes, and goes on if you leave. Nothing is deleted unless all of it is.',
-          kind: 'working',
-          text: `Purging ${name}…`,
-        }}
-      />
-    );
-  } else if (isAsking) {
-    bar = <AskBar ref={setFoot} />;
-  } else {
-    bar = (
-      <RestBar
-        back={back}
-        isNews={said !== undefined || (purge !== undefined && purge.id === followed)}
-        isWide
-        operation={PURGE_SYSTEM}
-        outcome={
-          isChecking
-            ? { kind: 'working', text: 'Working out what this would delete…' }
-            : (outcome ?? ended())
-        }
-        trigger={
-          isGone
-            ? undefined
-            : {
-                label,
-                onOpen: () => {
-                  void ask();
-                },
-                // So a question that closes gives it focus once it is back.
-                ref: asked.trigger.ref,
-              }
-        }
-      />
-    );
+    standing = {
+      detail:
+        'This can take a few minutes, and goes on if you leave. Nothing is deleted unless all of it is.',
+      kind: 'working',
+      text: `Purging ${name}…`,
+    };
+  } else if (purge?.outcome === 'failed') {
+    standing = notPurged(purge.reason ?? 'The purge failed, so nothing was deleted.');
   }
 
   const facts = isLater ? (
@@ -453,24 +445,39 @@ export function RetiredInspector({
     </>
   );
 
-  const goes =
-    preview === undefined
-      ? []
-      : goesOf(preview, { isLater, now, withTranscripts: isLater || withTranscripts });
   return (
     <Inspector
       back={back}
-      bar={bar}
+      bar={
+        <RestBar
+          back={isRunning ? undefined : back}
+          isNews={purge !== undefined && purge.id === followed}
+          isWide
+          operation={PURGE_SYSTEM}
+          outcome={standing}
+          trigger={
+            isRunning || isGone
+              ? undefined
+              : {
+                  isHeld: isChecking,
+                  label,
+                  onOpen: () => {
+                    void ask();
+                  },
+                  ref: asked.trigger.ref,
+                }
+          }
+        />
+      }
       heading={heading}
       isPlain
       link={row !== undefined && <OpenSystem name={name} />}
       title={name}
     >
       <InspectorPart>
-        <UnpairedLine last={unpairing.last} read={read} />
         <dl className="grid grid-cols-2 gap-x-5 gap-y-3">
           {facts}
-          {row !== undefined && !isAsking && (
+          {row !== undefined && (
             <>
               <Fact label="Collector" mono={row.version !== undefined}>
                 {row.version ?? 'Version unknown'}
@@ -488,55 +495,14 @@ export function RetiredInspector({
               )}
             </>
           )}
-          {code !== undefined && !isAsking && (
+          {code !== undefined && (
             <Fact label="Pairing code">
               Waiting, expires in {formatSpanShort(Math.max(0, code.expiresAt - now))}
             </Fact>
           )}
         </dl>
       </InspectorPart>
-      {isAsking && preview !== undefined && (
-        <InspectorPart>
-          <Confirmation
-            asked={asked}
-            changes={goes.length === 0 ? [LITTLE] : goes}
-            changesTitle="What is deleted"
-            confirm={
-              isLater
-                ? `Delete ${name}’s transcripts`
-                : `Purge ${name}${withTranscripts ? ' and transcripts' : ''}`
-            }
-            foot={foot}
-            lead={
-              <>
-                <p className="-mt-2 font-semibold">This cannot be undone.</p>
-                {!isLater && preview.transcripts !== null && (
-                  <TranscriptsChoice
-                    isChosen={withTranscripts}
-                    onChange={setWithTranscripts}
-                    transcripts={preview.transcripts}
-                  />
-                )}
-              </>
-            }
-            onConfirm={confirm}
-            outcome={outcome}
-            returnTo={heading}
-            settlesMs={DOUBLE_PRESS_MS}
-            stays={staysOf(preview, isLater || withTranscripts)}
-            title={
-              isLater
-                ? `Delete ${name}’s transcripts?`
-                : `Purge ${name}${withTranscripts ? ' and its transcripts' : ''}?`
-            }
-          >
-            {!isLater && !withTranscripts && preview.transcripts !== null
-              ? `If you pair a System named ${name} again, these Sessions belong to it.`
-              : undefined}
-          </Confirmation>
-        </InspectorPart>
-      )}
-      {!isAsking && !isRunning && (
+      {!isRunning && (
         // The edge that this inspector gives its own parts, for the parts it shares.
         <div
           className={cn(
@@ -554,6 +520,35 @@ export function RetiredInspector({
           />
           {children}
         </div>
+      )}
+      {preview !== undefined && (
+        <Confirmation
+          asked={asked}
+          confirm={
+            isLater ? (
+              `Delete ${name}’s transcripts`
+            ) : (
+              <PurgeWords name={name} withTranscripts={withTranscripts} />
+            )
+          }
+          lead={<p>This cannot be undone.</p>}
+          onConfirm={confirm}
+          outcome={outcome}
+          returnTo={heading}
+          settlesMs={DOUBLE_PRESS_MS}
+          title={isLater ? `Delete ${name}’s transcripts?` : `Purge ${name}?`}
+        >
+          <div className="space-y-3">
+            {!isLater && preview.transcripts !== null && (
+              <TranscriptsChoice
+                isChosen={withTranscripts}
+                onChange={setWithTranscripts}
+                transcripts={preview.transcripts}
+              />
+            )}
+            <Fates rows={rowsOf(preview, { isLater, now, withTranscripts })} />
+          </div>
+        </Confirmation>
       )}
     </Inspector>
   );

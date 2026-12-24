@@ -1,21 +1,33 @@
 import { Link, useLocation, useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
-import type { RefObject } from 'react';
 
 import { ACCESS_SECTIONS, changeWords, cursorText, unsavedDraft } from '../lib/access.ts';
 import type { AccessSection, GrantDraft } from '../lib/access.ts';
-import { HUB_UNREACHABLE } from '../lib/operator.ts';
+import { controlState, HUB_UNREACHABLE } from '../lib/operator.ts';
 import { useIsHere } from '../lib/use-is-here.ts';
 import { cn } from '../lib/utils.ts';
 import { isDesktopWide } from '../lib/viewport.ts';
-import type { AccessChange, AccessClient, AccessRead } from '../server/access-types.ts';
-import { AccessCard } from './access-card.tsx';
-import { ClientPage, ClientsCard } from './access-clients.tsx';
-import type { ClientsState, ClientToken } from './access-clients.tsx';
-import { DevicePage, DevicesCard } from './access-devices.tsx';
+import type {
+  AccessChange,
+  AccessClient,
+  AccessDevice,
+  AccessRead,
+} from '../server/access-types.ts';
+import { AccessCard, firstShown, useRowTask } from './access-card.tsx';
+import {
+  AddClient,
+  ClientPage,
+  ClientsCard,
+  EditGrants,
+  ReplaceToken,
+  RevokeClient,
+  TokenDialog,
+} from './access-clients.tsx';
+import type { ClientCommands, ClientToken, Granting } from './access-clients.tsx';
+import { DevicePage, DevicesCard, RenameDevice, RevokeDevice } from './access-devices.tsx';
+import type { DeviceCommands, Revoking } from './access-devices.tsx';
 import { DateTime } from './date-time.tsx';
 import { useOperator } from './operator.tsx';
-import type { Outcome } from './patterns/outcome-line.tsx';
 
 // What the address opens. From 1024 px every view is the whole page, with the
 // client it names selected. Below, a device or a client opens alone, with a way
@@ -153,11 +165,9 @@ function ChangesCard({
 
 const isEmpty = (draft: GrantDraft) => Object.keys(draft).length === 0;
 
-// The tokens shown once and the grants not saved, by client, while the page is
-// open.
-const useClients = (clients: readonly AccessClient[]) => {
-  const [tokens, setTokens] = useState<ClientsState['tokens']>({});
-  const [drafts, setDrafts] = useState<ClientsState['drafts']>({});
+// The grants changed but not saved, by client, while the page is open.
+const useGrantDrafts = (clients: readonly AccessClient[]) => {
+  const [drafts, setDrafts] = useState<Readonly<Record<string, GrantDraft>>>({});
   const setDraft = (id: string, draft: GrantDraft) => {
     setDrafts(({ [id]: _dropped, ...rest }) => (isEmpty(draft) ? rest : { ...rest, [id]: draft }));
   };
@@ -169,14 +179,7 @@ const useClients = (clients: readonly AccessClient[]) => {
       setDraft(id, left);
     }
   }
-  return {
-    drafts,
-    dropToken: (id: string) => setTokens(({ [id]: _dropped, ...rest }) => rest),
-    setDraft,
-    showToken: (token: ClientToken) =>
-      setTokens((before) => ({ ...before, [token.client.id]: token })),
-    tokens,
-  };
+  return { drafts, setDraft };
 };
 
 // The client that opens beside the list when the address names none: the first
@@ -212,13 +215,21 @@ export function AccessContent({
   const { access } = useOperator();
   const devices = useRef<HTMLHeadingElement>(null);
   const clients = useRef<HTMLHeadingElement>(null);
-  const [said, setSaid] = useState<Outcome>();
-  const [clientSaid, setClientSaid] = useState<Outcome>();
+  // The title of a device's or a client's own page on a phone.
+  const title = useRef<HTMLHeadingElement>(null);
   const isOverview = view.kind === 'overview';
   const listed = read?.clients ?? NO_CLIENTS;
   const first = useFirstClient(listed);
   const selected = view.kind === 'client' ? view.id : first;
-  const { dropToken, showToken, ...kept } = useClients(listed);
+  const { drafts, setDraft } = useGrantDrafts(listed);
+  const [token, setToken] = useState<ClientToken>();
+  const tokenOpener = useRef<HTMLButtonElement>(null);
+  const renaming = useRowTask<AccessDevice>();
+  const revokingDevice = useRowTask<Revoking>();
+  const adding = useRowTask<null>();
+  const granting = useRowTask<Granting>();
+  const replacing = useRowTask<AccessClient>();
+  const revokingClient = useRowTask<AccessClient>();
   const isHere = useIsHere();
   const isClientOpened = useRef(view.kind === 'client');
   useEffect(() => {
@@ -226,9 +237,9 @@ export function AccessContent({
       document.getElementById('clients')?.scrollIntoView({ block: 'start' });
     }
   }, []);
-  // Back to the lists, where `heading`'s section says what came of the change.
-  // A person who has left Access meanwhile stays where they went.
-  const returnTo = async (heading: RefObject<HTMLElement | null>, say: () => void) => {
+  // Back to the lists from the page of what was just revoked. A person who has left
+  // Access meanwhile stays where they went.
+  const toLists = async () => {
     if (isHere()) {
       await navigate({
         replace: true,
@@ -236,27 +247,7 @@ export function AccessContent({
         search: (previous) => previous,
         to: '/access',
       });
-      say();
-      heading.current?.focus();
     }
-  };
-  const clientsState: ClientsState = {
-    ...kept,
-    onRevoked: ({ id }, outcome) => {
-      if (outcome.kind === 'done') {
-        dropToken(id);
-      }
-      void returnTo(clients, () => setClientSaid(outcome));
-    },
-    onToken: showToken,
-    onTokenLost: dropToken,
-    readGrants: async (id) => {
-      try {
-        return (await reread())?.clients.find((client) => client.id === id)?.grants;
-      } catch {
-        return undefined;
-      }
-    },
   };
   if (read === undefined) {
     return (
@@ -271,6 +262,31 @@ export function AccessContent({
       </>
     );
   }
+  // The draft a closed editor left. While one is open, the page goes on saying what it
+  // said before.
+  const unsaved = (id: string) => {
+    if (controlState(access, 'set_client_grants') === 'hidden') {
+      return 0;
+    }
+    return granting.asked.isOpen && granting.subject?.client.id === id
+      ? granting.subject.unsaved
+      : Object.keys(drafts[id] ?? {}).length;
+  };
+  const showToken = (next: ClientToken, { asked }: { asked: typeof adding.asked }) => {
+    tokenOpener.current = asked.trigger.ref.current;
+    setToken(next);
+  };
+  const deviceCommands: DeviceCommands = { rename: renaming.open, revoke: revokingDevice.open };
+  const clientCommands: ClientCommands = {
+    changeGrants: (client, button) =>
+      granting.open({ client, unsaved: unsaved(client.id) }, button),
+    replaceToken: replacing.open,
+    revoke: revokingClient.open,
+  };
+  const deviceHeading = firstShown(devices, title);
+  const clientHeading = firstShown(clients, title);
+  const granted = granting.subject;
+  const editing = listed.find(({ id }) => id === granted?.client.id) ?? granted?.client;
   return (
     <>
       {isOverview ? (
@@ -284,19 +300,19 @@ export function AccessContent({
       )}
       {view.kind === 'device' && (
         <div className="lg:hidden">
-          <DevicePage
-            heading={devices}
-            id={view.id}
-            onRevoked={(outcome) => {
-              void returnTo(devices, () => setSaid(outcome));
-            }}
-            read={read}
-          />
+          <DevicePage commands={deviceCommands} heading={title} id={view.id} read={read} />
         </div>
       )}
       {view.kind === 'client' && (
         <div className="lg:hidden">
-          <ClientPage id={view.id} read={read} state={clientsState} />
+          <ClientPage
+            added={token?.client}
+            commands={clientCommands}
+            heading={title}
+            id={view.id}
+            read={read}
+            unsaved={unsaved}
+          />
         </div>
       )}
       <div className={cn(!isOverview && 'max-lg:hidden')}>
@@ -312,31 +328,20 @@ export function AccessContent({
         <SectionNavigation opened={view.kind === 'client' ? 'clients' : 'devices'} />
         <div className="min-w-0 space-y-5">
           <DevicesCard
+            commands={deviceCommands}
             heading={devices}
-            outcome={said}
             read={read}
-            say={setSaid}
             {...(!isOverview && { className: 'max-lg:hidden' })}
           />
           <ClientsCard
+            added={token?.client.id}
+            commands={clientCommands}
             heading={clients}
             isWanted={view.kind === 'client'}
-            onAdded={(token) => {
-              showToken(token);
-              if (isHere()) {
-                void navigate({
-                  params: { clientId: token.client.id },
-                  resetScroll: isDesktopWide() !== true,
-                  search: (previous) => previous,
-                  to: '/access/clients/$clientId',
-                });
-              }
-            }}
-            outcome={clientSaid}
+            onAdd={(button) => adding.open(null, button)}
             read={read}
-            say={setClientSaid}
             selected={selected}
-            state={clientsState}
+            unsaved={unsaved}
             {...(!isOverview && { className: 'max-lg:hidden' })}
           />
           <ChangesCard
@@ -346,6 +351,52 @@ export function AccessContent({
           />
         </div>
       </div>
+      <RenameDevice heading={deviceHeading} key={`rename-${renaming.opening}`} task={renaming} />
+      <RevokeDevice heading={deviceHeading} onGone={toLists} task={revokingDevice} />
+      <AddClient
+        key={`add-${adding.opening}`}
+        onAdded={(added) => {
+          showToken(added, adding);
+          if (isHere()) {
+            void navigate({
+              params: { clientId: added.client.id },
+              resetScroll: isDesktopWide() !== true,
+              search: (previous) => previous,
+              to: '/access/clients/$clientId',
+            });
+          }
+        }}
+        returnTo={clientHeading}
+        task={adding}
+      />
+      {editing !== undefined && (
+        <EditGrants
+          client={editing}
+          draft={drafts[editing.id]}
+          heading={clientHeading}
+          key={`grants-${granting.opening}`}
+          onDraft={(draft) => setDraft(editing.id, draft)}
+          readGrants={async () => {
+            try {
+              return (await reread())?.clients.find(({ id }) => id === editing.id)?.grants;
+            } catch {
+              return undefined;
+            }
+          }}
+          task={granting}
+        />
+      )}
+      <ReplaceToken
+        heading={clientHeading}
+        onToken={(next) => showToken(next, replacing)}
+        task={replacing}
+      />
+      <RevokeClient heading={clientHeading} onGone={toLists} task={revokingClient} />
+      <TokenDialog
+        onClose={() => setToken(undefined)}
+        returnTo={[firstShown(tokenOpener, clients, title)]}
+        token={token}
+      />
     </>
   );
 }

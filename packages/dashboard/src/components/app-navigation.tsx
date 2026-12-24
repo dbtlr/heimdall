@@ -61,7 +61,7 @@ export function AppNavigation() {
     <nav
       aria-label="Main navigation"
       data-bottom-bar
-      className="tab-bar-ink fixed inset-x-0 bottom-0 z-40 flex border-t bg-background px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] dark:bg-bar/92 dark:shadow-[var(--bar-shadow)] dark:backdrop-blur-lg in-data-keyboard:hidden lg:hidden"
+      className="tab-bar-ink fixed inset-x-0 bottom-0 z-40 flex border-t bg-background px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] dark:bg-bar/92 dark:shadow-[var(--bar-shadow)] dark:backdrop-blur-lg lg:hidden"
     >
       {PHONE_TABS.map(({ key, label }) => {
         const Icon = TAB_ICONS[key];

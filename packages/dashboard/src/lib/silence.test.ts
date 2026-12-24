@@ -5,11 +5,10 @@ import { parseDuration } from '@heimdall/schema';
 import type { Silence } from '../server/silences-types.ts';
 import {
   dayAndClock,
-  durationWords,
-  noteOutcome,
   overtakenLine,
   SILENCE_PRESETS,
   setLine,
+  unconfirmedOutcome,
 } from './silence.ts';
 
 const HOUR = 3_600_000;
@@ -37,15 +36,10 @@ test('an end names its day, and its year once that is not this one', () => {
   ]);
 });
 
-test('each preset is a duration the CLI takes, and reads in words', () => {
-  expect(SILENCE_PRESETS.map(({ value }) => durationWords(parseDuration(value) ?? 0))).toEqual([
-    '30 minutes',
-    '2 hours',
-    '8 hours',
-    '1 day',
-    '7 days',
+test('each preset is a duration the CLI takes', () => {
+  expect(SILENCE_PRESETS.map(({ value }) => (parseDuration(value) ?? 0) / HOUR)).toEqual([
+    0.5, 2, 8, 24, 168,
   ]);
-  expect(durationWords(parseDuration('1d1h30m') ?? 0)).toBe('1 day 1 hour 30 minutes');
 });
 
 test('a silence says who set it, in plain words for the command line and for nobody known', () => {
@@ -86,13 +80,12 @@ test('an overtaken task says whether the silence ended, went, or was replaced, a
 });
 
 test('a silence nobody confirmed says what the page shows now', () => {
-  const note = { kind: 'unconfirmed', until: NOW + HOUR } as const;
   const shown = { now: NOW, paired: true, system: 'server-1', timeZone: ZONE };
-  expect(noteOutcome(note, { ...shown, current: undefined })).toMatchObject({
+  expect(unconfirmedOutcome({ ...shown, current: undefined })).toMatchObject({
     detail: expect.stringContaining('This page shows no silence.'),
     kind: 'unknown',
   });
-  expect(noteOutcome(note, { ...shown, current: silence() })).toMatchObject({
+  expect(unconfirmedOutcome({ ...shown, current: silence() })).toMatchObject({
     detail: 'This page shows alerts silenced until 16:28.',
   });
 });

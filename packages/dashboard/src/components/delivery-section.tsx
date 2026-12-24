@@ -1,22 +1,20 @@
 import type { HubSettingsRead } from '@heimdall/schema';
 import { Link } from '@tanstack/react-router';
+import { useRef } from 'react';
 import type { ReactNode } from 'react';
 
-import { CHANNEL, isTestBesideOutcome, useDeliveryDraft } from '../lib/delivery-draft.ts';
+import { CHANNEL, useChannelDraft } from '../lib/delivery-draft.ts';
 import type { DeliveryRead } from '../lib/delivery-draft.ts';
 import { originOf, originsOf } from '../lib/delivery-words.ts';
 import { deliveryNotices } from '../lib/hub-settings.ts';
-import { controlState } from '../lib/operator.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
-import { cn } from '../lib/utils.ts';
 import { DateTime } from './date-time.tsx';
 import { DeliveryInspector } from './delivery-inspector.tsx';
-import { CHANGE_DELIVERY, Literal, Reading, SecretText } from './delivery-parts.tsx';
+import { Literal, Reading, SecretText } from './delivery-parts.tsx';
 import { DeliveryTest } from './delivery-test.tsx';
-import { useOperator } from './operator.tsx';
 import { InspectorRow, ListInspector } from './patterns/list-inspector.tsx';
 import { OutcomeLine } from './patterns/outcome-line.tsx';
-import { notApplied, SourceLabel } from './patterns/source-label.tsx';
+import { SourceLabel } from './patterns/source-label.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
 
 const ANCHOR = 'delivery-channel';
@@ -128,16 +126,10 @@ export function DeliverySection({
   read: HubSettingsRead;
 }) {
   const now = Date.parse(at);
+  const card = useRef<HTMLElement>(null);
   const isOpen = item === CHANNEL;
   const wide = useDesktopWide();
-  const { access } = useOperator();
-  const { drafted, isSetup, outdated, task } = useDeliveryDraft(read);
-  const isDrafting =
-    drafted.length + outdated.length > 0 && controlState(access, CHANGE_DELIVERY) !== 'hidden';
-  let draft: string | undefined;
-  if (isDrafting) {
-    draft = isSetup ? 'Not applied' : notApplied(drafted.length + outdated.length);
-  }
+  const draft = useChannelDraft(read);
   const lastPush = ms(read.lastPushAt);
   return (
     <ListInspector
@@ -148,13 +140,20 @@ export function DeliverySection({
             '‹ Back to Delivery',
             'inline-flex min-h-11 items-center text-sm text-link',
           )}
+          // Going back to the list leaves the channel.
+          key={String(isOpen)}
           now={now}
           read={read}
         />
       }
       isOpen={isOpen}
       list={
-        <section aria-label="Delivery" className="overflow-hidden rounded-xl border card-surface">
+        <section
+          aria-label="Delivery"
+          className="overflow-hidden rounded-xl border card-surface focus-visible:outline-2 focus-visible:outline-offset-2"
+          ref={card}
+          tabIndex={-1}
+        >
           <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2 lg:min-h-16">
             <h2 className="text-base font-semibold max-lg:hidden">Delivery</h2>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] max-lg:w-full max-lg:justify-between">
@@ -216,11 +215,7 @@ export function DeliverySection({
               </Reading>
             </div>
           )}
-          <DeliveryTest
-            className={cn(isTestBesideOutcome(read, task) && 'lg:hidden')}
-            delivery={read}
-            isDrafting={isDrafting}
-          />
+          <DeliveryTest card={card} delivery={read} isDrafting={draft !== undefined} />
         </section>
       }
     />

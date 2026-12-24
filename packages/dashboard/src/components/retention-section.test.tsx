@@ -1,17 +1,26 @@
 import { afterEach, expect, test } from 'bun:test';
 
 import type { HubSettingsRead, RetentionPreview, StoredRetention } from '@heimdall/schema';
-import { useLocation } from '@tanstack/react-router';
-import userEvent from '@testing-library/user-event';
-import { useSyncExternalStore } from 'react';
+import type { UserEvent } from '@testing-library/user-event';
 
 import { DESK, NOW, pageOf, PHONE } from '../lib/limit-testing.ts';
 import { DAY_MS, retentionTasks } from '../lib/retention-draft.ts';
 import type { RetentionRead } from '../lib/retention-draft.ts';
 import type { RetentionReach } from '../server/retention.ts';
 import { HubSettingsContent } from './hub-settings.tsx';
-import { approvedAs, control, fill, reader, record, refusal, showRouted } from './routed-dom.tsx';
+import { approvedAs, fill, reader, record, refusal } from './routed-dom.tsx';
 import type { Answer } from './routed-dom.tsx';
+import {
+  dialog,
+  dialogs,
+  inspector,
+  isHeld,
+  notices,
+  openSettings,
+  press,
+  shownControl,
+  words,
+} from './settings-dom.tsx';
 import { settle, useDocument } from './ui/test-dom.ts';
 
 useDocument();
@@ -116,73 +125,47 @@ const open = async (
     wait?: () => Promise<void> | undefined;
   } = {},
 ) => {
-  let read = first;
-  let reach = held;
-  const listeners = new Set<() => void>();
-  function Page() {
-    const shown = useSyncExternalStore(
-      (listener) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
-      },
-      () => read,
-    );
-    const { item } = useLocation().search as { item?: string };
-    const page = pageOf([]);
-    const whole: HubSettingsRead = { ...page.read, retention: shown };
-    return (
-      <HubSettingsContent item={item} page={{ ...page, reach, read: whole }} section="retention" />
-    );
-  }
-  const answer: Answer = async (asked) => {
-    if (asked.path === '/self') {
-      return self();
-    }
-    if (asked.path.startsWith('/retention-preview')) {
-      const body = preview(Number(asked.path.split('=')[1]));
-      await wait();
-      return body === undefined ? refusal(503, 'unavailable') : Response.json(body);
-    }
-    return change(asked);
-  };
-  const routed = await showRouted(<Page />, {
-    answer,
-    everywhere: true,
-    paths: ['/hub/settings/retention?item=raw'],
-  });
-  return {
-    ...routed,
-    // What was sent, without the previews.
-    changes: () => routed.asked.filter(({ method }) => method !== 'GET'),
-    read: async (next: RetentionRead, nextReach = reach) => {
-      read = next;
-      reach = nextReach;
-      for (const listener of listeners) {
-        listener();
-      }
-      await settle();
+  const page = pageOf([]);
+  const p = await openSettings(
+    ({ reach, read }, { item }) => {
+      const whole: HubSettingsRead = { ...page.read, retention: read };
+      return (
+        <HubSettingsContent
+          item={item}
+          page={{ ...page, reach, read: whole }}
+          section="retention"
+        />
+      );
     },
-    user: userEvent.setup({ document }),
+    { reach: held, read: first },
+    {
+      answer: async (asked) => {
+        if (!asked.path.startsWith('/retention-preview')) {
+          return change(asked);
+        }
+        const body = preview(Number(asked.path.split('=')[1]));
+        await wait();
+        return body === undefined ? refusal(503, 'unavailable') : Response.json(body);
+      },
+      path: '/hub/settings/retention?item=raw',
+      self,
+    },
+  );
+  return {
+    ...p,
+    // What was sent, without the previews.
+    changes: () => p.asked.filter(({ method }) => method !== 'GET'),
+    read: (read: RetentionRead, reach = held) => p.read({ reach, read }),
   };
 };
 
-const words = (from: Element | null | undefined = document.body) =>
-  (from?.textContent ?? '').replaceAll(/\s+/gu, ' ');
-const inspector = () => document.querySelector('h2[tabindex="-1"]')!.closest('section')!;
-const lists = () => inspector().querySelector('ul')?.parentElement?.parentElement?.className;
 const card = () => document.querySelector('section[aria-label="Retention and storage"]')!;
 const field = () => document.querySelector<HTMLInputElement>('[data-retention]')!;
-const isHeld = (name: string) => control(name).getAttribute('aria-disabled') === 'true';
-type User = ReturnType<typeof userEvent.setup>;
-const press = async (user: User, name: string) => {
-  await user.click(control(name));
-  await settle();
-};
 const rested = async () => {
   await Bun.sleep(300);
   await settle();
 };
-const draft = async (user: User, days: string) => {
+const draft = async (user: UserEvent, days: string) => {
   await press(user, 'Change');
   await fill(user, field(), days);
   await rested();
@@ -209,8 +192,8 @@ test('a browser that is not approved reads both windows, the fixed ones and the 
 test('a shorter window says what goes and what stays, asks, and sends what was reviewed once', async () => {
   const p = await open(retentionOf(), { change: () => stored(2) });
   await draft(p.user, '7');
-  expect(words(card())).toContain('1 change not applied');
-  const said = words(inspector());
+  const said = words(dialog());
+  expect(said).toContain('1 change not applied');
   expect(said).toContain('193,609 Vitals readings from 6 Systems');
   expect(said).toContain('45,415 Harness process readings');
   expect(said).toContain('Active: 14 days, built-in. From 2 to 90.');
@@ -218,7 +201,7 @@ test('a shorter window says what goes and what stays, asks, and sends what was r
 
   await press(p.user, 'Keep 7 days…');
   expect(p.changes()).toEqual([]);
-  expect(document.activeElement?.textContent).toContain('Delete raw Vitals before');
+  expect(dialogs()).toEqual(['Raw Vitals', expect.stringContaining('Delete raw Vitals before')]);
   // The second press of a double tap lands where the question's button appeared.
   await press(p.user, 'Delete and keep 7 days');
   expect(p.changes()).toEqual([]);
@@ -233,10 +216,14 @@ test('a shorter window says what goes and what stays, asks, and sends what was r
   ]);
 
   await p.read(retentionOf(7, { activeVersion: 2, stored: [windowOf(7)], storedVersion: 2 }));
+  expect(dialogs()).toEqual([]);
+  expect(notices()).toContain(
+    'Raw Vitals are now kept for 7 days.The next prune deletes what is older than 7 days. Until then, setting 14 days again keeps it.',
+  );
   const after = words(inspector());
-  expect(after).toContain('Active');
-  expect(after).toContain('deletes what is older than 7 days.');
-  expect(after).toContain('Until then, setting 14 days again keeps it.');
+  expect(after).toContain(
+    'deletes what is older than 7 days. Until then, a longer window keeps it.',
+  );
   expect(after).toContain('Goes at the next prune');
   expect(words(card())).not.toContain('not applied');
 });
@@ -252,7 +239,7 @@ test('Cancel and Escape leave the question with nothing sent and the draft kept'
     // oxlint-disable-next-line no-await-in-loop -- as above.
     await settle();
     expect(field().value).toBe('7');
-    expect(document.activeElement).toBe(control('Keep 7 days…'));
+    expect(dialogs()).toEqual(['Raw Vitals']);
   }
   expect(p.changes()).toEqual([]);
 });
@@ -268,9 +255,7 @@ test('a day in another year says which', async () => {
   await draft(p.user, '7');
   await press(p.user, 'Keep 7 days…');
   const year = String(new Date(AT - 400 * DAY_MS).getUTCFullYear());
-  expect(words(document.activeElement)).toMatch(
-    new RegExp(`^Delete raw Vitals before .+ ${year} `, 'u'),
-  );
+  expect(dialogs().at(-1)).toMatch(new RegExp(`^Delete raw Vitals before .+ ${year} `, 'u'));
 });
 
 test.each(['5', ''])(
@@ -285,16 +270,16 @@ test.each(['5', ''])(
     held.resolve();
     held = undefined;
     await rested();
-    expect(document.querySelector('[role="group"]')).toBeNull();
-    expect(control('Discard')).toBeDefined();
+    expect(dialogs()).toEqual(['Raw Vitals']);
+    expect(words(dialog())).toContain('1 change not applied');
   },
 );
 
 test('a longer window asks nothing, and says when it is full', async () => {
   const p = await open(retentionOf(), { change: () => stored(2) });
   await draft(p.user, '30');
-  expect(words(inspector())).toContain('Nothing is deleted. The window is full on');
-  expect(words(inspector())).toContain('does not come back.');
+  expect(words(dialog())).toContain('Nothing is deleted. The window is full on');
+  expect(words(dialog())).toContain('does not come back.');
   await press(p.user, 'Keep 30 days');
   expect(p.changes()[0]?.body).toEqual({
     edits: [{ field: 'rawVitalsDays', value: 30 }],
@@ -302,21 +287,46 @@ test('a longer window asks nothing, and says when it is full', async () => {
   });
 });
 
+test('a second change of a window replaces the notice of the first', async () => {
+  let version = 1;
+  const p = await open(retentionOf(), {
+    change: () => {
+      version += 1;
+      return stored(version);
+    },
+  });
+  const keep = async (days: number) => {
+    await draft(p.user, String(days));
+    await press(p.user, `Keep ${String(days)} days`);
+    await p.read(
+      retentionOf(days, {
+        activeVersion: version,
+        stored: [windowOf(days)],
+        storedVersion: version,
+      }),
+    );
+  };
+  await keep(20);
+  expect(notices()).toEqual(['Raw Vitals are now kept for 20 days.']);
+  await keep(30);
+  expect(notices()).toEqual(['Raw Vitals are now kept for 30 days.']);
+});
+
 test('a length that is none, or that is too short for a limit, holds the button and says why', async () => {
   const p = await open(retentionOf(), {
     preview: (days) => previewOf(days, { problems: [SHORT] }),
   });
   await draft(p.user, '200');
-  expect(words(inspector())).toContain('Use a whole number of days from 2 to 90.');
+  expect(words(dialog())).toContain('Use a whole number of days from 2 to 90.');
   expect(isHeld('Keep it')).toBe(true);
 
   await fill(p.user, field(), '3');
   await rested();
-  expect(words(inspector())).toContain('Too short for server-1’s CPU limit. Keep 5 days or more.');
-  expect(words(inspector())).toContain(
+  expect(words(dialog())).toContain('Too short for server-1’s CPU limit. Keep 5 days or more.');
+  expect(words(dialog())).toContain(
     'Not applied. 3 days is too short: server-1 judges CPU over 4 days, so raw Vitals must stay for 5 days or more.',
   );
-  expect(control('Condition limits').getAttribute('href')).toContain('/hub/settings/limits');
+  expect(shownControl('Condition limits').getAttribute('href')).toContain('/hub/settings/limits');
   expect(isHeld('Keep 3 days…')).toBe(true);
 });
 
@@ -337,7 +347,7 @@ test('a change by somebody else is refused, named, and leaves the draft on new c
     }),
   );
   await rested();
-  const said = words(inspector());
+  const said = words(dialog());
   expect(said).toContain('Not applied.');
   expect(said).toContain('changed this from 14 to 10 days');
   expect(said).toContain('The counts above are new. Your 7 days is still here.');
@@ -360,16 +370,16 @@ test.each([7, 10])(
       }),
     );
     const named = `changed this from 14 to ${String(days)} days at`;
-    expect(words(inspector())).toContain(named);
-    expect(control('Close')).toBeDefined();
+    expect(words(dialog())).toContain(named);
+    expect(dialogs()).toEqual(['Raw Vitals']);
     await rested();
-    expect(words(inspector())).not.toContain('Delete raw Vitals before');
+    expect(dialogs()).toEqual(['Raw Vitals']);
     await fill(p.user, field(), '5');
     await rested();
-    expect(words(inspector())).not.toContain('Delete raw Vitals before');
-    expect(words(inspector())).toContain(named);
+    expect(dialogs()).toEqual(['Raw Vitals']);
+    expect(words(dialog())).toContain(named);
     await press(p.user, 'Keep 5 days…');
-    expect(words(inspector())).toContain('Delete raw Vitals before');
+    expect(dialogs()).toHaveLength(2);
     expect(p.changes()).toEqual([]);
   },
 );
@@ -392,7 +402,7 @@ test.each([true, false])(
     await press(p.user, 'Keep 7 days…');
     await read();
     await press(p.user, 'Delete and keep 7 days');
-    const said = words(inspector());
+    const said = words(dialog());
     expect(asked).toBe(3);
     expect(said).toContain('The counts were more than 10 minutes old.');
     expect(said.includes('The ones above are new.')).toBe(answers);
@@ -401,7 +411,7 @@ test.each([true, false])(
   },
 );
 
-test('once the prune has run, the outcome no longer says that a longer window keeps the history', async () => {
+test('once the prune has run, the page no longer says that a longer window keeps the history', async () => {
   const p = await open(retentionOf(), { change: () => stored(2) });
   await draft(p.user, '7');
   await press(p.user, 'Keep 7 days…');
@@ -409,37 +419,28 @@ test('once the prune has run, the outcome no longer says that a longer window ke
   await press(p.user, 'Delete and keep 7 days');
   const active = retentionOf(7, { activeVersion: 2, stored: [windowOf(7)], storedVersion: 2 });
   await p.read(active);
-  expect(words(inspector())).toContain('setting 14 days again keeps it');
+  expect(words(inspector())).toContain('a longer window keeps it');
 
   await p.read({ ...active }, heldFor(7));
 
-  expect(words(inspector())).toContain('Active since');
-  expect(words(inspector())).not.toContain('again keeps it');
-});
-
-test('the draft and the question list what goes and what stays the same way, one above the other beside the list', async () => {
-  const p = await open();
-  await draft(p.user, '7');
-  const drafted = lists();
-  expect(drafted).toContain('lg:max-xl:grid-flow-row');
-  await press(p.user, 'Keep 7 days…');
-  expect(lists()).toBe(drafted);
+  expect(words(inspector())).toContain('Kept for 7 days');
+  expect(words(inspector())).not.toContain('a longer window keeps it');
 });
 
 test('a lost answer says so, and the page then finds the change', async () => {
   const p = await open(retentionOf(), { change: () => Promise.reject(new Error('gone')) });
   await draft(p.user, '30');
   await press(p.user, 'Keep 30 days');
-  expect(words(inspector())).toContain('may or may not have happened');
+  expect(words(dialog())).toContain('may or may not have happened');
   await p.read(retentionOf(30, { activeVersion: 2, stored: [windowOf(30)], storedVersion: 2 }));
-  expect(words(inspector())).toContain('The answer was lost, but the Hub has the change.');
-  expect(field()).toBeNull();
+  expect(notices()).toContain('The answer was lost, but the Hub has the change.');
+  expect(dialogs()).toEqual([]);
 });
 
 test('a shorter window cannot be sent while the Hub gives no preview', async () => {
   const p = await open(retentionOf(), { preview: () => undefined });
   await draft(p.user, '7');
-  expect(words(inspector())).toContain('The Hub could not say what this would delete');
+  expect(words(dialog())).toContain('The Hub could not say what this would delete');
   expect(isHeld('Keep 7 days…')).toBe(true);
 });
 
@@ -457,7 +458,7 @@ test('a stored window that the Hub does not use yet reads as pending', async () 
   expect(words(inspector())).toContain('the Hub prunes by the active 14 days, not the stored 30');
 });
 
-test('a managed window has no field, says how far it is from full, and is released in place', async () => {
+test('a managed window has no field, says how far it is from full, and is released after a question', async () => {
   const managed = retentionOf(21, { stored: [windowOf(21, { manager: 'fleet-1' })] });
   const p = await open(managed, { change: () => stored(2) });
   expect(field()).toBeNull();
@@ -479,4 +480,23 @@ test('a Hub that holds nothing yet draws no bars', async () => {
   const none = { bars: [], bytes: 0, oldestAt: null, widthMs: DAY_MS };
   await open(retentionOf(), { reach: { raw: none, rollups: none } });
   expect(words(inspector())).toContain('The Hub holds no readings yet.');
+});
+
+test('a browser revoked by its confirmed deletion returns to the editor with the reason and the draft, without the button', async () => {
+  let self = approved;
+  const p = await open(retentionOf(), {
+    change: () => {
+      self = () => refusal(401, 'unauthorized');
+      return refusal(401, 'unauthorized');
+    },
+    self: () => self(),
+  });
+  await draft(p.user, '7');
+  await press(p.user, 'Keep 7 days…');
+  await read();
+  await press(p.user, 'Delete and keep 7 days');
+  expect(dialogs()).toEqual(['Raw Vitals']);
+  expect(words(dialog())).toContain('This browser is no longer approved, so nothing changed.');
+  expect(field().value).toBe('7');
+  expect(() => shownControl('Keep 7 days…')).toThrow();
 });

@@ -17,8 +17,9 @@ import { operatorSession } from '../../lib/operator.ts';
 import type { Sent } from '../../lib/operator.ts';
 import { OperatorControl, OperatorProvider } from '../operator.tsx';
 import { Confirmation, useConfirmation } from '../patterns/confirmation.tsx';
-import { AskBar } from '../patterns/list-inspector.tsx';
+import { NoticeRegion, notify } from '../patterns/notice.tsx';
 import { codeExpiry, codeLeft, ShownOnce } from '../patterns/shown-once.tsx';
+import { TaskDialog } from '../patterns/task-dialog.tsx';
 import { TextField } from '../patterns/text-field.tsx';
 import { BUTTON_LOOKS } from './button-look.ts';
 import { settle, show, useDocument } from './test-dom.ts';
@@ -99,31 +100,34 @@ function Row({
   );
 }
 
-const groups = () =>
-  [...document.querySelectorAll('[role="group"]')].map(
-    (group) =>
-      document.querySelector(`#${CSS.escape(group.getAttribute('aria-labelledby') ?? '')}`)
+// The titles of the open dialogs, the outermost first. This DOM never gives focus back
+// from a dialog, so scripts/check-controls.ts proves that in a browser.
+const dialogs = () =>
+  [...document.querySelectorAll('[role="dialog"][data-open]')].map(
+    (dialog) =>
+      document.querySelector(`#${CSS.escape(dialog.getAttribute('aria-labelledby') ?? '')}`)
         ?.textContent,
   );
 
-test('one confirmation is open at a time, it takes focus, and Escape or Cancel gives focus back', async () => {
+test('a confirmation opens over the page, leaves its button there, and Escape or Cancel closes it', async () => {
   show(<TwoRows confirm={() => Promise.resolve(REFUSED)} />);
   const keyboard = user();
   button('Unpair server-1')?.focus();
   await keyboard.keyboard('{Enter}');
   await settle();
-  expect(groups()).toEqual(['Unpair server-1?']);
-  expect(document.activeElement?.textContent).toBe('Unpair server-1?');
-  expect(button('Unpair server-1')?.getAttribute('aria-expanded')).toBe('true');
-
-  await keyboard.click(button('Unpair server-2')!);
-  await settle();
-  expect(groups()).toEqual(['Unpair server-2?']);
+  expect(dialogs()).toEqual(['Unpair server-1?']);
+  expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
+  expect(button('Unpair server-1')).toBeDefined();
 
   await keyboard.keyboard('{Escape}');
   await settle();
-  expect(groups()).toEqual([]);
-  expect(document.activeElement?.textContent).toBe('Unpair server-2');
+  expect(dialogs()).toEqual([]);
+
+  await keyboard.click(button('Unpair server-2')!);
+  await settle();
+  await keyboard.click(button('Cancel')!);
+  await settle();
+  expect(dialogs()).toEqual([]);
 });
 
 function Release() {
@@ -153,6 +157,8 @@ test('only a destructive change is confirmed with a red button', async () => {
   await pointer.click(button('Release')!);
   await settle();
   expect(button('Release the lock')?.className).toContain(BUTTON_LOOKS.primary);
+  await pointer.click(button('Cancel')!);
+  await settle();
   await pointer.click(button('Unpair server-1')!);
   await settle();
   expect(button('Confirm server-1')?.className).toContain(BUTTON_LOOKS.danger);
@@ -167,37 +173,32 @@ test('a confirmation sends once, holds its buttons, and keeps a refusal beside t
   await settle();
   await pointer.click(button('Confirm server-2')!);
   await pointer.click(button('Cancel')!);
+  await pointer.keyboard('{Escape}');
   await pointer.click(button('Confirm server-2')!);
+  expect(dialogs()).toEqual(['Unpair server-2?']);
   expect(confirm.mock.calls).toEqual([['server-2']]);
   expect(button('Confirm server-2')?.getAttribute('aria-disabled')).toBe('true');
   expect(said()).toBe('Waiting for the Hub…');
 
   answer.resolve(REFUSED);
   await settle();
-  expect(groups()).toEqual(['Unpair server-2?']);
+  expect(dialogs()).toEqual(['Unpair server-2?']);
   expect(said()).toBe('server-2 was paired again.');
   expect(document.activeElement?.textContent).toBe('Confirm server-2');
 });
 
-test('an answer that comes back after another question opened shows with its own, and not once it is asked afresh', async () => {
-  const answer = Promise.withResolvers<Sent<null>>();
-  show(<TwoRows confirm={() => answer.promise} />);
+test('a refusal is gone once the question is asked afresh', async () => {
+  show(<TwoRows confirm={() => Promise.resolve(REFUSED)} />);
   const pointer = user();
   await pointer.click(button('Unpair server-2')!);
   await settle();
   await pointer.click(button('Confirm server-2')!);
-  await pointer.click(button('Unpair server-1')!);
   await settle();
-  answer.resolve(REFUSED);
-  await settle();
-  expect(groups()).toEqual(['Unpair server-2?']);
   expect(said()).toBe('server-2 was paired again.');
-
   await pointer.click(button('Cancel')!);
   await settle();
   await pointer.click(button('Unpair server-2')!);
   await settle();
-  expect(groups()).toEqual(['Unpair server-2?']);
   expect(said()).toBe('');
 });
 
@@ -208,12 +209,12 @@ test('a confirmed change closes the question and moves focus off the row it remo
   await settle();
   await pointer.click(button('Confirm server-2')!);
   await settle();
-  expect(groups()).toEqual([]);
+  expect(dialogs()).toEqual([]);
   expect(button('Unpair server-2')).toBeUndefined();
   expect(document.activeElement?.textContent).toBe('Systems');
 });
 
-// A question whose buttons stand in a bar of their own, and which hands a refusal on.
+// An editor whose change asks a question first, and which hears of a refusal.
 function Shorten({
   confirm,
   settlesMs = 0,
@@ -222,65 +223,91 @@ function Shorten({
   settlesMs?: number;
 }) {
   const asked = useConfirmation();
-  const [foot, setFoot] = useState<HTMLDivElement | null>(null);
+  const [isOpen, setOpen] = useState(false);
   const [refusal, setRefusal] = useState('');
   return (
     <>
-      <button {...asked.trigger}>Keep 7 days…</button>
-      <p id="refusal">{refusal}</p>
-      <Confirmation
-        asked={asked}
-        changes={['40 samples']}
-        changesTitle="Deleted"
-        confirm="Delete and keep 7 days"
-        foot={foot}
-        lead={<p>Nothing brings them back.</p>}
-        onConfirm={confirm}
-        onRefused={(sent) => setRefusal(sent.kind)}
-        settlesMs={settlesMs}
-        title="Keep 7 days?"
-      />
-      <div id="bar">
-        <AskBar ref={setFoot} />
-      </div>
+      <button onClick={() => setOpen(true)} type="button">
+        Change
+      </button>
+      <TaskDialog
+        foot={<button {...asked.trigger}>Keep 7 days…</button>}
+        isOpen={isOpen}
+        onClose={() => setOpen(false)}
+        placement="side"
+        title="Raw Vitals"
+      >
+        <p id="refusal">{refusal}</p>
+        <Confirmation
+          asked={asked}
+          changes={['40 samples']}
+          changesTitle="Deleted"
+          confirm="Delete and keep 7 days"
+          lead={<p>Nothing brings them back.</p>}
+          onConfirm={confirm}
+          onRefused={(sent) => setRefusal(sent.kind)}
+          settlesMs={settlesMs}
+          title="Keep 7 days?"
+        />
+      </TaskDialog>
     </>
   );
 }
 
-test('a question can put its buttons in an inspector’s foot, and hand a refusal to the feature', async () => {
+test('a question over an editor closes alone, and hands a refusal back to it', async () => {
   show(<Shorten confirm={() => Promise.resolve(REFUSED)} />);
   const pointer = user();
+  await pointer.click(button('Change')!);
+  await settle();
   await pointer.click(button('Keep 7 days…')!);
   await settle();
-  const group = document.querySelector('[role="group"]')!;
-  expect(group.textContent).toBe('Keep 7 days?Nothing brings them back.Deleted40 samples');
-  expect(document.querySelector('#bar')?.textContent).toBe('Delete and keep 7 daysCancel');
+  expect(dialogs()).toEqual(['Raw Vitals', 'Keep 7 days?']);
 
-  // Escape is heard from the buttons as well, though they stand elsewhere.
-  button('Delete and keep 7 days')?.focus();
   await pointer.keyboard('{Escape}');
   await settle();
-  expect(groups()).toEqual([]);
-  expect(document.activeElement?.textContent).toBe('Keep 7 days…');
+  expect(dialogs()).toEqual(['Raw Vitals']);
 
   await pointer.click(button('Keep 7 days…')!);
   await settle();
   await pointer.click(button('Delete and keep 7 days')!);
   await settle();
-  expect(groups()).toEqual([]);
+  expect(dialogs()).toEqual(['Raw Vitals']);
   expect(document.querySelector('#refusal')?.textContent).toBe('refused');
+
+  await pointer.keyboard('{Escape}');
+  await settle();
+  expect(dialogs()).toEqual([]);
 });
 
 test('a press that comes with the question does not answer it', async () => {
   const confirm = mock(() => Promise.resolve(REFUSED));
   show(<Shorten confirm={confirm} settlesMs={60_000} />);
   const pointer = user();
+  await pointer.click(button('Change')!);
+  await settle();
   await pointer.click(button('Keep 7 days…')!);
   await settle();
   await pointer.click(button('Delete and keep 7 days')!);
   await settle();
   expect(confirm).not.toHaveBeenCalled();
-  expect(groups()).toEqual(['Keep 7 days?']);
+  expect(dialogs()).toEqual(['Raw Vitals', 'Keep 7 days?']);
+});
+
+const notices = () =>
+  [...document.querySelectorAll('[data-slot="toast"]')].map((each) => each.textContent);
+
+test('a notice that a change was made leaves by itself, and one that needs an action waits for Dismiss', async () => {
+  show(<NoticeRegion />);
+  notify({ kind: 'done', text: 'server-1 is silent until 18:40.' }, { leavesAfterMs: 300 });
+  notify({ kind: 'failed', text: 'The Hub issued no code.' }, { leavesAfterMs: 300 });
+  await settle();
+  expect(notices()).toHaveLength(2);
+  await Bun.sleep(500);
+  await settle();
+  expect(notices()).toEqual(['The Hub issued no code.Dismiss']);
+  await user().click(button('Dismiss')!);
+  await settle();
+  expect(notices()).toEqual([]);
 });
 
 test('a value shown once takes focus, and Copy says so without showing the value again', async () => {

@@ -5,17 +5,15 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import {
-  CHANNEL,
+  CHANGE_DELIVERY,
   deliveryTask,
-  deliveryTasks,
   emptied,
   isFound,
-  isTestBesideOutcome,
   leftOf,
-  NO_DELIVERY_TASK,
   secretsIn,
   storedOf,
   updateDelivery,
+  useChannelDraft,
   useDeliveryDraft,
 } from '../lib/delivery-draft.ts';
 import type {
@@ -39,34 +37,29 @@ import { focusShown } from '../lib/focus-shown.ts';
 import { setterName } from '../lib/limit-words.ts';
 import { controlState, HUB_UNREACHABLE } from '../lib/operator.ts';
 import { listNames } from '../lib/phrase.ts';
-import { FOUND, refusalOf } from '../lib/setting-refusal.ts';
-import { useDesktopWide } from '../lib/use-desktop-wide.ts';
+import { FOUND } from '../lib/setting-refusal.ts';
 import { useHubChange } from '../lib/use-hub-change.ts';
+import { useMadeNotice } from '../lib/use-made-notice.ts';
 import { useSettingChange } from '../lib/use-setting-change.ts';
-import { cn } from '../lib/utils.ts';
 import { DateTime } from './date-time.tsx';
 import { DeliveryFields, LockedFieldDraft } from './delivery-fields.tsx';
-import { CHANGE_DELIVERY, NextAlert } from './delivery-parts.tsx';
-import { DeliveryTest } from './delivery-test.tsx';
+import { NextAlert } from './delivery-parts.tsx';
 import { TEXT_BUTTON } from './limit-fields.tsx';
 import { OperatorControl, useOperator } from './operator.tsx';
 import { Confirmation, useConfirmation } from './patterns/confirmation.tsx';
 import {
-  EditBar,
   Inspector,
   InspectorPart,
   InspectorTrigger,
   RestBar,
+  SettingEditor,
 } from './patterns/list-inspector.tsx';
+import { notify } from './patterns/notice.tsx';
+import { outcomeOf } from './patterns/outcome-line.tsx';
 import type { Outcome } from './patterns/outcome-line.tsx';
 import { SettingLock } from './patterns/setting-lock.tsx';
-import {
-  activeOutcome,
-  DraftNotice,
-  pendingOutcome,
-  refusedOutcome,
-} from './patterns/setting-outcome.tsx';
-import { DraftLabel, notApplied } from './patterns/source-label.tsx';
+import { DraftNotice, pendingOutcome, refusedOutcome } from './patterns/setting-outcome.tsx';
+import { notApplied } from './patterns/source-label.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
 import { BUTTON_LOOKS } from './ui/button-look.ts';
 
@@ -88,22 +81,36 @@ const pendingDelivery = (read: DeliveryRead, now: number): Outcome | undefined =
   });
 };
 
+const MANAGED_DRAFT =
+  'Take what is managed out of your draft, or close this and release the lock under Managed settings.';
+
 const refusedDelivery = (
   { changes, task: { refusal } }: DeliveryDrafting,
-  now: number,
+  { now, read }: { now: number; read: DeliveryRead },
 ): Outcome | undefined => {
   if (refusal === undefined) {
     return undefined;
   }
   switch (refusal.kind) {
     case 'invalid': {
-      return refusedOutcome(invalidHeadline(refusal.problems));
+      const uses =
+        read.server === null ? 'Delivery is not set up.' : `Delivery still uses ${read.server}.`;
+      return refusedOutcome(`${invalidHeadline(refusal.problems)} ${uses}`);
     }
     case 'locked': {
-      return refusedOutcome(lockedDelivery(refusal.locked));
+      return refusedOutcome(`${lockedDelivery(refusal.locked)} ${MANAGED_DRAFT}`);
     }
     case 'lost': {
-      return { kind: 'unknown', text: refusal.error };
+      const secrets = secretsIn(refusal.sent);
+      return {
+        kind: 'unknown',
+        ...(secrets.length === 0
+          ? { text: refusal.error }
+          : {
+              detail: <SecretsNow now={now} read={read} secrets={secrets} />,
+              text: 'The answer was lost, so the Hub may or may not have this change.',
+            }),
+      };
     }
     case 'stale': {
       const [first] = changes;
@@ -176,60 +183,35 @@ function SecretsNow({
   });
 }
 
-// Above the fields: what stands while a draft is refused or its answer was lost, and
-// what somebody else changed under it.
-function DraftText({
-  drafting,
-  now,
-  read,
-}: {
-  drafting: DeliveryDrafting;
-  now: number;
-  read: DeliveryRead;
-}) {
-  const { task } = drafting;
-  const uses =
-    read.server === null ? 'Delivery is still not set up.' : `Delivery still uses ${read.server}.`;
-  const lost = task.refusal?.kind === 'lost' ? secretsIn(task.refusal.sent) : [];
-  let text: ReactNode;
-  if (task.refusal?.kind === 'invalid') {
-    text = `${uses} Your draft is kept.`;
-  } else if (task.refusal?.kind === 'locked') {
-    text =
-      'Nothing in this change took effect, and your draft is kept. Take what is managed out of it, or release the lock under Managed settings.';
-  } else if (lost.length > 0) {
-    text = (
-      <>
-        The answer was lost, so the Hub may or may not have this change.{' '}
-        <SecretsNow now={now} read={read} secrets={lost} />
-        Your draft is kept.
-      </>
-    );
-  }
+// Above the fields: what somebody else changed under the draft.
+function MovedDelivery({ drafting, now }: { drafting: DeliveryDrafting; now: number }) {
+  const { refusal } = drafting.task;
   // How a secret of a lost change is stored now is said already.
+  const lost = refusal?.kind === 'lost' ? secretsIn(refusal.sent) : [];
   const changes = drafting.changes.filter(
     ({ field }) => !lost.some((each) => field === `channel.${each}`),
   );
   return (
-    <>
-      {text !== undefined && <p className="text-muted-foreground">{text}</p>}
-      <DraftNotice className="text-muted-foreground">
-        {changes.length > 0 && (
-          <>
-            <Moved changes={changes} now={now} />
-            Your draft is kept. Check it against what is stored now, then apply it.
-          </>
-        )}
-      </DraftNotice>
-    </>
+    <DraftNotice className="text-muted-foreground">
+      {changes.length > 0 && (
+        <>
+          <Moved changes={changes} now={now} />
+          Your draft is kept. Check it against what is stored now, then apply it.
+        </>
+      )}
+    </DraftNotice>
   );
 }
+
+// What to do after a change that the next alert goes by.
+const TRY_IT =
+  'Send a test message from the Delivery card to check that ntfy accepts it. Everyone who receives these alerts gets it.';
 
 // Sends the draft, and keeps it with the reason when that fails.
 const useApply = (
   drafting: DeliveryDrafting,
   read: DeliveryRead,
-  onDone: (left: Partial<DeliveryTask>) => void,
+  onMade: ReturnType<typeof useMadeNotice>,
 ) => {
   const change = useSettingChange<DeliveryDraft | undefined>();
   const found = isFound(read, drafting.task);
@@ -239,15 +221,12 @@ const useApply = (
     if (found) {
       const { draft, refusal } = deliveryTask();
       const sent = refusal?.kind === 'lost' ? refusal.sent : undefined;
-      updateDelivery({
-        ...afterSend(draft, sent, stored),
-        made: { text: FOUND, version: storedVersion ?? 0 },
-        refusal: undefined,
-      });
+      updateDelivery({ ...afterSend(draft, sent, stored), refusal: undefined });
+      onMade({ text: FOUND }, storedVersion ?? 0);
     }
-  }, [found, stored, storedVersion]);
+  }, [found, onMade, stored, storedVersion]);
   return async () => {
-    const { input, isSetup, problems } = drafting;
+    const { drafted, input, isSetup, problems } = drafting;
     if (problems.length > 0) {
       updateDelivery({ refusal: { kind: 'invalid', problems } });
       return;
@@ -255,7 +234,9 @@ const useApply = (
     const sent = deliveryTask().draft;
     const text = appliedDelivery(drafting, read);
     const canTurnOn = storedOf(read, 'on')?.manager == null;
-    updateDelivery({ isPending: true, made: undefined, refusal: undefined });
+    const isOn = isSetup ? canTurnOn : read.on === true;
+    const isTried = isOn && drafted.some((field) => field !== 'dashboard');
+    updateDelivery({ isPending: true, refusal: undefined });
     const result = await change(sent, {
       ...PATH,
       answers: DeliverySettingsChangedSchema,
@@ -265,17 +246,13 @@ const useApply = (
       updateDelivery({ isPending: false, refusal: result.refusal });
       return;
     }
-    onDone({
-      // What the page has read since the answer came.
-      ...afterSend(deliveryTask().draft, sent, stored),
-      isPending: false,
-      made: { text, version: result.answer.delivery.version },
-    });
+    updateDelivery({ ...afterSend(deliveryTask().draft, sent, stored), isPending: false });
+    onMade({ text, ...(isTried && { detail: TRY_IT }) }, result.answer.delivery.version);
   };
 };
 
 // What the editor holds once the Hub has `sent`: whatever was typed after it went
-// out, with the editor open for it, and an empty field for each secret it took.
+// out, in the editor it is being typed in, and an empty field for each secret it took.
 const afterSend = (
   draft: DeliveryDraft | undefined,
   sent: DeliveryDraft | undefined,
@@ -284,7 +261,7 @@ const afterSend = (
   const left = leftOf(draft, sent, stored);
   return {
     draft: left,
-    isEditing: left !== undefined,
+    isEditing: left !== undefined && deliveryTask().isEditing,
     rounds: emptied(
       deliveryTask().rounds,
       secretsIn(sent).filter((secret) => left?.secrets[secret] === undefined),
@@ -293,7 +270,7 @@ const afterSend = (
 };
 
 // Turns delivery on or off, apart from any draft of the channel.
-const useSwitch = (read: DeliveryRead) => {
+const useSwitch = (read: DeliveryRead, onMade: ReturnType<typeof useMadeNotice>) => {
   const change = useHubChange();
   const router = useRouter();
   return async (on: boolean) => {
@@ -303,15 +280,12 @@ const useSwitch = (read: DeliveryRead) => {
       body: { on, version: versionOf(read) },
     });
     if (sent.kind === 'done') {
-      updateDelivery({
-        made: {
-          text: on
-            ? `Alerts go to ${hostOf(read.server ?? '')}.`
-            : 'Delivery is off, and the channel is kept.',
-          version: sent.answer.delivery.version,
-        },
-        refusal: undefined,
-      });
+      onMade(
+        on
+          ? { detail: TRY_IT, text: `Alerts go to ${hostOf(read.server ?? '')}.` }
+          : { text: 'Delivery is off, and the channel is kept.' },
+        sent.answer.delivery.version,
+      );
     } else if (sent.kind === 'refused') {
       void router.invalidate();
     }
@@ -319,50 +293,66 @@ const useSwitch = (read: DeliveryRead) => {
   };
 };
 
+type SwitchProps = {
+  heading: RefObject<HTMLHeadingElement | null>;
+  onMade: ReturnType<typeof useMadeNotice>;
+  read: DeliveryRead;
+};
+
+// The question stays while its button goes, with the state it changed or with this
+// browser's approval.
 function TurnOff({
-  asked,
+  canTurnOff,
   heading,
   isDrafting,
+  onMade,
   read,
-}: {
-  asked: ReturnType<typeof useConfirmation>;
-  heading: RefObject<HTMLHeadingElement | null>;
-  isDrafting: boolean;
-  read: DeliveryRead;
-}) {
-  const turn = useSwitch(read);
+}: SwitchProps & { canTurnOff: boolean; isDrafting: boolean }) {
+  const asked = useConfirmation();
+  const turn = useSwitch(read, onMade);
   return (
-    <Confirmation
-      asked={asked}
-      changes={[
-        'The Hub pushes no alert or recovery message to ntfy.',
-        'An alert that starts and clears while delivery is off is never pushed.',
-      ]}
-      confirm="Turn delivery off"
-      onConfirm={() => turn(false)}
-      returnTo={heading}
-      stays={[
-        'Conditions, levels and silences. Alerts still show on this dashboard.',
-        'The server, topic and token stay set, so turning delivery on again needs no retyping.',
-      ]}
-      title="Turn delivery off?"
-    >
-      {isDrafting
-        ? 'Your draft is not part of this. It is kept, and is still not applied.'
-        : undefined}
-    </Confirmation>
+    <>
+      {canTurnOff && (
+        <OperatorControl operation={CHANGE_DELIVERY}>
+          {(blocked) => (
+            <InspectorPart className="py-1.5">
+              <button
+                {...asked.trigger}
+                className={`${TEXT_BUTTON} -ml-2`}
+                disabled={blocked !== undefined}
+              >
+                Turn delivery off
+              </button>
+            </InspectorPart>
+          )}
+        </OperatorControl>
+      )}
+      <Confirmation
+        asked={asked}
+        changes={[
+          'The Hub pushes no alert or recovery message to ntfy.',
+          'An alert that starts and clears while delivery is off is never pushed.',
+        ]}
+        confirm="Turn delivery off"
+        onConfirm={() => turn(false)}
+        returnTo={heading}
+        stays={[
+          'Conditions, levels and silences. Alerts still show on this dashboard.',
+          'The server, topic and token stay set, so turning delivery on again needs no retyping.',
+        ]}
+        title="Turn delivery off?"
+      >
+        {isDrafting
+          ? 'Your draft is not part of this. It is kept, and is still not applied.'
+          : undefined}
+      </Confirmation>
+    </>
   );
 }
 
 // Delivery that is off keeps its channel, so one button brings it back.
-function TurnOn({
-  heading,
-  read,
-}: {
-  heading: RefObject<HTMLHeadingElement | null>;
-  read: DeliveryRead;
-}) {
-  const turn = useSwitch(read);
+function TurnOn({ heading, onMade, read }: SwitchProps) {
+  const turn = useSwitch(read, onMade);
   const [isPending, setPending] = useState(false);
   return (
     <InspectorPart className="space-y-2.5">
@@ -380,11 +370,12 @@ function TurnOn({
               setPending(true);
               const sent = await turn(true);
               setPending(false);
-              if (sent.kind === 'done') {
+              const failed = outcomeOf(sent);
+              if (failed === undefined) {
                 // This button leaves with the state it changed.
                 focusShown(heading);
               } else {
-                updateDelivery({ refusal: refusalOf(sent, undefined) });
+                notify(failed, { about: DELIVERY });
               }
             }}
             type="button"
@@ -396,6 +387,9 @@ function TurnOn({
     </InspectorPart>
   );
 }
+
+// What the notices about delivery are about, so the latest one stands alone.
+const DELIVERY = 'delivery';
 
 const LOCKS = [
   {
@@ -414,13 +408,7 @@ const LOCKS = [
 ] as const;
 
 // Each lock a manager holds, with the way for an approved device to release it.
-function DeliveryLocks({
-  heading,
-  read,
-}: {
-  heading: RefObject<HTMLHeadingElement | null>;
-  read: DeliveryRead;
-}) {
+function DeliveryLocks({ heading, onMade, read }: SwitchProps) {
   const change = useHubChange();
   const router = useRouter();
   const held = LOCKS.flatMap((lock) => {
@@ -449,15 +437,14 @@ function DeliveryLocks({
                 path: '/setting-releases',
               });
               if (sent.kind === 'done') {
-                updateDelivery({
-                  made: {
-                    isRelease: true,
+                onMade(
+                  {
                     text: `${capitalized(name)} is no longer managed by ${manager}. It stays as it is.`,
-                    version: sent.answer.delivery.version,
                   },
-                  // A refusal for the lock that is gone.
-                  refusal: undefined,
-                });
+                  sent.answer.delivery.version,
+                );
+                // A refusal for the lock that is gone.
+                updateDelivery({ refusal: undefined });
               } else if (sent.kind === 'refused') {
                 void router.invalidate();
               }
@@ -489,9 +476,40 @@ const errorsOf = ({ task: { refusal } }: DeliveryDrafting): ReadonlyMap<string, 
     : new Map();
 };
 
+// Why the draft cannot be sent yet, or undefined.
+const missingIn = (
+  { drafted, isSetup, locked, outdated, toEnter }: DeliveryDrafting,
+  read: DeliveryRead,
+): string | undefined => {
+  const [firstLocked] = locked;
+  if (firstLocked !== undefined) {
+    return `Take what ${storedOf(read, firstLocked)?.manager ?? 'a manager'} manages out of the draft first.`;
+  }
+  if (isSetup) {
+    const need = [
+      ...(drafted.includes('channel.server') ? [] : ['ntfy server']),
+      ...(toEnter.length > 0 ? ['topic'] : []),
+      ...(drafted.includes('dashboard') || storedOf(read, 'dashboard') !== undefined
+        ? []
+        : ['dashboard address']),
+    ];
+    return drafted.length + outdated.length === 0 || need.length === 0
+      ? undefined
+      : `Give the ${listNames(need)} to turn delivery on.`;
+  }
+  if (toEnter.length > 0) {
+    return `Enter the ${secretNames(toEnter)} again. The Hub never sends ${toEnter.length === 1 ? 'it' : 'them'} to a server that ${toEnter.length === 1 ? 'it was' : 'they were'} not entered for.`;
+  }
+  return outdated.length > 0
+    ? `Enter the ${secretNames(outdated)} again, or discard the draft.`
+    : undefined;
+};
+
+const close = (left: Partial<DeliveryTask> = {}) => updateDelivery({ isEditing: false, ...left });
+
 // The ntfy channel: what the next alert looks like and where it goes, and for a
-// browser that can change it, the fields beside that. `back` leads to the list on a
-// phone, and `backAfter` beside what a change came to.
+// browser that can change it, the button that opens the editor. `back` leads to the
+// list on a phone, and `backAfter` beside what is still true of a change.
 export function DeliveryInspector({
   back,
   backAfter,
@@ -504,173 +522,119 @@ export function DeliveryInspector({
   read: DeliveryRead;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const deskTrigger = useRef<HTMLButtonElement>(null);
-  const phoneTrigger = useRef<HTMLButtonElement>(null);
-  const asked = useConfirmation();
-  const wide = useDesktopWide();
+  const opener = useRef<HTMLElement>(null);
   const { access } = useOperator();
   const drafting = useDeliveryDraft(read);
-  const { drafted, isSetup, locked, outdated, task, toEnter } = drafting;
-  const { activeSince, activeVersion, problem, storedVersion } = read.version;
+  const { drafted, isSetup, locked, outdated, task } = drafting;
+  const { problem, storedVersion } = read.version;
+  const onMade = useMadeNotice(read.version, DELIVERY);
+  const apply = useApply(drafting, read, onMade);
 
   const pending = pendingDelivery(read, now);
   const isChannelLocked = storedOf(read, 'channel.server')?.manager != null;
   const isAllLocked = isChannelLocked && storedOf(read, 'dashboard')?.manager != null;
   const isSwitchLocked = storedOf(read, 'on')?.manager != null;
   const state = controlState(access, CHANGE_DELIVERY);
-  const canUse =
-    storedVersion !== null && !isAllLocked && (state === 'usable' || state === 'blocked');
-  const isEditing = task.isEditing && canUse;
   // A change the Hub has yet to take up is waited for before another one starts,
-  // unless the Hub cannot load it. An open draft stays open.
-  const isReady = pending === undefined || problem !== null;
-  const canChange = storedVersion !== null && !isAllLocked && (isEditing || isReady);
+  // unless the Hub cannot load it. An open editor stays open.
+  const isReady = storedVersion !== null && (pending === undefined || problem !== null);
+  const canChange = isReady && !isAllLocked;
 
-  // What came of a change belongs to this visit.
   useEffect(
+    // Leaving the page closes the editor, and keeps its draft.
     () => () => {
-      if ((deliveryTasks.get(CHANNEL) ?? NO_DELIVERY_TASK).made !== undefined) {
-        updateDelivery({ made: undefined });
+      if (deliveryTask().isEditing) {
+        updateDelivery({ isEditing: false });
       }
     },
     [],
   );
 
-  const close = (left: Partial<DeliveryTask>) => {
-    updateDelivery({ isEditing: false, ...left });
-    if (left.isEditing !== true) {
-      focusShown(deskTrigger, phoneTrigger, heading);
-    }
-  };
-  const apply = useApply(drafting, read, close);
-
+  const draft = useChannelDraft(read);
   const count = drafted.length + outdated.length;
   let words: string | undefined;
   if (count > 0) {
     words = isSetup ? 'Not applied' : notApplied(count);
   }
-  const refused = refusedDelivery(drafting, now);
-  const isMade =
-    pending === undefined && task.made !== undefined && activeVersion === task.made.version;
-  const made = isMade
-    ? activeOutcome({
-        now,
-        since: activeSince === null ? undefined : Date.parse(activeSince),
-        text: task.made?.text,
-      })
-    : undefined;
-  let outcome = pending ?? refused ?? made;
-  // The outcome of a change leads into the test of it.
-  const isNext = isTestBesideOutcome(read, task);
-  if (isNext && made !== undefined) {
-    outcome = {
-      ...made,
-      detail:
-        'Send a test to check that ntfy accepts it. A test is one real, low-priority message to everyone who receives these alerts.',
-    };
-  } else if (outcome === undefined && words !== undefined && canUse) {
-    outcome = { kind: 'done', text: <DraftLabel>{words}</DraftLabel> };
-  }
-
-  let missing: string | undefined;
-  const [firstLocked] = locked;
-  if (firstLocked !== undefined) {
-    missing = `Take what ${storedOf(read, firstLocked)?.manager ?? 'a manager'} manages out of the draft first.`;
-  } else if (isSetup) {
-    const need = [
-      ...(drafted.includes('channel.server') ? [] : ['ntfy server']),
-      ...(toEnter.length > 0 ? ['topic'] : []),
-      ...(drafted.includes('dashboard') || storedOf(read, 'dashboard') !== undefined
-        ? []
-        : ['dashboard address']),
-    ];
-    missing =
-      count === 0 || need.length === 0
-        ? undefined
-        : `Give the ${listNames(need)} to turn delivery on.`;
-  } else if (toEnter.length > 0) {
-    missing = `Enter the ${secretNames(toEnter)} again. The Hub never sends ${toEnter.length === 1 ? 'it' : 'them'} to a server that ${toEnter.length === 1 ? 'it was' : 'they were'} not entered for.`;
-  } else if (outdated.length > 0) {
-    missing = `Enter the ${secretNames(outdated)} again, or discard the draft.`;
-  }
-
   let label = isChannelLocked ? 'Change dashboard address' : 'Change channel';
   if (isSetup) {
     label = 'Set up delivery';
   }
   const trigger = {
     label,
-    onOpen: () => {
-      updateDelivery({ isEditing: true, made: undefined });
-      focusShown(heading);
+    onOpen: (button: HTMLButtonElement) => {
+      opener.current = button;
+      updateDelivery({ isEditing: true });
     },
   };
-  // Below 1024 px the same button stands under the fields. Focus comes back to the
-  // one this width shows.
-  const canTurnOff = read.on === true && !isSwitchLocked && isReady && storedVersion !== null;
-  const turnOff = (isDesk: boolean) =>
-    canTurnOff && (
-      <OperatorControl operation={CHANGE_DELIVERY}>
-        {(blocked) => {
-          const { ref, ...props } = asked.trigger;
-          return (
-            <button
-              {...props}
-              className={cn(TEXT_BUTTON, !isDesk && '-ml-2')}
-              disabled={blocked !== undefined}
-              onClick={() => {
-                // The question takes the place of the last outcome and its test.
-                updateDelivery({ made: undefined });
-                props.onClick();
-              }}
-              ref={(wide === true) === isDesk ? ref : undefined}
-            >
-              Turn delivery off
-            </button>
-          );
-        }}
-      </OperatorControl>
-    );
-  const action = asked.isOpen ? undefined : (
-    <>
-      {turnOff(true)}
-      {isEditing ? (
-        <button
-          aria-disabled={task.isPending}
-          className={TEXT_BUTTON}
-          onClick={() => {
-            if (!task.isPending) {
-              close({});
-            }
-          }}
-          type="button"
-        >
-          Close
-        </button>
-      ) : (
+  return (
+    <Inspector
+      action={
         canChange && (
           <OperatorControl operation={CHANGE_DELIVERY}>
-            {(blocked) => (
-              <InspectorTrigger blocked={blocked} trigger={{ ...trigger, ref: deskTrigger }} />
-            )}
+            {(blocked) => <InspectorTrigger blocked={blocked} trigger={trigger} />}
           </OperatorControl>
         )
+      }
+      back={back}
+      bar={
+        <RestBar
+          back={backAfter}
+          draft={draft}
+          operation={CHANGE_DELIVERY}
+          outcome={pending}
+          trigger={canChange ? trigger : undefined}
+        />
+      }
+      heading={heading}
+      title="ntfy channel"
+    >
+      {isSetup && (
+        <InspectorPart>
+          The Hub can push alerts to one ntfy topic. Without it, alerts show only on this dashboard.
+        </InspectorPart>
       )}
-    </>
-  );
-  let bar: ReactNode;
-  if (isEditing) {
-    bar = (
-      <EditBar
+      {read.unreadable.length > 0 && (
+        <InspectorPart>
+          <StatusLabel mark="warning">
+            The Hub’s System cannot read the stored {secretNames(read.unreadable)}, so no alert is
+            sent. Enter {read.unreadable.length === 1 ? 'it' : 'them'} again.
+          </StatusLabel>
+        </InspectorPart>
+      )}
+      {read.on === false && !isSetup && isReady && !isSwitchLocked && (
+        <TurnOn heading={heading} onMade={onMade} read={read} />
+      )}
+      {!isSetup && (
+        <InspectorPart>
+          <NextAlert drafting={drafting} isEditing={false} read={read} />
+          {(state === 'usable' || state === 'blocked') &&
+            locked.map((field) => (
+              <LockedFieldDraft drafting={drafting} field={field} key={field} />
+            ))}
+        </InspectorPart>
+      )}
+      <TurnOff
+        canTurnOff={read.on === true && !isSwitchLocked && isReady}
+        heading={heading}
+        isDrafting={count > 0}
+        onMade={onMade}
+        read={read}
+      />
+      <DeliveryLocks heading={heading} onMade={onMade} read={read} />
+      <SettingEditor
         apply={applyDelivery(drafting, read)}
-        blocked={state === 'blocked' ? HUB_UNREACHABLE : missing}
+        blocked={state === 'blocked' ? HUB_UNREACHABLE : missingIn(drafting, read)}
         canApply={drafted.length > 0}
         draft={words}
+        heading={heading}
+        isOpen={task.isEditing}
         isPending={task.isPending}
+        isRevoked={state === 'hidden'}
         onApply={() => {
           void apply();
         }}
-        onClose={() => close({})}
+        onClose={() => close()}
         onDiscard={() =>
           close({
             draft: undefined,
@@ -678,84 +642,14 @@ export function DeliveryInspector({
             rounds: emptied(task.rounds, ['topic', 'token']),
           })
         }
-        outcome={refused ?? pending ?? made}
-      />
-    );
-  } else {
-    bar = (
-      <RestBar
-        back={backAfter}
-        next={isNext ? <DeliveryTest delivery={read} isNext /> : undefined}
-        operation={CHANGE_DELIVERY}
-        outcome={outcome}
-        trigger={canChange ? { ...trigger, ref: phoneTrigger } : undefined}
-      />
-    );
-  }
-  return (
-    <Inspector
-      action={action}
-      back={back}
-      bar={asked.isOpen ? undefined : bar}
-      heading={heading}
-      title="ntfy channel"
-    >
-      {asked.isOpen && (
-        <InspectorPart>
-          <TurnOff asked={asked} heading={heading} isDrafting={count > 0} read={read} />
-        </InspectorPart>
-      )}
-      {!asked.isOpen && (
-        <>
-          {isSetup && (
-            <InspectorPart>
-              The Hub can push alerts to one ntfy topic. Without it, alerts show only on this
-              dashboard.
-            </InspectorPart>
-          )}
-          {read.unreadable.length > 0 && (
-            <InspectorPart>
-              <StatusLabel mark="warning">
-                The Hub’s System cannot read the stored {secretNames(read.unreadable)}, so no alert
-                is sent. Enter {read.unreadable.length === 1 ? 'it' : 'them'} again.
-              </StatusLabel>
-            </InspectorPart>
-          )}
-          {read.on === false && !isSetup && !isEditing && isReady && !isSwitchLocked && (
-            <TurnOn heading={heading} read={read} />
-          )}
-          {(!isSetup || isEditing) && (
-            <InspectorPart>
-              <NextAlert drafting={drafting} isEditing={isEditing} read={read} />
-              {!isEditing &&
-                (state === 'usable' || state === 'blocked') &&
-                locked.map((field) => (
-                  <LockedFieldDraft drafting={drafting} field={field} key={field} />
-                ))}
-            </InspectorPart>
-          )}
-          {isEditing && (
-            <InspectorPart className="space-y-4">
-              <DraftText drafting={drafting} now={now} read={read} />
-              <DeliveryFields drafting={drafting} errors={errorsOf(drafting)} read={read} />
-            </InspectorPart>
-          )}
-          {!isEditing && isNext && canChange && (
-            // The test has taken the trigger's place in the foot of a phone page.
-            <OperatorControl operation={CHANGE_DELIVERY}>
-              {(blocked) => (
-                <InspectorPart className="lg:hidden">
-                  <InspectorTrigger blocked={blocked} trigger={trigger} />
-                </InspectorPart>
-              )}
-            </OperatorControl>
-          )}
-          {canTurnOff && state !== 'hidden' && (
-            <InspectorPart className="py-1.5 lg:hidden">{turnOff(false)}</InspectorPart>
-          )}
-          <DeliveryLocks heading={heading} read={read} />
-        </>
-      )}
+        opener={opener}
+        outcome={refusedDelivery(drafting, { now, read }) ?? pending}
+        title={isSetup ? 'Set up delivery' : 'ntfy channel'}
+      >
+        <MovedDelivery drafting={drafting} now={now} />
+        <NextAlert drafting={drafting} isEditing read={read} />
+        <DeliveryFields drafting={drafting} errors={errorsOf(drafting)} read={read} />
+      </SettingEditor>
     </Inspector>
   );
 }

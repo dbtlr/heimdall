@@ -8,6 +8,7 @@ import type { AccessClient, AccessDevice, AccessRead } from '../server/access-ty
 import { AccessContent } from './access.tsx';
 import { codeStanding } from './approve-another.tsx';
 import { approvalProblem, ApproveDevice } from './approve-device.tsx';
+import { NoticeRegion } from './patterns/notice.tsx';
 import { approvedAs, control, fill, reader, record, refusal, showRouted } from './routed-dom.tsx';
 import type { Answer } from './routed-dom.tsx';
 import { settle, useDocument } from './ui/test-dom.ts';
@@ -37,16 +38,37 @@ const accessRead = (change: Partial<AccessRead> = {}): AccessRead => ({
 });
 
 const page = (read = accessRead()) => (
-  <AccessContent
-    isLatest
-    read={read}
-    reread={() => Promise.resolve(read)}
-    view={{ kind: 'overview' }}
-  />
+  <>
+    <AccessContent
+      isLatest
+      read={read}
+      reread={() => Promise.resolve(read)}
+      view={{ kind: 'overview' }}
+    />
+    <NoticeRegion />
+  </>
 );
 
 const text = () => document.body.textContent ?? '';
 const buttons = () => [...document.querySelectorAll('button')].map((each) => each.textContent);
+// The titles of the open dialogs, the outermost first.
+const dialogs = () =>
+  [...document.querySelectorAll('[role="dialog"][data-open]')].map(
+    (dialog) =>
+      document.querySelector(`#${CSS.escape(dialog.getAttribute('aria-labelledby') ?? '')}`)
+        ?.textContent,
+  );
+const notices = () =>
+  [...document.querySelectorAll('[data-slot="toast"]')].map((each) => each.textContent).join('');
+// Presses the control that reads `name`, in the topmost dialog if one is open.
+const press = async (name: string) => {
+  const inDialog = [...document.querySelectorAll('[role="dialog"][data-open]')].at(-1);
+  const found = [...(inDialog?.querySelectorAll('button') ?? [])].find(
+    (each) => each.textContent?.trim() === name,
+  );
+  await userEvent.setup({ document }).click(found ?? control(name));
+  await settle();
+};
 
 // Answers `self` as `who`, and any change as `change` does.
 const answering =
@@ -73,18 +95,18 @@ test('an approved browser is marked, and revoking it says what becomes of it, th
         return Response.json({ change: record('revoke_device') });
       },
     ),
+    everywhere: true,
+    paths: ['/access'],
   });
-  const user = userEvent.setup({ document });
-  await user.click(control('Revoke Desk Firefox'));
-  await settle();
-  expect(text()).toContain('Revoke this device?');
+  await press('Revoke Desk Firefox');
+  expect(dialogs()).toEqual(['Revoke this device?']);
+  expect(control('Revoke Desk Firefox')).toBeDefined();
   expect(text()).not.toContain('only approved device');
-  await user.click(control('Revoke device'));
-  await settle();
+  await press('Revoke device');
   expect(asked).toEqual([{ body: undefined, method: 'DELETE', path: '/devices/1' }]);
-  expect(text()).toContain('Desk Firefox revoked.');
+  expect(dialogs()).toEqual([]);
+  expect(notices()).toContain('Desk Firefox revoked.');
   expect(buttons()).toEqual([]);
-  expect(document.activeElement?.textContent).toBe('Devices');
 });
 
 test('revoking the last device warns that only the Hub’s command line can approve another', async () => {
@@ -95,7 +117,7 @@ test('revoking the last device warns that only the Hub’s command line can appr
   expect(text()).toContain('It is the only approved device.');
 });
 
-test('a browser revoked elsewhere learns it from its next change, which stays refused on the page', async () => {
+test('a browser revoked elsewhere learns it from its next change, and keeps the dialog without its button', async () => {
   let who = approvedAs('Desk Firefox');
   await showRouted(page(), {
     answer: answering(
@@ -106,32 +128,50 @@ test('a browser revoked elsewhere learns it from its next change, which stays re
       },
     ),
   });
-  const user = userEvent.setup({ document });
-  await user.click(control('Revoke iPhone'));
-  await settle();
-  await user.click(control('Revoke device'));
-  await settle();
+  await press('Rename iPhone');
+  await fill(userEvent.setup({ document }), document.querySelector('input')!, 'Phone');
+  await press('Save name');
+  expect(dialogs()).toEqual(['Rename iPhone']);
   expect(text()).toContain('This browser is no longer approved, so nothing changed.');
+  expect(document.querySelector('input')?.value).toBe('Phone');
+  expect(buttons()).toEqual(['Close']);
+  await press('Close');
+  expect(dialogs()).toEqual([]);
   expect(control('Approve this device')).toBeDefined();
 });
 
-test('cancelling a rename gives focus back to its button', async () => {
-  await showRouted(page(), { answer: approvedAs('Desk Firefox') });
-  const user = userEvent.setup({ document });
-  await user.click(control('Rename iPhone'));
-  await settle();
-  await user.click(control('Cancel'));
-  await settle();
-  expect(document.activeElement?.getAttribute('aria-label')).toBe('Rename iPhone');
+test('while the Hub is unreachable, the button that sends a form does nothing', async () => {
+  let who = approvedAs('Desk Firefox');
+  const { asked } = await showRouted(page(), {
+    answer: answering(
+      () => who(),
+      () => {
+        who = () => refusal(502, 'hub_unreachable');
+        return refusal(502, 'hub_unreachable');
+      },
+    ),
+  });
+  await press('Rename iPhone');
+  await fill(userEvent.setup({ document }), document.querySelector('input')!, 'Phone');
+  await press('Save name');
+  expect(text()).toContain('can’t reach the Hub, so nothing can be changed');
+  await press('Save name');
+  expect(asked).toHaveLength(1);
 });
 
-test('a refused name keeps the draft and says why at the field', async () => {
+test('a rename opens over its row, keeps a refused draft with the reason at the field, and closes once made', async () => {
+  let refuses = true;
   const { asked } = await showRouted(page(), {
-    answer: answering(approvedAs('Desk Firefox'), () => refusal(409, 'name_taken')),
+    answer: answering(approvedAs('Desk Firefox'), () =>
+      refuses
+        ? refusal(409, 'name_taken')
+        : Response.json({ change: record('rename_device'), device: { id: '2', name: 'Phone' } }),
+    ),
   });
   const user = userEvent.setup({ document });
-  await user.click(control('Rename iPhone'));
-  await settle();
+  await press('Rename iPhone');
+  expect(dialogs()).toEqual(['Rename iPhone']);
+  expect(control('Rename iPhone')).toBeDefined();
   const input = document.querySelector('input')!;
   expect(control('Save name').getAttribute('aria-disabled')).toBe('true');
   await fill(user, input, 'Desk Firefox');
@@ -142,6 +182,109 @@ test('a refused name keeps the draft and says why at the field', async () => {
   ]);
   expect(input.value).toBe('Desk Firefox');
   expect(text()).toContain('Refused: name_taken.');
+  refuses = false;
+  await fill(user, input, 'Phone');
+  await press('Save name');
+  expect(dialogs()).toEqual([]);
+  expect(notices()).toContain('iPhone is now Phone.');
+});
+
+const issuing = () =>
+  Response.json({
+    approvalCode: { code: '7K3M-Q9XA', expiresAt: '2026-12-22T12:10:00.000Z', id: '5' },
+    change: record('issue_approval_code'),
+  });
+const WAITING = { expiresAt: NOW + 600_000, id: '5', issuer: { kind: 'cli' } as const };
+
+test('a waiting code can be shown again, and withdrawing it is a question over its dialog', async () => {
+  const { asked } = await showRouted(page(accessRead({ now: NOW + 1, waiting: [WAITING] })), {
+    answer: answering(approvedAs('Desk Firefox'), ({ method }) =>
+      method === 'POST' ? issuing() : Response.json({ change: record('withdraw_approval_code') }),
+    ),
+  });
+  expect(buttons()).not.toContain('Show code');
+  await press('Approve another device');
+  expect(dialogs()).toEqual(['Approve another device']);
+  expect(text()).toContain('7K3M-Q9XA');
+  await press('Done');
+  expect(dialogs()).toEqual([]);
+
+  await press('Show code');
+  expect(text()).toContain('7K3M-Q9XA');
+  await press('Withdraw code');
+  expect(dialogs()).toEqual(['Approve another device', 'Withdraw this code?']);
+  await userEvent.setup({ document }).keyboard('{Escape}');
+  await settle();
+  expect(dialogs()).toEqual(['Approve another device']);
+  await press('Withdraw code');
+  await press('Withdraw code');
+  expect(asked.at(-1)).toEqual({ body: undefined, method: 'DELETE', path: '/approval-codes/5' });
+  expect(dialogs()).toEqual([]);
+  expect(notices()).toContain('Approval code withdrawn.');
+  expect(buttons()).not.toContain('Show code');
+});
+
+// Issues a code, asks to withdraw it, and has another device withdraw it meanwhile.
+const loseCode = async (answer: Answer) => {
+  const shown: { read?: (read: AccessRead) => void } = {};
+  function Page() {
+    const [read, setRead] = useState(accessRead({ now: NOW + 1, waiting: [WAITING] }));
+    shown.read = setRead;
+    return page(read);
+  }
+  await showRouted(<Page />, {
+    answer: answering(approvedAs('Desk Firefox'), answer),
+  });
+  await press('Approve another device');
+  await press('Withdraw code');
+  expect(dialogs()).toEqual(['Approve another device', 'Withdraw this code?']);
+  shown.read?.(accessRead({ now: NOW + 2 }));
+  await settle();
+};
+
+test('a question about a code that is gone never comes back for the next one', async () => {
+  const next = { code: '9ABC-DEFG', expiresAt: '2026-12-22T12:10:00.000Z', id: '6' };
+  const answers = [
+    issuing(),
+    Response.json({
+      approvalCode: next,
+      change: { ...record('issue_approval_code'), at: '2026-12-22T12:01:00.000Z' },
+    }),
+  ];
+  await loseCode(() => answers.shift()!);
+  expect(dialogs()).toEqual(['Approve another device']);
+  await press('Issue another code');
+  expect(text()).toContain('9ABC-DEFG');
+  expect(dialogs()).toEqual(['Approve another device']);
+});
+
+test('Done waits while another code is issued, so a refusal is read where it was asked for', async () => {
+  const answer = Promise.withResolvers<Response>();
+  let isFirst = true;
+  await loseCode(() => {
+    if (isFirst) {
+      isFirst = false;
+      return issuing();
+    }
+    return answer.promise;
+  });
+  await press('Issue another code');
+  await press('Done');
+  answer.resolve(refusal(409, 'conflict'));
+  await settle();
+  expect(dialogs()).toEqual(['Approve another device']);
+  expect(text()).toContain('Refused: conflict.');
+  await press('Done');
+  expect(dialogs()).toEqual([]);
+});
+
+test('a code the Hub did not issue is said in a notice, since no dialog is open', async () => {
+  await showRouted(page(), {
+    answer: answering(approvedAs('Desk Firefox'), () => refusal(409, 'conflict')),
+  });
+  await press('Approve another device');
+  expect(dialogs()).toEqual([]);
+  expect(notices()).toContain('Refused: conflict.');
 });
 
 test('a Hub from before approved devices says so, not that there are none', async () => {
@@ -258,12 +401,15 @@ function ClientsPage({ held }: { held?: () => AccessClient[] }) {
   refresh = setClients;
   const id = /^\/access\/clients\/(\d+)$/u.exec(pathname)?.[1];
   return (
-    <AccessContent
-      isLatest
-      read={accessRead({ clients })}
-      reread={() => Promise.try(() => accessRead({ clients: held?.() ?? clients }))}
-      view={id === undefined ? { kind: 'overview' } : { id, kind: 'client' }}
-    />
+    <>
+      <AccessContent
+        isLatest
+        read={accessRead({ clients })}
+        reread={() => Promise.try(() => accessRead({ clients: held?.() ?? clients }))}
+        view={id === undefined ? { kind: 'overview' } : { id, kind: 'client' }}
+      />
+      <NoticeRegion />
+    </>
   );
 }
 
@@ -281,12 +427,20 @@ const openClientAs = (
 const openClient = (answer: Answer, options?: Parameters<typeof openClientAs>[2]) =>
   openClientAs(approvedAs('Desk Firefox'), answer, options);
 
-const boxes = () =>
-  [...document.querySelectorAll('[role="checkbox"]')].map((box) =>
-    box.getAttribute('aria-checked'),
+// The names of the grants ticked in the open editor.
+const ticked = () =>
+  [...document.querySelectorAll('[role="checkbox"][aria-checked="true"]')].map(
+    (box) => box.closest('li')?.querySelector('label')?.textContent,
   );
+const tick = async (label: string) => {
+  const found = [...document.querySelectorAll('label')].find((each) => each.textContent === label);
+  await userEvent.setup({ document }).click(found!);
+  await settle();
+};
+// What the page says with no dialog in the way.
+const under = () => document.querySelector('#clients')?.textContent;
 
-test('grants stay a draft with its count until the Hub has them, through a refusal and another client', async () => {
+test('grants are changed in an editor, whose draft outlives a lost answer and closing it, until the Hub has them', async () => {
   let refuses = true;
   const { asked } = await openClient(() =>
     refuses
@@ -296,42 +450,36 @@ test('grants stay a draft with its count until the Hub has them, through a refus
           client: { grants: ['silence', 'unpair'], id: '1', name: 'maintenance-agent' },
         }),
   );
-  const user = userEvent.setup({ document });
-  expect(boxes()).toEqual([
-    'true',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-  ]);
-  await user.click([...document.querySelectorAll<HTMLElement>('[role="checkbox"]')][3]!);
-  await settle();
-  expect(text()).toContain('1 grant not saved');
-  // The list keeps showing what the Hub holds.
-  expect(text()).toContain('maintenance-agentNever used · 1 grant');
+  await press('Change grants');
+  expect(dialogs()).toEqual(['Grants of maintenance-agent']);
+  expect(ticked()).toEqual(['Silence Systems']);
+  const before = under();
+  await tick('Unpair Systems');
+  expect(dialogText()).toContain('1 grant not saved');
+  expect(under()).toBe(before);
 
-  await user.click(control('Save grants'));
-  await settle();
+  await press('Save grants');
   expect(asked).toEqual([
     { body: { grants: ['silence', 'unpair'] }, method: 'PUT', path: '/clients/1/grants' },
   ]);
-  expect(text()).toContain('may or may not have happened');
-  expect(text()).toContain('1 grant not saved');
+  expect(dialogText()).toContain('may or may not have happened');
+  await press('Close');
+  expect(under()).toContain('1 grant not saved');
+  // The page keeps showing what the Hub holds.
+  expect(under()).toContain('maintenance-agentNever used · 1 grant');
+
+  const left = under();
+  await press('Change grants');
+  expect(under()).toBe(left);
+  expect(ticked()).toEqual(['Silence Systems', 'Unpair Systems']);
   refuses = false;
-  await user.click(control('Save grants'));
-  await settle();
-  expect(text()).toContain('Grants saved.');
-  expect(text()).not.toContain('not saved');
+  await press('Save grants');
+  expect(dialogs()).toEqual([]);
+  expect(notices()).toContain('Grants of maintenance-agent saved.');
+  expect(under()).not.toContain('not saved');
 });
 
-test('a new client’s token shows only beside its client, for as long as Access is open', async () => {
+test('a new client’s token shows in a dialog of its own, only once, over the client’s page', async () => {
   const { asked, router } = await openClient(
     () =>
       Response.json({
@@ -342,37 +490,28 @@ test('a new client’s token shows only beside its client, for as long as Access
     { id: '2' },
   );
   const user = userEvent.setup({ document });
-  await user.click(control('Add client'));
-  await settle();
+  await press('Add client');
+  expect(dialogs()).toEqual(['Add a client']);
   await fill(user, document.querySelector('input')!, 'deploy-agent');
   await user.keyboard('{Enter}');
   await settle();
   expect(asked).toEqual([{ body: { name: 'deploy-agent' }, method: 'POST', path: '/clients' }]);
   expect(router.state.location.href).toBe('/access/clients/3');
   // The page has not read the client yet, and its token shows all the same.
+  expect(dialogs()).toEqual(['Token for deploy-agent']);
   expect(text()).toContain('token-shown-once');
+  expect(text()).not.toContain('No client is at this address.');
 
-  await router.navigate({ params: { clientId: '1' }, to: '/access/clients/$clientId' });
-  await settle();
+  await press('Done');
+  expect(dialogs()).toEqual([]);
   expect(text()).not.toContain('token-shown-once');
-  await router.navigate({ params: { clientId: '3' }, to: '/access/clients/$clientId' });
-  await settle();
-  expect(text()).toContain('token-shown-once');
   await router.navigate({ params: { clientId: '4' }, to: '/access/clients/$clientId' });
   await settle();
   expect(text()).toContain('No client is at this address.');
 });
 
-const tick = async (at: number) => {
-  await userEvent
-    .setup({ document })
-    .click([...document.querySelectorAll<HTMLElement>('[role="checkbox"]')][at]!);
-  await settle();
-};
-const press = async (name: string) => {
-  await userEvent.setup({ document }).click(control(name));
-  await settle();
-};
+const dialogText = () =>
+  [...document.querySelectorAll('[role="dialog"][data-open]')].at(-1)?.textContent;
 
 test('saving a grant never gives back one that another device just removed', async () => {
   const { asked } = await openClient(
@@ -383,12 +522,13 @@ test('saving a grant never gives back one that another device just removed', asy
       }),
     { held: () => [client('1', 'maintenance-agent')] },
   );
-  await tick(3);
+  await press('Change grants');
+  await tick('Unpair Systems');
   await press('Save grants');
   expect(asked).toEqual([
     { body: { grants: ['unpair'] }, method: 'PUT', path: '/clients/1/grants' },
   ]);
-  expect(text()).toContain('Grants saved.');
+  expect(dialogs()).toEqual([]);
 });
 
 test('a save that cannot read the client again sends nothing and keeps the draft', async () => {
@@ -397,113 +537,74 @@ test('a save that cannot read the client again sends nothing and keeps the draft
       throw new Error('unreachable');
     },
   });
-  await tick(3);
+  await press('Change grants');
+  await tick('Unpair Systems');
   await press('Save grants');
   expect(asked).toEqual([]);
-  expect(text()).toContain('so nothing was saved');
-  expect(text()).toContain('1 grant not saved');
+  expect(dialogText()).toContain('so nothing was saved');
+  expect(dialogText()).toContain('1 grant not saved');
 });
 
 test('what another device changes is never this browser’s to save', async () => {
   await openClient(() => new Response());
-  await tick(3);
+  await press('Change grants');
+  await tick('Unpair Systems');
   refresh([client('1', 'maintenance-agent', ['unpair'])]);
   await settle();
-  expect(boxes()).toEqual([
-    'false',
-    'false',
-    'false',
-    'true',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-  ]);
-  expect(text()).not.toContain('not saved');
+  expect(ticked()).toEqual(['Unpair Systems']);
+  expect(dialogText()).not.toContain('not saved');
   refresh([client('1', 'maintenance-agent')]);
   await settle();
-  expect(text()).not.toContain('not saved');
+  expect(dialogText()).not.toContain('not saved');
 });
 
 test('without a client in the address, a newer one never takes the place of the one shown', async () => {
-  await showRouted(<ClientsPage />, {
-    answer: answering(approvedAs('Desk Firefox'), () =>
-      Response.json({
-        change: record('replace_client_token'),
-        client: { grants: [], id: '2', name: 'home-provisioner' },
-        token: 'token-shown-once',
-      }),
-    ),
-  });
-  await press('Replace token');
-  await userEvent
-    .setup({ document })
-    .click(
-      [...document.querySelectorAll('button')].filter(
-        (each) => each.textContent === 'Replace token',
-      )[1]!,
-    );
-  await settle();
+  await showRouted(<ClientsPage />, { answer: approvedAs('Desk Firefox') });
   refresh([client('3', 'deploy-agent'), ...CLIENTS]);
   await settle();
-  expect(text()).toContain('token-shown-once');
   expect(document.querySelector('h3')?.textContent).toBe('home-provisioner');
 });
 
-test('a token leaves the page when its replacement may have ended it, and stays when that was refused', async () => {
+test('a replaced token shows on its own, and a refused or lost replacement stays in the question', async () => {
   const answers = [
+    () => refusal(409, 'conflict'),
+    () => refusal(503, 'unavailable'),
     () =>
       Response.json({
         change: record('replace_client_token'),
         client: { grants: [], id: '1', name: 'maintenance-agent' },
         token: 'token-shown-once',
       }),
-    () => refusal(409, 'conflict'),
-    () => refusal(503, 'unavailable'),
   ];
   await openClient(() => answers.shift()!());
-  const replace = async () => {
-    await press('Replace token');
-    await userEvent
-      .setup({ document })
-      .click(
-        [...document.querySelectorAll('button')].findLast(
-          (each) => each.textContent === 'Replace token',
-        )!,
-      );
-    await settle();
-  };
-  await replace();
-  expect(text()).toContain('token-shown-once');
-  await replace();
-  expect(text()).toContain('token-shown-once');
-  await press('Cancel');
-  await replace();
-  expect(text()).not.toContain('token-shown-once');
-  expect(text()).toContain('may or may not have happened');
+  await press('Replace token');
+  await press('Replace token');
+  expect(dialogs()).toEqual(['Replace the token of maintenance-agent?']);
+  expect(dialogText()).toContain('Refused: conflict.');
+  await press('Replace token');
+  expect(dialogText()).toContain('may or may not have happened');
+  await press('Replace token');
+  expect(dialogs()).toEqual(['Token for maintenance-agent']);
+  expect(dialogText()).toContain('token-shown-once');
 });
 
-test('a revocation the Hub did not answer is said once, on the list it returns to', async () => {
+test('a revoked client leaves for the lists, and a lost answer keeps the question though the client is gone', async () => {
+  let isLost = true;
   const { router } = await openClient(() => {
     refresh([CLIENTS[0]!]);
-    return refusal(502, 'hub_unreachable');
+    return isLost
+      ? refusal(502, 'hub_unreachable')
+      : Response.json({ change: record('revoke_client') });
   });
   await press('Revoke client');
-  await userEvent
-    .setup({ document })
-    .click(
-      [...document.querySelectorAll('button')].filter(
-        (each) => each.textContent === 'Revoke client',
-      )[1]!,
-    );
-  await settle();
+  await press('Revoke client');
+  expect(dialogs()).toEqual(['Revoke maintenance-agent?']);
+  expect(dialogText()).toContain('may or may not have happened');
+  isLost = false;
+  await press('Revoke client');
+  expect(dialogs()).toEqual([]);
   expect(router.state.location.pathname).toBe('/access');
-  expect(text().split('may or may not be revoked')).toHaveLength(2);
-  expect(document.activeElement?.textContent).toBe('Clients');
+  expect(notices()).toContain('maintenance-agent revoked.');
 });
 
 test('a client’s address marks Clients as the one current section', async () => {
@@ -519,7 +620,8 @@ test('the grants that delete history stand in a group of their own that says so'
       client: { grants: ['silence', 'purge_transcripts'], id: '1', name: 'maintenance-agent' },
     }),
   );
-  const lists = [...document.querySelectorAll('ul[aria-describedby]')];
+  await press('Change grants');
+  const lists = [...document.querySelectorAll('[role="dialog"] ul[aria-describedby]')];
   expect(lists).toHaveLength(1);
   const [group] = lists;
   const named = (attribute: string) =>
@@ -532,8 +634,8 @@ test('the grants that delete history stand in a group of their own that says so'
     'Purge transcripts',
   ]);
 
-  await tick(11);
-  expect(text()).toContain('1 grant not saved');
+  await tick('Purge transcripts');
+  expect(dialogText()).toContain('1 grant not saved');
   await press('Save grants');
   expect(asked).toEqual([
     {
@@ -547,7 +649,6 @@ test('the grants that delete history stand in a group of their own that says so'
 test('a reader sees what each client may change, and no token or control', async () => {
   await showRouted(<ClientsPage />, { answer: reader, paths: ['/here'] });
   expect(text()).toContain('Silence Systems: not allowed');
-  expect(boxes()).toEqual([]);
   expect(buttons()).toEqual([]);
 });
 
@@ -555,37 +656,27 @@ test('a reader sees what each client may change, and no token or control', async
 const saveAs = async (after: () => Response) => {
   let who = approvedAs('Desk Firefox');
   await openClientAs(() => who(), after);
-  const user = userEvent.setup({ document });
-  await user.click([...document.querySelectorAll<HTMLElement>('[role="checkbox"]')][3]!);
+  await press('Change grants');
+  await tick('Unpair Systems');
   who = after;
-  await user.click(control('Save grants'));
-  await settle();
+  await press('Save grants');
 };
 
 test('a draft stays a draft while the Hub is away, in boxes that nobody can tick', async () => {
   await saveAs(() => refusal(502, 'hub_unreachable'));
   expect(document.activeElement?.textContent).toBe('Save grants');
-  expect(boxes()).toEqual([
-    'true',
-    'false',
-    'false',
-    'true',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-    'false',
-  ]);
+  expect(ticked()).toEqual(['Silence Systems', 'Unpair Systems']);
   expect(document.querySelectorAll('[role="checkbox"][aria-disabled="true"]')).toHaveLength(12);
-  expect(text()).toContain('1 grant not saved');
+  expect(dialogText()).toContain('1 grant not saved');
 });
 
-test('a browser revoked with a draft reads the grants the Hub holds', async () => {
+test('a browser revoked with a draft keeps it in the editor without Save, over the grants the Hub holds', async () => {
   await saveAs(() => refusal(401, 'unauthorized'));
-  expect(document.activeElement?.textContent).toContain('no longer approved');
-  expect(text()).toContain('Silence Systems: allowed');
-  expect(text()).toContain('Unpair Systems: not allowed');
+  expect(dialogText()).toContain('no longer approved');
+  expect(ticked()).toEqual(['Silence Systems', 'Unpair Systems']);
+  expect(buttons()).not.toContain('Save grants');
+  await press('Close');
+  expect(under()).toContain('Unpair Systems: not allowed');
+  expect(under()).not.toContain('not saved');
+  expect(buttons()).toEqual([]);
 });

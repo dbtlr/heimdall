@@ -4,25 +4,20 @@ import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
 import { retentionNotices } from '../lib/hub-settings.ts';
-import { controlState } from '../lib/operator.ts';
 import {
   activeDays,
   daysText,
   retentionAnchor,
-  retentionDraftingOf,
   retentionFieldOf,
-  useRetentionTask,
   WINDOW_WORDS,
 } from '../lib/retention-draft.ts';
 import { sizeText } from '../lib/size.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
 import type { HubSettingsPage } from '../server/hub-settings-page.ts';
-import { useOperator } from './operator.tsx';
 import { InspectorRow, ListInspector } from './patterns/list-inspector.tsx';
 import { OutcomeLine } from './patterns/outcome-line.tsx';
-import { notApplied } from './patterns/source-label.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
-import { CHANGE_RETENTION, RetentionInspector, WindowOrigin } from './retention-inspector.tsx';
+import { RetentionInspector, useWindowDraft, WindowOrigin } from './retention-inspector.tsx';
 
 function WindowRow({
   field,
@@ -34,9 +29,7 @@ function WindowRow({
   read: HubSettingsRead;
 }) {
   const wide = useDesktopWide();
-  const canChange = controlState(useOperator().access, CHANGE_RETENTION) !== 'hidden';
   const { retention } = read;
-  const { isDrafted } = retentionDraftingOf(retention, field, useRetentionTask(field));
   const { state, problem } = retention.version;
   const isAwaited =
     state === 'pending' &&
@@ -45,7 +38,7 @@ function WindowRow({
   const { item, title } = WINDOW_WORDS[field];
   return (
     <InspectorRow
-      draft={isDrafted && canChange ? notApplied(1) : undefined}
+      draft={useWindowDraft(field, retention)}
       isShowing={isShowing}
       link={(props) => (
         <Link
@@ -107,7 +100,15 @@ export function RetentionSection({
   const { retention } = read;
   return (
     <ListInspector
-      inspector={<RetentionInspector field={shown} key={shown} reach={reach} read={read} />}
+      inspector={
+        <RetentionInspector
+          field={shown}
+          // Going back to the list leaves the window it was on, even the first one.
+          key={`${shown} ${String(chosen !== undefined)}`}
+          reach={reach}
+          read={read}
+        />
+      }
       isOpen={chosen !== undefined}
       list={
         <section

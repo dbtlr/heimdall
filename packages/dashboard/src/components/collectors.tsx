@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { ChevronRight } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import {
@@ -20,6 +20,7 @@ import { countOf } from '../lib/purging.ts';
 import { offsetText, sizeText } from '../lib/size.ts';
 import { formatSpanShort } from '../lib/time.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
+import { useOpenedPage } from '../lib/use-opened-page.ts';
 import { cn } from '../lib/utils.ts';
 import type { CollectorUsage } from '../server/collector-usage-types.ts';
 import type {
@@ -32,11 +33,16 @@ import { BackToCollectors, collectorAnchor, Fact, OpenSystem } from './collector
 import { CollectorUsageSection } from './collector-usage.tsx';
 import { PhraseText } from './date-time.tsx';
 import { EmptyFleetScene } from './fleet-scenes.tsx';
-import { PairingCodeSection, useNewSystem, usePairingCodes } from './pairing-codes.tsx';
+import {
+  PairingCodeDialog,
+  PairingCodeSection,
+  useNewSystem,
+  usePairingCodes,
+} from './pairing-codes.tsx';
 import type { PairingCodes } from './pairing-codes.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
 import { isRetired, RetiredInspector } from './retired-inspector.tsx';
-import { UnpairedLine, UnpairSystem, useUnpairing } from './unpair-system.tsx';
+import { UnpairQuestion, UnpairSystem, useUnpairing } from './unpair-system.tsx';
 
 const GROUP_HEADING = 'px-4 pt-3 pb-1 text-[13px] font-semibold text-muted-foreground';
 const ROW = 'grid grid-cols-[minmax(0,1fr)_auto_16px] items-baseline gap-x-2 gap-y-0.5 px-4 py-2.5';
@@ -365,12 +371,21 @@ function Reason({ now, row }: { now: number; row: CollectorRow }) {
 const PART =
   'rounded-xl border card-surface lg:rounded-none lg:border-0 lg:border-t lg:bg-transparent lg:bg-none lg:shadow-none';
 
-// The status of the System on a phone, where its row is out of sight.
-function InspectorStatus({ now, row }: { now: number; row: CollectorRow | undefined }) {
+// The status of the System where its row is out of sight: on a phone, and at any width
+// once the list has none (`isUnlisted`).
+function InspectorStatus({
+  isUnlisted,
+  now,
+  row,
+}: {
+  isUnlisted: boolean;
+  now: number;
+  row: CollectorRow | undefined;
+}) {
   const { mark, words } =
     row === undefined ? { mark: 'unknown' as const, words: ['Not paired'] } : rowStatus(row, now);
   return (
-    <p className="text-sm lg:hidden">
+    <p className={cn('text-sm', !isUnlisted && 'lg:hidden')}>
       <StatusLabel mark={mark}>
         <PhraseText phrase={words} />
       </StatusLabel>
@@ -428,7 +443,11 @@ function CollectorInspector({
         </header>
         <div className="pb-3 lg:px-5">
           <div className="space-y-1">
-            <InspectorStatus now={now} row={row} />
+            <InspectorStatus
+              isUnlisted={row === undefined && code === undefined}
+              now={now}
+              row={row}
+            />
             {row !== undefined && <Reason now={now} row={row} />}
             {row !== undefined &&
               collectorState(row, now) === 'awaiting' &&
@@ -439,7 +458,6 @@ function CollectorInspector({
                 </p>
               )}
           </div>
-          <UnpairedLine last={unpairing.last} read={read} />
         </div>
         <div className={PART}>
           {steps.length > 0 && (
@@ -461,24 +479,7 @@ function CollectorInspector({
         {children !== undefined && children !== false && (
           <div className={cn(PART, 'mt-3 lg:mt-0')}>{children}</div>
         )}
-        {row !== undefined && (
-          <UnpairSystem
-            card={PART}
-            heading={heading}
-            key={name}
-            now={now}
-            onConfirm={async (pairingId) => {
-              await codes.select(name, { isOpening: false });
-              const sent = await unpairing.unpair(name, pairingId);
-              // The question can leave with the pairing, and focus with it.
-              if (sent.kind === 'done' && document.activeElement === document.body) {
-                heading.current?.focus();
-              }
-              return sent;
-            }}
-            row={row}
-          />
-        )}
+        {row !== undefined && <UnpairSystem card={PART} row={row} unpairing={unpairing} />}
       </div>
     </section>
   );
@@ -504,7 +505,7 @@ export function CollectorsContent({
   selected: string | undefined;
 }) {
   const groups = collectorGroups(read);
-  const unpairing = useUnpairing(selected);
+  const unpairing = useUnpairing(read);
   const codes = usePairingCodes(read, { selected, unpaired: unpairing.last?.system });
   const newSystem = useNewSystem(read, codes);
   const { system } = codes;
@@ -531,21 +532,30 @@ export function CollectorsContent({
   );
   // On a phone, the list shows until a System is chosen.
   const detail = system !== undefined && system === selected;
+  const opened = useOpenedPage(detail);
+  const dialogs = (
+    <>
+      {newSystem.dialog}
+      <PairingCodeDialog codes={codes} heading={heading} read={read} />
+      <UnpairQuestion codes={codes} heading={heading} now={read.now} unpairing={unpairing} />
+    </>
+  );
   if (system === undefined && read.collectors.length === 0 && read.newSystemCodes.length === 0) {
     return (
       <>
+        <Fragment key="dialogs">{dialogs}</Fragment>
         <BackToMore />
         <div className="flex flex-col justify-between gap-x-4 lg:flex-row">
           <h1 className="pt-1 pb-4 text-2xl font-semibold lg:pt-6">Collectors</h1>
           {newSystem.trigger}
         </div>
-        {newSystem.form !== undefined && <div className="max-w-xl pb-4">{newSystem.form}</div>}
         <EmptyFleetScene empty={{ kind: 'setup' }} heading="h2" />
       </>
     );
   }
   return (
     <>
+      <Fragment key="dialogs">{dialogs}</Fragment>
       {!detail && <BackToMore />}
       <div className="flex flex-col justify-between gap-x-4 lg:flex-row lg:items-start">
         <div className={cn(detail && 'max-lg:sr-only')}>
@@ -556,14 +566,11 @@ export function CollectorsContent({
         </div>
         <div className={cn('contents', detail && 'max-lg:hidden')}>{newSystem.trigger}</div>
       </div>
-      {/* The form stands above the inspector, and on a phone above the list. */}
-      <div className="grid items-start gap-4 lg:grid-cols-2 lg:grid-rows-[auto_1fr]">
-        {newSystem.form !== undefined && (
-          <div className={cn('lg:col-start-2', detail && 'max-lg:hidden')}>{newSystem.form}</div>
-        )}
+      <div className="grid items-start gap-4 lg:grid-cols-2">
         <div
+          {...opened.list}
           className={cn(
-            'overflow-hidden rounded-xl border card-surface lg:col-start-1 lg:row-span-2 lg:row-start-1 [&_section:first-child>ul>li:first-child]:border-t',
+            'overflow-hidden rounded-xl border card-surface [&_section:first-child>ul>li:first-child]:border-t',
             detail && 'max-lg:hidden',
           )}
         >
@@ -572,13 +579,7 @@ export function CollectorsContent({
           ))}
         </div>
         {shown !== undefined && (
-          <div
-            className={cn(
-              'lg:col-start-2',
-              newSystem.form === undefined && 'lg:row-span-2',
-              !detail && 'max-lg:hidden',
-            )}
-          >
+          <div {...opened.page} className={cn(!detail && 'max-lg:hidden')}>
             {retiredNow ? (
               <RetiredInspector
                 codes={codes}
@@ -586,7 +587,6 @@ export function CollectorsContent({
                 key={shown.name}
                 read={read}
                 shown={shown}
-                unpairing={unpairing}
               >
                 {usage}
               </RetiredInspector>

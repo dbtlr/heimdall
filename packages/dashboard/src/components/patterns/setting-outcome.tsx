@@ -3,14 +3,13 @@ import type { ReactNode } from 'react';
 import { cn } from '../../lib/utils.ts';
 import { DateTime, InZone } from '../date-time.tsx';
 import type { Outcome } from './outcome-line.tsx';
-import { StatusLabel } from './status-label.tsx';
 
-// What an outcome line says of a stored change to a Hub setting: that the
-// running Hub has not recorded it yet, or that it is the one in use.
+// What an outcome line says of a change to a Hub setting that is not in use: that the
+// running Hub has not recorded it yet, or that it was refused.
 
-const Since = ({ at, now, word }: { at: number | undefined; now: number; word: string }) => (
+const PendingSince = ({ at, now }: { at: number | undefined; now: number }) => (
   <b className="font-semibold">
-    {word}
+    Pending
     {at !== undefined && (
       <InZone>
         {() => (
@@ -45,7 +44,7 @@ export const pendingOutcome = ({
         kind: 'working',
         text: (
           <span>
-            <Since at={since} now={now} word="Pending" /> The Hub has not confirmed this change.
+            <PendingSince at={since} now={now} /> The Hub has not confirmed this change.
           </span>
         ),
       }
@@ -54,32 +53,10 @@ export const pendingOutcome = ({
         kind: 'failed',
         text: (
           <>
-            <Since at={since} now={now} word="Pending" /> The Hub could not load this change:{' '}
-            {problem}
+            <PendingSince at={since} now={now} /> The Hub could not load this change: {problem}
           </>
         ),
       };
-
-// A change the running Hub uses. `text` says what it made of the settings.
-export const activeOutcome = ({
-  now,
-  since,
-  text,
-}: {
-  now: number;
-  since: number | undefined;
-  text: ReactNode;
-}): Outcome => ({
-  kind: 'done',
-  text: (
-    <>
-      <StatusLabel mark="up">
-        <Since at={since} now={now} word="Active" />
-      </StatusLabel>{' '}
-      {text}
-    </>
-  ),
-});
 
 // What somebody else changed under an open draft: who, when, from what, and that the
 // draft is kept. Keep it rendered while the form is open, with no `children` until
@@ -99,5 +76,9 @@ export const DraftNotice = ({
 // Why the Hub did not make a change, or may have. `text` follows "Not applied."
 export const refusedOutcome = (text: ReactNode): Outcome => ({
   kind: 'failed',
-  text: <b className="font-semibold">Not applied. {text}</b>,
+  text: (
+    <>
+      <b className="font-semibold">Not applied.</b> <span className="text-foreground">{text}</span>
+    </>
+  ),
 });
