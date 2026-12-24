@@ -1,0 +1,1 @@
+- **The dashboard no longer sends a device’s or client’s token to a proxy** (HMD-434). It ignores `http_proxy` and `https_proxy` when it forwards a change to the Hub, and connects straight to the Hub’s address. If the dashboard reached the Hub only through such a proxy, set `HEIMDALL_HUB_URL` to an address it can reach directly.
