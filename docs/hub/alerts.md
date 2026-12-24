@@ -151,14 +151,14 @@ When a silence ends, the next pass sends what is true then. An alert that is sti
 
 Use an [approved browser](../hosting/approve-devices.md). Any other browser shows the silence, but not these controls.
 
-1. Open the System’s page and select **Silence alerts**. If a silence already holds, select **Change end** instead.
-2. Choose **30m**, **2h**, **8h**, **1d**, or **1w**. For another duration, type it under **Other** as the command line takes it, such as `45m` or `1d12h`.
-3. Check the end that the panel shows. Then select the button that names it, such as **Silence for 2h**.
+1. Open the System’s page and select **Silence alerts**. While a silence holds, the button reads **Change silence**.
+2. Choose **30m**, **2h**, **8h**, **1d**, or **1w**. For another duration, type it under **Or another length** as the command line takes it, such as `45m` or `1d12h`.
+3. Check the end that the dialog shows. Then select the button that names the silence, such as **Silence for 2h**.
 
-   The page now says **Alerts silenced until** the end, with who set that end and when.
+   The dialog closes. Under the System’s name, the page now says **Silenced until** the end, with who set that end and when.
 
-4. To resume early, select **Clear silence**, then confirm it.
+4. To resume early, select **Change silence**, then **Clear silence now**. Confirm with **Clear silence**.
 
-If the page says that the Hub did not confirm the silence, read what it says the page shows now before you try again. A silence waits for alert messages that the Hub is already sending, so a slow ntfy server can cause this.
+If the dialog says that the Hub did not confirm the silence, read what it says the page shows now before you try again. A silence waits for alert messages that the Hub is already sending, so a slow ntfy server can cause this. The dialog closes by itself if the silence turns up.
 
 [Troubleshoot a missing alert](../troubleshooting/README.md#an-alert-did-not-arrive) · [User guide](../README.md)
