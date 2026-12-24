@@ -59,4 +59,4 @@ The Hub knows a System by its name alone.
 - **If you deleted the transcripts,** the Hub also forgot which files it had. A Collector paired under that name uploads any that are still on its System.
 - **Limits do not come back.** A System paired under the name starts with the fleet defaults, unless your provisioner’s configuration document still names it.
 
-[Purge on the Hub’s System](../hosting/maintenance.md#delete-a-retired-systems-history) · [Exact rules](../reference/http.md#system-purge-endpoints) · [Use the dashboard](README.md)
+[Purge on the Hub’s System](../hosting/maintenance.md#delete-a-retired-systems-history) · [Let an agent purge](../integrations/agents.md#purge-a-retired-system) · [Exact rules](../reference/http.md#system-purge-endpoints) · [Use the dashboard](README.md)

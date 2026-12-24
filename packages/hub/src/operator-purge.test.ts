@@ -7,7 +7,6 @@ import { changeSettings } from './stored-settings.ts';
 import {
   answerOf,
   approveDevice,
-  createClient,
   issue,
   issueCode,
   lockWaits,
@@ -171,19 +170,9 @@ test('a repeat after a lost answer starts nothing more', async () => {
   expect(await records(h)).toHaveLength(1);
 });
 
-test('only an approved device purges, after a review, and a refusal deletes nothing', async () => {
+test('an approved device purges only after a review, and a refusal deletes nothing', async () => {
   await using h = await retired();
   const { review } = await preview(h);
-  const agent = await createClient(h, h.desk, 'agent');
-  await operate(h.hub, ['PUT', `/clients/${agent.id}/grants`], {
-    body: { grants: ['unpair', 'retention'] },
-    token: h.desk.token,
-  });
-
-  expect(await refusalOf(ask(h, ['monitoring'], { review, token: agent.token }))).toEqual([
-    403,
-    'forbidden',
-  ]);
   expect(await refusalOf(ask(h, ['monitoring'], { review, token: 'guess' }))).toEqual([
     401,
     'unauthorized',
@@ -191,7 +180,7 @@ test('only an approved device purges, after a review, and a refusal deletes noth
   expect(await refusalOf(ask(h, ['monitoring']))).toEqual([409, 'review_required']);
   expect(await refusalOf(ask(h, []))).toEqual([400, 'invalid_request']);
   expect(await held(h)).toEqual(ALL);
-  expect(await records(h)).toMatchObject([{ actor_kind: 'client', outcome: 'refused' }]);
+  expect(await records(h)).toEqual([]);
 });
 
 test('a paired System and one whose code waits are refused, and the preview says why', async () => {

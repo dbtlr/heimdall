@@ -360,7 +360,7 @@ test('access clients and revoke-client work with no Hub running, and never take 
   const agent = await createClient(h, desk, 'agent');
   await createClient(h, desk, 'provisioner');
   await operate(h.hub, ['PUT', `/clients/${agent.id}/grants`], {
-    body: { grants: ['unpair', 'silence'] },
+    body: { grants: ['purge_transcripts', 'shorten_retention', 'purge_monitoring', 'silence'] },
     token: desk.token,
   });
   expect(agent.id).toBe(desk.id);
@@ -368,7 +368,7 @@ test('access clients and revoke-client work with no Hub running, and never take 
   const at = new Date(NOW).toISOString();
   expect((await access('clients')).stdout).toBe(
     [
-      `1  agent, granted silence unpair, created ${at} by Desk Firefox, never used\n`,
+      `1  agent, granted silence shorten_retention purge_monitoring purge_transcripts, created ${at} by Desk Firefox, never used\n`,
       `2  provisioner, read-only, created ${at} by Desk Firefox, never used\n`,
     ].join(''),
   );

@@ -46,6 +46,7 @@ const READ_TOOLS = [
   'hub_settings',
   'model_prices',
   'preview_retention',
+  'preview_system_purge',
   'session_costs',
 ];
 const CHANGE_TOOLS = [
@@ -60,6 +61,7 @@ const CHANGE_TOOLS = [
   'change_prices',
   'change_retention',
   'apply_configuration_document',
+  'purge_system',
 ];
 const TOOL_NAMES = [...READ_TOOLS, ...CHANGE_TOOLS];
 const MINUTE = 60_000;
@@ -241,7 +243,7 @@ test.each([
 });
 
 // The Hub works this one out, so the database is not the dashboard's to read.
-const FROM_DATABASE = READ_TOOLS.filter((name) => name !== 'preview_retention');
+const FROM_DATABASE = READ_TOOLS.filter((name) => !name.startsWith('preview_'));
 test.each(FROM_DATABASE)(
   '%s returns a tool error when the database cannot be read',
   async (name) => {
@@ -491,7 +493,7 @@ test('collectors reads each pairing, its first accepted Report and waiting codes
   expect(answer.newSystemCodes).toEqual([
     { expiresAt: iso(NOW + 12 * MINUTE), id: fresh.id, system: 'nas-1' },
   ]);
-  expect(answer.omitted).toEqual({ newSystemCodes: 0, systems: 0 });
+  expect(answer.omitted).toEqual({ newSystemCodes: 0, purged: 0, purges: 0, systems: 0 });
   expect(answer.systems.map((s) => [s.system, s.state, s.firstAcceptedReport])).toEqual([
     ['laptop-1', 'awaiting', 'none_yet'],
     ['pi-1', 'awaiting', 'none_yet'],
@@ -522,12 +524,12 @@ test('collectors caps its lists and counts what it left out, also when narrowed 
 
   const all = await collectors(mcp.client);
   expect(all.answer.newSystemCodes).toHaveLength(COLLECTORS_MAX_CODES);
-  expect(all.answer.omitted).toEqual({ newSystemCodes: 1, systems: 0 });
+  expect(all.answer.omitted).toEqual({ newSystemCodes: 1, purged: 0, purges: 0, systems: 0 });
 
   const one = await collectors(mcp.client, { system: 'new-007' });
   expect(one.answer.systems).toEqual([]);
   expect(one.answer.newSystemCodes.map((c) => c.system)).toEqual(['new-007']);
-  expect(one.answer.omitted).toEqual({ newSystemCodes: 0, systems: 0 });
+  expect(one.answer.omitted).toEqual({ newSystemCodes: 0, purged: 0, purges: 0, systems: 0 });
 
   const refused = await mcp.client.callTool({
     arguments: { system: 'server-9' },

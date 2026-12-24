@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
 import { ConditionLevelSchema } from './conditions.ts';
+import { ChangeRecordSchema } from './operator.ts';
 
 // The input and answer of the dashboard's `collectors` MCP tool: each
-// System's pairing and Collector, and the Pairing codes waiting. A code is
+// System's pairing and Collector, the Pairing codes waiting, and what purges left. A code is
 // named by its System, expiry and id only; no read ever holds its value.
 // Strict objects reject undeclared input keys and catch unexpected fields
 // in the answer.
@@ -11,6 +12,8 @@ import { ConditionLevelSchema } from './conditions.ts';
 // The most an answer lists; `omitted` counts what each cap dropped.
 export const COLLECTORS_MAX_SYSTEMS = 100;
 export const COLLECTORS_MAX_CODES = 100;
+export const COLLECTORS_MAX_PURGED = 100;
+export const COLLECTORS_MAX_PURGES = 100;
 
 export const CollectorsQuerySchema = z.strictObject({
   system: z
@@ -19,7 +22,7 @@ export const CollectorsQuerySchema = z.strictObject({
     .max(253)
     .optional()
     .describe(
-      'One System by its exact name: paired, unpaired with history, or waiting on a Pairing code. Leave out for all.',
+      'One System by its exact name: paired, unpaired with history, waiting on a Pairing code, or purged. Leave out for all.',
     ),
 });
 
@@ -81,10 +84,36 @@ export const CollectorsNewSystemCodeSchema = z.strictObject({
   system: z.string(),
 });
 
+const CHANGED_BY = z.strictObject(ChangeRecordSchema.shape.actor.omit({ id: true }).shape);
+
+// A System whose monitoring history was purged and whose transcripts are kept. Both
+// `purged` fields are null when no record says when.
+const CollectorsPurgedSchema = z.strictObject({
+  purgedAt: TIME.nullable(),
+  purgedBy: CHANGED_BY.nullable(),
+  system: z.string(),
+  // `bytes` as the Hub stores them, compressed.
+  transcripts: z.strictObject({ bytes: COUNT, files: COUNT, sessions: COUNT }),
+});
+
+// The latest purge of one System, for as long as the Hub keeps its record. One that
+// failed deleted nothing, and `reason` says why.
+const CollectorsPurgeSchema = z.strictObject({
+  by: CHANGED_BY,
+  // The id of the change record that purge_system answered.
+  changeId: z.string(),
+  outcome: z.enum(['applied', 'failed', 'running']),
+  reason: z.string().nullable(),
+  startedAt: TIME,
+  system: z.string(),
+});
+
 export const CollectorsReadSchema = z.strictObject({
   newSystemCodes: z.array(CollectorsNewSystemCodeSchema),
   now: TIME,
-  omitted: z.strictObject({ newSystemCodes: COUNT, systems: COUNT }),
+  omitted: z.strictObject({ newSystemCodes: COUNT, purged: COUNT, purges: COUNT, systems: COUNT }),
+  purged: z.array(CollectorsPurgedSchema),
+  purges: z.array(CollectorsPurgeSchema),
   systems: z.array(CollectorsSystemSchema),
 });
 

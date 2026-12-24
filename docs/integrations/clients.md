@@ -19,7 +19,7 @@ Reading needs no client.
 1. Open **More › Access**. Under **Clients**, select **Add client**.
 2. Name it after the program that will use it, such as `deploy-agent`, then select **Add client** under the name. A client cannot be renamed.
 3. Copy the token into the program’s secret storage before you leave **Access**. **Anyone who holds the token can make every change you grant to this client.**
-4. Under **Changes this client may make**, check only the changes the program needs. The Hub and its API use the names in the second column.
+4. Under **Changes this client may make** and **History this client may delete**, check only the changes the program needs. The Hub and its API use the names in the second column.
 
    | On the page | Grant | Allows |
    | --- | --- | --- |
@@ -31,7 +31,12 @@ Reading needs no client.
    | **Change alert delivery** | `delivery_settings` | Send alerts to another ntfy server or topic, or turn delivery off. **The next alerts go where this client says.** It can never read the topic or token. |
    | **Change prices** | `prices` | Change where the Hub fetches list prices from, and add, change, or remove dated overrides. Wrong prices change every cost estimate. |
    | **Lengthen retention windows** | `retention` | Keep raw Vitals and rollups for longer, which takes more space. **It cannot shorten a window**, which deletes history. |
-   | **Apply a configuration document** | `configuration_document` | Set and **lock** any Hub setting that a document can name, under this client’s name. It needs none of the other grants. It cannot shorten a retention window. |
+   | **Apply a configuration document** | `configuration_document` | Set and **lock** any Hub setting that a document can name, under this client’s name. It needs none of the other grants, except to shorten a retention window. |
+   | **Shorten retention windows** | `shorten_retention` | **Delete every System’s Vitals or rollups** from before a shorter window |
+   | **Purge monitoring history** | `purge_monitoring` | **Delete everything an unpaired System reported**, with its own Hub settings. Its transcripts stay. |
+   | **Purge transcripts** | `purge_transcripts` | **Delete an unpaired System’s transcripts** and the Sessions and costs derived from them |
+
+   **The last three delete history for good, and nobody is asked first.** Grant one only to a program that you trust to choose what goes. None of them includes another.
 
 5. Select **Save grants**. Nothing changes until **Grants saved** shows. A save changes only the boxes you changed, so it keeps what another device set meanwhile.
 
@@ -171,7 +176,42 @@ This excerpt from an HTTP 200 response shows that a waiting code ended too. It o
 }
 ```
 
-If `change` is null, that pairing had already ended or was replaced, so read it again before you retry. A client cannot [delete the history](../hosting/maintenance.md#delete-a-retired-systems-history). See the [unpairing endpoint](../reference/http.md#unpairing-endpoint).
+If `change` is null, that pairing had already ended or was replaced, so read it again before you retry. See the [unpairing endpoint](../reference/http.md#unpairing-endpoint).
+
+## Purge a System you retired
+
+**A purge deletes history for good, and nobody is asked first.** [Back up the database](../hosting/maintenance.md) if you may need any of it. A provisioner needs `purge_monitoring` to delete what the System reported, `purge_transcripts` to delete its transcripts and Sessions, or both grants for both. The System must be [unpaired](#unpair-a-system-you-retire). Use the `client.header` file from [Check the token](#check-the-token).
+
+1. Ask the Hub what a purge would delete. This changes nothing.
+
+   ```sh
+   curl -sS 'http://127.0.0.1:8080/api/v1/operator/system-purge-preview?system=laptop-1'
+   ```
+
+   Check the counts, and check that `refusal` is null. Keep `review`.
+
+2. Start the purge. Replace the `review` with yours. Name `transcripts` in `scope` only if they should go too.
+
+   ```sh
+   curl -sS -X POST -H @client.header -H 'content-type: application/json' \
+     -d '{"system":"laptop-1","scope":["monitoring"],"review":"<review>"}' \
+     http://127.0.0.1:8080/api/v1/operator/system-purges
+   ```
+
+   The answer has the `outcome` `unknown`, because the purge has only started. Keep `change.id`.
+
+3. Ask the dashboard how it ended. Replace the address with your dashboard’s.
+
+   ```sh
+   curl -fsS http://127.0.0.1:3000/mcp \
+     -H 'content-type: application/json' \
+     -H 'accept: application/json, text/event-stream' \
+     -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"collectors","arguments":{"system":"laptop-1"}}}'
+   ```
+
+   In `result.structuredContent.purges`, find the entry whose `changeId` is your `change.id`. Repeat the request while its `outcome` is `running`. `applied` means that everything you named was deleted, and `failed` that nothing was, with the `reason`. If the entry has another `changeId`, somebody purged the System again, and **Recent changes** under **More › Access** has the result of yours. Do not judge by a new preview, because the System can hold something new by then.
+
+The code `review_required` means that the System holds something new since your preview, so nothing was deleted. Look at a new preview before you try again. The code `conflict` means that the System is paired, a Pairing code waits for it, or another purge is running. See the [System purge endpoints](../reference/http.md#system-purge-endpoints).
 
 ## Set Condition limits while you provision
 
@@ -247,6 +287,6 @@ To change tokens without a gap, create a second client under another name with t
 
 Revoking ends the token at once and frees the name. **It cannot be undone.** Hub settings that the client locked stay locked until someone [releases them](../hub/README.md#release-a-managed-limit). A client you create later with the same name holds those locks again. Under **More › Access**, select the client, then **Revoke client**. Check the name and confirm with **Revoke client**. If you cannot use an approved device, [revoke it on the Hub’s System](../hosting/approve-devices.md#revoke-a-client).
 
-A change that the Hub was already making finishes first. The Hub refuses the client’s next one. A Pairing code it issued still works until it is used or expires. Withdraw any that waits under **Collectors**. Then check **Recent changes** for each System it issued a code for, and unpair any you did not pair yourself.
+A change that the Hub was already making finishes first, except a purge, which then deletes nothing. The Hub refuses the client’s next one. A retention window that the client shortened stays shorter, and the next prune, within about an hour, deletes by it. To keep the history, [set the longer window again](../dashboard/change-retention.md) before then. A Pairing code it issued still works until it is used or expires. Withdraw any that waits under **Collectors**. Then check **Recent changes** for each System it issued a code for, and unpair any you did not pair yourself.
 
 [Integrations](README.md) · [Operator API](../reference/http.md#operator-api) · [User guide](../README.md)

@@ -99,6 +99,23 @@ const archive = async () => {
   return h;
 };
 
+test('a review is of one System, although one transaction wrote them all, as a restore does', async () => {
+  await using h = await archive();
+  const { sql } = h.db;
+  await sql`UPDATE systems SET last_seen_at = last_seen_at`;
+  await sql`
+    INSERT INTO hub_settings (area, system, field, value, origin, set_at)
+    SELECT 'conditions', system, 'disk.alert', '95', 'imported', now()
+    FROM unnest(ARRAY['gone-1', 'gone-2']) system`;
+  const monitoring = await Promise.all(
+    [SYSTEM, 'server-1', 'gone-1', 'gone-2'].map(async (system) => {
+      const { review } = await previewPurge(sql, { now: NOW, system });
+      return review.split('.')[0];
+    }),
+  );
+  expect(new Set(monitoring).size).toBe(4);
+});
+
 // What is stored of the System, counted from the rows themselves.
 const counted = async (sql: SQL) => {
   const [row]: Record<string, number>[] = await sql`

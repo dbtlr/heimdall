@@ -185,7 +185,7 @@ test('a preview made stale by any change is refused with the version stored now'
   expect(h.retention.current()).toEqual({ rawVitalsDays: 14, rollupDays: 730 });
 });
 
-test('a client lengthens with its grant, and no client shortens by any route', async () => {
+test('a client lengthens with its grant, and shortens by no route without the one for that', async () => {
   await using h = await startedHub();
   const client = await clientOf(h, ['silence', 'configuration_document']);
   const longer = { edits: [raw(30)], version: 1 };

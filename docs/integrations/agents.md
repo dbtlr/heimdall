@@ -1,10 +1,10 @@
 ---
-description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, to silence a System's alerts, to test alert delivery, to issue Pairing codes, to unpair a System, to change Condition limits, to change alert delivery, to change model prices, to lengthen retention windows, and to apply a configuration document."
+description: "Connect a coding agent to the dashboard's MCP server to investigate fleet health, Hub statistics, and Session costs, to silence a System's alerts, to test alert delivery, to issue Pairing codes, to unpair a System, to change Condition limits, to change alert delivery, to change model prices, to change retention windows, to purge a retired System, and to apply a configuration document."
 ---
 
 # Let an agent read fleet health and Session costs
 
-Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each read uses one snapshot. An agent that you [grant it](#give-the-agent-its-own-identity) can also silence a System’s alerts, test alert delivery, issue a Pairing code, unpair a System, change Condition limits, change alert delivery, change model prices, lengthen retention windows, or apply a configuration document. The agent needs no database role and no push to parse.
+Connect a coding agent to the dashboard so it can ask which Systems need attention and when each last reported. It can check the daily readings shown in **Doctor**, inspect individual refresh passes from the statistics API and estimate Session costs at the list prices shown in **Agents**. Each read uses one snapshot. An agent that you [grant it](#give-the-agent-its-own-identity) can also silence a System’s alerts, test alert delivery, issue a Pairing code, unpair a System, change Condition limits, change alert delivery, change model prices, change retention windows, purge a retired System, or apply a configuration document. The agent needs no database role and no push to parse.
 
 The dashboard serves a Model Context Protocol (MCP) server at `/mcp`. The agent's Harness starts each request, and the dashboard reads the Hub's database to answer.
 
@@ -18,7 +18,7 @@ flowchart TD
     H -->|Sends the test message| N[ntfy]
 ```
 
-Every tool only reads, except `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, `unpair_system`, `change_condition_limits`, `change_delivery_settings`, `change_prices`, `change_retention`, and `apply_configuration_document`. The Hub decides whether the agent may use those eleven. It also answers `preview_retention`, which only reads. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
+Every tool only reads, except `set_silence`, `clear_silence`, `test_delivery`, `issue_pairing_code`, `withdraw_pairing_code`, `unpair_system`, `change_condition_limits`, `change_delivery_settings`, `change_prices`, `change_retention`, `apply_configuration_document`, and `purge_system`. The Hub decides whether the agent may use those twelve. It also answers `preview_retention` and `preview_system_purge`, which only read. The server keeps no session and pushes nothing, so an agent that wants to notice a new Condition at alert asks again.
 
 ## Before you start
 
@@ -55,6 +55,7 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
       { "name": "hub_settings" },
       { "name": "model_prices" },
       { "name": "preview_retention" },
+      { "name": "preview_system_purge" },
       { "name": "session_costs" },
       { "name": "set_silence" },
       { "name": "clear_silence" },
@@ -66,7 +67,8 @@ This excerpt from an HTTP 200 response shows the tool names. It omits the titles
       { "name": "change_delivery_settings" },
       { "name": "change_prices" },
       { "name": "change_retention" },
-      { "name": "apply_configuration_document" }
+      { "name": "apply_configuration_document" },
+      { "name": "purge_system" }
     ]
   },
   "jsonrpc": "2.0",
@@ -114,9 +116,9 @@ Another Harness takes the same address in its own MCP configuration. Choose the 
 
 ## Give the agent its own identity
 
-Reading needs no token, so skip this section unless the agent should silence alerts, test their delivery, issue Pairing codes, unpair Systems, change Condition limits, change alert delivery, change prices, lengthen retention windows, or apply a configuration document. The read tools ignore the token. Creating a client needs a browser that is an [approved device](../hosting/approve-devices.md).
+Reading needs no token, so skip this section unless the agent should silence alerts, test their delivery, issue Pairing codes, unpair Systems, change Condition limits, change alert delivery, change prices, change retention windows, purge a System, or apply a configuration document. The read tools need no token. Creating a client needs a browser that is an [approved device](../hosting/approve-devices.md).
 
-1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it only what it needs from `silence`, `delivery_test`, `pairing_codes`, `unpair`, `condition_limits`, `delivery_settings`, `prices`, `retention`, and `configuration_document`.
+1. [Create a client](clients.md#create-a-client) for this agent. Use one client for each agent, so that you can see which one asked for a change and revoke it alone. Grant it only what it needs from `silence`, `delivery_test`, `pairing_codes`, `unpair`, `condition_limits`, `delivery_settings`, `prices`, `retention`, and `configuration_document`. Three more grants let it delete history without asking anyone: `shorten_retention`, `purge_monitoring`, and `purge_transcripts`.
 2. **On the agent’s System**, put the token in the `HEIMDALL_CLIENT_TOKEN` environment variable of the account that runs the Harness.
 3. If you already added the server, remove it.
 
@@ -252,7 +254,7 @@ Unpairing cuts a System off from the Hub and keeps its history. First [give the 
 
 `unpair_system` takes `pairingId` from `collectors`, never a name, so it cannot end a newer pairing. It also withdraws the System’s waiting code, ends its silence, and closes its open alert deliveries without a message. Its Conditions stay, so `fleet_health` can still count one at alert. `change.detail` names the code and the silence. If `change` is null, that pairing had already ended or was replaced.
 
-Two things need a person or another tool. The Collector keeps running until someone [uninstalls it on the System](../hosting/maintenance.md#retire-a-system), and only the Hub’s command line can [delete the history](../hosting/maintenance.md#delete-a-retired-systems-history).
+The Collector keeps running until someone [uninstalls it on the System](../hosting/maintenance.md#retire-a-system). To delete the history as well, the agent can [purge the System](#purge-a-retired-system).
 
 For `forbidden`, grant `unpair` to this client. The other errors are those of a [silence](#silence-alerts-during-maintenance). Read `collectors` after an unknown outcome.
 
@@ -312,17 +314,38 @@ The errors are those of [Condition limits](#change-condition-limits), with `pric
 
 ## Change retention
 
-An agent can keep history for longer. First [give it its own identity](#give-the-agent-its-own-identity) with the `retention` grant. **No agent can shorten a window**, because that deletes history. An operator [confirms it](../dashboard/change-retention.md#keep-history-for-less-time) in an approved browser.
+First [give the agent its own identity](#give-the-agent-its-own-identity). The `retention` grant lets it keep history for longer. The `shorten_retention` grant lets it keep history for less time. **A shorter window deletes history for good, and nobody is asked first.** Without that grant, an operator [confirms it](../dashboard/change-retention.md#keep-history-for-less-time) in an approved browser.
 
 | Ask the agent | Tool | Example arguments |
 | --- | --- | --- |
 | How long are raw Vitals kept, and who set that? | `hub_settings` | `{}` |
 | What would go if I kept them for 7 days? | `preview_retention` | `{"rawVitalsDays":7}` |
 | Keep them for 30 days | `change_retention` | `{"version":1,"edits":[{"field":"rawVitalsDays","value":30}]}` |
+| Keep them for 7 days only | `change_retention` | `{"version":2,"edits":[{"field":"rawVitalsDays","value":7}]}` |
 
-`version` is `retention.version.storedVersion` from `hub_settings`, or `version` from the preview. If `retention.active` is true in the answer, the Hub already uses the window.
+`version` is `retention.version.storedVersion` from `hub_settings`, or `version` from the preview. If `retention.active` is true in the answer, the Hub already uses the window. The next prune deletes what a shorter window leaves out, within about an hour. To keep it, set the longer window again before then.
 
-The errors are those of [Condition limits](#change-condition-limits), with `retention` as the grant. A window that would become shorter answers `forbidden`, and so does a configuration document that shortens one. A problem of the kind `window` names the limit that needs raw Vitals for longer.
+The errors are those of [Condition limits](#change-condition-limits). For `forbidden`, the sentence names the missing grant if the agent already holds the other one. A call that shortens one window and lengthens the other needs both grants. A configuration document that shortens a window needs `shorten_retention` as well as its own grant. A problem of the kind `window` names the limit that needs raw Vitals for longer.
+
+## Purge a retired System
+
+**A purge deletes history for good, and nobody is asked first.** First [give the agent its own identity](#give-the-agent-its-own-identity) with `purge_monitoring`, `purge_transcripts`, or both. Each allows one part only. The System must be [unpaired](#unpair-a-system).
+
+| Ask the agent | Tool | Example arguments |
+| --- | --- | --- |
+| What would a purge of `laptop-1` delete? | `preview_system_purge` | `{"system":"laptop-1"}` |
+| Purge its monitoring history and keep its transcripts | `purge_system` | `{"system":"laptop-1","scope":["monitoring"],"review":"<review>"}` |
+| Is the purge done? | `collectors` | `{"system":"laptop-1"}` |
+
+`review` comes from the preview, unchanged. To delete the transcripts too, with their Sessions and costs, the agent must name `transcripts` in `scope`. The answer has the `outcome` `unknown`, because the purge has only started. Keep `change.id` from it. In `collectors`, find the entry of `purges` whose `changeId` is that id. It says `running`, `applied`, or `failed` with a `reason`. A purge that failed deleted nothing. `purges` has only the latest purge of each System, so if the entry has another id, somebody purged the System again. **Recent changes** on the **Access** page has the result of yours.
+
+| `code` | What to do |
+| --- | --- |
+| `review_required` | Nothing was deleted. The System holds something that was not there at the preview. Look at a new preview before you decide. |
+| `conflict` | Nothing was deleted. The System is paired, a Pairing code waits for it, or another purge is running. |
+| `forbidden` | On the **Access** page, grant this client `purge_monitoring`, `purge_transcripts`, or both, for the parts in `scope`. The sentence names the missing grant if the client already holds the other one. |
+
+The other errors are those of a [silence](#silence-alerts-during-maintenance). Read `collectors` after an unknown outcome. Before you reuse the name, read [what a new System takes over](../dashboard/purge-a-system.md#before-you-reuse-the-name).
 
 ## Investigate one System
 

@@ -32,6 +32,8 @@ import {
   RetentionPreviewSchema,
   SilenceClearedSchema,
   SilenceSetSchema,
+  SystemPurgePreviewSchema,
+  SystemPurgeStartedSchema,
   SystemUnpairedSchema,
   SystemVitalsReadSchema,
 } from '@heimdall/schema';
@@ -396,7 +398,7 @@ test('a client with the condition_limits grant changes limits, and a refusal nam
   });
 });
 
-test('a client previews and lengthens retention, and none can shorten it', async () => {
+test('a client previews and lengthens retention, and cannot shorten it without the grant for that', async () => {
   await using h = await startHub();
   await using hub = serveHub((request) => h.hub.fetch(request));
   await h.db.sql`
@@ -428,6 +430,111 @@ test('a client previews and lengthens retention, and none can shorten it', async
     rollupDays: { source: 'builtin', value: 365 },
     stored: [{ field: 'rawVitalsDays', manager: null, setBy: { name: 'agent' }, value: 30 }],
     version: { state: 'active', storedVersion: 2 },
+  });
+});
+
+test('a client with the shorten_retention grant shortens a window, and nothing else', async () => {
+  await using h = await startHub();
+  await using hub = serveHub((request) => h.hub.fetch(request));
+  await h.retention.start();
+  const agent = await createAgent(h, 'agent', ['shorten_retention']);
+  await using mcp = await connectAs(h, hub.url, agent.token);
+  const keep = (field: string, value: number, version: number) =>
+    call(mcp.client, 'change_retention', { edits: [{ field, value }], version });
+
+  const shorter = RetentionChangedSchema.parse(
+    (await keep('rawVitalsDays', 7, 1)).structuredContent,
+  );
+  expect(shorter).toMatchObject({
+    change: { actor: { name: 'agent' }, detail: { shortened: ['rawVitalsDays'] } },
+    retention: { version: 2 },
+  });
+  expect(await failureOf(keep('rollupDays', 730, 2))).toMatchObject({ code: 'forbidden' });
+  expect(await failureOf(keep('rawVitalsDays', 5, 1))).toMatchObject({
+    code: 'stale_version',
+    storedVersion: 2,
+  });
+});
+
+test('a client previews a purge, starts it for the scope it is granted, and reads how it ended', async () => {
+  await using h = await startHub();
+  await using hub = serveHub((request) => h.hub.fetch(request));
+  await push(h.hub, report('laptop-1', [NOW]), { token: 'laptop-token' });
+  await h.db.sql`
+    INSERT INTO transcript_generations (id, system, source, path, opened_at, last_upload_at)
+    VALUES (1, 'laptop-1', 'claude-code', 's.jsonl', ${new Date(NOW)}, ${new Date(NOW)})`;
+  const agent = await createAgent(h, 'agent', ['purge_monitoring']);
+  await using mcp = await connectAs(h, hub.url, agent.token);
+  await using anonymous = await connectAs(h, hub.url);
+  const preview = async () =>
+    SystemPurgePreviewSchema.parse(
+      (await call(anonymous.client, 'preview_system_purge', { system: 'laptop-1' }))
+        .structuredContent,
+    );
+  const purge = (client: Client, scope: string[], review: string) =>
+    call(client, 'purge_system', { review, scope, system: 'laptop-1' });
+
+  const paired = await preview();
+  expect(paired.refusal).toEqual({ kind: 'paired' });
+  expect(await failureOf(purge(mcp.client, ['monitoring'], paired.review))).toMatchObject({
+    code: 'conflict',
+  });
+  await unpair(h.db.sql, 'laptop-1');
+  const { monitoring, review } = await preview();
+  expect(monitoring).toMatchObject({ rawVitals: { samples: 1 } });
+  expect(await failureOf(purge(anonymous.client, ['monitoring'], review))).toMatchObject({
+    code: 'unauthorized',
+  });
+  expect(await failureOf(purge(mcp.client, ['monitoring', 'transcripts'], review))).toMatchObject({
+    code: 'forbidden',
+    error: expect.stringContaining('purge_transcripts'),
+  });
+  expect(await failureOf(purge(mcp.client, ['monitoring'], 'old'))).toMatchObject({
+    code: 'review_required',
+  });
+  // Without a review, or without a scope, it never reaches the Hub.
+  const before = hub.reached.length;
+  for (const input of [
+    { scope: ['monitoring'], system: 'laptop-1' },
+    { review, system: 'laptop-1' },
+  ]) {
+    // oxlint-disable-next-line no-await-in-loop -- one call at a time.
+    expect((await call(mcp.client, 'purge_system', input)).isError).toBe(true);
+  }
+  expect(hub.reached).toHaveLength(before);
+
+  const started = await purge(mcp.client, ['monitoring'], review);
+  expect(started.isError ?? false).toBe(false);
+  const { change } = SystemPurgeStartedSchema.parse(started.structuredContent);
+  expect(change).toMatchObject({ actor: { name: 'agent' }, outcome: 'unknown' });
+  await h.hub.purges.settled();
+
+  const read = await call(anonymous.client, 'collectors', { system: 'laptop-1' });
+  const by = { kind: 'client' as const, name: 'agent' };
+  expect(CollectorsReadSchema.parse(read.structuredContent)).toMatchObject({
+    purged: [
+      {
+        purgedAt: iso(NOW),
+        purgedBy: by,
+        system: 'laptop-1',
+        transcripts: { bytes: 0, files: 1, sessions: 0 },
+      },
+    ],
+    purges: [
+      {
+        by,
+        changeId: change?.id,
+        outcome: 'applied',
+        reason: null,
+        startedAt: iso(NOW),
+        system: 'laptop-1',
+      },
+    ],
+    systems: [],
+  });
+  // Nothing of the scope is left, so a late repeat does nothing.
+  expect((await purge(mcp.client, ['monitoring'], review)).structuredContent).toEqual({
+    change: null,
   });
 });
 
@@ -465,6 +572,23 @@ test('a client applies a configuration document as its manager, whose lock then 
   expect(
     ConditionLimitsChangedSchema.parse(changed.structuredContent).conditionLimits,
   ).toMatchObject({ version: 3 });
+});
+
+test('a document that a Hub without retention windows applied is told as applied', async () => {
+  await using h = await startHub();
+  await using hub = serveHub(async (request) => {
+    const answer = await h.hub.fetch(request);
+    const { retention: _, ...older } = (await answer.json()) as Record<string, unknown>;
+    return Response.json(older, { status: answer.status });
+  });
+  await h.limits.start();
+  const fleet = await createAgent(h, 'fleet-1', ['configuration_document']);
+  await using asFleet = await connectAs(h, hub.url, fleet.token);
+  const result = await call(asFleet.client, 'apply_configuration_document', {
+    managed: { conditions: { disk: { alert: 92 } } },
+  });
+  expect(result.isError).not.toBe(true);
+  expect(result.structuredContent).toMatchObject({ manager: 'fleet-1' });
 });
 
 test('a client with the delivery_settings grant sets up delivery, and no answer or error repeats a secret', async () => {

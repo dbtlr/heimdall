@@ -194,6 +194,8 @@ export type {
 } from './service-stops-section.ts';
 export {
   COLLECTORS_MAX_CODES,
+  COLLECTORS_MAX_PURGED,
+  COLLECTORS_MAX_PURGES,
   COLLECTORS_MAX_SYSTEMS,
   CollectorsNewSystemCodeSchema,
   CollectorsQuerySchema,
@@ -404,6 +406,7 @@ export {
   PURGE_SCOPES,
   PurgeRefusalSchema,
   PurgeSystemInputSchema,
+  PurgeSystemToolInputSchema,
   SystemPurgePreviewQuerySchema,
   SystemPurgePreviewSchema,
   SystemPurgeStartedSchema,
@@ -421,6 +424,7 @@ export {
   ChangeConditionLimitsInputSchema,
   ChangeRecordSchema,
   CLIENT_GRANTS,
+  DELETING_GRANTS,
   ClearSilenceInputSchema,
   ClientGrantSchema,
   ConditionLimitsChangedSchema,

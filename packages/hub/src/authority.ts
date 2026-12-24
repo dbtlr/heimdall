@@ -13,3 +13,7 @@ export const CLIENTS_ONLY: ClientGrant = 'configuration_document';
 // no grant allows, which leaves it to approved devices.
 export const mayPerform = ({ actor, grants }: Caller, grant: ClientGrant | null): boolean =>
   actor.kind === 'device' ? grant !== CLIENTS_ONLY : grant !== null && grants.includes(grant);
+
+// The first of `needed` that `caller` may not make a change by, for one that takes them all.
+export const lackedBy = (caller: Caller, needed: readonly ClientGrant[]): ClientGrant | undefined =>
+  needed.find((grant) => !mayPerform(caller, grant));

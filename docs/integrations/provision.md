@@ -238,7 +238,7 @@ A document can set how long the Hub keeps raw Vitals and five-minute rollups, in
 
 2. Apply the document as [above](#apply-hub-settings).
 
-**A document that shortens a window deletes history, so the Hub refuses all of it.** To allow it on the Hub’s System, add `--shorten-retention`. Preview it first on [**Hub settings**](../dashboard/change-retention.md#keep-history-for-less-time). A client cannot do it. Applying the same document again shortens nothing, so later runs need no option.
+**A document that shortens a window deletes history, so the Hub refuses all of it.** To allow it on the Hub’s System, add `--shorten-retention`. Preview it first on [**Hub settings**](../dashboard/change-retention.md#keep-history-for-less-time). A client needs the `shorten_retention` [grant](clients.md#create-a-client) beside `configuration_document`. Applying the same document again shortens nothing, so later runs need no option.
 
 Raw Vitals must stay at least one day longer than the longest Condition window. If the document changes both, the Hub checks the result as a whole.
 

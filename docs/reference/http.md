@@ -100,7 +100,7 @@ For either paged route, repeat the filters and set `after` to the previous respo
 
 ## Operator API
 
-The Hub serves the [approval endpoints](#approval-endpoints), the [client endpoints](#client-endpoints), the [silence endpoints](#silence-endpoints), the [delivery test](#delivery-test), the [delivery settings endpoint](#delivery-settings-endpoint), the [Pairing code endpoints](#pairing-code-endpoints), the [unpairing endpoint](#unpairing-endpoint), the [System purge endpoints](#system-purge-endpoints), the [Condition limits endpoint](#condition-limits-endpoint), the [prices endpoint](#prices-endpoint), the [retention endpoints](#retention-endpoints), the [configuration document endpoint](#configuration-document-endpoint), and the [release endpoint](#release-endpoint). The dashboard forwards a browser’s requests to them, and its MCP tools can [change a silence](#change-a-silence), [test alert delivery](#test-alert-delivery), [issue or withdraw a Pairing code](#issue-or-withdraw-a-pairing-code), [unpair a System](#unpair-a-system), [change Condition limits](#change-condition-limits), [change prices](#change-prices), [lengthen retention windows](#change-retention-windows), [change alert delivery](#change-alert-delivery), and [apply a configuration document](#apply-a-configuration-document). Except for configuration documents, an approved browser makes the same changes on the dashboard’s [**Access**](dashboard.md#what-this-browser-can-change), System, **Collectors**, and **Hub settings** pages. [Who may change Hub state](../architecture.md#who-may-change-hub-state) states the rules behind it.
+The Hub serves the [approval endpoints](#approval-endpoints), the [client endpoints](#client-endpoints), the [silence endpoints](#silence-endpoints), the [delivery test](#delivery-test), the [delivery settings endpoint](#delivery-settings-endpoint), the [Pairing code endpoints](#pairing-code-endpoints), the [unpairing endpoint](#unpairing-endpoint), the [System purge endpoints](#system-purge-endpoints), the [Condition limits endpoint](#condition-limits-endpoint), the [prices endpoint](#prices-endpoint), the [retention endpoints](#retention-endpoints), the [configuration document endpoint](#configuration-document-endpoint), and the [release endpoint](#release-endpoint). The dashboard forwards a browser’s requests to them, and its MCP tools can [change a silence](#change-a-silence), [test alert delivery](#test-alert-delivery), [issue or withdraw a Pairing code](#issue-or-withdraw-a-pairing-code), [unpair a System](#unpair-a-system), [change Condition limits](#change-condition-limits), [change prices](#change-prices), [change retention windows](#change-retention-windows), [change alert delivery](#change-alert-delivery), [apply a configuration document](#apply-a-configuration-document), and [purge a System](#purge-a-system). Except for configuration documents, an approved browser makes the same changes on the dashboard’s [**Access**](dashboard.md#what-this-browser-can-change), System, **Collectors**, and **Hub settings** pages. [Who may change Hub state](../architecture.md#who-may-change-hub-state) states the rules behind it.
 
 The base path is `/api/v1/operator` on the Hub. Bodies are JSON with `Content-Type: application/json`, up to 16 KiB. Every answer has `Cache-Control: no-store`. The Hub sends no cross-origin (CORS) headers.
 
@@ -111,7 +111,7 @@ The Hub accepts one credential, `Authorization: Bearer <token>`. It identifies a
 | Caller | Path to the Hub |
 | --- | --- |
 | Browser | Calls the same path on the dashboard. The dashboard [checks the origin](#check-the-origin), moves the token from the cookie to the header, and forwards the method, path, and body. It drops any `Authorization` header the browser sent. |
-| MCP client | Sends its token in `Authorization` on `POST /mcp`. The dashboard forwards it when a tool makes a change. Read tools ignore it. The MCP server never reads the cookie. |
+| MCP client | Sends its token in `Authorization` on `POST /mcp`. The dashboard forwards it when a tool makes a change, and with the two previews that the Hub answers, which need no credential. The other read tools ignore it. The MCP server never reads the cookie. |
 | Provisioner | Calls the Hub directly with its client token. |
 | Local CLI | Works on the database without this API, under the same recording rules. |
 
@@ -161,7 +161,7 @@ Paths are relative to the base path. `<id>` is the identifier of one device or o
 | `PUT /devices/<id>/name` with `{"name":"Desk Firefox"}` | Approved device, for any device | `device` with `id` and `name` |
 | `DELETE /devices/<id>` | Approved device, for any device | Revokes the device and withdraws the waiting code it issued |
 
-`caller` holds `kind` (`device` or `client`), `id`, and `name`. It is null without a credential. `operations` lists the [operation names](#change-records) that this Hub version supports and this caller can use. It leaves out `approve_device`, which a code authorizes instead of a caller. A revoked or unknown token gets 401.
+`caller` holds `kind` (`device` or `client`), `id`, and `name`. It is null without a credential. `operations` lists the [operation names](#change-records) that this Hub version supports and this caller can use. A client with one of several grants for an operation has it in the list, such as `purge_system` for a client that can purge transcripts only. It leaves out `approve_device`, which a code authorizes instead of a caller. A revoked or unknown token gets 401.
 
 **Approval codes.** A code has the form of a [Pairing code](#pairing) and lasts 10 minutes. It names no device. Each issuer, which is the local CLI or one approved device, has at most one waiting code. Issuing again replaces that issuer’s code and leaves the others. Send a code only in a request body, never in a URL.
 
@@ -328,7 +328,7 @@ The [`collectors`](#mcp-server) read gives the `id` of each System’s pairing a
 
 ### System purge endpoints
 
-An approved device can use `POST /system-purges`. No client can. The local CLI does the same with [`heimdall-hub purge system`](../hosting/maintenance.md#delete-a-retired-systems-history), without a review.
+An approved device can use `POST /system-purges`. A client needs the [grant](#grants) for each part that `scope` names: `purge_monitoring`, `purge_transcripts`, or both. The local CLI does the same with [`heimdall-hub purge system`](../hosting/maintenance.md#delete-a-retired-systems-history), without a review.
 
 | Request | Result |
 | --- | --- |
@@ -357,9 +357,11 @@ An approved device can use `POST /system-purges`. No client can. The local CLI d
 | 409 `conflict` | The System is paired, a Pairing code waits for it, or another purge is running. An expired code does not count. |
 | 409 `review_required` | `review` is missing, or something in the scope was not there when it was given: an upload, or a changed setting of the System’s own. What a prune or a transcript delete removed does not count. Nor do Sessions that the Hub parsed since. |
 
-A purge that fails the second check deletes nothing and ends as `failed`. It also fails if the caller is revoked, or a setting of the System’s own changes, before the purge has finished.
+The rules are the same for a client, which needs no confirmation from a person. It must send the `review` of a preview too.
 
-**While it runs.** The purge outlasts the request. Read its [change record](#change-records) for how it ended. One purge runs at a time, from the operator API or the local CLI. Once the deletion has begun and until it ends, a new Pairing code for that System answers 503 `unavailable` after 2 seconds, and an upload with a token that has ended gets 403.
+A purge that fails the second check deletes nothing and ends as `failed`. It also fails if the caller is revoked or loses a grant that the scope needs, or a setting of the System’s own changes, before the purge has finished.
+
+**While it runs.** The purge outlasts the request. Its [change record](#change-records) says how it ended. A program can read that from `purges` in the [`collectors`](#mcp-server) MCP tool, in the entry whose `changeId` is the `id` of its `change`. A later preview does not say how a purge ended, because the System can hold something new by then. One purge runs at a time, from the operator API or the local CLI. Once the deletion has begun and until it ends, a new Pairing code for that System answers 503 `unavailable` after 2 seconds, and an upload with a token that has ended gets 403.
 
 **If the Hub stops.** The purge deletes everything or nothing. One that did not finish is recorded as `failed` when the Hub stops, or else when it next starts. If the database is still ending what the purge was doing, the Hub looks again every 30 seconds.
 
@@ -588,7 +590,15 @@ A client starts with no grants. Each grant allows one kind of change.
 | `retention` | Lengthen the retention windows |
 | `configuration_document` | Apply a configuration document, for every setting it names. An approved device cannot make this change. |
 
-No grant covers approval codes, devices, clients, grants, or releases. The Hub reads the grants again in the transaction that makes a change, so a grant you remove applies to the client’s next change. A change already in that transaction finishes first.
+Three more grants delete history for good, without a confirmation from a person.
+
+| Wire value | Allows |
+| --- | --- |
+| `shorten_retention` | [Shorten](../architecture.md#shorten-a-retention-window) a retention window, and nothing else. A configuration document that shortens one needs it as well as its own grant. |
+| `purge_monitoring` | [Purge](#system-purge-endpoints) the monitoring history of an unpaired System |
+| `purge_transcripts` | Purge the transcripts of an unpaired System, with the Sessions derived from them |
+
+No grant includes another, and a client that existed before an upgrade gains none. No grant covers approval codes, devices, clients, grants, or releases. The Hub reads the grants again in the transaction that makes a change, so a grant you remove applies to the client’s next change. A change already in that transaction finishes first, except a [purge](#system-purge-endpoints), which deletes nothing if its caller loses a grant it needs before it has finished.
 
 ### Answers and errors
 
@@ -618,7 +628,7 @@ A change answers 200 with `change`, its [change record](#change-records), beside
 | 502 | `hub_unreachable` | The dashboard has no Hub address, or got no usable answer. |
 | 503 | `unavailable` | The Hub could not complete the request. |
 
-The Hub checks the credential, then the authority, then the body and target. A caller without authority learns nothing about the target. In a redemption, the code takes the place of the credential.
+The Hub checks the credential, then the authority, then the body and target. A caller without authority learns nothing about the target. For a purge, the grant depends on the `scope` in the body, and for a change of retention also on the stored windows, so the Hub checks those next. In a redemption, the code takes the place of the credential.
 
 ### Repeat a change safely
 
@@ -654,7 +664,7 @@ After 502, 503, or a lost connection, the outcome is unknown. Read the current s
 
 The Hub writes the record in the same transaction as the change. An operation that acts outside the database, such as a test message, first records `unknown`. It then records `applied` if the other side accepted, or `failed` if it refused or was never reached. If the Hub cannot tell, for example after a timeout, the outcome stays `unknown`. A [purge](#system-purge-endpoints) also starts as `unknown`. The transaction that deletes records `applied`, and one that deleted nothing becomes `failed`. The new device is both the actor and the target of `approve_device`, and `detail.issuedBy` names who issued the code. For `rename_device`, `target` has the new name and `detail.previousName` has the old one. For `issue_approval_code`, `detail.expiresAt` has the expiry. For `set_client_grants`, `detail.added` and `detail.removed` list the grants that changed. For `set_silence`, `detail.until` has the end, and `detail.replaced` has the `id` and `until` of the silence it replaced, or null. For `clear_silence`, `detail.until` has the end it would have had. A silence that ends by itself, or with its System’s pairing, leaves no `clear_silence` record. For `issue_pairing_code`, `detail.expiresAt` has the expiry, and `detail.replaced` has the `id` and `expiresAt` of the waiting code it replaced, or null. For `withdraw_pairing_code`, `detail.expiresAt` has the expiry it would have had. For `unpair_system`, `detail.pairingCode` has the `id` and `expiresAt` of the waiting code that ended with the pairing, and `detail.silence` has the `id` and `until` of the silence. Each is null if there was none, and neither leaves a record of its own. If `heimdall-hub unpair` finds only a waiting code, it records `withdraw_pairing_code`. For `purge_system`, `detail.scope` has the parts it covers, and `detail.settings` has the `area`, `field`, and `manager` of each setting that goes with the System. For `change_condition_limits`, `detail.edits` has each limit that changed with its `previous` value, where null means that it was not set, and `detail.version` has the version it became. For `change_delivery_settings`, it has the same two fields, and a topic or token reads only `set`, `local_file`, or `not_set`. For `change_prices`, it has the same two fields, and an address with a query shows `?…` in its place. For `change_retention`, it has the same two fields, and `shortened` lists the windows that became shorter. For `apply_configuration_document`, `detail` has the `manager`, and `areas` with each area that changed. Each area has its `edits` and `version`, and the settings that the document `locked` and `released`. For `release_setting`, `detail` has the `system`, the `field`, the `manager` that held it, and the `version`. Redeeming a Pairing code is the Collector’s act and leaves no record.
 
-The Hub records a `forbidden` attempt as `refused`. Its `target` and `detail` are null. The Hub refuses most of these before it checks what the caller sent. For a shortening it reads the edits first, and still records neither. An `invalid_settings` or `locked` attempt is also `refused`, with its `edits` and its `problems` or `locked` in `detail`. `detail.locked` names the locks in the way. For a configuration document, `detail.areas` has what it asked for in each area, and one record covers them all. A device’s or client’s refusals share one record for each operation and UTC day. That record counts them and has the `reason` and `detail` of the latest attempt. Each refusal of the local CLI has its own record. No other [error](#answers-and-errors) leaves a record, and neither does a request that changes nothing. When failed codes pause redemption, the Hub logs one line without the codes.
+The Hub records a `forbidden` attempt as `refused`. Its `target` and `detail` are null. The Hub refuses most of these before it checks what the caller sent. For a client with one of several grants for an operation, it reads first which one the request needs: the edits of a change of retention, or the `scope` of a purge. It still records neither. An `invalid_settings` or `locked` attempt is also `refused`, with its `edits` and its `problems` or `locked` in `detail`. `detail.locked` names the locks in the way. For a configuration document, `detail.areas` has what it asked for in each area, and one record covers them all. A device’s or client’s refusals share one record for each operation and UTC day. That record counts them and has the `reason` and `detail` of the latest attempt. Each refusal of the local CLI has its own record. No other [error](#answers-and-errors) leaves a record, and neither does a request that changes nothing. When failed codes pause redemption, the Hub logs one line without the codes.
 
 The Hub keeps change records for 365 days. The local CLI records the same operations. A [System’s purge](../architecture.md#purge-a-system) is recorded too. Its Service purge, transcript commands, and `prices update` are not operator operations and leave no change record. `heimdall-hub delivery test` needs the database, which holds the channel.
 
@@ -671,7 +681,7 @@ Within `v1`, operations and fields are only added. The Hub refuses an unknown re
 
 ## MCP server
 
-`POST /mcp` on the dashboard answers Model Context Protocol clients over Streamable HTTP. Reading needs no login. The tools that [change a silence](#change-a-silence), [test alert delivery](#test-alert-delivery), [issue and withdraw Pairing codes](#issue-or-withdraw-a-pairing-code), [unpair a System](#unpair-a-system), [change Condition limits](#change-condition-limits), [change prices](#change-prices), [lengthen retention windows](#change-retention-windows), [change alert delivery](#change-alert-delivery), or [apply a configuration document](#apply-a-configuration-document) need a client’s token. Send `Content-Type: application/json` and an `Accept` header that names both `application/json` and `text/event-stream`.
+`POST /mcp` on the dashboard answers Model Context Protocol clients over Streamable HTTP. Reading needs no login. The tools that [change a silence](#change-a-silence), [test alert delivery](#test-alert-delivery), [issue and withdraw Pairing codes](#issue-or-withdraw-a-pairing-code), [unpair a System](#unpair-a-system), [change Condition limits](#change-condition-limits), [change prices](#change-prices), [change retention windows](#change-retention-windows), [change alert delivery](#change-alert-delivery), [apply a configuration document](#apply-a-configuration-document), or [purge a System](#purge-a-system) need a client’s token. Send `Content-Type: application/json` and an `Accept` header that names both `application/json` and `text/event-stream`.
 
 | Request | Response |
 | --- | --- |
@@ -681,12 +691,12 @@ Within `v1`, operations and fields are only added. The Hub refuses an unknown re
 | An `Accept` header without both types, on a 2025 protocol revision | 406 |
 | Any method but POST | 405 |
 
-The server keeps no session. Each read-only tool ignores any `Authorization` header and returns the same JSON as `structuredContent` and as text. A refused input or a failed read returns a tool result with `isError` set inside a 200 response.
+The server keeps no session. Each read-only tool ignores any `Authorization` header, except the two previews that the Hub answers, `preview_retention` and `preview_system_purge`, which pass it on although they need none. A read-only tool returns the same JSON as `structuredContent` and as text. A refused input or a failed read returns a tool result with `isError` set inside a 200 response.
 
 | Tool | Inputs | Maximum per answer |
 | --- | --- | --- |
 | [`fleet_health`](../../packages/schema/src/fleet-health-read.ts) | Optional `system` or `unpaired` (default `false`) | 100 Systems, 200 Conditions, 200 evidence gaps |
-| [`collectors`](../../packages/schema/src/collectors-read.ts) | Optional `system` | 100 Systems and 100 Pairing codes for new Systems |
+| [`collectors`](../../packages/schema/src/collectors-read.ts) | Optional `system` | 100 Systems, 100 Pairing codes for new Systems, 100 purged Systems, and 100 purges |
 | [`system_vitals`](../../packages/schema/src/system-read.ts) | Required `system`, optional `range` (default `12h`) and `until` (default `now`) | 181 points, 90 gaps, 64 mounts in the latest sample |
 | [`collector_usage`](../../packages/schema/src/system-read.ts) | Required `system`, optional `range` (default `12h`) and `until` (default `now`) | 181 points and 90 gaps |
 | [`system_services`](../../packages/schema/src/system-read.ts) | Required `system`, optional `service` and `range` (default `24h`) | 200 Services and the 200 newest matching stops |
@@ -696,7 +706,9 @@ Names match exactly. A named System can be unpaired. `range` accepts `6h`, `12h`
 
 The Service window ends at `now` and includes ongoing stops however old. The Hub keeps completed stops for 90 days.
 
-`collectors` gives each System what **Collectors** shows: its `state`, pairing with the `pairingId` that unpairs it, first and last accepted Report, Last seen, Collector version and platform, clock offset, transcripts waiting, the Hub's Stale System and Reports rejected Conditions, `asleepInferred`, and any replacement code's expiry and `id`. `firstAcceptedReport` is `unknown` for a pairing that sent an accepted Report before the Hub recorded first Reports. A code appears by its System, expiry, and `id` only. Unpaired Systems with history follow the paired ones. A named System can also be one that is only waiting on a code.
+`collectors` gives each System what **Collectors** shows: its `state`, pairing with the `pairingId` that unpairs it, first and last accepted Report, Last seen, Collector version and platform, clock offset, transcripts waiting, the Hub's Stale System and Reports rejected Conditions, `asleepInferred`, and any replacement code's expiry and `id`. `firstAcceptedReport` is `unknown` for a pairing that sent an accepted Report before the Hub recorded first Reports. A code appears by its System, expiry, and `id` only. Unpaired Systems with history follow the paired ones. A named System can also be one that is only waiting on a code, or one that was purged.
+
+`purged` lists each System whose monitoring history was purged and whose transcripts are kept, with the `files`, stored `bytes`, and `sessions` of its `transcripts`. `purgedAt` and `purgedBy` are null if no change record says. `purges` has the latest purge of each System, the newest first, with its `changeId`, `by`, `startedAt`, `outcome`, and `reason`. Match `changeId` with the `id` of the `change` you started, because a later purge of the same System replaces the entry. An `outcome` of `running` has not ended, and one of `failed` deleted nothing.
 
 `fleet_health` gives each System its `silence`, or null when none holds its alerts. It has `id`, `until`, `setAt`, and `setBy`, as the [silence endpoints](#silence-endpoints) describe. `id` is null while the Hub is too old to give one.
 
@@ -750,7 +762,7 @@ A null `change` means that the pairing had already ended or was replaced. After 
 
 ### Change retention windows
 
-[`change_retention`](../../packages/schema/src/retention.ts) takes the `version` and `edits` of the [retention endpoint](#retention-endpoints) and gives its answer. `reviewedAt` is for an approved device, so the tool does not take it. The Hub decides who may call it and answers refusals as for a [silence](#change-a-silence). The error text also holds `problems`, `locked`, or `storedVersion`. After `hub_unreachable` or `unavailable`, read `hub_settings` before you repeat the call.
+[`change_retention`](../../packages/schema/src/retention.ts) takes the `version` and `edits` of the [retention endpoint](#retention-endpoints) and gives its answer. **It shortens a window for a client with the `shorten_retention` grant, and the next prune then deletes history.** `reviewedAt` is for an approved device, so the tool does not take it. The Hub decides who may call it and answers refusals as for a [silence](#change-a-silence). The error text also holds `problems`, `locked`, or `storedVersion`. After `hub_unreachable` or `unavailable`, read `hub_settings` before you repeat the call.
 
 [`preview_retention`](../../packages/schema/src/retention.ts) takes an optional `rawVitalsDays` and `rollupDays` and gives the [preview](#retention-endpoints). It only reads and needs no token. The Hub answers it, so it fails while the Hub is stopped.
 
@@ -763,6 +775,15 @@ A null `change` means that the pairing had already ended or was replaced. After 
 ### Apply a configuration document
 
 [`apply_configuration_document`](../../packages/schema/src/configuration-document.ts) takes the `initial` and `managed` parts of a [configuration document](configuration.md#configuration-document) and gives the answer of its [endpoint](#configuration-document-endpoint). The client’s name is the manager. The error text also holds `problems` or `locked`. No tool releases a lock, because a client cannot. After `hub_unreachable` or `unavailable`, repeating the call is safe.
+
+### Purge a System
+
+| Tool | Inputs | Answer |
+| --- | --- | --- |
+| [`preview_system_purge`](../../packages/schema/src/purge.ts) | Required `system` | The [preview](#system-purge-endpoints). It only reads and needs no token. The Hub answers it, so it fails while the Hub is stopped. |
+| [`purge_system`](../../packages/schema/src/purge.ts) | Required `system`, `scope`, and `review`, from the preview | `change` |
+
+**`purge_system` deletes history for good.** The Hub decides who may call it and answers refusals as for a [silence](#change-a-silence). The `outcome` in its answer is `unknown`, because the purge has only started, and that is not an error. Read `purges` in `collectors` for how it ended. A null `change` means that the Hub held nothing in the scope. After `hub_unreachable` or `unavailable`, read `collectors` before you repeat the call.
 
 ### Hub statistics
 

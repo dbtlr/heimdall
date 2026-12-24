@@ -94,3 +94,28 @@ test('scale observations made before limits existed keep their values without re
     },
   ]);
 });
+
+test('a client from before an upgrade keeps the grants it had and gains none', async () => {
+  await using db = await testDatabase();
+  // The last migration before retention windows could be changed.
+  await migrate(
+    db.sql,
+    MIGRATIONS.filter(({ version }) => version <= 76),
+  );
+  // Every grant there was.
+  const held = [
+    'silence',
+    'delivery_test',
+    'pairing_codes',
+    'unpair',
+    'condition_limits',
+    'configuration_document',
+    'delivery_settings',
+    'prices',
+  ];
+  await db.sql`
+    INSERT INTO clients (name, name_key, token_hash, creator_device, creator_name, created_at, grants)
+    VALUES ('agent', 'agent', '\\x00', 1, 'Desk Firefox', now(), ${held}::text[])`;
+  await migrate(db.sql);
+  expect(await db.sql`SELECT grants FROM clients`).toEqual([{ grants: held }]);
+});

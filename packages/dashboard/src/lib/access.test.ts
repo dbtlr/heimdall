@@ -157,6 +157,33 @@ test.each([
     { field: 'override.gpt-5@2026-10-01', manager: 'fleet-1', system: null, version: 3 },
     'The gpt-5 price override from 1 Oct 2026 for all prompts released from fleet-1',
   ],
+  [
+    'set_client_grants',
+    { added: ['shorten_retention', 'purge_monitoring', 'purge_transcripts'], removed: [] },
+    'Client server-1 may now shorten retention windows, purge monitoring history, and purge transcripts',
+  ],
+  [
+    'apply_configuration_document',
+    {
+      areas: {
+        conditions: { edits: [{ field: 'disk.alert', previous: 90, system: null, value: 92 }] },
+        retention: {
+          edits: [
+            { field: 'rawVitalsDays', previous: null, system: null, value: 7 },
+            { field: 'rollupDays', previous: null, system: null, value: 730 },
+          ],
+        },
+      },
+    },
+    'Configuration document of server-1 applied, with the raw Vitals window shortened from 14 to 7 days',
+  ],
+  ['purge_system', { scope: ['monitoring'] }, 'Monitoring history of server-1 purged'],
+  ['purge_system', { scope: ['transcripts'] }, 'Transcripts of server-1 purged'],
+  [
+    'purge_system',
+    { scope: ['monitoring', 'transcripts'] },
+    'Monitoring history and transcripts of server-1 purged',
+  ],
   ['paint_system', null, 'paint system: server-1'],
 ] as const)('%s with %j reads "%s"', (operation, detail, text) => {
   expect(changeWords(change({ detail: detail as AccessChange['detail'], operation }))).toEqual({
@@ -201,6 +228,25 @@ test('a refusal says what was tried and how often, and a test that did not go th
     text: 'Delivery test not sent',
   });
   expect(tested('unknown').text).toBe('Delivery test may have been sent');
+});
+
+const purge = (outcome: 'failed' | 'unknown', reason: string) =>
+  changeWords(
+    change({ detail: { scope: ['monitoring'] }, operation: 'purge_system', outcome, reason }),
+  );
+
+test('a purge that runs, failed, or was not allowed says so', () => {
+  expect(purge('unknown', 'It has not finished.')).toMatchObject({
+    reason: 'It has not finished.',
+    text: 'Monitoring history of server-1 being purged',
+  });
+  expect(purge('failed', 'Nothing was deleted.')).toMatchObject({
+    reason: 'Nothing was deleted.',
+    text: 'Monitoring history of server-1 not purged',
+  });
+  expect(refused(2, 'purge_system').text).toBe(
+    'Not allowed to purge a System, tried 2 times that day',
+  );
 });
 
 test('a change refused for what it would leave says why', () => {
