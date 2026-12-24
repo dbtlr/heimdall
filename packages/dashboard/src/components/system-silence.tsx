@@ -359,19 +359,22 @@ function SilenceDialog({
           void submit();
         }}
       >
-        <ExclusiveChoice<Preset | 'other'>
-          className="-my-1.5 flex w-full *:flex-1 [&_[data-selection]]:w-full [&_[data-selection]]:justify-center"
-          label="How long"
-          onChange={(next) => {
-            if (next !== 'other') {
-              setPreset(next);
-              setOther('');
-              setChecked(false);
-            }
-          }}
-          options={SILENCE_PRESETS}
-          value={typed === '' ? preset : 'other'}
-        />
+        <div>
+          {' '}
+          <ExclusiveChoice<Preset | 'other'>
+            className="-my-1.5 flex *:flex-1 [&_[data-selection]]:w-full [&_[data-selection]]:justify-center"
+            label="How long"
+            onChange={(next) => {
+              if (next !== 'other') {
+                setPreset(next);
+                setOther('');
+                setChecked(false);
+              }
+            }}
+            options={SILENCE_PRESETS}
+            value={typed === '' ? preset : 'other'}
+          />
+        </div>{' '}
         <TextField
           autoCapitalize="none"
           autoComplete="off"

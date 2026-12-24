@@ -436,7 +436,7 @@ export function DevicesCard({
         {read.waiting.map((waiting) => (
           <WaitingRow
             key={waiting.id}
-            onShow={waiting.id === code.issued?.id ? code.show : undefined}
+            onShow={waiting.id === code.heldId ? code.show : undefined}
             onWithdraw={(button) => withdrawing.open(waiting, button)}
             waiting={waiting}
           />

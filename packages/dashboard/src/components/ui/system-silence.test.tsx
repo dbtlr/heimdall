@@ -17,6 +17,7 @@ import { operatorSession } from '../../lib/operator.ts';
 import type { Silence } from '../../server/silences-types.ts';
 import { OperatorProvider } from '../operator.tsx';
 import { NoticeRegion } from '../patterns/notice.tsx';
+import { fill } from '../routed-dom.tsx';
 import { SilenceAlertsButton, SystemSilence, SystemSilenceProvider } from '../system-silence.tsx';
 import { settle, show, useDocument } from './test-dom.ts';
 
@@ -227,14 +228,13 @@ test('another length stands in for the preset, takes what the CLI takes, and sen
   await press(p, 'Silence alerts');
   expect(other().value).toBe('');
 
-  await p.user.type(other(), '2w{Enter}');
+  await fill(p.user, other(), '2w');
+  await p.user.keyboard('{Enter}');
   await settle();
   expect(page()).toContain('Use a duration of up to 365 days, such as 30m, 2h, 1d, or 1h30m.');
   expect(p.changes).toEqual([]);
 
-  await p.user.clear(other());
-  await p.user.type(other(), '1h30m');
-  await settle();
+  await fill(p.user, other(), '1h30m');
   await press(p, 'Silence for 1h30m');
   expect(p.changes).toHaveLength(1);
 });
@@ -264,7 +264,7 @@ test('a silence is cleared by id, from a question over its dialog that Escape cl
 test('a silence replaced or gone while its dialog is open says what holds now, keeps the draft, and takes back the question', async () => {
   const p = await open(detailOf({ silence: silence() }));
   await press(p, 'Change silence');
-  await p.user.type(other(), '45m');
+  await fill(p.user, other(), '45m');
   await press(p, 'Clear silence now');
   const theirs = silence({ id: '2', setBy: { id: '7', kind: 'client', name: 'agent' } });
   await p.read(detailOf({ silence: { ...theirs, until: NOW + 5 * HOUR } }));
@@ -317,8 +317,7 @@ test('a stopped Hub leaves focus on the button that asked, which then sends noth
 test('an answer that never came keeps the draft and says what the page shows, until the silence turns up', async () => {
   const p = await open(detailOf());
   await press(p, 'Silence alerts');
-  await p.user.type(other(), '3h');
-  await settle();
+  await fill(p.user, other(), '3h');
   await press(p, 'Silence for 3h');
   expect(said()).toContain('The Hub did not confirm this');
   expect(said()).toContain('This page shows no silence.');
@@ -338,7 +337,7 @@ test('a browser revoked meanwhile keeps the open dialog with the reason, and los
     },
   });
   await press(p, 'Silence alerts');
-  await p.user.type(other(), '45m');
+  await fill(p.user, other(), '45m');
   await press(p, 'Silence for 45m');
   expect(dialogs()).toEqual(['Silence alerts for server-1']);
   expect(said()).toContain('This browser is no longer approved, so nothing changed.');

@@ -45,6 +45,7 @@ export const useApprovalCode = () => {
   const [isPending, setPending] = useState(false);
   const [isShown, setShown] = useState(false);
   const [issued, setIssued] = useState<Issued>();
+  const [isWithdrawn, setWithdrawn] = useState(false);
   const [problem, setProblem] = useState<Outcome>();
   const issue = async () => {
     if (isPending) {
@@ -67,6 +68,7 @@ export const useApprovalCode = () => {
         issuedAt: Date.parse(made.at),
         value: approvalCode.code,
       });
+      setWithdrawn(false);
       setShown(true);
       return;
     }
@@ -78,10 +80,8 @@ export const useApprovalCode = () => {
     }
   };
   return {
-    forget: () => {
-      setShown(false);
-      setIssued(undefined);
-    },
+    // The code that can be shown again.
+    heldId: isWithdrawn ? undefined : issued?.id,
     hide: () => setShown(false),
     isPending,
     isShown,
@@ -95,6 +95,11 @@ export const useApprovalCode = () => {
       setShown(true);
     },
     trigger,
+    // Its dialog stays on the page while it closes, to give the focus back.
+    withdrawn: () => {
+      setShown(false);
+      setWithdrawn(true);
+    },
   };
 };
 
@@ -258,7 +263,7 @@ export function ApprovalCodeDialog({
           return sent;
         }}
         onDone={() => {
-          code.forget();
+          code.withdrawn();
           notify({ kind: 'done', text: 'Approval code withdrawn.' });
         }}
         title="Withdraw this code?"

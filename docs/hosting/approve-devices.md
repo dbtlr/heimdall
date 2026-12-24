@@ -13,7 +13,7 @@ The dashboard does this under **More › Access**. The Hub’s command line does
 
 1. Get an approval code. Whoever uses it can make every change the Hub offers, so give it to nobody else.
 
-   - **On an approved device**, open **More › Access** and select **Approve another device**. Keep the dialog open to see when the code is used.
+   - **On an approved device**, open **More › Access** and select **Approve another device**. Keep the dialog open to see when the code is used. If you close it, **Show code** beside the waiting code opens it again until you leave **Access**.
    - **On the Hub’s System**, for the first device or to recover access, issue it here. The Hub and the dashboard can be stopped.
 
      ```sh
@@ -60,7 +60,7 @@ The last use can trail the real one by an hour. A device reads **never used** un
 
 **Revoking cannot be undone.** To use that browser again, approve it with a new code.
 
-On an approved device, open **More › Access** and find the device. On a phone, open it first. Select **Revoke**, check the name, then select **Revoke device**. You can also rename a device there.
+On an approved device, open **More › Access** and find the device. On a phone, open it first. Select **Revoke**, check the name, then select **Revoke device**. To give it another name, select **Rename** instead.
 
 On the Hub’s System, use the `id` from the list, because any approved device can change a name.
 

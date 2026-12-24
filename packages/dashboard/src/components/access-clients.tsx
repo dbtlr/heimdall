@@ -111,7 +111,8 @@ function GrantBox({
           className={cn(
             BOX,
             'relative z-10',
-            drafted !== undefined && 'border-dashed border-foreground',
+            drafted !== undefined &&
+              'border-dashed border-foreground bg-clip-padding data-checked:border-foreground',
           )}
           disabled={isDisabled}
           onCheckedChange={onToggle}
