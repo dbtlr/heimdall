@@ -2,6 +2,7 @@ import { ChevronRight } from 'lucide-react';
 import { createContext, useContext, useId, useRef } from 'react';
 import type { ComponentProps, ReactElement, ReactNode, RefObject } from 'react';
 
+import { useOpenedPage } from '../../lib/use-opened-page.ts';
 import { cn } from '../../lib/utils.ts';
 import { OperatorControl } from '../operator.tsx';
 import { BUTTON_LOOKS } from '../ui/button-look.ts';
@@ -23,10 +24,16 @@ export function ListInspector({
   isOpen: boolean;
   list: ReactNode;
 }) {
+  const opened = useOpenedPage(isOpen);
   return (
     <div className="lg:grid lg:grid-cols-[clamp(17.5rem,26vw,25rem)_minmax(0,1fr)] lg:items-start lg:gap-4">
-      <div className={cn('min-w-0', isOpen && 'max-lg:hidden')}>{list}</div>
-      <div className={cn('min-w-0 max-w-[64rem] lg:sticky lg:top-4', !isOpen && 'max-lg:hidden')}>
+      <div {...opened.list} className={cn('min-w-0', isOpen && 'max-lg:hidden')}>
+        {list}
+      </div>
+      <div
+        {...opened.page}
+        className={cn('min-w-0 max-w-[64rem] lg:sticky lg:top-4', !isOpen && 'max-lg:hidden')}
+      >
         {inspector}
       </div>
     </div>

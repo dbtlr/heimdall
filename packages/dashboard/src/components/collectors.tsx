@@ -20,6 +20,7 @@ import { countOf } from '../lib/purging.ts';
 import { offsetText, sizeText } from '../lib/size.ts';
 import { formatSpanShort } from '../lib/time.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
+import { useOpenedPage } from '../lib/use-opened-page.ts';
 import { cn } from '../lib/utils.ts';
 import type { CollectorUsage } from '../server/collector-usage-types.ts';
 import type {
@@ -531,6 +532,7 @@ export function CollectorsContent({
   );
   // On a phone, the list shows until a System is chosen.
   const detail = system !== undefined && system === selected;
+  const opened = useOpenedPage(detail);
   const dialogs = (
     <>
       {newSystem.dialog}
@@ -566,6 +568,7 @@ export function CollectorsContent({
       </div>
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <div
+          {...opened.list}
           className={cn(
             'overflow-hidden rounded-xl border card-surface [&_section:first-child>ul>li:first-child]:border-t',
             detail && 'max-lg:hidden',
@@ -576,7 +579,7 @@ export function CollectorsContent({
           ))}
         </div>
         {shown !== undefined && (
-          <div className={cn(!detail && 'max-lg:hidden')}>
+          <div {...opened.page} className={cn(!detail && 'max-lg:hidden')}>
             {retiredNow ? (
               <RetiredInspector
                 codes={codes}

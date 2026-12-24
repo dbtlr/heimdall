@@ -443,6 +443,35 @@ const workOnSettings = async ({ dialog, page, press, step, visit }: Work) => {
   await step('withdrawing a Pairing code', /withdrawn/u);
 };
 
+// Opens each kind of list's row, and goes back. Where the list gives way to the row's
+// page, the focus follows; beside each other, it stays on the row.
+const workOnRows = async ({ page, visit, width }: Work) => {
+  for (const [path, item] of [
+    ['/hub/settings/limits', 'item=disk'],
+    ['/hub/settings/delivery', 'item=channel'],
+    ['/hub/settings/prices', 'item=source'],
+    ['/hub/settings/retention', 'item=raw'],
+    ['/collectors', 'system=build-1'],
+  ] as const) {
+    // oxlint-disable no-await-in-loop -- one page after another in one tab.
+    await visit(path);
+    const row = page.locator(`main a[href*="${item}"]:visible`).first();
+    await row.press('Enter');
+    await page.waitForURL((url) => url.search.includes(item));
+    await page.waitForTimeout(500);
+    const focused = await page.evaluate(() => document.activeElement?.tagName);
+    assert.equal(focused, width < 1024 ? 'H2' : 'A', `where opening ${item} leaves the focus`);
+    await page.goBack();
+    await page.waitForURL((url) => !url.search.includes(item));
+    await page.waitForTimeout(500);
+    assert(
+      await row.evaluate((each) => each === document.activeElement),
+      `going back from ${item} returns to its row`,
+    );
+    // oxlint-enable no-await-in-loop
+  }
+};
+
 const work = async (what: (at: Work) => Promise<void>, width: number) => {
   if (!what.name.includes(only)) {
     return;
@@ -528,6 +557,7 @@ const checkWaiting = async (): Promise<void> => {
 };
 // Three tasks at a time, so a slow machine keeps up.
 await Promise.all([checkWaiting(), checkWaiting(), checkWaiting()]);
+await Promise.all([work(workOnRows, 390), work(workOnRows, 1440)]);
 // Each kind of work changes the same lists at both widths, so it runs at one at a time.
 await Promise.all([work(workOnAccess, 390), work(workOnSettings, 1440)]);
 await Promise.all([work(workOnAccess, 1440), work(workOnSettings, 390)]);
