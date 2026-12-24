@@ -15,19 +15,22 @@ function checkVisibility(this: Element) {
 
 let go: (isOpen: boolean) => void = () => {};
 let move: (group: string) => void = () => {};
+let look: (range: string) => void = () => {};
 
 // A phone's list, whose one row stands in the part named `group`.
 function Phone() {
   const [isOpen, setOpen] = useState(false);
   const [group, setGroup] = useState('paired');
+  const [range, setRange] = useState('6h');
   go = setOpen;
   move = setGroup;
+  look = setRange;
   const { list, page } = useOpenedPage(isOpen);
   return (
     <>
       <div {...list} hidden={isOpen}>
         <section key={group}>
-          <a href="?system=server-1" onClick={(event) => event.preventDefault()}>
+          <a href={`?range=${range}`} id="server-1" onClick={(event) => event.preventDefault()}>
             server-1
           </a>
         </section>
@@ -47,6 +50,7 @@ test('opening a row focuses its page, and going back its link, also once the row
   await settle();
   expect(document.activeElement?.textContent).toBe('server-1, opened');
   move('unpaired');
+  look('24h');
   await settle();
   go(false);
   await settle();

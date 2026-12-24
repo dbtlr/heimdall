@@ -11,17 +11,20 @@ const isShown = (element: Element | null) => element?.checkVisibility() === true
 export const useOpenedPage = (isOpen: boolean) => {
   const list = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLDivElement>(null);
-  // Where the row's link leads, since a change can redraw the row elsewhere in the list.
-  const row = useRef<string>(null);
+  // The link of the row that was opened.
+  const row = useRef<HTMLElement>(null);
   const wasOpen = useRef(isOpen);
-  // The link that going back focused, for as long as it holds the focus.
-  const returned = useRef<HTMLElement>(null);
+  // Whether going back focused that link, and it still holds the focus.
+  const isReturned = useRef(false);
+  // A change can redraw the row in another part of the list. It is then found by the id
+  // of its link, and scrolled to, since it can stand out of sight.
   const focusRow = () => {
-    returned.current =
-      [...(list.current?.querySelectorAll('a') ?? [])].find(
-        (each) => each.getAttribute('href') === row.current,
-      ) ?? null;
-    returned.current?.focus({ preventScroll: true });
+    const hasMoved = row.current?.isConnected === false;
+    if (hasMoved && row.current !== null) {
+      row.current = document.getElementById(row.current.id);
+    }
+    isReturned.current = row.current !== null;
+    row.current?.focus({ preventScroll: !hasMoved });
   };
   useEffect(() => {
     if (wasOpen.current === isOpen) {
@@ -41,23 +44,21 @@ export const useOpenedPage = (isOpen: boolean) => {
       focusRow();
     }
   }, [isOpen]);
-  // The list shows as it was held at first, and a read after that can redraw the row in
-  // another part of it, which takes the focus off the page.
+  // The list shows as it was held at first, and a read after that can move the row.
   useEffect(() => {
-    if (returned.current?.isConnected === false) {
+    if (isReturned.current && row.current?.isConnected === false) {
       focusRow();
     }
   });
   return {
     list: {
       onBlurCapture: ({ target }: FocusEvent) => {
-        if (target === returned.current && target.isConnected) {
-          returned.current = null;
+        if (target === row.current && target.isConnected) {
+          isReturned.current = false;
         }
       },
       onClickCapture: ({ target }: MouseEvent) => {
-        row.current =
-          target instanceof Element ? (target.closest('a')?.getAttribute('href') ?? null) : null;
+        row.current = target instanceof Element ? target.closest('a') : null;
       },
       ref: list,
     },
