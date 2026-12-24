@@ -191,7 +191,7 @@ export function PriceSourceInspector({
   const { changed, draft, isDrafted, isMissing, problems, source } = drafting;
   const { active, fetchedModels, lastFetchAt, stored } = read.source;
   const { problem, storedVersion } = read.version;
-  const onMade = useMadeNotice(read.version);
+  const onMade = useMadeNotice(read.version, 'price-source');
   const manager = stored?.manager ?? null;
 
   const pending = pendingPrices(read, now);

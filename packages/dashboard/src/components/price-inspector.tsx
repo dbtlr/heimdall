@@ -726,7 +726,7 @@ export function PriceInspector({
   const drafting = draftingOf(name, draft, overrides, device);
   const isDrafted = key in drafts && drafting.isDrafted;
 
-  const onMade = useMadeNotice(read.version);
+  const onMade = useMadeNotice(read.version, `prices-${name}`);
   const apply = useApply(name, read, { drafting, onMade });
   useSettledRemovals(name, read, task);
   useEffect(

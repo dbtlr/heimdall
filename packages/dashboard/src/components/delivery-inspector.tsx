@@ -524,7 +524,7 @@ export function DeliveryInspector({
   const drafting = useDeliveryDraft(read);
   const { drafted, isSetup, locked, outdated, task } = drafting;
   const { problem, storedVersion } = read.version;
-  const onMade = useMadeNotice(read.version);
+  const onMade = useMadeNotice(read.version, 'delivery');
   const apply = useApply(drafting, read, onMade);
 
   const pending = pendingDelivery(read, now);

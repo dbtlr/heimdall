@@ -435,6 +435,8 @@ function WindowLock({
   );
 }
 
+type Made = { retention: { version: number } };
+
 // The question before a shorter window, over the editor, which says why a refused answer
 // was refused.
 function DeleteQuestion({
@@ -443,13 +445,15 @@ function DeleteQuestion({
   field,
   now,
   onConfirm,
+  onDone,
   preview,
 }: {
   asked: ReturnType<typeof useConfirmation>;
   days: number;
   field: RetentionField;
   now: number;
-  onConfirm: () => ReturnType<Parameters<typeof Confirmation>[0]['onConfirm']>;
+  onConfirm: () => Promise<Sent<Made>>;
+  onDone: (made: Made) => void;
   preview: RetentionPreview;
 }) {
   const cutoff = cutoffOf(field, preview);
@@ -466,6 +470,7 @@ function DeleteQuestion({
       }
       confirm={`Delete and keep ${daysText(days)}`}
       onConfirm={onConfirm}
+      onDone={onDone}
       onRefused={() => {}}
       settlesMs={DOUBLE_PRESS_MS}
       stays={staysOf(field, { cutoff, now })}
@@ -518,7 +523,7 @@ export function RetentionInspector({
   const now = Date.parse(page.now);
   const read = page.retention;
   const { problem, state: standing, storedVersion } = read.version;
-  const onMade = useMadeNotice(read.version);
+  const onMade = useMadeNotice(read.version, field);
   const drafting = retentionDraftingOf(read, field, task);
   const { days, isDrafted, isMoved, isShorter, text } = drafting;
   const words = WINDOW_WORDS[field];
@@ -587,11 +592,29 @@ export function RetentionInspector({
   const close = (left: Partial<RetentionTask> = {}) =>
     updateRetention(field, { isEditing: false, ...left });
   const discard = () => close({ base: undefined, refusal: undefined, text: undefined });
-  const send = async (
-    to: number,
-    reviewedAt?: string,
-  ): Promise<Sent<{ change: unknown; retention: { version: number } }>> => {
+  // Closes the editor on a change that was made. A question over it closes before that,
+  // so that the focus goes back to the page.
+  const settle = (to: number, version: number) => {
     const was = storedDays(read, field);
+    const goes =
+      held !== undefined && reachView(held, { active: was, days: to, now }).cut !== undefined;
+    close({ base: undefined, isPending: false, text: undefined });
+    onMade(
+      {
+        text: `${words.title} ${field === 'rawVitalsDays' ? 'are' : 'is'} now kept for ${daysText(to)}.`,
+        // Once the prune has run, no longer window brings the rest back.
+        ...(goes && {
+          detail: (
+            <>
+              <PruneText days={to} due={due} /> Until then, setting {daysText(was)} again keeps it.
+            </>
+          ),
+        }),
+      },
+      version,
+    );
+  };
+  const send = async (to: number, reviewedAt?: string): Promise<Sent<Made>> => {
     updateRetention(field, { isPending: true, refusal: undefined });
     const sent = await change({
       answers: RetentionChangedSchema,
@@ -600,24 +623,6 @@ export function RetentionInspector({
       path: '/retention',
     });
     if (sent.kind === 'done') {
-      const goes =
-        held !== undefined && reachView(held, { active: was, days: to, now }).cut !== undefined;
-      close({ base: undefined, isPending: false, text: undefined });
-      onMade(
-        {
-          text: `${words.title} ${field === 'rawVitalsDays' ? 'are' : 'is'} now kept for ${daysText(to)}.`,
-          // Once the prune has run, no longer window brings the rest back.
-          ...(goes && {
-            detail: (
-              <>
-                <PruneText days={to} due={due} /> Until then, setting {daysText(was)} again keeps
-                it.
-              </>
-            ),
-          }),
-        },
-        sent.answer.retention.version,
-      );
       return sent;
     }
     if (sent.kind === 'refused') {
@@ -635,7 +640,10 @@ export function RetentionInspector({
       return;
     }
     if (!isShorter) {
-      await send(days);
+      const sent = await send(days);
+      if (sent.kind === 'done') {
+        settle(days, sent.answer.retention.version);
+      }
       return;
     }
     // So the question rests on counts that are good for the next 10 minutes.
@@ -868,6 +876,7 @@ export function RetentionInspector({
             field={field}
             now={now}
             onConfirm={() => send(question.days, question.preview.reviewedAt)}
+            onDone={({ retention }) => settle(question.days, retention.version)}
           />
         )}
       </SettingEditor>

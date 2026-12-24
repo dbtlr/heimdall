@@ -60,6 +60,9 @@ const useServerNow = (readAt: number): number => {
   return now;
 };
 
+// What the notices about one System's silence are about, so the latest one stands alone.
+const silenceOf = (system: string) => `silence-${system}`;
+
 const fromAnswer = ({ id, setAt, setBy, until }: OperatorSilence): Silence => ({
   id,
   setAt: Date.parse(setAt),
@@ -259,7 +262,10 @@ function SilenceDialog({
 
   const finish = (end: number) => {
     onClose();
-    notify({ kind: 'done', text: `${system} is silent until ${formatAhead(end, now, timeZone)}.` });
+    notify(
+      { kind: 'done', text: `${system} is silent until ${formatAhead(end, now, timeZone)}.` },
+      { about: silenceOf(system) },
+    );
   };
   const hasTurnedUp = isOpen && lost !== undefined && current?.until === lost;
   useEffect(() => {
@@ -457,12 +463,14 @@ function ClearSilence({ onCleared, timeZone }: { onCleared: () => void; timeZone
         }}
         onDone={({ change }) => {
           onCleared();
-          if (change === null) {
-            notify({ kind: 'done', text: 'That silence no longer held, so nothing changed.' });
-          } else {
+          if (change !== null) {
             onAnswer(undefined);
-            notify({ kind: 'done', text: `Silence cleared.${resumedText(detail)}` });
           }
+          const text =
+            change === null
+              ? 'That silence no longer held, so nothing changed.'
+              : `Silence cleared.${resumedText(detail)}`;
+          notify({ kind: 'done', text }, { about: silenceOf(detail.name) });
         }}
         title={`Clear the silence on ${detail.name}?`}
       >

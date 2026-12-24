@@ -463,7 +463,7 @@ export function LimitInspector({
   const { drafted, edits, task } = drafting;
   // Systems opened by hand.
   const [opened, setOpened] = useState<readonly string[]>([]);
-  const onMade = useMadeNotice(view.limits.version);
+  const onMade = useMadeNotice(view.limits.version, `limits-${kind.key}`);
   const apply = useApply(drafting, onMade);
 
   const pending = pendingLimits(kind, view, now);

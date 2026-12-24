@@ -5,7 +5,8 @@
 // or passes its edge, if a target is under 44 px, or if focus does not return to the
 // button. Then each task is done for real, on a phone and on a desktop, and the check
 // fails if focus is lost or the notice is cut off. Pass the dashboard's URL and an
-// approval code for one browser. A directory as a third value keeps a picture of each.
+// approval code for one browser. A directory as a third value keeps a picture of each, and
+// a fourth value runs only the parts whose name holds it.
 import assert from 'node:assert/strict';
 
 import { chromium } from 'playwright-core';
@@ -13,7 +14,7 @@ import type { BrowserContext, BrowserContextOptions, Locator, Page } from 'playw
 
 import { APPEARANCE_KEY } from '../src/lib/appearance.ts';
 
-const [origin, code, pictures] = process.argv.slice(2);
+const [origin, code, pictures, only = ''] = process.argv.slice(2);
 assert(origin && code, 'Pass the URL of a seeded dashboard and an approval code.');
 
 type Shape = 'center' | 'side';
@@ -292,7 +293,7 @@ const check = async (name: string, task: Task, width: number, theme: string) => 
 };
 
 // After a change is done: its notice is whole on the screen, and focus stands on
-// something the person can see, named in the answer.
+// a part of the page that the person can see, named in the answer.
 const landed = async (page: Page, notice: RegExp | undefined) => {
   // A question can stand over the dialog that asked it, and both close.
   await page.waitForFunction(() => document.querySelector('[role="dialog"]') === null);
@@ -310,7 +311,10 @@ const landed = async (page: Page, notice: RegExp | undefined) => {
   await settled(page);
   const at = await page.evaluate(() => {
     const element = document.activeElement;
-    return element === null || element === document.body || !element.checkVisibility()
+    return element === null ||
+      element === document.body ||
+      !element.checkVisibility() ||
+      element.closest('[data-slot="toast"]') !== null
       ? undefined
       : `${element.tagName} ${element.textContent}`;
   });
@@ -318,23 +322,19 @@ const landed = async (page: Page, notice: RegExp | undefined) => {
   return at;
 };
 
-// One person's work from start to end at one width, each change sent to the Hub.
-const work = async (width: number) => {
-  const visitor = await newVisitor({
-    storageState: await context.storageState(),
-    ...screenOf(width),
-  });
-  const page = await visitor.newPage();
-  const visit = (path: string) =>
-    page.goto(new URL(path, origin).href, { waitUntil: 'networkidle' });
-  const press = (name: RegExp | string, within: Locator | Page = page) =>
-    within.getByRole('button', { name }).and(page.locator(':visible')).first().press('Enter');
-  const dialog = page.getByRole('dialog').last();
-  const steps: string[] = [];
-  const step = async (name: string, notice?: RegExp) => {
-    steps.push(`  ${name}: focus on ${await landed(page, notice)}`);
-    await keepPicture(page, `after ${name} ${String(width)}`);
-  };
+type Work = {
+  dialog: Locator;
+  page: Page;
+  // Presses a button from the keyboard, on the page or in the dialog on top.
+  press: (name: RegExp | string, within?: Locator | Page) => Promise<void>;
+  // Checks what a change left behind.
+  step: (name: string, notice?: RegExp) => Promise<void>;
+  visit: (path: string) => Promise<unknown>;
+  width: number;
+};
+
+// Changes who may change what.
+const workOnAccess = async ({ dialog, page, press, step, visit, width }: Work) => {
   const client = `agent-${String(width)}-${code.slice(0, 4).toLowerCase()}`;
 
   await visit('/access');
@@ -395,9 +395,91 @@ const work = async (width: number) => {
   await dialog.getByText('Clear the silence on').waitFor();
   await press('Clear silence', dialog);
   await step('clearing a silence', /Silence cleared/u);
-  await visitor.close();
-  return steps;
 };
+
+// Types `one` in the first field of the editor, or `other` if it holds that already.
+const change = async (dialog: Locator, one: string, other: string) => {
+  const field = dialog.getByRole('textbox').first();
+  await field.fill((await field.inputValue()) === one ? other : one);
+};
+
+// Changes what the Hub goes by, and puts back what the next run needs.
+const workOnSettings = async ({ dialog, page, press, step, visit }: Work) => {
+  await visit('/hub/settings/limits?item=disk');
+  await press('Change disk limits');
+  await change(dialog, '71', '70');
+  await press(/^Apply/u, dialog);
+  await step('changing a limit', /is now/u);
+
+  await visit('/hub/settings/retention?item=raw');
+  await press(/^Change/u);
+  const days = dialog.getByRole('textbox').first();
+  const kept = Number(await days.inputValue());
+  await days.fill(String(kept + 1));
+  await press(/^Keep/u, dialog);
+  await step('keeping Vitals for longer', /days/u);
+  await press(/^Change/u);
+  await days.fill('14');
+  await press(/^Keep/u, dialog);
+  await page.waitForFunction(() => document.querySelectorAll('[role="dialog"]').length === 2);
+  // The question ignores a press that comes with it, such as the second of a double tap.
+  await page.waitForTimeout(1000);
+  await press(/^Delete and keep/u, dialog);
+  await step('keeping Vitals for less long', /days/u);
+
+  await visit('/hub/settings/delivery?item=channel');
+  await press('Turn delivery off');
+  await press('Turn delivery off', dialog);
+  await step('turning delivery off', /off/u);
+  await press('Turn delivery on');
+  await step('turning delivery on', /on/u);
+
+  await visit('/collectors?system=build-1');
+  await press('Issue replacement code');
+  await dialog.getByRole('button', { name: 'Withdraw code' }).waitFor();
+  await press('Withdraw code', dialog);
+  await dialog.getByRole('button', { name: 'Cancel' }).waitFor();
+  await press('Withdraw code', dialog);
+  await step('withdrawing a Pairing code', /withdrawn/u);
+};
+
+const work = async (what: (at: Work) => Promise<void>, width: number) => {
+  if (!what.name.includes(only)) {
+    return;
+  }
+  const visitor = await newVisitor({
+    storageState: await context.storageState(),
+    ...screenOf(width),
+  });
+  const page = await visitor.newPage();
+  const steps: string[] = [];
+  try {
+    await what({
+      dialog: page.getByRole('dialog').last(),
+      page,
+      press: (name, within = page) =>
+        within // One that waits for an answer is held until then.
+          .getByRole('button', { disabled: false, name })
+          .and(page.locator(':visible'))
+          .first()
+          .press('Enter'),
+      step: async (name, notice) => {
+        steps.push(`  ${name}: focus on ${await landed(page, notice)}`);
+        await keepPicture(page, `after ${name} ${String(width)}`);
+      },
+      visit: (path) => page.goto(new URL(path, origin).href, { waitUntil: 'networkidle' }),
+      width,
+    });
+  } catch (error) {
+    failed += 1;
+    await keepPicture(page, `failed ${what.name} ${String(width)}`);
+    steps.push(`FAIL: ${String(error).split('\n').slice(0, 4).join(' ').slice(0, 500)}`);
+  }
+  console.log([`${what.name} at ${String(width)} px`, ...steps].join('\n'));
+  await visitor.close();
+};
+
+let failed = 0;
 
 await approveBrowser(context, code, `Dialog check ${code}`);
 const setUp = await context.newPage();
@@ -423,8 +505,7 @@ await setUp.close();
 
 // The runs only read and cancel, so one task's widths and themes run together.
 const RUNS = WIDTHS.flatMap((width) => THEMES.map((theme) => ({ theme, width })));
-let failed = 0;
-const waiting = Object.entries(TASKS);
+const waiting = Object.entries(TASKS).filter(([name]) => name.includes(only));
 const checkWaiting = async (): Promise<void> => {
   const [name, task] = waiting.shift() ?? [];
   if (name === undefined || task === undefined) {
@@ -445,17 +526,11 @@ const checkWaiting = async (): Promise<void> => {
   console.log(`checked: ${name}`);
   await checkWaiting();
 };
-// Two tasks at a time, so a slow machine keeps up.
-await Promise.all([checkWaiting(), checkWaiting()]);
-for (const width of [390, 1440]) {
-  try {
-    // oxlint-disable-next-line no-await-in-loop -- both would change the same lists.
-    console.log([`done for real at ${String(width)} px`, ...(await work(width))].join('\n'));
-  } catch (error) {
-    failed += 1;
-    console.error(`FAIL done for real at ${String(width)} px: ${String(error).slice(0, 900)}`);
-  }
-}
+// Three tasks at a time, so a slow machine keeps up.
+await Promise.all([checkWaiting(), checkWaiting(), checkWaiting()]);
+// Each kind of work changes the same lists at both widths, so it runs at one at a time.
+await Promise.all([work(workOnAccess, 390), work(workOnSettings, 1440)]);
+await Promise.all([work(workOnAccess, 1440), work(workOnSettings, 390)]);
 assert.deepEqual(errors, [], 'no page threw');
 await browser.close();
 process.exit(failed === 0 ? 0 : 1);

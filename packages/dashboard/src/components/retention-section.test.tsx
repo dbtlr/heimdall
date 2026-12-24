@@ -287,6 +287,31 @@ test('a longer window asks nothing, and says when it is full', async () => {
   });
 });
 
+test('a second change of a window replaces the notice of the first', async () => {
+  let version = 1;
+  const p = await open(retentionOf(), {
+    change: () => {
+      version += 1;
+      return stored(version);
+    },
+  });
+  const keep = async (days: number) => {
+    await draft(p.user, String(days));
+    await press(p.user, `Keep ${String(days)} days`);
+    await p.read(
+      retentionOf(days, {
+        activeVersion: version,
+        stored: [windowOf(days)],
+        storedVersion: version,
+      }),
+    );
+  };
+  await keep(20);
+  expect(notices()).toEqual(['Raw Vitals are now kept for 20 days.']);
+  await keep(30);
+  expect(notices()).toEqual(['Raw Vitals are now kept for 30 days.']);
+});
+
 test('a length that is none, or that is too short for a limit, holds the button and says why', async () => {
   const p = await open(retentionOf(), {
     preview: (days) => previewOf(days, { problems: [SHORT] }),
