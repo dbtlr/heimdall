@@ -4,7 +4,6 @@ import type { AccessChange } from '../server/access-types.ts';
 import {
   changeWords,
   cursorText,
-  draftedGrants,
   formatSince,
   lastUsed,
   lastUsedText,
@@ -312,13 +311,10 @@ test.each([
   expect(suggestedName({ isInstalled: true, touchPoints, userAgent })).toBe(`${name} app`);
 });
 
-test('a draft holds only the grants a person changed, and lands on whatever the Hub holds then', () => {
+test('a draft holds only the grants a person changed, and drops one the Hub already holds', () => {
   const draft = toggledDraft(['unpair'], {}, 'silence');
   expect(draft).toEqual({ silence: true });
   expect(toggledDraft(['unpair'], draft, 'silence')).toEqual({});
-  // Another device removed one meanwhile, or made the same change.
-  expect(draftedGrants([], draft)).toEqual(['silence']);
-  expect(draftedGrants(['silence', 'unpair'], draft)).toEqual(['silence', 'unpair']);
+  // Another device made the same change meanwhile.
   expect(unsavedDraft(['silence'], draft)).toEqual({});
-  expect(draftedGrants(['silence', 'unpair'], { unpair: false })).toEqual(['silence']);
 });

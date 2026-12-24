@@ -133,14 +133,11 @@ const draftOf = (draft: GrantDraft, keeps: (grant: ClientGrant) => boolean): Gra
 export const unsavedDraft = (saved: readonly ClientGrant[], draft: GrantDraft): GrantDraft =>
   draftOf(draft, (grant) => draft[grant] !== saved.includes(grant));
 
-// The grants a client has once `draft` is applied to what the Hub holds.
-export const draftedGrants = (
-  saved: readonly ClientGrant[],
-  draft: GrantDraft,
-): readonly ClientGrant[] => [
-  ...saved.filter((grant) => draft[grant] !== false),
-  ...CLIENT_GRANTS.filter((grant) => draft[grant] === true && !saved.includes(grant)),
-];
+// `draft` as the change it asks the Hub for, which leaves every other grant alone.
+export const draftedEdit = (draft: GrantDraft) => ({
+  added: CLIENT_GRANTS.filter((grant) => draft[grant] === true),
+  removed: CLIENT_GRANTS.filter((grant) => draft[grant] === false),
+});
 
 export const toggledDraft = (
   saved: readonly ClientGrant[],

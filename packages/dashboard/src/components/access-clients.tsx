@@ -12,7 +12,7 @@ import { useId, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
 import {
-  draftedGrants,
+  draftedEdit,
   grantCount,
   GRANT_WORDS,
   issuerName,
@@ -20,7 +20,7 @@ import {
   toggledDraft,
 } from '../lib/access.ts';
 import type { GrantDraft } from '../lib/access.ts';
-import { controlState, HUB_UNREACHABLE } from '../lib/operator.ts';
+import { controlState, HUB_TOO_OLD, HUB_UNREACHABLE } from '../lib/operator.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
 import { useHubChange } from '../lib/use-hub-change.ts';
 import { cn } from '../lib/utils.ts';
@@ -297,21 +297,18 @@ export function RevokeClient({
 }
 
 // The editor of a client's grants. Its draft is the page's, which keeps it when the
-// editor closes. `readGrants` asks what the Hub holds now, and answers undefined when
-// that cannot be read.
+// editor closes.
 export function EditGrants({
   client,
   draft = NO_DRAFT,
   heading,
   onDraft,
-  readGrants,
   task: { asked },
 }: {
   client: AccessClient;
   draft: GrantDraft | undefined;
   heading: RefObject<HTMLElement | null>;
   onDraft: (draft: GrantDraft) => void;
-  readGrants: () => Promise<readonly ClientGrant[] | undefined>;
   task: RowTask<Granting>;
 }) {
   const { access } = useOperator();
@@ -324,20 +321,9 @@ export function EditGrants({
   const save = async () => {
     setPending(true);
     setOutcome(undefined);
-    // The Hub takes the whole list, so the changes go on top of the one it holds
-    // now: the page's can miss a grant that another device just removed.
-    const held = await readGrants();
-    if (held === undefined) {
-      setPending(false);
-      setOutcome({
-        kind: 'failed',
-        text: 'The dashboard could not read this client again, so nothing was saved. Try again.',
-      });
-      return;
-    }
     const sent = await change({
       answers: ClientChangedSchema,
-      body: { grants: draftedGrants(held, draft) },
+      body: draftedEdit(draft),
       method: 'PUT',
       path: `/clients/${client.id}/grants`,
     });
@@ -346,6 +332,9 @@ export function EditGrants({
       onDraft(NO_DRAFT);
       asked.close();
       notify({ kind: 'done', text: `Grants of ${client.name} saved.` });
+    } else if (sent.kind === 'refused' && sent.code === 'invalid_request') {
+      // How a Hub answers that takes only a whole list of grants.
+      setOutcome({ kind: 'failed', text: HUB_TOO_OLD });
     } else {
       setOutcome(outcomeOf(sent));
     }

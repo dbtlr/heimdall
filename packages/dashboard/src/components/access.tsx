@@ -201,14 +201,11 @@ const NO_CLIENTS: readonly AccessClient[] = [];
 export function AccessContent({
   isLatest,
   read,
-  reread,
   view,
 }: {
   // Whether the newest page of changes is shown.
   isLatest: boolean;
   read: AccessRead | undefined;
-  // Reads Access again, for a change that builds on what the Hub holds now.
-  reread: () => Promise<AccessRead | undefined>;
   view: AccessView;
 }) {
   const navigate = useNavigate();
@@ -376,13 +373,6 @@ export function AccessContent({
           heading={clientHeading}
           key={`grants-${granting.opening}`}
           onDraft={(draft) => setDraft(editing.id, draft)}
-          readGrants={async () => {
-            try {
-              return (await reread())?.clients.find(({ id }) => id === editing.id)?.grants;
-            } catch {
-              return undefined;
-            }
-          }}
           task={granting}
         />
       )}

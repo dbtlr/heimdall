@@ -39,12 +39,7 @@ const accessRead = (change: Partial<AccessRead> = {}): AccessRead => ({
 
 const page = (read = accessRead()) => (
   <>
-    <AccessContent
-      isLatest
-      read={read}
-      reread={() => Promise.resolve(read)}
-      view={{ kind: 'overview' }}
-    />
+    <AccessContent isLatest read={read} view={{ kind: 'overview' }} />
     <NoticeRegion />
   </>
 );
@@ -288,14 +283,7 @@ test('a code the Hub did not issue is said in a notice, since no dialog is open'
 });
 
 test('a Hub from before approved devices says so, not that there are none', async () => {
-  await showRouted(
-    <AccessContent
-      isLatest
-      read={undefined}
-      reread={() => Promise.resolve(undefined)}
-      view={{ kind: 'overview' }}
-    />,
-  );
+  await showRouted(<AccessContent isLatest read={undefined} view={{ kind: 'overview' }} />);
   expect(text()).toContain('This Hub is older than approved devices');
   expect(text()).not.toContain('No approved devices');
 });
@@ -393,9 +381,8 @@ const CLIENTS = [client('2', 'home-provisioner'), client('1', 'maintenance-agent
 
 // Access as its layout route keeps it: mounted while the address names one
 // client, then another.
-// `held` is what the Hub holds by the time it is read again.
 let refresh: (clients: AccessClient[]) => void;
-function ClientsPage({ held }: { held?: () => AccessClient[] }) {
+function ClientsPage() {
   const { pathname } = useLocation();
   const [clients, setClients] = useState(CLIENTS);
   refresh = setClients;
@@ -405,7 +392,6 @@ function ClientsPage({ held }: { held?: () => AccessClient[] }) {
       <AccessContent
         isLatest
         read={accessRead({ clients })}
-        reread={() => Promise.try(() => accessRead({ clients: held?.() ?? clients }))}
         view={id === undefined ? { kind: 'overview' } : { id, kind: 'client' }}
       />
       <NoticeRegion />
@@ -413,12 +399,8 @@ function ClientsPage({ held }: { held?: () => AccessClient[] }) {
   );
 }
 
-const openClientAs = (
-  who: () => Response,
-  answer: Answer,
-  { held, id = '1' }: { held?: () => AccessClient[]; id?: string } = {},
-) =>
-  showRouted(<ClientsPage {...(held !== undefined && { held })} />, {
+const openClientAs = (who: () => Response, answer: Answer, { id = '1' }: { id?: string } = {}) =>
+  showRouted(<ClientsPage />, {
     answer: answering(who, answer),
     everywhere: true,
     paths: [`/access/clients/${id}`],
@@ -460,7 +442,7 @@ test('grants are changed in an editor, whose draft outlives a lost answer and cl
 
   await press('Save grants');
   expect(asked).toEqual([
-    { body: { grants: ['silence', 'unpair'] }, method: 'PUT', path: '/clients/1/grants' },
+    { body: { added: ['unpair'], removed: [] }, method: 'PUT', path: '/clients/1/grants' },
   ]);
   expect(dialogText()).toContain('may or may not have happened');
   await press('Close');
@@ -513,36 +495,35 @@ test('a new client’s token shows in a dialog of its own, only once, over the c
 const dialogText = () =>
   [...document.querySelectorAll('[role="dialog"][data-open]')].at(-1)?.textContent;
 
-test('saving a grant never gives back one that another device just removed', async () => {
-  const { asked } = await openClient(
-    () =>
-      Response.json({
-        change: record('set_client_grants'),
-        client: { grants: ['unpair'], id: '1', name: 'maintenance-agent' },
-      }),
-    { held: () => [client('1', 'maintenance-agent')] },
+test('a save names only what this browser changed, so it never gives back what another device just removed', async () => {
+  const { asked } = await openClient(() =>
+    Response.json({
+      change: record('set_client_grants'),
+      client: { grants: ['unpair'], id: '1', name: 'maintenance-agent' },
+    }),
   );
+  // Another device removes the purge once this page has read the client.
+  refresh([client('1', 'maintenance-agent', ['silence', 'purge_transcripts'])]);
   await press('Change grants');
   await tick('Unpair Systems');
+  await tick('Silence Systems');
   await press('Save grants');
   expect(asked).toEqual([
-    { body: { grants: ['unpair'] }, method: 'PUT', path: '/clients/1/grants' },
+    { body: { added: ['unpair'], removed: ['silence'] }, method: 'PUT', path: '/clients/1/grants' },
   ]);
-  expect(dialogs()).toEqual([]);
 });
 
-test('a save that cannot read the client again sends nothing and keeps the draft', async () => {
-  const { asked } = await openClient(() => new Response(), {
-    held: () => {
-      throw new Error('unreachable');
-    },
-  });
+test('a Hub too old to add and remove grants is said to need an upgrade, and the draft stays', async () => {
+  const { asked } = await openClient(() => refusal(400, 'invalid_request'));
   await press('Change grants');
   await tick('Unpair Systems');
   await press('Save grants');
-  expect(asked).toEqual([]);
-  expect(dialogText()).toContain('so nothing was saved');
+  expect(asked).toHaveLength(1);
+  expect(dialogText()).toContain(
+    'This Hub version cannot do that, so nothing changed. Upgrade the Hub.',
+  );
   expect(dialogText()).toContain('1 grant not saved');
+  expect(ticked()).toEqual(['Silence Systems', 'Unpair Systems']);
 });
 
 test('what another device changes is never this browser’s to save', async () => {
@@ -639,7 +620,7 @@ test('the grants that delete history stand in a group of their own that says so'
   await press('Save grants');
   expect(asked).toEqual([
     {
-      body: { grants: ['silence', 'purge_transcripts'] },
+      body: { added: ['purge_transcripts'], removed: [] },
       method: 'PUT',
       path: '/clients/1/grants',
     },
