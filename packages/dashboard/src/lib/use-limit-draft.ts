@@ -20,6 +20,7 @@ import type { LimitKindSpec } from './limit-kinds.ts';
 import { limitTasks, NO_TASK } from './limit-task.ts';
 import type { LimitTask } from './limit-task.ts';
 import { controlState } from './operator.ts';
+import { useHeld } from './use-held.ts';
 
 export const CHANGE_LIMITS = 'change_condition_limits';
 
@@ -70,9 +71,11 @@ export const useLimitDraft = (kind: LimitKindSpec, view: LimitsView): Drafting =
   return useMemo(() => draftingOf(kind, view, task), [kind, task, view]);
 };
 
-// How many limits of `kind` this browser has drafted and can still apply.
+// How many limits of `kind` this browser has drafted and can still apply, as the page
+// says it: an open editor counts its own.
 export const useDraftCount = (kind: LimitKindSpec, view: LimitsView): number => {
   const { access } = useOperator();
-  const { drafted } = useLimitDraft(kind, view);
-  return controlState(access, CHANGE_LIMITS) === 'hidden' ? 0 : drafted.size;
+  const { drafted, task } = useLimitDraft(kind, view);
+  const count = controlState(access, CHANGE_LIMITS) === 'hidden' ? 0 : drafted.size;
+  return useHeld(count, task.isEditing);
 };

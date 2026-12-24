@@ -4,7 +4,7 @@ import { limitKey, ownValue, valueIn } from '../lib/limit-config.ts';
 import type { GapProblem, LimitConfig, Scope } from '../lib/limit-config.ts';
 import { limitText } from '../lib/limit-kinds.ts';
 import type { LimitKindSpec } from '../lib/limit-kinds.ts';
-import { conflictText } from '../lib/limit-words.ts';
+import { capitalized, conflictText } from '../lib/limit-words.ts';
 import { cn } from '../lib/utils.ts';
 import { StatusLabel } from './patterns/status-label.tsx';
 
@@ -144,7 +144,7 @@ export function LimitMeaning({
               .filter((conflict) => conflict.system === system)
               .map((conflict) => (
                 <p key={`${conflict.lower.field} ${conflict.upper.field}`}>
-                  <StatusLabel mark="warning">{conflictText(conflict)}</StatusLabel>
+                  <StatusLabel mark="warning">{capitalized(conflictText(conflict))}</StatusLabel>
                 </p>
               ))}
           </div>

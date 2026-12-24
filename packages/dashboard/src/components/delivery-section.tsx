@@ -2,21 +2,18 @@ import type { HubSettingsRead } from '@heimdall/schema';
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
-import { CHANNEL, isTestBesideOutcome, useDeliveryDraft } from '../lib/delivery-draft.ts';
+import { CHANNEL, useChannelDraft } from '../lib/delivery-draft.ts';
 import type { DeliveryRead } from '../lib/delivery-draft.ts';
 import { originOf, originsOf } from '../lib/delivery-words.ts';
 import { deliveryNotices } from '../lib/hub-settings.ts';
-import { controlState } from '../lib/operator.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
-import { cn } from '../lib/utils.ts';
 import { DateTime } from './date-time.tsx';
 import { DeliveryInspector } from './delivery-inspector.tsx';
-import { CHANGE_DELIVERY, Literal, Reading, SecretText } from './delivery-parts.tsx';
+import { Literal, Reading, SecretText } from './delivery-parts.tsx';
 import { DeliveryTest } from './delivery-test.tsx';
-import { useOperator } from './operator.tsx';
 import { InspectorRow, ListInspector } from './patterns/list-inspector.tsx';
 import { OutcomeLine } from './patterns/outcome-line.tsx';
-import { notApplied, SourceLabel } from './patterns/source-label.tsx';
+import { SourceLabel } from './patterns/source-label.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
 
 const ANCHOR = 'delivery-channel';
@@ -130,14 +127,7 @@ export function DeliverySection({
   const now = Date.parse(at);
   const isOpen = item === CHANNEL;
   const wide = useDesktopWide();
-  const { access } = useOperator();
-  const { drafted, isSetup, outdated, task } = useDeliveryDraft(read);
-  const isDrafting =
-    drafted.length + outdated.length > 0 && controlState(access, CHANGE_DELIVERY) !== 'hidden';
-  let draft: string | undefined;
-  if (isDrafting) {
-    draft = isSetup ? 'Not applied' : notApplied(drafted.length + outdated.length);
-  }
+  const draft = useChannelDraft(read);
   const lastPush = ms(read.lastPushAt);
   return (
     <ListInspector
@@ -216,11 +206,7 @@ export function DeliverySection({
               </Reading>
             </div>
           )}
-          <DeliveryTest
-            className={cn(isTestBesideOutcome(read, task) && 'lg:hidden')}
-            delivery={read}
-            isDrafting={isDrafting}
-          />
+          <DeliveryTest delivery={read} isDrafting={draft !== undefined} />
         </section>
       }
     />

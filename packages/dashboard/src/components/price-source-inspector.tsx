@@ -4,7 +4,6 @@ import { useRouter } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 
-import { focusShown } from '../lib/focus-shown.ts';
 import { capitalized, setterName } from '../lib/limit-words.ts';
 import { controlState, HUB_UNREACHABLE } from '../lib/operator.ts';
 import {
@@ -19,23 +18,25 @@ import {
 import type { SourceChoice, SourceDraft, SourceTask } from '../lib/price-draft.ts';
 import { isQueryHidden } from '../lib/price-words.ts';
 import { FOUND } from '../lib/setting-refusal.ts';
+import { useHeld } from '../lib/use-held.ts';
 import { useHubChange } from '../lib/use-hub-change.ts';
+import { useMadeNotice } from '../lib/use-made-notice.ts';
 import { useSettingChange } from '../lib/use-setting-change.ts';
 import { DateTime } from './date-time.tsx';
-import { LockedDraft, TEXT_BUTTON } from './limit-fields.tsx';
+import { LockedDraft } from './limit-fields.tsx';
 import { OperatorControl, useOperator } from './operator.tsx';
 import { ExclusiveChoice } from './patterns/exclusive-choice.tsx';
 import {
-  EditBar,
   Inspector,
   InspectorPart,
   InspectorTrigger,
   RestBar,
+  SettingEditor,
 } from './patterns/list-inspector.tsx';
 import type { Outcome } from './patterns/outcome-line.tsx';
 import { SettingLock } from './patterns/setting-lock.tsx';
-import { activeOutcome, DraftNotice, refusedOutcome } from './patterns/setting-outcome.tsx';
-import { DraftLabel, notApplied } from './patterns/source-label.tsx';
+import { DraftNotice, refusedOutcome } from './patterns/setting-outcome.tsx';
+import { notApplied } from './patterns/source-label.tsx';
 import { TextField } from './patterns/text-field.tsx';
 import {
   CHANGE_PRICES,
@@ -148,8 +149,25 @@ function ChangedSource({
   );
 }
 
+const staysText = ({ overrides }: PricesRead) =>
+  overrides.length === 0
+    ? 'Fetched prices win over the ones that come with the Hub, in the same tier.'
+    : `Your ${count(overrides.length, 'override')} ${overrides.length === 1 ? 'stays and still wins' : 'stay and still win'} over fetched prices in the same tier.`;
+
+// What the page says of a draft of the source that this browser can apply, or undefined.
+// While the editor is open it says what it did before.
+export const useSourceDraft = (read: PricesRead): string | undefined => {
+  const { access } = useOperator();
+  const task = useSourceTask();
+  const { isDrafted } = sourceDraftingOf(read, task);
+  const canChange = controlState(access, CHANGE_PRICES) !== 'hidden';
+  return useHeld(isDrafted && canChange ? notApplied(1) : undefined, task.isEditing);
+};
+
+const close = (left: Partial<SourceTask> = {}) => updateSource({ isEditing: false, ...left });
+
 // Where the Hub fetches list prices from, and for a browser that can change it, the
-// choice in its place.
+// button that opens the editor.
 export function PriceSourceInspector({
   back,
   backAfter,
@@ -162,8 +180,7 @@ export function PriceSourceInspector({
   read: PricesRead;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const deskTrigger = useRef<HTMLButtonElement>(null);
-  const phoneTrigger = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement>(null);
   const { access } = useOperator();
   const change = useSettingChange<SourceDraft | undefined>();
   const release = useHubChange();
@@ -173,20 +190,21 @@ export function PriceSourceInspector({
   const drafting = sourceDraftingOf(read, task, device);
   const { changed, draft, isDrafted, isMissing, problems, source } = drafting;
   const { active, fetchedModels, lastFetchAt, stored } = read.source;
-  const { activeSince, activeVersion, problem, storedVersion } = read.version;
+  const { problem, storedVersion } = read.version;
+  const onMade = useMadeNotice(read.version);
   const manager = stored?.manager ?? null;
 
   const pending = pendingPrices(read, now);
   const state = controlState(access, CHANGE_PRICES);
   const isApproved = state === 'usable' || state === 'blocked';
-  const canUse = storedVersion !== null && manager === null && isApproved;
-  const canChange = canUse && (pending === undefined || problem !== null);
-  const isEditing = task.isEditing && canUse;
+  const canChange =
+    storedVersion !== null && manager === null && (pending === undefined || problem !== null);
 
   useEffect(
+    // Leaving the page closes the editor, and keeps its draft.
     () => () => {
-      if (sourceTask().made !== undefined) {
-        updateSource({ made: undefined });
+      if (sourceTask().isEditing) {
+        updateSource({ isEditing: false });
       }
     },
     [],
@@ -201,20 +219,15 @@ export function PriceSourceInspector({
       updateSource({
         draft: left,
         isEditing: left !== undefined && wasEditing,
-        made: { text: FOUND, version: storedVersion ?? 0 },
         refusal: undefined,
       });
+      onMade({ text: FOUND }, storedVersion ?? 0);
     }
-  }, [isFound, lost, stored, storedVersion]);
+  }, [isFound, lost, onMade, stored, storedVersion]);
 
-  const close = (left: Partial<SourceTask> = {}) => {
-    updateSource({ isEditing: false, refusal: undefined, ...left });
-    focusShown(deskTrigger, phoneTrigger, heading);
-  };
   const keep = (next: Partial<SourceDraft>) =>
     updateSource({
       draft: { ...draft, ...sourceTask().draft, ...next },
-      made: undefined,
       refusal: undefined,
     });
   const apply = async () => {
@@ -224,12 +237,7 @@ export function PriceSourceInspector({
     }
     const sent = draft;
     const text = doneText(sent);
-    updateSource({
-      isPending: true,
-      made: undefined,
-      refusal: undefined,
-      shownAt: read.latest?.at,
-    });
+    updateSource({ isPending: true, refusal: undefined, shownAt: read.latest?.at });
     const result = await change(sent, {
       answers: PricesChangedSchema,
       body: { source, version: storedVersion ?? 0 },
@@ -240,183 +248,92 @@ export function PriceSourceInspector({
       updateSource({ isPending: false, refusal: result.refusal });
       return;
     }
-    const made = { text, version: result.answer.prices.version };
-    const { change: record } = result.answer;
+    const { change: record, prices } = result.answer;
     // Without a change, what was sent is what was stored already.
     const left = sourceDraftAfter(
       sourceTask().draft,
       sent,
       record === null ? stored : sourceStoredBy(sent, record.at),
     );
-    if (left !== undefined) {
-      updateSource({ draft: left, isPending: false, made });
-    } else {
-      close({ draft: undefined, isPending: false, made });
-    }
+    updateSource({
+      draft: left,
+      isEditing: left !== undefined && sourceTask().isEditing,
+      isPending: false,
+    });
+    onMade({ text }, prices.version);
   };
 
-  const refused = refusedSource(task, { now, read });
-  const made =
-    pending === undefined && task.made !== undefined && activeVersion === task.made.version
-      ? activeOutcome({
-          now,
-          since: activeSince === null ? undefined : Date.parse(activeSince),
-          text: task.made.text,
-        })
-      : undefined;
-  const words = isDrafted ? notApplied(1) : undefined;
   const trigger = {
     label: 'Change price source',
-    onOpen: () => {
-      updateSource({ isEditing: true, made: undefined });
-      focusShown(heading);
+    onOpen: (button: HTMLButtonElement) => {
+      opener.current = button;
+      updateSource({ isEditing: true });
     },
   };
   let blocked: string | undefined;
   if (state === 'blocked') {
     blocked = HUB_UNREACHABLE;
+  } else if (manager !== null) {
+    blocked = `${manager} manages the price source now.`;
   } else if (isDrafted && isMissing) {
     blocked = 'Give the address of the list.';
   }
+  const lockedDraft = manager !== null && isApproved && isDrafted && (
+    <LockedDraft onTakeOut={() => close({ draft: undefined, refusal: undefined })}>
+      {draft.choice === 'list'
+        ? draft.address || 'another list'
+        : CHOICES.find(({ value }) => value === draft.choice)?.label}
+    </LockedDraft>
+  );
+  const inUse = (
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <SourceText value={active} /> <SourceOrigin read={read} />
+    </p>
+  );
   return (
     <Inspector
       action={
-        isEditing ? (
-          <button
-            aria-disabled={task.isPending}
-            className={TEXT_BUTTON}
-            onClick={() => {
-              if (!task.isPending) {
-                close();
-              }
-            }}
-            type="button"
-          >
-            Close
-          </button>
-        ) : (
-          canChange && (
-            <OperatorControl operation={CHANGE_PRICES}>
-              {(why) => (
-                <InspectorTrigger blocked={why} trigger={{ ...trigger, ref: deskTrigger }} />
-              )}
-            </OperatorControl>
-          )
+        canChange && (
+          <OperatorControl operation={CHANGE_PRICES}>
+            {(why) => <InspectorTrigger blocked={why} trigger={trigger} />}
+          </OperatorControl>
         )
       }
       back={back}
       bar={
-        isEditing ? (
-          <EditBar
-            apply={draft.choice === 'off' ? 'Turn fetching off' : 'Set price source'}
-            blocked={blocked}
-            canApply={isDrafted}
-            draft={words}
-            isPending={task.isPending}
-            onApply={() => {
-              void apply();
-            }}
-            onClose={() => close()}
-            onDiscard={() => close({ draft: undefined })}
-            outcome={refused ?? pending ?? made}
-          />
-        ) : (
-          <RestBar
-            back={backAfter}
-            operation={CHANGE_PRICES}
-            outcome={
-              // A browser revoked while it edits has no form left to hear it from.
-              refused ??
-              pending ??
-              made ??
-              (words !== undefined && canUse
-                ? { kind: 'done', text: <DraftLabel>{words}</DraftLabel> }
-                : undefined)
-            }
-            trigger={canChange ? { ...trigger, ref: phoneTrigger } : undefined}
-          />
-        )
+        <RestBar
+          back={backAfter}
+          draft={useSourceDraft(read)}
+          operation={CHANGE_PRICES}
+          outcome={pending}
+          trigger={canChange ? trigger : undefined}
+        />
       }
       heading={heading}
       title="Price source"
     >
-      {isEditing ? (
-        <InspectorPart className="space-y-3">
-          <DraftNotice>
-            {changed !== undefined && (
-              <ChangedSource changed={changed} from={draft.base} now={now} read={read} />
-            )}
-          </DraftNotice>
-          <ExclusiveChoice
-            label="Where the Hub fetches prices from"
-            onChange={(choice) => keep({ choice })}
-            options={CHOICES}
-            value={draft.choice}
-          />
-          {draft.choice === 'list' && (
-            <TextField
-              autoCapitalize="none"
-              autoComplete="off"
-              autoCorrect="off"
-              data-price="source"
-              error={
-                task.refusal?.kind === 'invalid'
-                  ? 'Give an http or https address without a user name or password.'
-                  : undefined
-              }
-              inputMode="url"
-              isDraft={isDrafted && draft.address !== ''}
-              label="List address"
-              onChange={(address) => keep({ address })}
-              placeholder="https://prices.example/list.json"
-              spellCheck={false}
-              value={draft.address}
-            />
+      <InspectorPart className="space-y-1">
+        {inUse}
+        {!task.isEditing && lockedDraft}
+        <p className="text-muted-foreground">
+          {active?.kind === 'off'
+            ? 'The Hub fetches nothing. Prices it fetched before stay in use.'
+            : 'Fetched when the Hub starts, when this changes, and about once a day.'}
+        </p>
+        <p className="text-muted-foreground">
+          {count(fetchedModels, 'model')} fetched.{' '}
+          {lastFetchAt === null ? (
+            'No fetch is recorded.'
+          ) : (
+            <>
+              Last fetch <DateTime at={Date.parse(lastFetchAt)} format="when" now={now} />.
+            </>
           )}
-          <p className="text-xs text-muted-foreground">
-            Active: <SourceText value={active} />
-          </p>
-        </InspectorPart>
-      ) : (
-        <InspectorPart className="space-y-1">
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <SourceText value={active} /> <SourceOrigin read={read} />
-          </p>
-          {manager !== null && isApproved && isDrafted && (
-            <LockedDraft
-              onTakeOut={() =>
-                updateSource({ draft: undefined, isEditing: false, refusal: undefined })
-              }
-            >
-              {draft.choice === 'list'
-                ? draft.address || 'another list'
-                : CHOICES.find(({ value }) => value === draft.choice)?.label}
-            </LockedDraft>
-          )}
-          <p className="text-muted-foreground">
-            {active?.kind === 'off'
-              ? 'The Hub fetches nothing. Prices it fetched before stay in use.'
-              : 'Fetched when the Hub starts, when this changes, and about once a day.'}
-          </p>
-          <p className="text-muted-foreground">
-            {count(fetchedModels, 'model')} fetched.{' '}
-            {lastFetchAt === null ? (
-              'No fetch is recorded.'
-            ) : (
-              <>
-                Last fetch <DateTime at={Date.parse(lastFetchAt)} format="when" now={now} />.
-              </>
-            )}
-          </p>
-        </InspectorPart>
-      )}
+        </p>
+      </InspectorPart>
       <InspectorPart>
         <h3 className="text-[13px] font-semibold">What stays</h3>
-        <p className="mt-1">
-          {read.overrides.length === 0
-            ? 'Fetched prices win over the ones that come with the Hub, in the same tier.'
-            : `Your ${count(read.overrides.length, 'override')} ${read.overrides.length === 1 ? 'stays and still wins' : 'stay and still win'} over fetched prices in the same tier.`}
-        </p>
+        <p className="mt-1">{staysText(read)}</p>
       </InspectorPart>
       {manager !== null && (
         <InspectorPart>
@@ -440,13 +357,13 @@ export function PriceSourceInspector({
                   path: '/setting-releases',
                 });
                 if (sent.kind === 'done') {
-                  updateSource({
-                    made: {
+                  onMade(
+                    {
                       text: `The price source is no longer managed by ${manager}. It stays as it is.`,
-                      version: sent.answer.prices.version,
                     },
-                    refusal: undefined,
-                  });
+                    sent.answer.prices.version,
+                  );
+                  updateSource({ refusal: undefined });
                 } else if (sent.kind === 'refused') {
                   void router.invalidate();
                 }
@@ -460,6 +377,69 @@ export function PriceSourceInspector({
           </ul>
         </InspectorPart>
       )}
+      <SettingEditor
+        apply={draft.choice === 'off' ? 'Turn fetching off' : 'Set price source'}
+        blocked={blocked}
+        canApply={isDrafted}
+        draft={isDrafted ? notApplied(1) : undefined}
+        heading={heading}
+        isOpen={task.isEditing}
+        isPending={task.isPending}
+        isRevoked={state === 'hidden'}
+        onApply={() => {
+          void apply();
+        }}
+        onClose={() => close()}
+        onDiscard={() => close({ draft: undefined, refusal: undefined })}
+        opener={opener}
+        outcome={refusedSource(task, { now, read }) ?? pending}
+        title="Price source"
+      >
+        <DraftNotice>
+          {changed !== undefined && (
+            <ChangedSource changed={changed} from={draft.base} now={now} read={read} />
+          )}
+        </DraftNotice>
+        {manager === null ? (
+          <>
+            <ExclusiveChoice
+              label="Where the Hub fetches prices from"
+              onChange={(choice) => keep({ choice })}
+              options={CHOICES}
+              value={draft.choice}
+            />
+            {draft.choice === 'list' && (
+              <TextField
+                autoCapitalize="none"
+                autoComplete="off"
+                autoCorrect="off"
+                data-price="source"
+                error={
+                  task.refusal?.kind === 'invalid'
+                    ? 'Give an http or https address without a user name or password.'
+                    : undefined
+                }
+                inputMode="url"
+                isDraft={isDrafted && draft.address !== ''}
+                label="List address"
+                onChange={(address) => keep({ address })}
+                placeholder="https://prices.example/list.json"
+                spellCheck={false}
+                value={draft.address}
+              />
+            )}
+            <p className="text-xs text-muted-foreground">
+              Active: <SourceText value={active} />
+            </p>
+          </>
+        ) : (
+          <div className="space-y-1">
+            {inUse}
+            {lockedDraft}
+          </div>
+        )}
+        <p className="text-muted-foreground">{staysText(read)}</p>
+      </SettingEditor>
     </Inspector>
   );
 }

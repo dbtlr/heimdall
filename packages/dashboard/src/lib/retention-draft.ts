@@ -56,9 +56,6 @@ export type RetentionTask = {
   base?: number | undefined;
   isEditing: boolean;
   isPending: boolean;
-  // The last change this browser made here, as the store's `version`. `was` is how long
-  // the window was before.
-  made?: { days: number; text?: string; version: number; was: number } | undefined;
   refusal?: SettingRefusal<number> | undefined;
   // What is typed in the field; undefined while nothing is.
   text?: string | undefined;

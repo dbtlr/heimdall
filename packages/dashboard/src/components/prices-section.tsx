@@ -3,11 +3,8 @@ import { Link, Navigate } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
 import { pricesNotices } from '../lib/hub-settings.ts';
-import { controlState } from '../lib/operator.ts';
-import { sourceDraftingOf, useModelTask, useSourceTask } from '../lib/price-draft.ts';
 import {
   modelItem,
-  OTHER_ITEM,
   priceAnchor,
   priceItemOf,
   SOURCE_ITEM,
@@ -16,18 +13,15 @@ import {
 } from '../lib/price-items.ts';
 import { inOut, isOverrideInUse, isStoredSourceInUse, originOf } from '../lib/price-words.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
-import { cn } from '../lib/utils.ts';
 import type { HubSettingsPage } from '../server/hub-settings-page.ts';
 import { DateTime } from './date-time.tsx';
-import { OperatorControl, useOperator } from './operator.tsx';
 import { InspectorRow, ListInspector } from './patterns/list-inspector.tsx';
-import { notApplied, SourceLabel } from './patterns/source-label.tsx';
+import { SourceLabel } from './patterns/source-label.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
-import { draftWords, PriceInspector } from './price-inspector.tsx';
-import { PriceOtherInspector } from './price-other-inspector.tsx';
+import { PriceAnotherModel } from './price-another-model.tsx';
+import { PriceInspector, useModelDraft } from './price-inspector.tsx';
 import {
   backToPrices,
-  CHANGE_PRICES,
   count,
   distinctOrigins,
   isAwaited,
@@ -36,8 +30,7 @@ import {
   SourceOrigin,
   SourceText,
 } from './price-parts.tsx';
-import { PriceSourceInspector } from './price-source-inspector.tsx';
-import { BUTTON_LOOKS } from './ui/button-look.ts';
+import { PriceSourceInspector, useSourceDraft } from './price-source-inspector.tsx';
 
 // How the fetch of the price list is doing, by its own name: a price change has a
 // state of its own.
@@ -94,8 +87,6 @@ function Row({
   );
 }
 
-const useCanChange = () => controlState(useOperator().access, CHANGE_PRICES) !== 'hidden';
-
 function SourceRow({
   isShowing,
   now,
@@ -105,16 +96,9 @@ function SourceRow({
   now: number;
   read: PricesRead;
 }) {
-  const canChange = useCanChange();
-  const { isDrafted } = sourceDraftingOf(read, useSourceTask());
   const { active, fetchedModels, lastFetchAt, stored } = read.source;
   return (
-    <Row
-      draft={isDrafted && canChange ? notApplied(1) : undefined}
-      isShowing={isShowing}
-      item={SOURCE_ITEM}
-      title="Price source"
-    >
+    <Row draft={useSourceDraft(read)} isShowing={isShowing} item={SOURCE_ITEM} title="Price source">
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
         <SourceText value={active} />
         <SourceOrigin read={read} />
@@ -148,10 +132,7 @@ function ModelRow({
   model: PricedModel;
   read: PricesRead;
 }) {
-  const canChange = useCanChange();
-  const task = useModelTask(model.model);
   const overrides = read.overrides.filter((each) => each.model === model.model);
-  const words = draftWords(model.model, task, overrides);
   const { current, requests, unpricedRequests } = model;
   const sources = [...new Set(current.map(({ source }) => SOURCE_NAMES[source]))];
   // The overrides that the running Hub has. One that is not as stored any more says
@@ -166,7 +147,7 @@ function ModelRow({
     (used.length !== overrides.length || overrides.some((each) => !isOverrideInUse(each, used)));
   return (
     <Row
-      draft={canChange ? words : undefined}
+      draft={useModelDraft(model.model, read)}
       isShowing={isShowing}
       item={item}
       title={model.model}
@@ -209,34 +190,6 @@ function ModelRow({
   );
 }
 
-function AnotherModel({ isShowing }: { isShowing: boolean }) {
-  return (
-    <div className="flex min-h-14 items-center justify-between gap-3 border-t px-4 py-1.5 text-xs text-muted-foreground">
-      <span>Prices per million tokens</span>
-      <OperatorControl operation={CHANGE_PRICES}>
-        {(blocked) =>
-          blocked === undefined ? (
-            <Link
-              aria-current={isShowing ? 'true' : undefined}
-              className={cn(BUTTON_LOOKS.quiet, 'inline-flex items-center text-foreground')}
-              id={priceAnchor(OTHER_ITEM)}
-              params={{ section: 'prices' }}
-              search={{ item: OTHER_ITEM }}
-              to="/hub/settings/$section"
-            >
-              Price another model
-            </Link>
-          ) : (
-            <button className={BUTTON_LOOKS.quiet} disabled type="button">
-              Price another model
-            </button>
-          )
-        }
-      </OperatorControl>
-    </div>
-  );
-}
-
 // Prices: the price source and each model that Sessions used, and an inspector for
 // the one that the address names in `item`.
 export function PricesSection({
@@ -275,8 +228,6 @@ export function PricesSection({
         <PriceInspector {...ways} key={model.model} model={model} now={now} read={read} />
       </>
     );
-  } else if (chosen?.kind === 'other') {
-    inspector = <PriceOtherInspector back={ways.back} read={read} />;
   } else {
     inspector = <PriceSourceInspector {...ways} now={now} read={read} />;
   }
@@ -299,7 +250,10 @@ export function PricesSection({
           <ul>
             <SourceRow isShowing={shownItem === SOURCE_ITEM} now={now} read={read} />
           </ul>
-          <AnotherModel isShowing={chosen?.kind === 'other'} />
+          <div className="flex min-h-14 items-center justify-between gap-3 border-t px-4 py-1.5 text-xs text-muted-foreground">
+            <span>Prices per million tokens</span>
+            <PriceAnotherModel read={read} />
+          </div>
           {read.models.length === 0 ? (
             <p className="border-t px-4 py-3 text-[13px] text-muted-foreground">
               No Session has used a model yet, and no price is overridden.

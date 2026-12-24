@@ -59,19 +59,15 @@ const NO_TEST: Partial<Record<DeliveryRead['state'], string>> = {
   off: 'Turn delivery on to send a test message.',
 };
 
-// Sends a test and says what came of it: in the foot of the Delivery card, where
-// it first says what a test does, or `isNext` beside the outcome of a change, which
-// has said it. `isDrafting` is whether a change is typed that a test would not use.
+// Sends a test and says what came of it, in the foot of the Delivery card, where it
+// first says what a test does. `isDrafting` is whether a change is typed that a test
+// would not use.
 export function DeliveryTest({
-  className,
   delivery: { state },
   isDrafting = false,
-  isNext = false,
 }: {
-  className?: string;
   delivery: Pick<DeliveryRead, 'state'>;
   isDrafting?: boolean;
-  isNext?: boolean;
 }) {
   const { access, send } = useOperator();
   const router = useRouter();
@@ -88,12 +84,12 @@ export function DeliveryTest({
   if (why !== undefined) {
     return (
       <OperatorControl operation="test_delivery">
-        {() => <p className={cn(FOOT, 'text-muted-foreground', className)}>{why}</p>}
+        {() => <p className={cn(FOOT, 'text-muted-foreground')}>{why}</p>}
       </OperatorControl>
     );
   }
   if (controlState(access, 'test_delivery') === 'hidden') {
-    return typeof test === 'string' || isNext ? null : <LastResult test={test} />;
+    return typeof test === 'string' ? null : <LastResult test={test} />;
   }
   const run = async () => {
     const sent = await deliveryTest.send(send);
@@ -105,9 +101,9 @@ export function DeliveryTest({
   return (
     <OperatorControl operation="test_delivery">
       {(blocked) => (
-        <div className={cn(isNext ? 'min-w-0 flex-1 text-[13px]' : FOOT, className)}>
-          <Result before={isNext ? undefined : ready(isDrafting)} test={test} />
-          <div className={cn('flex flex-wrap items-center gap-x-3 gap-y-1', !isNext && 'mt-2')}>
+        <div className={FOOT}>
+          <Result before={ready(isDrafting)} test={test} />
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
             <button
               aria-describedby={blocked === undefined ? undefined : blockedId}
               aria-disabled={test === 'sending' || blocked !== undefined}

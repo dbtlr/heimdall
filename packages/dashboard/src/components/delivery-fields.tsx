@@ -10,7 +10,7 @@ import { focusShown } from '../lib/focus-shown.ts';
 import { standingOf } from '../lib/hub-settings.ts';
 import { Literal, SecretText } from './delivery-parts.tsx';
 import { LockedDraft, TEXT_BUTTON } from './limit-fields.tsx';
-import { useInspectorHeading } from './patterns/list-inspector.tsx';
+import { useAround } from './patterns/list-inspector.tsx';
 import { SourceLabel } from './patterns/source-label.tsx';
 import { TextField } from './patterns/text-field.tsx';
 
@@ -100,7 +100,9 @@ function Address({
       data-delivery={field}
       error={error}
       fact={
-        isDraft && !isSetup && value !== '' ? `${standingOf(read.version)}: ${value}` : undefined
+        isDraft && !isSetup && value !== ''
+          ? `${capitalized(standingOf(read.version))}: ${value}`
+          : undefined
       }
       hint={hint}
       inputMode="url"
@@ -173,7 +175,7 @@ function Secret({
   // Whether the draft held one before this field was on the page. What was typed
   // is never shown again, so the field is empty and the page says that it has it.
   const [isKept, setKept] = useState(task.draft?.secrets[secret] !== undefined);
-  const heading = useInspectorHeading();
+  const around = useAround();
   // Removing and keeping stand in one place, so focus passes from one to the other.
   const removal = useRef<HTMLButtonElement>(null);
   if (stored?.manager != null) {
@@ -210,7 +212,7 @@ function Secret({
           className={TEXT_BUTTON}
           onClick={() => {
             typeSecret(read, secret, undefined);
-            focusShown(removal, heading);
+            focusShown(removal, around);
           }}
           ref={removal}
           type="button"
@@ -262,7 +264,7 @@ function Secret({
           className={`${TEXT_BUTTON} -ml-2`}
           onClick={() => {
             typeSecret(read, 'token', null);
-            focusShown(removal, heading);
+            focusShown(removal, around);
           }}
           ref={removal}
           type="button"
@@ -288,7 +290,7 @@ export function DeliveryFields({
   const isLocal = read.stored.some(({ value }) => value === 'local_file');
   const shared = { drafting, read };
   return (
-    <div className="grid items-start gap-x-4 gap-y-4 sm:grid-cols-2">
+    <div className="grid gap-y-4">
       <Address
         {...shared}
         error={errors.get('channel.server')}

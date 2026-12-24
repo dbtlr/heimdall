@@ -9,6 +9,7 @@ import type { LimitKindSpec } from '../lib/limit-kinds.ts';
 import { limitTasks, updateTask } from '../lib/limit-task.ts';
 import { capitalized } from '../lib/limit-words.ts';
 import { useHubChange } from '../lib/use-hub-change.ts';
+import type { useMadeNotice } from '../lib/use-made-notice.ts';
 import { InspectorPart } from './patterns/list-inspector.tsx';
 import { SettingLock } from './patterns/setting-lock.tsx';
 
@@ -17,6 +18,7 @@ function LockRow({
   heading,
   kind,
   manager,
+  onMade,
   system,
   view,
 }: {
@@ -24,6 +26,7 @@ function LockRow({
   heading: RefObject<HTMLHeadingElement | null>;
   kind: LimitKindSpec;
   manager: string;
+  onMade: ReturnType<typeof useMadeNotice>;
   system: Scope;
   view: LimitsView;
 }) {
@@ -39,16 +42,14 @@ function LockRow({
       path: '/setting-releases',
     });
     if (sent.kind === 'done') {
-      const { version } = sent.answer.conditions;
-      const { refusal } = limitTasks.get(kind.key) ?? {};
-      updateTask(kind.key, {
-        made: {
-          text: `${capitalized(name)} is no longer managed by ${manager}. It stays ${value}.`,
-          version,
-        },
+      onMade(
+        { text: `${capitalized(name)} is no longer managed by ${manager}. It stays ${value}.` },
+        sent.answer.conditions.version,
+      );
+      if (limitTasks.get(kind.key)?.refusal?.kind === 'locked') {
         // The lock it named is gone. A limit still locked says so in its place.
-        refusal: refusal?.kind === 'locked' ? undefined : refusal,
-      });
+        updateTask(kind.key, { refusal: undefined });
+      }
     } else if (sent.kind === 'refused') {
       void router.invalidate();
     }
@@ -71,16 +72,17 @@ function LockRow({
 }
 
 // The limits of one kind that a manager holds, each with the way for an approved
-// device to release it. `system` is the one the page is
-// narrowed to.
+// device to release it. `system` is the one the page is narrowed to.
 export function LimitLocks({
   heading,
   kind,
+  onMade,
   system: shown,
   view,
 }: {
   heading: RefObject<HTMLHeadingElement | null>;
   kind: LimitKindSpec;
+  onMade: ReturnType<typeof useMadeNotice>;
   system: string | undefined;
   view: LimitsView;
 }) {
@@ -102,7 +104,7 @@ export function LimitLocks({
       <h3 className="text-sm font-semibold">Managed settings</h3>
       <ul className="divide-y">
         {locks.map(({ key, ...lock }) => (
-          <LockRow {...lock} heading={heading} key={key} kind={kind} view={view} />
+          <LockRow {...lock} heading={heading} key={key} kind={kind} onMade={onMade} view={view} />
         ))}
       </ul>
     </InspectorPart>
