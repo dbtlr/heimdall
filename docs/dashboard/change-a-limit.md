@@ -13,14 +13,14 @@ A limit that is too loose can keep an alert from being raised. New limits govern
 
 1. Open **More**, then **Hub settings**, then **Condition limits**.
 2. Select **Disk**. From 1024 px, its limits open beside the list. On a narrower screen, they open as a page.
-3. Select **Change disk limits**.
-4. Under **Fleet default**, set **Alert** to `88`. The dashed mark on the scale is your draft, and the line beside it is the limit in use. The text above the scale says how many Systems the change reaches.
+3. Select **Change disk limits**. An editor opens over the page, which keeps showing the limits in use.
+4. Under **Fleet default**, set **Alert** to `88`. The text under the heading says how many Systems the change reaches. On the scale, the dashed mark is your draft, and the labelled line is the limit in use.
 5. If the scale says that two limits are too close, change one of them. Each level must be more than the recovery margin above the one below it. In the example, `server-2` has a warning of 84%, only 4 points below the new alert. Set its **Warning** to `82`.
 6. Select **Apply disk limits**. Both edits go to the Hub as one change.
 
-Look for **Active since** with the time and the new values. The label beside each value now names this browser.
+The editor closes, and a notice says what the limits are now. The label beside each value names this browser.
 
-**Pending** means that the Hub stored the change and does not use it yet. The line says which values the Hub uses until then. If it stays, [check that the Hub is running](check-the-hub.md).
+If the page says **Pending** instead, the Hub stored the change and does not use it yet. The line says which values the Hub uses until then. If it stays, [check that the Hub is running](check-the-hub.md).
 
 ## Set or reset one System’s limit
 
@@ -30,22 +30,22 @@ Look for **Active since** with the time and the new values. The label beside eac
 4. To drop every value the System sets here that you can edit, select **Reset to inherit**. A managed value stays.
 5. Select the button that applies the change. Nothing changes before that.
 
-In the fleet’s editor, **Set for one System** opens the same fields for a System that you choose from its list. If you move through the list with the arrow keys, press Enter or select **Open its fields** to confirm the System.
+In the fleet’s editor, select **Give a System its own limits**. Choose the System, then select **Set limits for** with its name. The same fields open below the fleet default. Once one System has limits of its own, the command reads **Give another System its own limits**.
 
 ## Finish a change the Hub refused
 
-A refusal starts with **Not applied**. Nothing changed, and your draft is still there.
+The editor stays open. Above its buttons, a refusal starts with **Not applied**. Nothing changed, and your draft is still there.
 
 | What the page says | What to do |
 | --- | --- |
-| A System’s limits are too close together | Use one of the suggested values, then apply again. |
+| Two limits are too close together | Both fields are marked. Use one of the suggested values, then apply again. |
 | Somebody changed these limits after the page read them | Read the marked fields, which say who changed them and what they were. Apply again if your draft still makes sense. |
 | A manager holds the limit | Take it out of your draft, or [release it](#release-a-managed-limit). |
-| This browser is no longer approved | Approve it again. |
+| This browser is no longer approved | Copy what you typed, select **Close**, and approve the browser again. |
 
 If the Hub did not answer, the change may have been made. Check the values on the page before you apply again.
 
-A draft stays while you open other pages. The list marks it **not applied**. Reloading the page drops it.
+**Close** keeps the draft, and so does opening another page. The list and the limit’s page say that it is **not applied**. To drop it, select **Discard**. Reloading the page drops it too.
 
 ## Release a managed limit
 

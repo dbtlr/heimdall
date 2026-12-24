@@ -21,30 +21,30 @@ The Hub keeps raw Vitals for 14 days and the five-minute rollups made from them 
 ## Keep history for longer
 
 1. Open **More**, then **Hub settings**, then **Retention and storage**.
-2. Select **Raw Vitals** or **Five-minute rollups**, then **Change**.
+2. Select **Raw Vitals** or **Five-minute rollups**, then **Change**. An editor opens over the page.
 3. Type the number of days. The empty bars are days that the Hub no longer holds. The text says when the window is full and about how much more space it takes by then.
 4. Select **Keep 30 days**, or the number you typed.
 
-Look for **Active since** with the time. What was pruned earlier does not come back, so the window fills one day at a time.
+The editor closes, and a notice says how long the history is now kept. What was pruned earlier does not come back, so the window fills one day at a time.
 
 ## Keep history for less time
 
 1. Open the window and select **Change**, as above.
 2. Type the number of days. The hatched bars would go. The lists below count what would be deleted and what stays.
-3. Select **Keep 7 days…**. The Hub counts again, and the page asks once.
-4. Check the date in the question, then select **Delete and keep 7 days**. To keep everything, select **Cancel**.
+3. Select **Keep 7 days…**. The Hub counts again, and a question opens over the editor.
+4. Check the date in the question, then select **Delete and keep 7 days**. To keep everything, select **Cancel**, which returns you to the editor.
 
-The change deletes nothing by itself. The Hub prunes about once an hour, and the outcome says when. **To undo the change, set the longer window again before then.**
+The change deletes nothing by itself. The Hub prunes about once an hour. A notice says when, and stays until you dismiss it. **To undo the change, set the longer window again before then.**
 
 A Session can lose the link to the process that ran it, even a recent one if older Vitals told two processes apart. The list says how many do. They keep their requests, costs, and project.
 
 ## If the change is refused
 
-| The page says | What to do |
+| The editor says | What to do |
 | --- | --- |
 | The window is too short for a limit | The Hub judges that Condition from raw Vitals, which must stay at least one day longer. Keep the number of days it names, or [shorten the limit’s window](change-a-limit.md) first. |
-| Somebody changed the window after you read it | An open question closes. Your number is still in the field, and the counts are new. Check them, then confirm again. |
-| The counts were more than 10 minutes old | The page asks for new ones. Check them, then confirm again. |
+| Somebody changed the window after you read it | An open question closes, and the editor stays. Your number is still in the field, and the counts are new. Check them, then confirm again. |
+| The counts were more than 10 minutes old | The editor asks for new ones. Check them, then confirm again. |
 | **Managed by** a name | A provisioner has locked the window. Change it in that provisioner’s [configuration document](../integrations/provision.md#manage-retention), or select **Release** under **Managed settings**. |
 
 ## Change it on the Hub’s System

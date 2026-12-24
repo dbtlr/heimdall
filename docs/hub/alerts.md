@@ -13,8 +13,8 @@ Subscribe to a private topic in ntfy first. Use a topic you control. On a public
 1. In an [approved browser](../hosting/approve-devices.md), open **More**, then **Hub settings**, then **Delivery**. On a phone, select **ntfy channel** too.
 2. Select **Set up delivery**.
 3. Enter the ntfy server, the topic, and a dashboard address that your receiving device can open privately. Enter an access token only if the server asks for one. The topic and the token are hidden as you type, and nothing ever shows them again.
-4. Select **Turn delivery on**.
-5. Beside **Active since**, select **Send test message**. Check that **Heimdall test** arrived on your device and that its link opens the dashboard.
+4. Select **Turn delivery on**. The dialog closes, and a notice says where alerts go.
+5. On the **Delivery** card, select **Send test message**. On a phone, select **‹ Delivery** to return to the card. Check that **Heimdall test** arrived on your device and that its link opens the dashboard.
 
 ### From the command line
 
@@ -51,7 +51,7 @@ In a script, pipe the secret to `--topic-from -` or `--token-from -`, or name a 
 
 ## Change the channel
 
-On the dashboard, select **Change channel**. An empty topic or token field keeps what is set. A dashed edge marks what is not applied yet. On the command line, name only what changes.
+On the dashboard, select **Change channel**. An editor opens over the page. An empty topic or token field keeps what is set. A dashed edge marks what is not applied yet. On the command line, name only what changes.
 
 | To | Dashboard | Command |
 | --- | --- | --- |
@@ -65,7 +65,7 @@ On the dashboard, select **Change channel**. An empty topic or token field keeps
 
 **Never put the topic in an address.** The Hub refuses a dashboard address whose path holds the topic, because every reader can see that address. It cannot check a topic that you keep in a local file.
 
-On the dashboard, a change waits for alert messages that the Hub is already sending, so a slow ntfy server can delay it. Once the page says that the change is active, no alert goes out on the old channel. A change from the command line waits for nothing. It applies from the next delivery pass, which starts within 30 seconds if no pass is running. A pass that is already sending finishes on the old channel, and the next one starts 30 seconds after it ends.
+On the dashboard, a change waits for alert messages that the Hub is already sending, so a slow ntfy server can delay it. Once a notice says that the change was made, no alert goes out on the old channel. A change from the command line waits for nothing. It applies from the next delivery pass, which starts within 30 seconds if no pass is running. A pass that is already sending finishes on the old channel, and the next one starts 30 seconds after it ends.
 
 Replacing a token ends the Hub’s use of the old one with the first message after the change applies. Revoke the old token on the ntfy server too. [Send a test](#test-delivery-again) after every change.
 
@@ -73,7 +73,7 @@ If a value says **Managed by** a name, a provisioner has locked the channel. Cha
 
 ## Turn delivery off
 
-On the dashboard, select **Turn delivery off** and confirm it. On the command line, run `heimdall-hub delivery set --off`. The Hub keeps the server, topic, and token. To resume, select **Turn delivery on** or run `heimdall-hub delivery set --on`.
+On the dashboard, open the **ntfy channel**, select **Turn delivery off**, and confirm it. On the command line, run `heimdall-hub delivery set --off`. The Hub keeps the server, topic, and token. To resume, select **Turn delivery on** or run `heimdall-hub delivery set --on`.
 
 While delivery is off, the Hub pushes nothing. **An alert that starts and clears in that time is never pushed.** To pause one System only, [set a silence](#pause-delivery-during-maintenance).
 
@@ -111,7 +111,7 @@ The command prints `Could not send the test message` for both failed and unknown
 ### Test from the dashboard
 
 1. In an [approved browser](../hosting/approve-devices.md), open **More**, then **Hub settings**. On a phone, select **Delivery**.
-2. On the **Delivery** card, select **Send test message**. After you change the channel, the button is beside the outcome of the change.
+2. On the **Delivery** card, select **Send test message**.
 
    After ntfy accepts the message, the card says **Test sent at** and the time.
 

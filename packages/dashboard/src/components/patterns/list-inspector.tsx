@@ -365,7 +365,8 @@ export function EditBar({
           <button
             aria-describedby={blocked === undefined ? undefined : reason}
             aria-disabled={isHeld}
-            className={BUTTON_LOOKS.primary}
+            // It fills the row in the panel too.
+            className={cn(BUTTON_LOOKS.primary, 'lg:flex-1')}
             onClick={({ currentTarget }) => {
               if (!isHeld) {
                 // A tap on a phone leaves the focus in the field, whose keyboard would

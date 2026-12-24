@@ -33,18 +33,18 @@ type Marks = ReadonlyMap<string, string>;
 const originFact = ({ view }: Drafting, field: string): string => {
   const stored = view.storedOf.get(limitKey(null, field));
   if (stored === undefined) {
-    return 'Built-in';
+    return 'built-in';
   }
   const who = setterName(stored.setBy);
   switch (stored.origin) {
     case 'imported': {
-      return 'Imported';
+      return 'imported';
     }
     case 'initial': {
       return who === undefined ? 'initial value' : `initial value from ${who}`;
     }
     default: {
-      return who === undefined ? 'Set' : `Set by ${who}`;
+      return who === undefined ? 'set' : `set by ${who}`;
     }
   }
 };

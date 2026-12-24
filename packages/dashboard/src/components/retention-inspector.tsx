@@ -435,6 +435,51 @@ function WindowLock({
   );
 }
 
+// The question before a shorter window, over the editor, which says why a refused answer
+// was refused.
+function DeleteQuestion({
+  asked,
+  days,
+  field,
+  now,
+  onConfirm,
+  preview,
+}: {
+  asked: ReturnType<typeof useConfirmation>;
+  days: number;
+  field: RetentionField;
+  now: number;
+  onConfirm: () => ReturnType<Parameters<typeof Confirmation>[0]['onConfirm']>;
+  preview: RetentionPreview;
+}) {
+  const cutoff = cutoffOf(field, preview);
+  return (
+    <Confirmation
+      asked={asked}
+      changes={goesOf(field, preview)}
+      changesTitle={
+        <>
+          Deleted at the next prune
+          {preview.nextPruneBy !== null && ','}
+          <ByWhen at={dueOf(preview)} />
+        </>
+      }
+      confirm={`Delete and keep ${daysText(days)}`}
+      onConfirm={onConfirm}
+      onRefused={() => {}}
+      settlesMs={DOUBLE_PRESS_MS}
+      stays={staysOf(field, { cutoff, now })}
+      title={
+        <>
+          Delete {WINDOW_WORDS[field].name} before <Moment at={cutoff} now={now} />?
+        </>
+      }
+    >
+      <Loses cutoff={cutoff} field={field} now={now} />
+    </Confirmation>
+  );
+}
+
 // What a prune is about to delete, and until when.
 const PruneText = ({ days, due }: { days: number; due: number | undefined }) => (
   <>
@@ -460,8 +505,12 @@ export function RetentionInspector({
   // Whether the counts are being read afresh for the question.
   const [isChecking, setChecking] = useState(false);
   const asked = useConfirmation();
-  // The stored version that the question was asked of.
-  const [askedOf, setAskedOf] = useState<number | null>(null);
+  // What the question was asked of. It keeps these counts while its answer is out.
+  const [question, setQuestion] = useState<{
+    days: number;
+    preview: RetentionPreview;
+    version: number | null;
+  }>();
   const change = useHubChange();
   const { access } = useOperator();
   const router = useRouter();
@@ -493,7 +542,7 @@ export function RetentionInspector({
     storedVersion !== null && manager === null && (pending === undefined || problem !== null);
   // A question rests on the version it was asked of, so a newer one ends it. The change
   // that answers it stores one too.
-  const isOvertaken = asked.isOpen && !task.isPending && askedOf !== storedVersion;
+  const isOvertaken = asked.isOpen && !task.isPending && question?.version !== storedVersion;
 
   const { again, previewed } = useRetentionPreview(field, {
     days: task.isEditing && isDrafted ? days : undefined,
@@ -600,7 +649,7 @@ export function RetentionInspector({
     }
     if (fresh !== undefined && fresh.problems.length === 0) {
       updateRetention(field, { refusal: undefined });
-      setAskedOf(storedVersion);
+      setQuestion({ days, preview: fresh, version: storedVersion });
       asked.open();
     }
   };
@@ -812,31 +861,14 @@ export function RetentionInspector({
             read={read}
           />
         )}
-        {days !== undefined && preview !== undefined && (
-          <Confirmation
+        {question !== undefined && (
+          <DeleteQuestion
+            {...question}
             asked={asked}
-            changes={goesOf(field, preview)}
-            changesTitle={
-              <>
-                Deleted at the next prune
-                {preview.nextPruneBy !== null && ','}
-                <ByWhen at={dueOf(preview)} />
-              </>
-            }
-            confirm={`Delete and keep ${daysText(days)}`}
-            onConfirm={() => send(days, preview.reviewedAt)}
-            // `send` says in the editor what came of it.
-            onRefused={() => {}}
-            settlesMs={DOUBLE_PRESS_MS}
-            stays={staysOf(field, { cutoff, now })}
-            title={
-              <>
-                Delete {words.name} before <Moment at={cutoff} now={now} />?
-              </>
-            }
-          >
-            <Loses cutoff={cutoff} field={field} now={now} />
-          </Confirmation>
+            field={field}
+            now={now}
+            onConfirm={() => send(question.days, question.preview.reviewedAt)}
+          />
         )}
       </SettingEditor>
     </Inspector>
