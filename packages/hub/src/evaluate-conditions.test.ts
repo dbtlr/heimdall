@@ -1,10 +1,22 @@
 import { describe, expect, test } from 'bun:test';
 
 import { filesRecordDigest } from '@heimdall/schema';
+import { SQL } from 'bun';
 
+import { raise } from './conditions.ts';
 import { evaluateConditions, runInTurn } from './evaluate-conditions.ts';
 import { SYSTEM_CONDITION_THRESHOLDS } from './system-conditions.ts';
-import { listSystems, NOW, push, report, sampleTimes, startHub } from './testing/hub.ts';
+import {
+  listSystems,
+  lockWaits,
+  NOW,
+  purgeSystem,
+  push,
+  report,
+  sampleTimes,
+  startHub,
+  unpair,
+} from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 
 const MINUTE = 60_000;
@@ -95,6 +107,41 @@ describe('judging every Condition', () => {
       SELECT kind FROM conditions WHERE kind IN ('drift', 'service_down') ORDER BY id
     `;
     expect(raised.map((c) => c.kind)).toEqual(['drift', 'service_down']);
+  });
+
+  test('waits for no lock of a purge in progress, and still judges every other System', async () => {
+    await using h = await startHub();
+    await push(h.hub, report('server-1', [NOW]), { token: 'server-token' });
+    await failingAndQuiet(h);
+    // With what laptop-1 reported, one for each evaluator to find it by.
+    await h.db.sql.begin(async (tx) => {
+      const about = { now: new Date(NOW), reason: 'Seeded.', subject: '', system: 'laptop-1' };
+      await raise(tx, { ...about, kind: 'system_stale' });
+      await raise(tx, { ...about, kind: 'service_restarted' });
+      for (const kind of ['clock_skew', 'high_cpu', 'hot_process', 'pending_update'] as const) {
+        // oxlint-disable-next-line no-await-in-loop -- one transaction runs one statement at a time.
+        await raise(tx, { ...about, kind, level: 'note' });
+      }
+    });
+    await unpair(h.db.sql, 'laptop-1');
+    // The purge has deleted everything and waits for the settings, its last step.
+    const settings = await h.db.sql.reserve();
+    await settings`BEGIN`;
+    await settings`SELECT 1 FROM hub_settings_areas FOR UPDATE`;
+    const purged = purgeSystem(h.db.sql, { system: 'laptop-1', transcripts: false });
+    try {
+      await lockWaits(h.db.sql, 1);
+      await using impatient = new SQL({ connection: { lock_timeout: 500 }, url: h.db.url.href });
+
+      await evaluateConditions(impatient, () => NOW + 11 * MINUTE, SYSTEM_CONDITION_THRESHOLDS);
+    } finally {
+      await settings`COMMIT`;
+      await settings.release();
+    }
+
+    const server = (await listSystems(h.db.sql)).find(({ name }) => name === 'server-1');
+    expect(server?.conditions.map(({ kind }) => kind)).toEqual(['system_stale']);
+    expect((await purged).kind).toBe('purged');
   });
 });
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import { sample } from '@heimdall/schema/testing';
+import type { SQL } from 'bun';
 
 import { recordListening } from './listening.ts';
 import {
@@ -10,9 +11,21 @@ import {
   SYSTEM_CONDITION_THRESHOLDS,
 } from './system-conditions.ts';
 import type { SystemConditionFacts, SystemConditionThresholds } from './system-conditions.ts';
-import { listSystems, NOW, openGeneration, push, report, startHub, unpair } from './testing/hub.ts';
+import {
+  listSystems,
+  lockWaits,
+  NOW,
+  openGeneration,
+  previewPurge,
+  purgeSystem,
+  push,
+  report,
+  startHub,
+  unpair,
+} from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 import { storeToken } from './tokens.ts';
+import { storeUpload } from './uploads.ts';
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -87,6 +100,63 @@ const conditionsOf = async (h: Hub, system = 'laptop-1') => {
 };
 
 const kinds = (conditions: { kind: string }[]) => conditions.map((c) => c.kind);
+
+// `sql`, whose transactions run `pause` once they have read whether a System is paired.
+const pausedOncePairingIsRead = (sql: SQL, pause: () => Promise<void>): SQL =>
+  new Proxy(sql, {
+    get: (target, property) => {
+      if (property === 'begin') {
+        return (work: (tx: SQL) => Promise<unknown>) =>
+          target.begin((tx) =>
+            work(
+              new Proxy(tx, {
+                apply: (query, receiver, args: [TemplateStringsArray, ...unknown[]]) => {
+                  const running: unknown = Reflect.apply(query, receiver, args);
+                  const paused = async () => {
+                    const rows = await running;
+                    await pause();
+                    return rows;
+                  };
+                  return args[0].join('').includes('FROM paired_systems') ? paused() : running;
+                },
+              }),
+            ),
+          );
+      }
+      const value: unknown = Reflect.get(target, property);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+
+// Judges `system` 11 minutes on, and meanwhile, once the pass has read that it is paired,
+// unpairs it and runs `purge`. Answers how the purge ended and what is left.
+const purgedWhileJudged = async (h: Hub, system: string, purge: typeof purgeSystem) => {
+  const read = Promise.withResolvers<undefined>();
+  const resume = Promise.withResolvers<undefined>();
+  const judged = evaluateSystem(
+    pausedOncePairingIsRead(h.db.sql, async () => {
+      read.resolve(undefined);
+      await resume.promise;
+    }),
+    system,
+    () => NOW + 11 * MINUTE,
+    SYSTEM_CONDITION_THRESHOLDS,
+  );
+  await read.promise;
+  await unpair(h.db.sql, system);
+  const purged = purge(h.db.sql, { system, transcripts: true });
+  // The purge waits for the pass, or else ends before the pass goes on.
+  await Promise.race([purged, lockWaits(h.db.sql, 1)]);
+  resume.resolve(undefined);
+  await judged;
+  const { kind } = await purged;
+  const [left]: { conditions: number; settings: number; systems: number }[] = await h.db.sql`
+    SELECT (SELECT count(*)::int FROM conditions WHERE system = ${system}) AS conditions,
+      (SELECT count(*)::int FROM hub_settings WHERE system = ${system}) AS settings,
+      (SELECT count(*)::int FROM systems WHERE name = ${system}) AS systems
+  `;
+  return { kind, left };
+};
 
 const systemFacts = (overrides: Partial<SystemConditionFacts> = {}): SystemConditionFacts => ({
   diskLimits: SYSTEM_CONDITION_THRESHOLDS.disk,
@@ -277,6 +347,24 @@ describe('stale System', () => {
     expect(kinds((await conditionsOf(h)).open)).toEqual(['system_stale']);
   });
 
+  test('judges a System while an upload of it is being stored', async () => {
+    await using h = await startHub();
+    await send(h, NOW);
+    const storing = Promise.withResolvers<undefined>();
+    const finish = Promise.withResolvers<undefined>();
+    const stored = storeUpload(h.db.sql, { system: 'laptop-1', token: 'laptop-token' }, () => {
+      storing.resolve(undefined);
+      return finish.promise;
+    });
+    await storing.promise;
+
+    await evaluate(h, NOW + 11 * MINUTE);
+
+    expect(kinds((await conditionsOf(h)).open)).toEqual(['system_stale']);
+    finish.resolve(undefined);
+    await stored;
+  });
+
   test('preserves sleeps when omitted or non-boolean, and updates it when a boolean is sent', async () => {
     await using h = await startHub();
     await send(h, NOW, { sleeps: true });
@@ -331,6 +419,32 @@ describe('a System that is no longer paired', () => {
 
     expect((await conditionsOf(h)).open).toEqual([]);
     expect((await listSystems(h.db.sql)).map((s) => s.name)).not.toContain('ghost');
+  });
+
+  test('a System unpaired and purged while it is judged as paired is not brought back', async () => {
+    await using h = await startHub();
+    await send(h, NOW);
+
+    expect(await purgedWhileJudged(h, 'laptop-1', purgeSystem)).toEqual({
+      kind: 'purged',
+      left: { conditions: 0, settings: 0, systems: 0 },
+    });
+  });
+
+  test('a reviewed purge still stands when the pass it waited for wrote the first row of the System', async () => {
+    await using h = await startHub();
+    await storeToken(h.db.sql, { pairedAt: NOW, system: 'ghost', token: 'ghost-token' });
+    await h.db.sql`
+      INSERT INTO hub_settings (area, system, field, value, origin, set_at)
+      VALUES ('conditions', 'ghost', 'disk.alert', '95', 'imported', now())
+    `;
+
+    const ended = await purgedWhileJudged(h, 'ghost', async (sql, purge) => {
+      const { review } = await previewPurge(sql, { now: NOW, system: purge.system });
+      return purgeSystem(sql, { ...purge, review });
+    });
+
+    expect(ended).toEqual({ kind: 'purged', left: { conditions: 0, settings: 0, systems: 0 } });
   });
 });
 

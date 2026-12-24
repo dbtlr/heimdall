@@ -55,14 +55,21 @@ export const storeReport = async (
 export const recordRejection = (sql: SQL, input: Parameters<typeof storeRejection>[1]) =>
   sql.begin((tx: SQL) => storeRejection(tx, input));
 
-// Purges a System as `heimdall-hub purge system` does.
+// Purges a System as `heimdall-hub purge system` does. With `review`, which the CLI never
+// sends, it purges only while that still describes what the System holds.
 export const purgeSystem = (
   sql: SQL,
-  { now = NOW, system, transcripts }: { now?: number; system: string; transcripts: boolean },
+  {
+    now = NOW,
+    review,
+    system,
+    transcripts,
+  }: { now?: number; review?: string; system: string; transcripts: boolean },
 ) =>
   purge(sql, {
     actor: CLI_ACTOR,
     now,
+    review,
     scope: transcripts ? PURGE_SCOPES : ['monitoring'],
     system,
   });

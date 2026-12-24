@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { awakeCutoffOf } from './awake-time.ts';
 import type { AwakeCutoff } from './awake-time.ts';
 import { clear, evaluateEach, raise } from './conditions.ts';
+import { unlessPurging } from './uploads.ts';
 
 // How long the Hub waits after a scheduled time, in its System's awake time,
 // for a successful run before it raises job overdue, unless the job's record
@@ -201,7 +202,7 @@ export const judgeJobConditions = (facts: JobConditionFacts, now: number) => {
 // the lock is held. Nothing is judged while the System or its record set is
 // missing.
 const evaluateSystem = (sql: SQL, system: string, clock: () => number) =>
-  sql.begin(async (tx) => {
+  unlessPurging(sql, system, async (tx) => {
     const [held]: { time_zone: string | null }[] = await tx`
       SELECT time_zone FROM systems WHERE name = ${system} FOR UPDATE
     `;

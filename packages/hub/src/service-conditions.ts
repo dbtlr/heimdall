@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { sampleCutoffOf } from './awake-time.ts';
 import { clear, evaluateEach, raise } from './conditions.ts';
+import { unlessPurging } from './uploads.ts';
 
 const SERVICE_DOWN: ConditionKind = 'service_down';
 
@@ -122,7 +123,7 @@ export const judgeServiceDown = (
 // lock is held, with the Service's name as subject. The Condition is left as
 // it is while the System has no checks or records stored.
 const evaluateSystem = (sql: SQL, system: string, clock: () => number) =>
-  sql.begin(async (tx) => {
+  unlessPurging(sql, system, async (tx) => {
     const [held]: { name: string }[] = await tx`
       SELECT name FROM systems WHERE name = ${system} FOR UPDATE
     `;

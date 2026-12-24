@@ -15,6 +15,7 @@ import { recordSampledEpisodes, replayFrom, trackEpisodeSample } from './sampled
 import type { SampledEpisode } from './sampled-history.ts';
 import { storableJson } from './storable.ts';
 import { pairedSystems, whenPaired } from './tokens.ts';
+import { unlessPurging } from './uploads.ts';
 
 const KIND = 'hot_process';
 
@@ -179,7 +180,7 @@ export const judgeHotProcessConditions = (facts: HotProcessFacts, now: number) =
 // history replay and the evaluation cursor. Without Vitals nothing is judged;
 // unpairing withdraws the open Conditions and invalidates the fingerprint.
 const judgeSystem = (sql: SQL, system: string, clock: () => number, limits: ConditionLimits) =>
-  sql.begin(async (tx) => {
+  unlessPurging(sql, system, async (tx) => {
     const paired = await whenPaired(tx, system);
     await tx`SELECT 1 FROM systems WHERE name = ${system} FOR UPDATE`;
     const now = clock();

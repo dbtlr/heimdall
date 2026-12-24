@@ -1,0 +1,2 @@
+- **A long purge no longer delays the Conditions of other Systems** (HMD-433). While a purge deleted a System, several of the Hub's Condition checks each waited up to 30 seconds for it, so problems on other Systems surfaced late. The Hub now skips a System while its purge deletes.
+- **A purged System stays purged** (HMD-433). A Hub that was judging a System while someone unpaired and purged it could bring it back with a Stale System alert. The purge now waits for that check and deletes what it left.

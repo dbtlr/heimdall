@@ -7,19 +7,23 @@ import { digest } from './tokens.ts';
 // nothing was added since (docs/architecture.md#purge-a-system).
 
 // What a part of the history holds, as far as uploads and operators fill it: null for
-// nothing. Two readings are equal while neither adds to it, whatever a prune or a
-// transcript delete takes and whatever the Hub derives.
+// nothing, and empty for a row that only the Hub wrote. Two reviews of it are equal while
+// neither adds to it, whatever a prune or a transcript delete takes and whatever the Hub
+// derives.
 export type PurgeMarks = Record<PurgeScope | 'settings', string | null>;
 
 // Every Report, taken or rejected, and every transcript upload rewrites the System's
 // row, so the transaction that wrote it last (`xmin`) marks them all. One transaction
-// can have written many Systems, as a restore does, so the mark names its System too. A generation's id is
-// random, so the sum of the ids says which ones are held: the same files uploaded again
+// can have written many Systems, as a restore does, so the mark names its System too. A
+// row of a System never seen is the Hub's own, written so that it can hold a Condition.
+// Its mark is empty: there is something to delete, but nobody uploaded it. A generation's
+// id is random, so the sum of the ids says which ones are held: the same files uploaded again
 // after a purge are not the ones reviewed. Deleted generations keep their rows, so a
 // transcript delete changes nothing here, while an upload adds length, a row, or a source.
 export const readPurgeMarks = async (sql: SQL, system: string): Promise<PurgeMarks> => {
   const [row]: PurgeMarks[] = await sql`
-    SELECT (SELECT concat_ws(' ', name, xmin) FROM systems WHERE name = ${system}) AS monitoring,
+    SELECT (SELECT CASE WHEN last_seen_at IS NULL THEN '' ELSE concat_ws(' ', name, xmin) END
+            FROM systems WHERE name = ${system}) AS monitoring,
       (SELECT string_agg(concat_ws(' ', system, area, field, xmin), ',' ORDER BY area, field)
        FROM hub_settings WHERE system = ${system}) AS settings,
       (SELECT nullif(concat_ws(' ', count(*), sum(id), sum(held),
@@ -46,7 +50,7 @@ const hashOf = (parts: readonly (string | null)[]) =>
 
 // The marks as the confirmation of a preview sends them back, one part for each scope.
 export const reviewOf = ({ monitoring, settings, transcripts }: PurgeMarks): string =>
-  `${hashOf([monitoring, settings])}.${hashOf([transcripts])}`;
+  `${hashOf([monitoring === '' ? null : monitoring, settings])}.${hashOf([transcripts])}`;
 
 // Whether `review` still describes all that `scope` holds.
 export const isReviewed = (
