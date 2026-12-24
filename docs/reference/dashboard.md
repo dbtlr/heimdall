@@ -258,13 +258,14 @@ An [approved browser](../hosting/approve-devices.md) also gets controls. Any oth
 | --- | --- | --- |
 | **Issue code for a new System** | The page header | [Issues a code](../collectors/pair.md#issue-a-code-without-the-hubs-command-line) by System name |
 | **Issue replacement code**, **Issue Pairing code**, **Issue another code** | After the pairing's steps | Issues a code for the selected System and replaces any code that waits for it |
-| **Withdraw code** | Beside it, while a code waits | Asks once, then [ends that code](../collectors/pair.md#withdraw-a-code) and leaves the System's token alone |
+| **Show code** | In the same place, while a code that this page issued waits | Opens the code again |
+| **Withdraw code** | Beside it, and in the code's dialog, while a code waits | Asks once, then [ends that code](../collectors/pair.md#withdraw-a-code) and leaves the System's token alone |
 | **Unpair**, with the System's name | Last in a paired System's inspector | Asks once, then [ends the pairing](../hosting/maintenance.md#unpair-without-the-hubs-command-line). The System stays selected, now under **Unpaired, history kept** |
 | **Purge**, with the System's name, or **Delete its transcripts** | At the foot of an unpaired or a purged System's inspector | Counts what goes and what stays, asks once, then [purges the System](../dashboard/purge-a-system.md) |
 
-A new code shows once, in the page that issued it, with the command to run and how long it works. It stays while that page is open, even after you select another System. The page never puts it in the address or in the browser's storage. When the code is used, replaced, withdrawn, or expires, the page drops it and says which.
+A new code opens in a dialog, with the command to run and how long it works. Only **Done** or Escape closes it. The page that issued it keeps the code while it waits, even after you select another System, and **Show code** opens it again. The page never puts it in the address or in the browser's storage. When the code is used, replaced, withdrawn, or expires, the page drops it. The open dialog says which, or else a notice does.
 
-While a purge runs, every browser that opens the System sees **Purging** with its name, and the page reads it again every 2 seconds. For a day after it was asked for, the inspector tells a purge that failed, and one that left nothing of the System.
+While a purge runs, every browser that opens the System sees **Purging** with its name, and the page reads it again every 2 seconds. A page that is open when the purge ends says so in a notice. For a day after it was asked for, the inspector tells a purge that failed, and keeps a System that a purge left nothing of.
 
 With no System paired, no code waiting, no unpaired System with history, and none with kept transcripts, the page shows the first-setup drawing with a link to the pairing guide.
 

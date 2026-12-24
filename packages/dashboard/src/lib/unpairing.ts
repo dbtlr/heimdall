@@ -2,7 +2,8 @@ import type { CollectorsRead } from '../server/collectors-types.ts';
 
 // Asking the Hub to end one pairing, and what came of it. `nothing` is a request
 // that ended none: the Hub does not say why, so the page reads the System again.
-// `unknown` is one the Hub did not answer.
+// `unknown` is one the Hub did not answer, which its question says until a read shows
+// that the System is unpaired.
 export type Unpairing = {
   outcome: 'asked' | 'done' | 'nothing' | 'unknown';
   pairingId: string;
@@ -22,12 +23,9 @@ export const unpairingText = (
   const row = read.collectors.find(({ name }) => name === system);
   const isOther = row?.pairingId !== undefined && row.pairingId !== pairingId;
   if (outcome === 'unknown') {
-    const paired = isOther
-      ? 'It was paired again since.'
-      : 'Check what the page shows now before you try again.';
     return {
       kind: 'unknown',
-      text: `The Hub did not answer, so this may or may not have unpaired ${system}. ${row?.pairingId === undefined ? 'It is unpaired now.' : paired}`,
+      text: `The Hub did not answer, so this may or may not have unpaired ${system}. It is unpaired now.`,
     };
   }
   if (outcome === 'done') {
@@ -50,9 +48,6 @@ export const unpairingText = (
   }
   return {
     kind: 'done',
-    text:
-      row?.pairingId === undefined
-        ? `${system} was already unpaired, so nothing changed.`
-        : 'That pairing had already ended, so nothing changed.',
+    text: `${system} was already unpaired, so nothing changed.`,
   };
 };

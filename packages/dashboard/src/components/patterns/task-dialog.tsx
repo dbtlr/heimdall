@@ -11,7 +11,8 @@ type Focus = RefObject<HTMLElement | null>;
 // title and `foot`, which holds what decides, stay in view while the rest scrolls.
 // Escape and a press outside call `onClose`, unless `isHeld`, while a change is out.
 // `isKept` leaves out the press outside, for a value that is shown once. Focus goes
-// back to what opened it, or to the first of `returnTo` that is on the page.
+// back to what opened it, or to the first of `returnTo` that is on the page. It starts on
+// the dialog itself, or with `startsInField` in the first field, except by touch.
 export function TaskDialog({
   children,
   foot,
@@ -21,6 +22,7 @@ export function TaskDialog({
   onClose,
   placement = 'center',
   returnTo,
+  startsInField = false,
   title,
 }: {
   children: ReactNode;
@@ -31,6 +33,7 @@ export function TaskDialog({
   onClose: () => void;
   placement?: 'center' | 'side';
   returnTo?: readonly Focus[];
+  startsInField?: boolean;
   title: ReactNode;
 }) {
   return (
@@ -46,7 +49,7 @@ export function TaskDialog({
     >
       <DialogBackdrop className={cn(placement === 'side' && 'lg:bg-black/30')} />
       <DialogContent
-        initialFocus="content"
+        initialFocus={startsInField ? 'auto' : 'content'}
         placement={placement}
         {...(returnTo !== undefined && {
           finalFocus: () =>

@@ -66,9 +66,10 @@ To use the System again, [pair it](../collectors/pair.md) under the same name. I
 1. Open **More**, then **Collectors**, and select the System.
 2. Select **Unpair laptop-1** at the end of its details. Read what changes and what stays. It names a waiting code or a silence only if there is one.
 3. Select **Unpair laptop-1** again to confirm.
-4. Check that the System reads **Unpaired**. **View its history** opens what the Hub kept. **Issue Pairing code** pairs it again.
+4. Read the notice. If the System has history, it gives the command that stops the Collector there, and **View its history** opens what the Hub kept. It stays until you select **Dismiss**.
+5. Check that the System reads **Unpaired**. **Issue Pairing code** pairs it again.
 
-This does not stop the Collector on the System. If the page says that the System was paired again since, nothing changed. Check who paired it before you try again.
+This does not stop the Collector on the System. If the notice says that the System was paired again since, nothing changed. Check who paired it before you try again.
 
 **From a program:**
 
