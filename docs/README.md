@@ -29,6 +29,7 @@
 - [Query Session insight](insight-reader.md) with a separate PostgreSQL role.
 - [Approve a browser to change Hub state, or revoke a lost one](hosting/approve-devices.md).
 - [Upgrade Heimdall, move the Hub, or retire a System](hosting/maintenance.md).
+- [Delete what the Hub keeps of a retired System](dashboard/purge-a-system.md).
 - [Troubleshoot a missing reading, a startup error, or a failed alert](troubleshooting/README.md).
 
 ## Look up a detail

@@ -224,6 +224,10 @@ const issueOutcome = (sent: Sent<PairingCodeIssued>, system: string): Outcome | 
     : outcome;
 };
 
+// The button that asks to withdraw the waiting code of `system`, for what else on the
+// page leads to it.
+export const withdrawAnchor = (system: string) => `withdraw-code-${system}`;
+
 // The selected System's Pairing code, straight after its timeline: the code
 // just issued, what became of the last one, and the controls to issue or
 // withdraw one. It takes no space for a reader. `isFirst` and `isLast` leave
@@ -276,7 +280,11 @@ export function PairingCodeSection({
   const shown = waiting?.shown;
   const hasContent =
     shown !== undefined || ended !== undefined || outcome !== undefined || asked.isOpen;
-  const frame = cn('px-4 py-4 sm:px-5', !isFirst && 'border-t', !isLast && 'border-b');
+  const frame = cn(
+    'px-4 py-4 sm:px-[var(--inset,1.25rem)]',
+    !isFirst && 'border-t',
+    !isLast && 'border-b',
+  );
   return (
     <div className={cn(hasContent && frame)}>
       {shown !== undefined && (
@@ -320,6 +328,7 @@ export function PairingCodeSection({
                         {...asked.trigger}
                         className={BUTTON_LOOKS.quiet}
                         disabled={held !== undefined}
+                        id={withdrawAnchor(system)}
                         onClick={() => {
                           setTarget(waiting.id);
                           asked.trigger.onClick();

@@ -6,6 +6,7 @@ import type { Sent } from '../../lib/operator.ts';
 import { cn } from '../../lib/utils.ts';
 import { BUTTON_LOOKS } from '../ui/button-look.ts';
 import { OutcomeLine, outcomeOf } from './outcome-line.tsx';
+import type { Outcome } from './outcome-line.tsx';
 
 // The one confirmation open on the page, so opening another closes it.
 let openId: string | undefined;
@@ -142,9 +143,11 @@ export function FactLists({
 // after a change that removes the trigger. `lead` stands above the lists and
 // `changesTitle` heads the first one. `FactLists` says what `isNarrow` does. With `foot`,
 // the buttons and what came of the change stand in that element instead of under the
-// question, such as the pinned foot of an inspector. `settlesMs` ignores a confirming press that comes too soon after the
-// question to be an answer to it, such as the second of a double tap. `onRefused`
-// takes over a change that was not made, or may not have been, and closes the question.
+// question, such as the pinned foot of an inspector, with what came of it first.
+// `outcome` says that in the feature's own words. `settlesMs` ignores a confirming press
+// that comes too soon after the question to be an answer to it, such as the second of a
+// double tap. `onRefused` takes over a change that was not made, or may not have been, and
+// closes the question.
 export function Confirmation<T>({
   asked,
   changes,
@@ -159,6 +162,7 @@ export function Confirmation<T>({
   onConfirm,
   onDone,
   onRefused,
+  outcome,
   returnTo,
   settlesMs = 0,
   stays,
@@ -178,6 +182,7 @@ export function Confirmation<T>({
   onConfirm: () => Promise<Sent<T>>;
   onDone?: (answer: T) => void;
   onRefused?: (sent: Exclude<Sent<T>, { kind: 'done' }>) => void;
+  outcome?: Outcome | undefined;
   returnTo?: RefObject<HTMLElement | null>;
   settlesMs?: number;
   stays?: readonly ReactNode[];
@@ -225,15 +230,26 @@ export function Confirmation<T>({
       setSent(result);
     }
   };
+  const line = (
+    <OutcomeLine
+      className={foot === undefined ? 'not-empty:pt-2' : 'not-empty:pb-2.5'}
+      outcome={
+        isPending
+          ? { kind: 'working', text: 'Waiting for the Hub…' }
+          : (outcome ?? (sent && outcomeOf(sent)))
+      }
+    />
+  );
   const answers = (
     <div>
+      {foot !== undefined && line}
       <div className={cn('flex flex-wrap gap-2', foot !== undefined && 'items-stretch')}>
         <button
           aria-disabled={isPending}
           className={cn(
             BUTTON_LOOKS[isDestructive ? 'danger' : 'primary'],
             'wrap-anywhere',
-            foot !== undefined && 'min-w-0 max-sm:flex-1',
+            foot !== undefined && 'min-w-0 py-2 max-sm:flex-1',
           )}
           onClick={() => {
             void run();
@@ -251,12 +267,7 @@ export function Confirmation<T>({
           Cancel
         </button>
       </div>
-      <OutcomeLine
-        className="not-empty:pt-2"
-        outcome={
-          isPending ? { kind: 'working', text: 'Waiting for the Hub…' } : sent && outcomeOf(sent)
-        }
-      />
+      {foot === undefined && line}
     </div>
   );
   return (

@@ -38,7 +38,7 @@ export const unpairingText = (
       kind: 'done',
       text:
         row === undefined
-          ? `${system} is unpaired. It sent nothing, so the Hub keeps no history of it.`
+          ? `${system} is unpaired. The Hub keeps ${read.purged.some(({ name }) => name === system) ? 'the transcripts it has under that name' : 'no history of it'}.`
           : `${system} is unpaired. Its history stays.`,
     };
   }

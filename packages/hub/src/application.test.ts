@@ -13,7 +13,6 @@ import packageJson from '../package.json' with { type: 'json' };
 import { app } from './application.ts';
 import { raise } from './conditions.ts';
 import { DELIVERY_LOCK } from './delivery.ts';
-import { storeReport } from './store.ts';
 import { configArgs, configFile, hubConfig, invoke } from './testing/cli.ts';
 import {
   approveDevice,
@@ -23,6 +22,7 @@ import {
   NOW,
   operate,
   startHub,
+  storeReport,
 } from './testing/hub.ts';
 import { migratedDatabase, testDatabase } from './testing/postgres.ts';
 import { storeToken } from './tokens.ts';
@@ -52,22 +52,19 @@ const priceFile = async (contents: string) => {
 
 const withTranscript = async (now = Date.UTC(2026, 9, 1)) => {
   const db = await migratedDatabase();
-  const opened = await openGeneration(db.sql, {
-    now,
-    path: 'project/a.jsonl',
-    source: 'claude-code',
-    system: 'laptop-1',
-  });
+  const opened = await db.sql.begin((tx) =>
+    openGeneration(tx, {
+      now,
+      path: 'project/a.jsonl',
+      source: 'claude-code',
+      system: 'laptop-1',
+    }),
+  );
   const generation = opened.kind === 'opened' ? opened.generation : 0;
   const content = await gzip('{"type":"user"}\n');
-  await appendChunk(db.sql, {
-    content,
-    generation,
-    length: 16,
-    now,
-    offset: 0,
-    system: 'laptop-1',
-  });
+  await db.sql.begin((tx) =>
+    appendChunk(tx, { content, generation, length: 16, now, offset: 0, system: 'laptop-1' }),
+  );
   const live = async () =>
     (await db.sql`SELECT count(*)::int AS n FROM transcript_chunks`)[0] as { n: number };
   return { db, gzipped: content.byteLength, live };

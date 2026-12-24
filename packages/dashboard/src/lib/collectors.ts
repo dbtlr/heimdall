@@ -4,6 +4,7 @@ import type {
   CollectorsRead,
   FirstReport,
   NewSystemCode,
+  PurgedSystem,
 } from '../server/collectors-types.ts';
 import { QUIET_AFTER_MS } from '../server/fleet-overview-types.ts';
 import { isAsleep } from './fleet.ts';
@@ -56,7 +57,8 @@ export const collectorState = (row: CollectorRow, now: number): CollectorState =
 
 export type CollectorGroup =
   | { key: 'attention' | 'reporting' | 'asleep' | 'unpaired'; title: string; rows: CollectorRow[] }
-  | { key: 'codes'; title: string; codes: NewSystemCode[] };
+  | { key: 'codes'; title: string; codes: NewSystemCode[] }
+  | { key: 'purged'; title: string; systems: PurgedSystem[] };
 
 const GROUP_OF: Record<CollectorState, 'attention' | 'reporting' | 'asleep' | 'unpaired'> = {
   asleep: 'asleep',
@@ -95,38 +97,60 @@ export const collectorGroups = (read: CollectorsRead): CollectorGroup[] => {
     { key: 'reporting', rows: rowsOf('reporting'), title: 'Reporting' },
     { key: 'asleep', rows: rowsOf('asleep'), title: 'Likely asleep' },
     { key: 'unpaired', rows: rowsOf('unpaired'), title: 'Unpaired, history kept' },
+    {
+      key: 'purged',
+      systems: read.purged.filter(({ name }) => !waits.has(name)),
+      title: 'Purged, transcripts kept',
+    },
   ];
-  return groups.filter((group) =>
-    group.key === 'codes' ? group.codes.length > 0 : group.rows.length > 0,
-  );
+  return groups.filter((group) => namesIn(group).length > 0);
+};
+
+// The Systems of one group, in the order it lists them.
+export const namesIn = (group: CollectorGroup): string[] => {
+  switch (group.key) {
+    case 'codes': {
+      return group.codes.map(({ system }) => system);
+    }
+    case 'purged': {
+      return group.systems.map(({ name }) => name);
+    }
+    default: {
+      return group.rows.map(({ name }) => name);
+    }
+  }
 };
 
 // One System on the page: its Collector's row, the code waiting for it while it
-// holds no token, or both for one that waits on a code with its history kept.
+// holds no token, or both for one that waits on a code with its history kept. `purged`
+// is what a purge kept of one that has no row.
 export type Selection = {
   code: NewSystemCode | undefined;
   name: string;
+  purged: PurgedSystem | undefined;
   row: CollectorRow | undefined;
 };
 
 export const systemNamed = (read: CollectorsRead, name: string): Selection => ({
   code: read.newSystemCodes.find((code) => code.system === name),
   name,
+  purged: read.purged.find((system) => system.name === name),
   row: read.collectors.find((row) => row.name === name),
 });
 
 // The System the address selects, else the first row of the first group with
-// Collectors, else the first code waiting.
+// Collectors, else the first code waiting, else the first purged.
 export const selection = (
   read: CollectorsRead,
   selected: string | undefined,
 ): Selection | undefined => {
   const chosen = selected === undefined ? undefined : systemNamed(read, selected);
-  if (chosen?.row !== undefined || chosen?.code !== undefined) {
+  if (chosen?.row !== undefined || chosen?.code !== undefined || chosen?.purged !== undefined) {
     return chosen;
   }
-  const rows = collectorGroups(read).flatMap((group) => (group.key === 'codes' ? [] : group.rows));
-  const first = rows[0]?.name ?? read.newSystemCodes[0]?.system;
+  const groups = collectorGroups(read);
+  const withRows = groups.find(({ key }) => key !== 'codes' && key !== 'purged') ?? groups[0];
+  const first = withRows && namesIn(withRows)[0];
   return first === undefined ? undefined : systemNamed(read, first);
 };
 
@@ -316,6 +340,12 @@ export const collectorsSummary = (read: CollectorsRead): string => {
   if (unpaired > 0) {
     sentences.push(
       `${count(unpaired, 'System')} ${unpaired === 1 ? 'is' : 'are'} unpaired with ${unpaired === 1 ? 'its' : 'their'} history kept.`,
+    );
+  }
+  const { length: purged } = read.purged;
+  if (purged > 0) {
+    sentences.push(
+      `${count(purged, 'System')} ${purged === 1 ? 'is' : 'are'} purged with ${purged === 1 ? 'its' : 'their'} transcripts kept.`,
     );
   }
   return sentences.join(' ');

@@ -48,6 +48,9 @@ const readAt = (
   newSystemCodes:
     laptop === undefined ? [] : [{ expiresAt: NOW + 10 * MINUTE, id: laptop, system: 'laptop-3' }],
   now: NOW + minutes * MINUTE,
+  purged: [],
+  purges: [],
+  retired: [],
 });
 
 const replacing = (id: string) => ({

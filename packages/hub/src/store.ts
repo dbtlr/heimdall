@@ -27,7 +27,9 @@ import { storable, storableJson } from './storable.ts';
 import { digest } from './tokens.ts';
 import { storeUpdates } from './update-observations.ts';
 
-export type StoreResult = { skipped: number; stored: number };
+// `warnings` says what of a Report was dropped while the rest was stored, to log once
+// the Report commits, so that one that fails and is sent again warns once.
+export type StoreResult = { skipped: number; stored: number; warnings: string[] };
 
 // Records that the Hub heard from `system` at `at` (epoch milliseconds), on
 // its own row lock (glossary: Last seen).
@@ -42,43 +44,35 @@ export const seeSystem = async (sql: SQL, { at, system }: { at: number; system: 
 // Records a Report received at `receivedAt` (epoch milliseconds), the Hub's
 // clock when the request arrived: the System is seen at that time, its clock
 // offset is the Report's sent time less that time, and each sample is stored
-// unless the Hub already holds one for the same System and time.
-// `onWarn` is told of each part of the Report dropped while the rest is stored,
-// only once the Report commits, so a Report that fails and is sent again warns
-// once. `token` is the ingest token the Report came with.
+// unless the Hub already holds one for the same System and time. `tx` is the
+// upload's own transaction, and `token` the ingest token the Report came with.
 export const storeReport = async (
-  sql: SQL,
-  {
-    onWarn,
-    receivedAt,
-    report,
-    token,
-  }: { onWarn: (message: string) => void; receivedAt: number; report: Report; token: string },
+  tx: SQL,
+  { receivedAt, report, token }: { receivedAt: number; report: Report; token: string },
 ): Promise<StoreResult> => {
   const warnings: string[] = [];
-  const result = await sql.begin(async (tx) => {
-    const seenAt = new Date(receivedAt);
-    const newest = report.samples.at(-1);
-    // A count whose sample time is ahead of receipt by more than the tolerance is
-    // ignored, as other observations are, so it cannot freeze the count.
-    const cores =
-      newest?.cpu.cores !== undefined && newest.t <= receivedAt + FUTURE_SAMPLE_TOLERANCE_MS
-        ? newest.cpu.cores
-        : null;
-    const coresAt = cores === null ? null : new Date(newest!.t);
-    const futureCutoff = new Date(receivedAt + FUTURE_SAMPLE_TOLERANCE_MS);
-    // A Hub older than migration 67 moves the clock offset at each Report it
-    // accepts but not the last accepted Report, which never trails the offset
-    // otherwise. Its latest accepted Report is then that offset's time.
-    const [previous]: { clock_offset_at: Date | null; last_report_at: Date | null }[] = await tx`
+  const seenAt = new Date(receivedAt);
+  const newest = report.samples.at(-1);
+  // A count whose sample time is ahead of receipt by more than the tolerance is
+  // ignored, as other observations are, so it cannot freeze the count.
+  const cores =
+    newest?.cpu.cores !== undefined && newest.t <= receivedAt + FUTURE_SAMPLE_TOLERANCE_MS
+      ? newest.cpu.cores
+      : null;
+  const coresAt = cores === null ? null : new Date(newest!.t);
+  const futureCutoff = new Date(receivedAt + FUTURE_SAMPLE_TOLERANCE_MS);
+  // A Hub older than migration 67 moves the clock offset at each Report it
+  // accepts but not the last accepted Report, which never trails the offset
+  // otherwise. Its latest accepted Report is then that offset's time.
+  const [previous]: { clock_offset_at: Date | null; last_report_at: Date | null }[] = await tx`
       SELECT clock_offset_at, last_report_at FROM systems WHERE name = ${report.system}
     `;
-    const olderHubAccepted =
-      previous?.clock_offset_at != null &&
-      (previous.last_report_at === null || previous.clock_offset_at > previous.last_report_at)
-        ? previous.clock_offset_at
-        : null;
-    await tx`
+  const olderHubAccepted =
+    previous?.clock_offset_at != null &&
+    (previous.last_report_at === null || previous.clock_offset_at > previous.last_report_at)
+      ? previous.clock_offset_at
+      : null;
+  await tx`
       INSERT INTO systems (
         name, last_seen_at, collector_version, collector_platform, collector_arch, time_zone, sleeps, cpu_cores, cpu_cores_at,
         clock_offset_ms, clock_offset_at, last_report_at
@@ -110,13 +104,13 @@ export const storeReport = async (
         clock_offset_ms = excluded.clock_offset_ms,
         clock_offset_at = excluded.clock_offset_at
     `;
-    // The current pairing's first accepted Report, once. A Report sent with
-    // the token a redemption replaced, even one that authenticated before the
-    // redemption committed, belongs to the pairing before. An older Hub's
-    // redemption leaves the pairing before's first Report, earlier than
-    // paired_at, and once an older Hub accepted a Report since paired_at the
-    // first is unknown.
-    await tx`
+  // The current pairing's first accepted Report, once. A Report sent with
+  // the token a redemption replaced, even one that authenticated before the
+  // redemption committed, belongs to the pairing before. An older Hub's
+  // redemption leaves the pairing before's first Report, earlier than
+  // paired_at, and once an older Hub accepted a Report since paired_at the
+  // first is unknown.
+  await tx`
       UPDATE paired_systems SET
         first_report_unknown = COALESCE(paired_at <= ${olderHubAccepted}, false),
         first_report_at = CASE WHEN paired_at <= ${olderHubAccepted} THEN NULL ELSE ${seenAt}::timestamptz END
@@ -124,10 +118,10 @@ export const storeReport = async (
         AND (first_report_at IS NULL OR first_report_at < paired_at)
         AND NOT first_report_unknown AND paired_at <= ${seenAt}
     `;
-    // The samples travel as one JSON parameter, so a Report of any size is one
-    // statement. The samples the insert stored, and only those, roll up into
-    // their 5-minute buckets, so a resent sample never counts twice.
-    const stored: { t: Date }[] = await tx`
+  // The samples travel as one JSON parameter, so a Report of any size is one
+  // statement. The samples the insert stored, and only those, roll up into
+  // their 5-minute buckets, so a resent sample never counts twice.
+  const stored: { t: Date }[] = await tx`
       WITH stored AS (
         INSERT INTO vitals_samples (
           system, t, cpu_busy_percent, memory_total_bytes, memory_used_bytes,
@@ -210,84 +204,75 @@ export const storeReport = async (
       )
       SELECT t FROM stored
     `;
-    if (stored.length > 0) {
-      const first = new Date(Math.min(...stored.map((row) => row.t.getTime())));
-      await tx`
+  if (stored.length > 0) {
+    const first = new Date(Math.min(...stored.map((row) => row.t.getTime())));
+    await tx`
         UPDATE load_evaluations SET dirty_from = LEAST(COALESCE(dirty_from, ${first}), ${first})
         WHERE system = ${report.system} AND through >= ${first}
       `;
-      await tx`
+    await tx`
         UPDATE hot_process_evaluations SET dirty_from = LEAST(COALESCE(dirty_from, ${first}), ${first})
         WHERE system = ${report.system} AND through >= ${first}
       `;
-    }
-    if (report.transcripts !== undefined) {
-      await storeTranscriptSources(tx, {
-        receivedAt: seenAt,
-        report,
-        transcripts: report.transcripts,
-      });
-    }
-    if (report.harnesses !== undefined) {
-      await storeHarnessInstalls(tx, {
-        harnesses: report.harnesses,
-        receivedAt: seenAt,
-        report,
-      });
-    }
-    if (report.harnessProcesses !== undefined) {
-      await storeHarnessProcesses(tx, {
-        receivedAt: seenAt,
-        section: report.harnessProcesses,
-        sentAt: report.sentAt,
-        system: report.system,
-      });
-    }
-    if (report.records !== undefined) {
-      await storeRecords(tx, { receivedAt: seenAt, report, section: report.records });
-    }
-    if (report.runs !== undefined) {
-      await storeRuns(tx, {
+  }
+  if (report.transcripts !== undefined) {
+    await storeTranscriptSources(tx, {
+      receivedAt: seenAt,
+      report,
+      transcripts: report.transcripts,
+    });
+  }
+  if (report.harnesses !== undefined) {
+    await storeHarnessInstalls(tx, {
+      harnesses: report.harnesses,
+      receivedAt: seenAt,
+      report,
+    });
+  }
+  if (report.harnessProcesses !== undefined) {
+    await storeHarnessProcesses(tx, {
+      receivedAt: seenAt,
+      section: report.harnessProcesses,
+      sentAt: report.sentAt,
+      system: report.system,
+    });
+  }
+  if (report.records !== undefined) {
+    await storeRecords(tx, { receivedAt: seenAt, report, section: report.records });
+  }
+  if (report.runs !== undefined) {
+    await storeRuns(tx, {
+      arrival: receivedAt,
+      receivedAt: seenAt,
+      report,
+      section: report.runs,
+    });
+  }
+  if (report.checks !== undefined) {
+    await storeChecks(tx, { receivedAt: seenAt, report, section: report.checks });
+  }
+  if (report.serviceStops !== undefined) {
+    await storeServiceStops(tx, { receivedAt: seenAt, report, section: report.serviceStops });
+  }
+  if (report.jobRuns !== undefined) {
+    warnings.push(
+      ...(await storeJobRuns(tx, {
         arrival: receivedAt,
         receivedAt: seenAt,
         report,
-        section: report.runs,
-      });
-    }
-    if (report.checks !== undefined) {
-      await storeChecks(tx, { receivedAt: seenAt, report, section: report.checks });
-    }
-    if (report.serviceStops !== undefined) {
-      await storeServiceStops(tx, { receivedAt: seenAt, report, section: report.serviceStops });
-    }
-    if (report.jobRuns !== undefined) {
-      warnings.push(
-        ...(await storeJobRuns(tx, {
-          arrival: receivedAt,
-          receivedAt: seenAt,
-          report,
-          section: report.jobRuns,
-        })),
-      );
-    }
-    if (report.updates !== undefined) {
-      await storeUpdates(tx, { receivedAt, section: report.updates, system: report.system });
-    }
-    if (
-      report.records !== undefined ||
-      report.checks !== undefined ||
-      report.updates !== undefined
-    ) {
-      await storeServiceVersions(tx, { receivedAt, system: report.system });
-    }
-    // A stored Report ends a run of rejections.
-    await clear(tx, { kind: REPORTS_REJECTED, now: seenAt, subject: '', system: report.system });
-    return { skipped: report.samples.length - stored.length, stored: stored.length };
-  });
-  for (const warning of warnings) {
-    onWarn(warning);
+        section: report.jobRuns,
+      })),
+    );
   }
-  return result;
+  if (report.updates !== undefined) {
+    await storeUpdates(tx, { receivedAt, section: report.updates, system: report.system });
+  }
+  if (report.records !== undefined || report.checks !== undefined || report.updates !== undefined) {
+    await storeServiceVersions(tx, { receivedAt, system: report.system });
+  }
+  // A stored Report ends a run of rejections.
+  await clear(tx, { kind: REPORTS_REJECTED, now: seenAt, subject: '', system: report.system });
+  return { skipped: report.samples.length - stored.length, stored: stored.length, warnings };
 };
 
 // Replaces the System's set of transcript sources and its spool with a
@@ -623,13 +608,12 @@ const REPORTS_REJECTED: ConditionKind = 'reports_rejected';
 // rejected at `receivedAt`: the System is seen, and its Reports-rejected
 // Condition is raised, or takes this reason if already open. The
 // System's row lock orders rejections and stores, so the last to arrive wins.
-export const recordRejection = (
-  sql: SQL,
+export const recordRejection = async (
+  tx: SQL,
   { reason, receivedAt, system }: { reason: string; receivedAt: number; system: string },
-): Promise<void> =>
-  sql.begin(async (tx) => {
-    const at = new Date(receivedAt);
-    const why = storable(reason);
-    await seeSystem(tx, { at: receivedAt, system });
-    await raise(tx, { kind: REPORTS_REJECTED, now: at, reason: why, subject: '', system });
-  });
+): Promise<void> => {
+  const at = new Date(receivedAt);
+  const why = storable(reason);
+  await seeSystem(tx, { at: receivedAt, system });
+  await raise(tx, { kind: REPORTS_REJECTED, now: at, reason: why, subject: '', system });
+};

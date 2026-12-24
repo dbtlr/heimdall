@@ -19,11 +19,14 @@ import type { CapSlot } from './failure-cap.ts';
 import { createOperator, isOperatorPath } from './operator.ts';
 import type { OperatorDependencies } from './operator.ts';
 import { readCode, redeemCode } from './pairing.ts';
+import { purgeRunner } from './purge-run.ts';
 import { bearerToken, parseJson } from './request.ts';
 import { shortened } from './shortened.ts';
 import { recordRejection, seeSystem, storeReport } from './store.ts';
 import { systemForToken } from './tokens.ts';
 import { appendChunk, openGeneration } from './transcripts.ts';
+import { storeUpload } from './uploads.ts';
+import type { Uploader } from './uploads.ts';
 import { HUB_VERSION } from './version.ts';
 
 export type HubDependencies = Pick<
@@ -69,10 +72,7 @@ const HEALTH_TIMEOUT_MS = 2000;
 const answer = (status: number, body: string) =>
   new Response(body, { headers: { 'content-type': 'text/plain; charset=utf-8' }, status });
 
-type Authentication =
-  | { kind: 'missing' }
-  | { kind: 'unknown' }
-  | { kind: 'system'; system: string; token: string };
+type Authentication = { kind: 'missing' } | { kind: 'unknown' } | ({ kind: 'system' } & Uploader);
 
 // Who a request's bearer token says sent it, by the paired Systems' tokens.
 const authenticate = async (request: Request, sql: SQL): Promise<Authentication> => {
@@ -84,6 +84,9 @@ const authenticate = async (request: Request, sql: SQL): Promise<Authentication>
   return system === undefined ? { kind: 'unknown' } : { kind: 'system', system, token };
 };
 
+const NO_TOKEN = "Supply the System's ingest token as a bearer token.";
+const UNKNOWN_TOKEN = 'No System holds this token.';
+
 // `POST /api/v1/reports`: 401 without a token, 403 for a token the Hub does not
 // know or a Report from another System than the token's, 422 for an invalid
 // Report. A Report the token attributes to a System counts as seeing
@@ -94,17 +97,19 @@ const ingest = async (request: Request, { now, onError, onWarn, sql }: HubDepend
   const arrival = now();
   const auth = await authenticate(request, sql);
   if (auth.kind === 'missing') {
-    return answer(401, "Supply the System's ingest token as a bearer token.");
+    return answer(401, NO_TOKEN);
   }
   if (auth.kind === 'unknown') {
-    return answer(403, 'No System holds this token.');
+    return answer(403, UNKNOWN_TOKEN);
   }
   const { system, token } = auth;
   const reject = async (status: 403 | 422, reason: string) => {
     const shown = shortened(reason, MAX_REASON_LENGTH);
     // The answer tells the Collector whether to drop the Report, so it stands
     // even when the database cannot record the rejection.
-    await recordRejection(sql, { reason: shown, receivedAt: arrival, system }).catch(onError);
+    await storeUpload(sql, auth, (tx) =>
+      recordRejection(tx, { reason: shown, receivedAt: arrival, system }),
+    ).catch(onError);
     return answer(status, shown);
   };
   const invalid = (reason: string) => reject(422, reason);
@@ -123,22 +128,30 @@ const ingest = async (request: Request, { now, onError, onWarn, sql }: HubDepend
   if (parsed.data.system !== system) {
     return reject(403, `This token belongs to ${system}, not ${parsed.data.system}.`);
   }
-  return Response.json(
-    await storeReport(sql, { onWarn, receivedAt: arrival, report: parsed.data, token }),
+  const stored = await storeUpload(sql, auth, (tx) =>
+    storeReport(tx, { receivedAt: arrival, report: parsed.data, token }),
   );
+  if (stored === 'unpaired') {
+    return answer(403, UNKNOWN_TOKEN);
+  }
+  const { warnings, ...result } = stored;
+  for (const warning of warnings) {
+    onWarn(warning);
+  }
+  return Response.json(result);
 };
 
-// The System a transcript upload's token names, or the answer to a request
+// Who a transcript upload's token names, or the answer to a request
 // whose token names none. An upload never raises a Condition.
 const uploader = async (request: Request, sql: SQL) => {
   const auth = await authenticate(request, sql);
   if (auth.kind === 'missing') {
-    return answer(401, "Supply the System's ingest token as a bearer token.");
+    return answer(401, NO_TOKEN);
   }
   if (auth.kind === 'unknown') {
-    return answer(403, 'No System holds this token.');
+    return answer(403, UNKNOWN_TOKEN);
   }
-  return auth.system;
+  return auth;
 };
 
 // The largest request body that opens a generation: a path of up to 4096
@@ -151,18 +164,24 @@ const DELETED = 'This transcript was deleted on purpose; do not upload it again.
 // the token's System and answers its identifier, or 410 when the file's path
 // was deleted on purpose.
 const open = async (request: Request, { now, sql }: HubDependencies) => {
-  const system = await uploader(request, sql);
-  if (typeof system !== 'string') {
-    return system;
+  const from = await uploader(request, sql);
+  if (from instanceof Response) {
+    return from;
   }
+  const { system } = from;
   const body = await readCapped(request, MAX_OPEN_BYTES);
   const json = body === undefined ? undefined : parseJson(body);
   const parsed = OpenGenerationSchema.safeParse(json?.kind === 'json' ? json.value : undefined);
   if (!parsed.success) {
-    await seeSystem(sql, { at: now(), system });
+    await storeUpload(sql, from, (tx) => seeSystem(tx, { at: now(), system }));
     return answer(422, z.prettifyError(parsed.error));
   }
-  const opened = await openGeneration(sql, { ...parsed.data, now: now(), system });
+  const opened = await storeUpload(sql, from, (tx) =>
+    openGeneration(tx, { ...parsed.data, now: now(), system }),
+  );
+  if (opened === 'unpaired') {
+    return answer(403, UNKNOWN_TOKEN);
+  }
   if (opened.kind === 'deleted') {
     return answer(410, DELETED);
   }
@@ -203,12 +222,13 @@ const unpackedLength = async (content: Buffer) => {
 // the offset the Hub holds for the generation and answers the new total, or,
 // at any other offset, 409 with what it holds.
 const append = async (request: Request, { now, sql }: HubDependencies, generation: number) => {
-  const system = await uploader(request, sql);
-  if (typeof system !== 'string') {
-    return system;
+  const from = await uploader(request, sql);
+  if (from instanceof Response) {
+    return from;
   }
+  const { system } = from;
   const refuse = async (status: 404 | 413 | 422, reason: string) => {
-    await seeSystem(sql, { at: now(), system });
+    await storeUpload(sql, from, (tx) => seeSystem(tx, { at: now(), system }));
     return answer(status, reason);
   };
   if (!Number.isSafeInteger(generation)) {
@@ -229,14 +249,12 @@ const append = async (request: Request, { now, sql }: HubDependencies, generatio
       `A chunk must be gzip of at most ${String(MAX_TRANSCRIPT_CHUNK_BYTES)} bytes of the file.`,
     );
   }
-  const appended = await appendChunk(sql, {
-    content,
-    generation,
-    length,
-    now: now(),
-    offset,
-    system,
-  });
+  const appended = await storeUpload(sql, from, (tx) =>
+    appendChunk(tx, { content, generation, length, now: now(), offset, system }),
+  );
+  if (appended === 'unpaired') {
+    return answer(403, UNKNOWN_TOKEN);
+  }
   if (appended.kind === 'unknown') {
     return answer(404, NO_SUCH_GENERATION);
   }
@@ -334,7 +352,8 @@ const route = async (
 // cap for Pairing and one for approval, so a process runs one Hub.
 export const createHub = (deps: HubDependencies) => {
   const elapsed = deps.elapsed ?? (() => performance.now());
-  const operator = createOperator({ ...deps, elapsed });
+  const purges = purgeRunner({ onError: deps.onError, sql: deps.sql });
+  const operator = createOperator({ ...deps, elapsed, purges });
   const pairFailures = failureCap({
     clock: elapsed,
     limit: PAIR_FAILURES_PER_MINUTE,
@@ -349,5 +368,6 @@ export const createHub = (deps: HubDependencies) => {
         return answer(503, 'The Hub cannot answer right now; try again later.');
       }
     },
+    purges,
   };
 };

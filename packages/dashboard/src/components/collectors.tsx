@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
-import { useRef } from 'react';
-import type { ReactNode } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import type { ReactNode, RefObject } from 'react';
 
 import {
   collectorGroups,
@@ -15,32 +16,36 @@ import {
 import type { CollectorGroup, Selection } from '../lib/collectors.ts';
 import { agoText } from '../lib/hub-passes.ts';
 import type { Phrase } from '../lib/phrase.ts';
+import { countOf } from '../lib/purging.ts';
 import { offsetText, sizeText } from '../lib/size.ts';
 import { formatSpanShort } from '../lib/time.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
 import { cn } from '../lib/utils.ts';
 import type { CollectorUsage } from '../server/collector-usage-types.ts';
-import type { CollectorRow, CollectorsRead, NewSystemCode } from '../server/collectors-types.ts';
+import type {
+  CollectorRow,
+  CollectorsRead,
+  NewSystemCode,
+  PurgedSystem,
+} from '../server/collectors-types.ts';
+import { BackToCollectors, collectorAnchor, Fact, OpenSystem } from './collector-parts.tsx';
 import { CollectorUsageSection } from './collector-usage.tsx';
 import { PhraseText } from './date-time.tsx';
 import { EmptyFleetScene } from './fleet-scenes.tsx';
 import { PairingCodeSection, useNewSystem, usePairingCodes } from './pairing-codes.tsx';
 import type { PairingCodes } from './pairing-codes.tsx';
 import { StatusLabel } from './patterns/status-label.tsx';
+import { isRetired, RetiredInspector } from './retired-inspector.tsx';
 import { UnpairedLine, UnpairSystem, useUnpairing } from './unpair-system.tsx';
 
-// The anchor of a Collector's row, which the phone's way back names, so
-// returning from a Collector puts focus back on its row.
-export const collectorAnchor = (name: string) => `collector-${name}`;
-
 const GROUP_HEADING = 'px-4 pt-3 pb-1 text-[13px] font-semibold text-muted-foreground';
-const ROW = 'grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-0.5 px-4 py-2.5';
+const ROW = 'grid grid-cols-[minmax(0,1fr)_auto_16px] items-baseline gap-x-2 gap-y-0.5 px-4 py-2.5';
 
 const expiresIn = (expiresAt: number, now: number) =>
   `expires in ${formatSpanShort(Math.max(0, expiresAt - now))}`;
 
-// One System in the list: a link that selects it, with its name and what
-// `children` say of it.
+// One System in the list: a link that selects it, with its name, what `children` say of
+// it, and a chevron in a column of its own, since the row opens an inspector.
 function ListRow({
   children,
   name,
@@ -76,6 +81,10 @@ function ListRow({
           {name}
         </span>
         {children}
+        <ChevronRight
+          aria-hidden="true"
+          className="col-start-3 row-start-1 size-4 self-center text-muted-foreground"
+        />
       </Link>
     </li>
   );
@@ -109,26 +118,82 @@ function CollectorListRow({
   );
 }
 
-// A row for a System that waits on its code: new, or unpaired with history.
+// A row for a System that waits on its code, with what the Hub already holds of it.
 function CodeListRow({
   code,
-  hasHistory,
+  held,
   now,
   selected,
 }: {
   code: NewSystemCode;
-  hasHistory: boolean;
+  held: Selection;
   now: number;
   selected: boolean;
 }) {
+  let what = 'New System';
+  if (held.row !== undefined) {
+    what = 'Unpaired, history kept';
+  } else if (held.purged !== undefined) {
+    what = 'Purged, transcripts kept';
+  }
   return (
     <ListRow name={code.system} selected={selected}>
       <span className="text-right text-[13px]">{expiresIn(code.expiresAt, now)}</span>
+      <span className="text-xs text-muted-foreground">{what}</span>
+    </ListRow>
+  );
+}
+
+// A row for a System whose transcripts a purge kept.
+function PurgedListRow({ selected, system }: { selected: boolean; system: PurgedSystem }) {
+  const { bytes, files, name, sessions } = system;
+  return (
+    <ListRow name={name} selected={selected}>
+      <span className="text-right text-[13px] text-muted-foreground tabular-nums">
+        {sizeText(bytes)}
+      </span>
       <span className="text-xs text-muted-foreground">
-        {hasHistory ? 'Unpaired, history kept' : 'New System'}
+        {sessions === 0
+          ? `${countOf(files, 'transcript')} kept`
+          : `${countOf(sessions, 'Session')} still ${sessions === 1 ? 'counts' : 'count'} on Agents`}
       </span>
     </ListRow>
   );
+}
+
+function GroupRows({
+  group,
+  read,
+  selected,
+}: {
+  group: CollectorGroup;
+  read: CollectorsRead;
+  selected: string | undefined;
+}) {
+  const { now } = read;
+  switch (group.key) {
+    case 'codes': {
+      return group.codes.map((code) => (
+        <CodeListRow
+          code={code}
+          held={systemNamed(read, code.system)}
+          key={code.system}
+          now={now}
+          selected={code.system === selected}
+        />
+      ));
+    }
+    case 'purged': {
+      return group.systems.map((system) => (
+        <PurgedListRow key={system.name} selected={system.name === selected} system={system} />
+      ));
+    }
+    default: {
+      return group.rows.map((row) => (
+        <CollectorListRow key={row.name} now={now} row={row} selected={row.name === selected} />
+      ));
+    }
+  }
 }
 
 function Group({
@@ -140,7 +205,6 @@ function Group({
   read: CollectorsRead;
   selected: string | undefined;
 }) {
-  const { now } = read;
   const id = `collectors-${group.key}`;
   return (
     <section aria-labelledby={id}>
@@ -148,24 +212,7 @@ function Group({
         {group.title}
       </h2>
       <ul>
-        {group.key === 'codes'
-          ? group.codes.map((code) => (
-              <CodeListRow
-                code={code}
-                hasHistory={systemNamed(read, code.system).row !== undefined}
-                key={code.system}
-                now={now}
-                selected={code.system === selected}
-              />
-            ))
-          : group.rows.map((row) => (
-              <CollectorListRow
-                key={row.name}
-                now={now}
-                row={row}
-                selected={row.name === selected}
-              />
-            ))}
+        <GroupRows group={group} read={read} selected={selected} />
       </ul>
     </section>
   );
@@ -269,23 +316,6 @@ const spoolText = (row: CollectorRow, now: number) => {
   return `${sizeText(row.spool.bytes)}${oldest}`;
 };
 
-function Fact({
-  children,
-  label,
-  mono = false,
-}: {
-  children: ReactNode;
-  label: string;
-  mono?: boolean;
-}) {
-  return (
-    <div>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className={cn('mt-0.5 text-sm', mono && 'font-mono')}>{children}</dd>
-    </div>
-  );
-}
-
 function Facts({ now, row }: { now: number; row: CollectorRow }) {
   const platform = [row.platform, row.arch].filter((part) => part !== undefined).join(' ');
   return (
@@ -305,18 +335,6 @@ function Facts({ now, row }: { now: number; row: CollectorRow }) {
       </Fact>
       <Fact label="Transcripts waiting">{spoolText(row, now)}</Fact>
     </dl>
-  );
-}
-
-function OpenSystem({ name }: { name: string }) {
-  return (
-    <Link
-      className="flex min-h-11 items-center text-sm text-link hover:underline"
-      params={{ name }}
-      to="/systems/$name"
-    >
-      Open System
-    </Link>
   );
 }
 
@@ -368,18 +386,19 @@ function InspectorStatus({ now, row }: { now: number; row: CollectorRow | undefi
 function CollectorInspector({
   children,
   codes,
+  heading,
   read,
   shown: { code, name, row },
   unpairing,
 }: {
   children?: ReactNode;
   codes: PairingCodes;
+  heading: RefObject<HTMLHeadingElement | null>;
   read: CollectorsRead;
   shown: Selection;
   unpairing: ReturnType<typeof useUnpairing>;
 }) {
   const { now } = read;
-  const heading = useRef<HTMLHeadingElement>(null);
   const headingId = `collector-heading-${name}`;
   const steps = [
     ...(row === undefined ? [] : stepsOf(row, now)),
@@ -390,13 +409,7 @@ function CollectorInspector({
   return (
     <section aria-labelledby={headingId}>
       <div className="lg:hidden">
-        <Link
-          className="flex min-h-11 items-center text-sm text-link"
-          hash={collectorAnchor(name)}
-          to="/collectors"
-        >
-          ‹ Collectors
-        </Link>
+        <BackToCollectors name={name} />
       </div>
       <div className="lg:rounded-xl lg:border lg:card-surface">
         <header className="flex flex-wrap items-center justify-between gap-x-4 lg:px-5 lg:pt-2">
@@ -495,7 +508,27 @@ export function CollectorsContent({
   const codes = usePairingCodes(read, { selected, unpaired: unpairing.last?.system });
   const newSystem = useNewSystem(read, codes);
   const { system } = codes;
+  // Of either inspector, since unpairing a System swaps one for the other.
+  const heading = useRef<HTMLHeadingElement>(null);
   const shown = system === undefined ? undefined : systemNamed(read, system);
+  // A System paired or unpaired elsewhere takes an open question with it, and the focus
+  // that was there.
+  const retiredNow = shown !== undefined && isRetired(read, shown);
+  const before = useRef({ isRetired: retiredNow, system });
+  useEffect(() => {
+    const { current } = before;
+    before.current = { isRetired: retiredNow, system };
+    if (
+      current.system === system &&
+      current.isRetired !== retiredNow &&
+      document.activeElement === document.body
+    ) {
+      heading.current?.focus({ preventScroll: true });
+    }
+  }, [retiredNow, system]);
+  const usage = shown?.row !== undefined && read.usage?.name === shown.name && (
+    <CollectorUsageSection row={shown.row} usage={read.usage} />
+  );
   // On a phone, the list shows until a System is chosen.
   const detail = system !== undefined && system === selected;
   if (system === undefined && read.collectors.length === 0 && read.newSystemCodes.length === 0) {
@@ -546,11 +579,28 @@ export function CollectorsContent({
               !detail && 'max-lg:hidden',
             )}
           >
-            <CollectorInspector codes={codes} read={read} shown={shown} unpairing={unpairing}>
-              {shown.row !== undefined && read.usage?.name === shown.name && (
-                <CollectorUsageSection row={shown.row} usage={read.usage} />
-              )}
-            </CollectorInspector>
+            {retiredNow ? (
+              <RetiredInspector
+                codes={codes}
+                heading={heading}
+                key={shown.name}
+                read={read}
+                shown={shown}
+                unpairing={unpairing}
+              >
+                {usage}
+              </RetiredInspector>
+            ) : (
+              <CollectorInspector
+                codes={codes}
+                heading={heading}
+                read={read}
+                shown={shown}
+                unpairing={unpairing}
+              >
+                {usage}
+              </CollectorInspector>
+            )}
           </div>
         )}
       </div>

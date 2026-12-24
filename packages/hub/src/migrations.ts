@@ -5518,6 +5518,60 @@ export const MIGRATIONS: readonly Migration[] = [
     `,
     version: 79,
   },
+  {
+    // A purge that keeps a System's Sessions deletes the Harness processes that name
+    // each Session's repository, so it first keeps the repository of each working
+    // directory here. A System paired again goes by its new processes first (HMD-388).
+    sql: `
+      CREATE TABLE kept_repositories (
+        system text NOT NULL,
+        cwd text NOT NULL,
+        repository text NOT NULL
+      );
+      -- A working directory can be longer than an index entry.
+      CREATE UNIQUE INDEX kept_repositories_by_directory ON kept_repositories (system, md5(cwd));
+
+      CREATE OR REPLACE VIEW insight.sessions WITH (security_barrier = true) AS
+      SELECT s.harness, s.system, s.source, s.session_id, s.path, s.started_at, s.ended_at,
+             s.first_cwd, s.last_cwd, s.first_git_branch, s.last_git_branch,
+             s.first_harness_version, s.last_harness_version, s.parser_version,
+             COALESCE((
+               -- Recheck the path after the hash lookup. COALESCE keeps the
+               -- planner from treating these as two independent filters and
+               -- sorting every match instead of stopping at the first.
+               SELECT p.repository FROM harness_processes p
+               WHERE p.system = s.system AND md5(p.cwd) = md5(COALESCE(s.last_cwd, s.first_cwd))
+                 AND COALESCE(p.cwd = COALESCE(s.last_cwd, s.first_cwd), false)
+                 AND p.repository IS NOT NULL
+               ORDER BY p.started_at DESC, p.id DESC
+               LIMIT 1
+             ), (
+               SELECT k.repository FROM kept_repositories k
+               WHERE k.system = s.system AND md5(k.cwd) = md5(COALESCE(s.last_cwd, s.first_cwd))
+                 AND k.cwd = COALESCE(s.last_cwd, s.first_cwd)
+             )) AS repository,
+             s.role, s.seat, s.launching_session_id, s.role_source,
+             s.role AS effective_role,
+             CASE WHEN s.role = 'review' THEN s.seat END AS effective_seat,
+             CASE WHEN s.role IS NULL THEN 'main'
+                  WHEN s.role = 'review' THEN 'review' ELSE 'delegated' END AS role_class
+      FROM projected_sessions s
+      JOIN current_parsers c ON c.harness = s.harness AND c.version = s.parser_version
+      WHERE NOT EXISTS (
+        SELECT 1 FROM rederiving_sessions x
+        WHERE (x.harness, x.system, x.source, x.session_id)
+            = (s.harness, s.system, s.source, s.session_id)
+      );
+
+      -- The latest change to one System's pairing or history, and every purge that
+      -- has no result yet.
+      CREATE INDEX change_records_by_system ON change_records (target_name, id DESC)
+        WHERE operation IN ('issue_pairing_code', 'purge_system', 'unpair_system');
+      CREATE INDEX change_records_unsettled_purges ON change_records (id)
+        WHERE operation = 'purge_system' AND outcome = 'unknown';
+    `,
+    version: 80,
+  },
 ];
 
 // Serializes Hubs that start against the same database at once. The name is

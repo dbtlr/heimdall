@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { gzip as gzipCallback } from 'node:zlib';
 
-import { REPORT_SCHEMA_VERSION, TRANSCRIPT_OFFSET_HEADER } from '@heimdall/schema';
+import { PURGE_SCOPES, REPORT_SCHEMA_VERSION, TRANSCRIPT_OFFSET_HEADER } from '@heimdall/schema';
 import type { Report } from '@heimdall/schema';
 import { sample } from '@heimdall/schema/testing';
 import type { SQL } from 'bun';
@@ -21,9 +21,11 @@ import { LIMITS_AREA } from '../limit-settings.ts';
 import { issueCode as storeCode, unpairSystem } from '../pairing.ts';
 import { PRICES_AREA } from '../price-settings.ts';
 import type { PriceInputs } from '../price-settings.ts';
+import { purgeSystem as purge } from '../purge-run.ts';
 import { RETENTION_AREA } from '../retention-settings.ts';
 import { secretBox, secretKeyPath } from '../secret-box.ts';
 import { lockDelivery } from '../silences.ts';
+import { recordRejection as storeRejection, storeReport as storeReportIn } from '../store.ts';
 import { runningSettings } from '../stored-settings.ts';
 import { storeToken } from '../tokens.ts';
 import { migratedDatabase } from './postgres.ts';
@@ -36,6 +38,36 @@ export const unpair = (sql: SQL, system: string, now = NOW) =>
     await lockDelivery(tx, 10_000);
     return unpairSystem(tx, { actor: CLI_ACTOR, now, system });
   });
+
+// Stores a Report as the Hub does, whether or not its token stands.
+export const storeReport = async (
+  sql: SQL,
+  { onWarn, ...input }: Parameters<typeof storeReportIn>[1] & { onWarn: (message: string) => void },
+) => {
+  const { warnings, ...result } = await sql.begin((tx: SQL) => storeReportIn(tx, input));
+  for (const warning of warnings) {
+    onWarn(warning);
+  }
+  return result;
+};
+
+// Records a rejected Report as the Hub does.
+export const recordRejection = (sql: SQL, input: Parameters<typeof storeRejection>[1]) =>
+  sql.begin((tx: SQL) => storeRejection(tx, input));
+
+// Purges a System as `heimdall-hub purge system` does.
+export const purgeSystem = (
+  sql: SQL,
+  { now = NOW, system, transcripts }: { now?: number; system: string; transcripts: boolean },
+) =>
+  purge(sql, {
+    actor: CLI_ACTOR,
+    now,
+    scope: transcripts ? PURGE_SCOPES : ['monitoring'],
+    system,
+  });
+export { settleLostPurges } from '../purge-run.ts';
+export { previewPurge } from '../purge-preview.ts';
 
 // Seeds Sessions, Harness processes, Vitals, and Conditions at times on a timeline.
 export { CWD, timeline } from './timeline.ts';
@@ -57,7 +89,6 @@ export { syncPrices } from '../price-table.ts';
 export { previewRetention } from '../retention-preview.ts';
 export { documentRetention, RETENTION_AREA } from '../retention-settings.ts';
 export { pruneVitals } from '../retention.ts';
-export { storeReport } from '../store.ts';
 export { refreshSessionInsight } from '../stored-insight.ts';
 export { storeToken } from '../tokens.ts';
 
@@ -66,7 +97,6 @@ export { storeToken } from '../tokens.ts';
 export const issueCode = (sql: SQL, input: { now: number; system: string }) =>
   sql.begin((tx: SQL) => storeCode(tx, { ...input, actor: CLI_ACTOR }));
 export { redeemCode } from '../pairing.ts';
-export { recordRejection } from '../store.ts';
 export { evaluateSystemConditions, SYSTEM_CONDITION_THRESHOLDS } from '../system-conditions.ts';
 
 // Reads back what the Hub derived about each System.
@@ -248,6 +278,7 @@ export const startHub = async ({
     retention,
     warnings,
     [Symbol.asyncDispose]: async () => {
+      await hub.purges.stop();
       await db[Symbol.asyncDispose]();
       await rm(home, { force: true, recursive: true });
     },

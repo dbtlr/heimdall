@@ -5,6 +5,7 @@ import {
   issueCode,
   NOW,
   openGeneration,
+  purgeSystem,
   push,
   recordListening,
   redeemCode,
@@ -12,11 +13,12 @@ import {
   startHub,
   storeToken,
   SYSTEM_CONDITION_THRESHOLDS,
+  timeline,
   unpair,
 } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
 
-import { collectorGroups, collectorState } from '../lib/collectors.ts';
+import { collectorGroups, collectorState, namesIn } from '../lib/collectors.ts';
 import { readCollectors } from './collectors.ts';
 
 const MINUTE = 60_000;
@@ -123,7 +125,7 @@ test('a new pairing with only a rejected Report or a transcript upload awaits it
   expect(
     collectorGroups(read).map((g) => ({
       key: g.key,
-      names: g.key === 'codes' ? [] : g.rows.map((r) => r.name),
+      names: g.key === 'codes' ? [] : namesIn(g),
     })),
   ).toEqual([
     { key: 'attention', names: ['laptop-1', 'pi-1', 'server-1'] },
@@ -178,4 +180,44 @@ test('a first Report from before the current pairing began, left by an older Hub
     firstReport: { kind: 'unknown' },
     pairedAt: NOW + 60 * MINUTE,
   });
+});
+
+test('an unpaired System tells who unpaired it when and what its Vitals span, and a purged one what is kept', async () => {
+  await using h = await startHub();
+  const { sql } = h.db;
+  await push(h.hub, report('laptop-1', [NOW - 60 * MINUTE, NOW]), { token: 'laptop-token' });
+  await push(h.hub, report('server-1', [NOW]), { token: 'server-token' });
+  for (const [system, id] of [
+    ['laptop-1', 's1'],
+    ['server-1', 's2'],
+    // Purged before the Hub recorded it.
+    ['older-1', 's3'],
+  ] as const) {
+    // oxlint-disable-next-line no-await-in-loop -- one Session at a time.
+    await timeline(NOW).addSession(sql, { id, requests: [1, 2], system });
+  }
+  await sql`UPDATE transcript_generations SET stored_bytes = 700`;
+  await unpair(sql, 'laptop-1', NOW + MINUTE);
+  await unpair(sql, 'server-1', NOW + MINUTE);
+  await purgeSystem(sql, { system: 'server-1', transcripts: false });
+
+  const cli = { kind: 'cli', name: null } as const;
+  const read = await readCollectors(sql, NOW + 2 * MINUTE);
+  expect(read.retired).toEqual([
+    {
+      history: { from: NOW - 60 * MINUTE, to: NOW },
+      name: 'laptop-1',
+      unpaired: { at: NOW + MINUTE, by: cli },
+    },
+  ]);
+  expect(read.purged).toEqual([
+    { bytes: 700, files: 1, name: 'older-1', purged: undefined, sessions: 1 },
+    { bytes: 700, files: 1, name: 'server-1', purged: { at: NOW, by: cli }, sessions: 1 },
+  ]);
+  expect(read.purges).toMatchObject([{ by: cli, outcome: 'applied', system: 'server-1' }]);
+
+  await purgeSystem(sql, { system: 'server-1', transcripts: true });
+  const after = await readCollectors(sql, NOW + 2 * MINUTE);
+  expect(after.purged.map(({ name }) => name)).toEqual(['older-1']);
+  expect(after.purges).toMatchObject([{ outcome: 'applied', system: 'server-1' }]);
 });

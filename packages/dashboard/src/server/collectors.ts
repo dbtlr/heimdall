@@ -5,10 +5,14 @@ import { selection } from '../lib/collectors.ts';
 import type { CollectorUsage } from './collector-usage-types.ts';
 import { readCollectorUsageSnapshot } from './collector-usage.ts';
 import type {
+  ChangedBy,
   CollectorCondition,
   CollectorRow,
   CollectorsRead,
   FirstReport,
+  PurgedSystem,
+  RetiredSystem,
+  SystemPurge,
 } from './collectors-types.ts';
 import type { Range } from './fleet-overview-types.ts';
 import { readSnapshot } from './snapshot.ts';
@@ -70,6 +74,109 @@ const conditionOf = (row: ConditionRow | undefined): CollectorCondition | undefi
         raisedAt: row.raised_at.getTime(),
         reason: row.latest_reason,
       };
+
+type ActorRow = { actor_kind: ChangedBy['kind']; actor_name: string | null; at: Date };
+
+const madeBy = ({ actor_kind: kind, actor_name: name, at }: ActorRow) => ({
+  at: at.getTime(),
+  by: { kind, name },
+});
+
+// The latest record of `operation` for each System, by the name its device has now.
+// Other Systems' records are few, so the page reads them all.
+const latestOf = (sql: SQL, operation: 'purge_system' | 'unpair_system') => sql`
+  SELECT DISTINCT ON (r.target_name) r.target_name AS system, r.id::text, r.at, r.outcome,
+    r.reason, r.actor_kind, coalesce(d.name, r.actor_name) AS actor_name
+  FROM change_records r
+  LEFT JOIN approved_devices d ON r.actor_kind = 'device' AND d.id::text = r.actor_id
+  WHERE r.operation = ${operation} AND r.target_name IS NOT NULL
+  ORDER BY r.target_name, r.id DESC`;
+
+const readRetired = async (sql: SQL): Promise<RetiredSystem[]> => {
+  const rows: (Partial<ActorRow> & {
+    first_at: Date | null;
+    last_at: Date | null;
+    name: string;
+  })[] = await sql`
+      SELECT s.name, u.at, u.actor_kind, u.actor_name,
+        least((SELECT min(t) FROM vitals_samples WHERE system = s.name),
+              (SELECT min(bucket) FROM vitals_rollups WHERE system = s.name)) AS first_at,
+        greatest((SELECT max(t) FROM vitals_samples WHERE system = s.name),
+                 (SELECT max(bucket) FROM vitals_rollups WHERE system = s.name)) AS last_at
+      FROM systems s LEFT JOIN (${latestOf(sql, 'unpair_system')}) u ON u.system = s.name
+      WHERE NOT EXISTS (SELECT 1 FROM paired_systems p WHERE p.system = s.name)
+      ORDER BY s.name`;
+  return rows.map(
+    ({ actor_kind: kind, actor_name: name = null, at, first_at, last_at, ...row }) => ({
+      history:
+        first_at === null || last_at === null
+          ? undefined
+          : { from: first_at.getTime(), to: last_at.getTime() },
+      name: row.name,
+      unpaired:
+        at == null || kind == null ? undefined : madeBy({ actor_kind: kind, actor_name: name, at }),
+    }),
+  );
+};
+
+const PURGE_OUTCOMES = { applied: 'applied', failed: 'failed', unknown: 'running' } as const;
+
+const readPurges = async (sql: SQL): Promise<SystemPurge[]> => {
+  const rows: (ActorRow & {
+    id: string;
+    outcome: keyof typeof PURGE_OUTCOMES;
+    reason: string | null;
+    system: string;
+  })[] = await latestOf(sql, 'purge_system');
+  return rows.map((row) => ({
+    at: row.at.getTime(),
+    by: { kind: row.actor_kind, name: row.actor_name },
+    id: row.id,
+    outcome: PURGE_OUTCOMES[row.outcome],
+    reason: row.reason ?? undefined,
+    system: row.system,
+  }));
+};
+
+// The Systems known only by the transcripts that a purge kept, whichever release purged
+// them, and when, if a record says.
+const readPurged = async (sql: SQL): Promise<PurgedSystem[]> => {
+  const rows: (Partial<ActorRow> & {
+    bytes: number;
+    files: number;
+    name: string;
+    sessions: number;
+  })[] = await sql`
+    SELECT g.system AS name, g.files, g.bytes, r.at, r.actor_kind,
+      coalesce(d.name, r.actor_name) AS actor_name,
+      (SELECT count(*)::int FROM insight.session_totals t
+       WHERE t.system = g.system AND t.requests > 0) AS sessions
+    FROM (
+      SELECT system, count(*)::int AS files, sum(bytes)::float8 AS bytes FROM (
+        SELECT system, sum(stored_bytes) AS bytes FROM transcript_generations x
+        WHERE deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM systems s WHERE s.name = x.system)
+          AND NOT EXISTS (SELECT 1 FROM paired_systems p WHERE p.system = x.system)
+        GROUP BY system, source, path
+      ) files GROUP BY system
+    ) g
+    LEFT JOIN LATERAL (
+      SELECT * FROM change_records c
+      WHERE c.operation = 'purge_system' AND c.outcome = 'applied' AND c.target_name = g.system
+        AND c.detail -> 'scope' @> '["monitoring"]'
+      ORDER BY c.id DESC LIMIT 1
+    ) r ON true
+    LEFT JOIN approved_devices d ON r.actor_kind = 'device' AND d.id::text = r.actor_id
+    ORDER BY g.system`;
+  return rows.map(({ actor_kind: kind, actor_name: name = null, at, ...row }) => ({
+    bytes: row.bytes,
+    files: row.files,
+    name: row.name,
+    purged:
+      at == null || kind == null ? undefined : madeBy({ actor_kind: kind, actor_name: name, at }),
+    sessions: row.sessions,
+  }));
+};
 
 // Every paired System and every unpaired one with history, its pairing, its
 // Collector's latest facts, and the Hub's open stale and rejection
@@ -133,6 +240,9 @@ export const readCollectorsSnapshot = async (sql: SQL, now: number): Promise<Col
       system: c.system,
     })),
     now,
+    purged: await readPurged(sql),
+    purges: await readPurges(sql),
+    retired: await readRetired(sql),
   };
 };
 

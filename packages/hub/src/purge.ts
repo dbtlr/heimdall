@@ -1,21 +1,30 @@
+import { PURGE_SCOPES } from '@heimdall/schema';
+import type { PurgeScope } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
 import { DELIVERY_LOCK } from './delivery.ts';
+import { holdUnpaired } from './pairing.ts';
 import { holdProjection, holdSpawningLinks } from './projection.ts';
+import { holdsAny, isReviewed, readPurgeMarks } from './purge-preview.ts';
+import type { PurgeMarks } from './purge-preview.ts';
 import { refreshStatistics } from './statistics.ts';
-import { purgeSystemSettings } from './stored-settings.ts';
-import { retryOnDeadlock } from './transcripts.ts';
+import { holdEveryArea, purgeSystemSettings } from './stored-settings.ts';
 import type { Removed } from './transcripts.ts';
+import { holdHistory } from './uploads.ts';
 
-// What `purgeSystem` did: refused a System that is paired or holds a pending
-// Pairing code; found nothing of it, or only the transcripts it was told to
-// keep; or purged it, with what of its transcripts it deleted when told to.
-export type Purged =
-  | { kind: 'paired' }
-  | { kind: 'pending_code' }
-  | { kind: 'nothing' }
-  | { kind: 'transcripts_only' }
-  | { kind: 'purged'; transcripts: Removed | undefined };
+// Why the Hub deletes nothing of a System: it is paired; a Pairing code waits that
+// could pair it; it holds something in the scope that was not there when the caller
+// reviewed it; or it holds nothing in the scope, where `transcripts_only` says that it
+// holds something in the other part.
+export type PurgeRefused = 'code_waiting' | 'nothing' | 'paired' | 'stale' | 'transcripts_only';
+
+// What one purge deletes. `review` is what its caller reviewed (purge-preview.ts), if
+// it has to have.
+export type SystemPurge = {
+  review?: string | undefined;
+  scope: readonly PurgeScope[];
+  system: string;
+};
 
 // A purge of years of Vitals can outlast the usual statement timeout.
 const PURGE_TIMEOUT = '10min';
@@ -74,6 +83,7 @@ const TRANSCRIPTS = [
   'DELETE FROM transcript_chunks WHERE generation IN (SELECT id FROM transcript_generations WHERE system = $1)',
   'DELETE FROM transcript_generations WHERE system = $1',
   'DELETE FROM transcript_source_harnesses WHERE system = $1',
+  'DELETE FROM kept_repositories WHERE system = $1',
   'DELETE FROM stale_sessions WHERE system = $1',
   'DELETE FROM stale_ranges WHERE system = $1',
 ] as const;
@@ -90,94 +100,131 @@ const deleteAll = async (tx: SQL, statements: readonly string[], params: readonl
   return deleted;
 };
 
-// Deletes every row the Hub holds for `system`, which must be unpaired with no
-// pending Pairing code, in one transaction. Its transcripts and the Session
-// insight derived from them stay unless `transcripts`, which deletes them and
-// their generations' rows outright, so nothing refuses the name's paths again.
-// Kept transcripts recompute their stretches without the deleted Harness
-// processes, as the stale marks their deletion adds say to. A refresh that
-// marks the same Sessions stale can deadlock with the purge, which then tries
-// again, as a transcript delete does.
-export const purgeSystem = (
-  sql: SQL,
-  options: { system: string; transcripts: boolean },
-): Promise<Purged> =>
-  retryOnDeadlock(
-    (ms) => Bun.sleep(ms),
-    () => purgeOnce(sql, options),
-  );
+// Keeps the repository of each working directory of `system` that a Harness process
+// named, before the process goes. Its Sessions, those parsed later included, take their
+// project from it. A directory kept before takes the newer answer.
+const keepRepositories = async (tx: SQL, system: string) => {
+  await tx`
+    INSERT INTO kept_repositories (system, cwd, repository)
+    SELECT DISTINCT ON (md5(cwd)) system, cwd, repository FROM harness_processes
+    WHERE system = ${system} AND cwd IS NOT NULL AND repository IS NOT NULL
+      AND EXISTS (SELECT 1 FROM transcript_generations
+                  WHERE system = ${system} AND deleted_at IS NULL)
+    ORDER BY md5(cwd), started_at DESC, id DESC
+    ON CONFLICT (system, md5(cwd))
+      DO UPDATE SET cwd = excluded.cwd, repository = excluded.repository
+  `;
+};
 
-// One transaction of `purgeSystem`.
-const purgeOnce = (
-  sql: SQL,
-  { system, transcripts }: { system: string; transcripts: boolean },
-): Promise<Purged> =>
-  sql.begin(async (tx) => {
-    await tx.unsafe(`SET LOCAL statement_timeout = '${PURGE_TIMEOUT}'`);
-    // As a transcript delete does, so no projection batch stores facts of a
-    // generation this deletes.
-    if (transcripts) {
-      await holdProjection(tx);
-      await holdSpawningLinks(tx);
+// Why `purge` may not go ahead by what the System holds, or what that is.
+export const checkHeld = async (
+  tx: SQL,
+  { review, scope, system }: SystemPurge,
+): Promise<{ kind: PurgeRefused } | { kind: 'clear'; marks: PurgeMarks }> => {
+  const marks = await readPurgeMarks(tx, system);
+  if (!holdsAny(marks, scope)) {
+    return { kind: holdsAny(marks, PURGE_SCOPES) ? 'transcripts_only' : 'nothing' };
+  }
+  return review === undefined || isReviewed(marks, { review, scope })
+    ? { kind: 'clear', marks }
+    : { kind: 'stale' };
+};
+
+// Why a purge that had deleted something rolled back.
+export class PurgeRolledBackError extends Error {
+  override readonly name = 'PurgeRolledBackError';
+  readonly why: PurgeRefused | { denied: string };
+
+  constructor(why: PurgeRefused | { denied: string }) {
+    super('The purge rolled back.');
+    this.why = why;
+  }
+}
+
+// Deletes what `purge` names in the transaction `tx`, or says why not. `mayStill`
+// answers why its caller may not purge any more. It throws `PurgeRolledBackError` if
+// that or a setting of the System's own changed while it deleted. Transcripts it keeps
+// recompute their stretches without the deleted Harness processes, as the stale marks
+// their deletion adds say to.
+export const deleteSystem = async (
+  tx: SQL,
+  purge: SystemPurge,
+  {
+    clock,
+    mayStill,
+  }: { clock: () => number; mayStill: (tx: SQL) => Promise<{ denied: string } | undefined> },
+): Promise<{ kind: PurgeRefused } | { kind: 'purged'; transcripts: Removed | undefined }> => {
+  const { scope, system } = purge;
+  const transcripts = scope.includes('transcripts');
+  await tx.unsafe(`SET LOCAL statement_timeout = '${PURGE_TIMEOUT}'`);
+  // As a transcript delete does, so no projection batch stores facts of a
+  // generation this deletes.
+  if (transcripts) {
+    await holdProjection(tx);
+    await holdSpawningLinks(tx);
+  }
+  const held = await holdUnpaired(tx, system, clock());
+  if (held !== undefined) {
+    return { kind: held };
+  }
+  // An upload that was being stored can still bring something new, so what the System
+  // holds is checked after it.
+  await holdHistory(tx, system);
+  const checked = await checkHeld(tx, purge);
+  if (checked.kind !== 'clear') {
+    return checked;
+  }
+  // Generation rows lock before the System's row, as uploads take them.
+  const generations: { deleted_at: Date | null; stored_bytes: string }[] = await tx`
+    SELECT deleted_at, stored_bytes FROM transcript_generations
+    WHERE system = ${system}
+    ORDER BY id
+    FOR UPDATE
+  `;
+  await tx`SELECT 1 FROM systems WHERE name = ${system} FOR UPDATE`;
+  if (scope.includes('monitoring')) {
+    if (!transcripts) {
+      await keepRepositories(tx, system);
     }
-    // The code row first, then the token, as unpair and redemption take them.
-    const codes: unknown[] = await tx`
-      SELECT 1 FROM pairing_codes WHERE system = ${system} FOR UPDATE
-    `;
-    const tokens: unknown[] = await tx`
-      SELECT 1 FROM paired_systems WHERE system = ${system} FOR UPDATE
-    `;
-    if (tokens.length > 0) {
-      return { kind: 'paired' };
-    }
-    if (codes.length > 0) {
-      return { kind: 'pending_code' };
-    }
-    // Generation rows lock before the System's row, as uploads take them.
-    const generations: { deleted_at: Date | null; stored_bytes: string }[] = await tx`
-      SELECT deleted_at, stored_bytes FROM transcript_generations
-      WHERE system = ${system}
-      ORDER BY id
-      FOR UPDATE
-    `;
-    const harnesses: unknown[] = await tx`
-      SELECT 1 FROM transcript_source_harnesses WHERE system = ${system}
-    `;
-    await tx`SELECT 1 FROM systems WHERE name = ${system} FOR UPDATE`;
     // As a transcript delete does, so the history deletes that look up the
     // System's Conditions and Harness processes by subselect are planned on what
     // those two tables hold now, not on statistics from a bulk insert (HMD-296).
     await refreshStatistics(tx, ['conditions', 'harness_processes']);
-    let deleted = await deleteAll(tx, HISTORY, [system]);
-    if (transcripts) {
-      // Likewise for the deletes that look up the System's generations.
-      await refreshStatistics(tx, [
-        'transcript_generations',
-        'transcript_chunks',
-        'parse_progress',
-      ]);
-      deleted += await deleteAll(tx, TRANSCRIPTS, [system]);
-    }
+    await deleteAll(tx, HISTORY, [system]);
+  }
+  if (transcripts) {
+    // Likewise for the deletes that look up the System's generations.
+    await refreshStatistics(tx, ['transcript_generations', 'transcript_chunks', 'parse_progress']);
+    await deleteAll(tx, TRANSCRIPTS, [system]);
+  }
+  // Now and not before the deletes, so a long purge never keeps a revocation waiting.
+  const denied = await mayStill(tx);
+  if (denied !== undefined) {
+    throw new PurgeRolledBackError(denied);
+  }
+  if (scope.includes('monitoring')) {
     // Last, so a long purge never keeps a change to a Hub setting waiting. The
     // settings come before the Hub's copy of them, as the Hub takes them.
-    deleted += await purgeSystemSettings(tx, system);
-    deleted += await deleteAll(tx, ['DELETE FROM condition_limits WHERE system = $1'], [system]);
-    if (deleted === 0) {
-      const kept = generations.length > 0 || harnesses.length > 0;
-      return { kind: kept && !transcripts ? 'transcripts_only' : 'nothing' };
+    await holdEveryArea(tx);
+    const { settings } = await readPurgeMarks(tx, system);
+    if (settings !== checked.marks.settings) {
+      throw new PurgeRolledBackError('stale');
     }
-    // Generations deleted before hold no transcripts to count.
-    const live = generations.filter((row) => row.deleted_at === null);
-    return {
-      kind: 'purged',
-      transcripts: transcripts
-        ? {
-            bytes: live.reduce((sum, row) => sum + Number(row.stored_bytes), 0),
-            generations: live.length,
-          }
-        : undefined,
-    };
-  });
+    await purgeSystemSettings(tx, system);
+    await tx`DELETE FROM condition_limits WHERE system = ${system}`;
+  }
+  // Generations deleted before hold no transcripts to count.
+  const live = generations.filter((row) => row.deleted_at === null);
+  return {
+    kind: 'purged',
+    transcripts: transcripts
+      ? {
+          bytes: live.reduce((sum, row) => sum + Number(row.stored_bytes), 0),
+          generations: live.length,
+        }
+      : undefined,
+  };
+};
 
 // What `purgeService` did: refused a Service its System still records, found
 // nothing of it, or purged it.

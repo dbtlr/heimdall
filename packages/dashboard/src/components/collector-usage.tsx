@@ -103,7 +103,7 @@ function KeyItem({ children, mark }: { children: ReactNode; mark: ReactNode }) {
 
 function Heading({ children }: { children?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-3 px-4 pt-1 sm:px-5">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 px-4 pt-1 sm:px-[var(--inset,1.25rem)]">
       <h3 className="py-2 text-sm font-semibold">Collector process</h3>
       {children}
     </div>
@@ -126,7 +126,9 @@ export function CollectorUsageSection({
     return (
       <section aria-label="Collector process" className="pb-3" data-collector-usage>
         <Heading />
-        <p className="px-4 text-sm text-muted-foreground sm:px-5">No accepted samples yet.</p>
+        <p className="px-4 text-sm text-muted-foreground sm:px-[var(--inset,1.25rem)]">
+          No accepted samples yet.
+        </p>
       </section>
     );
   }
@@ -150,10 +152,10 @@ export function CollectorUsageSection({
       <Heading>
         <RangePicker current={usage.range} named={false} />
       </Heading>
-      <p className="px-4 text-xs text-muted-foreground sm:px-5">
+      <p className="px-4 text-xs text-muted-foreground sm:px-[var(--inset,1.25rem)]">
         Heimdall’s own use, not the whole System. {width} buckets.
       </p>
-      <div className="px-4 pt-1 sm:px-5">
+      <div className="px-4 pt-1 sm:px-[var(--inset,1.25rem)]">
         <Lane
           latest={
             <Latest

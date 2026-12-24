@@ -5,7 +5,6 @@ import type { SQL } from 'bun';
 
 import { recordRefusal } from './change-records.ts';
 import { MIGRATIONS } from './migrations.ts';
-import { purgeSystem } from './purge.ts';
 import { pruneApprovals, pruneServiceStops, pruneVitals } from './retention.ts';
 import {
   approveDevice,
@@ -16,6 +15,7 @@ import {
   startHub,
   timeline,
   unpair,
+  purgeSystem,
 } from './testing/hub.ts';
 
 const DAY = 86_400_000;

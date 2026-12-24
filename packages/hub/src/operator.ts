@@ -9,8 +9,10 @@ import {
   MAX_OPERATOR_BYTES,
   OPERATOR_ID,
   OPERATOR_PATH,
+  PurgeSystemInputSchema,
   ReleaseSettingInputSchema,
   RetentionPreviewQuerySchema,
+  SystemPurgePreviewQuerySchema,
 } from '@heimdall/schema';
 import type {
   AreaState,
@@ -64,6 +66,9 @@ import { documentLimits } from './limit-settings.ts';
 import { endPairing, issueCode, showCode, withdrawCode } from './pairing.ts';
 import { documentPrices, priceEdits } from './price-settings.ts';
 import type { PriceSettings } from './price-settings.ts';
+import { previewPurge } from './purge-preview.ts';
+import { startPurge } from './purge-run.ts';
+import type { purgeRunner, StartedPurge } from './purge-run.ts';
 import { bearerToken, parseJson } from './request.ts';
 import { previewRetention } from './retention-preview.ts';
 import { documentRetention, retentionEdits } from './retention-settings.ts';
@@ -143,6 +148,30 @@ const STALE: Refusal = {
 };
 const NO_CLIENT: Refusal = { code: 'not_found', error: 'No client has that id.' };
 const NO_SYSTEM: Refusal = { code: 'not_found', error: 'The Hub knows no System by that name.' };
+const PURGE_RUNNING: Refusal = {
+  code: 'conflict',
+  error: 'A purge is running, so nothing was started. Read its change record, then try again.',
+};
+const PURGE_REFUSALS: Record<
+  Exclude<StartedPurge['kind'], 'nothing' | 'started' | 'transcripts_only'>,
+  Refusal
+> = {
+  code_waiting: {
+    code: 'conflict',
+    error: 'A Pairing code is waiting for that System. Withdraw it first.',
+  },
+  paired: { code: 'conflict', error: 'That System is paired. Unpair it first.' },
+  stale: {
+    code: 'review_required',
+    error:
+      'That System holds something that was not there when you reviewed it, so nothing was deleted. Review it again, then confirm.',
+  },
+};
+const LOST_AUTHORITY = 'The caller was revoked or lost its permission while the purge ran.';
+const REVIEW_PURGE: Refusal = {
+  code: 'review_required',
+  error: 'A purge deletes history for good. Review what goes, then confirm.',
+};
 const NOT_PAIRED: Refusal = {
   code: 'conflict',
   error: 'That System is not paired, so there is no delivery to silence.',
@@ -227,11 +256,21 @@ type Run = (
   tx: SQL,
   context: RunningAreas & {
     actor: OperatorCaller;
+    // The Hub's clock in epoch milliseconds, for work that outlasts the answer.
+    clock: () => number;
     id: string;
+    // Why the caller may not make this change any more. It holds the caller until the
+    // transaction it is given ends.
+    mayStill: (tx: SQL) => Promise<{ denied: string } | undefined>;
     now: number;
     openDelivery: OpenDelivery;
+    // Runs a purge once the change's transaction has committed.
+    purge: (run: PurgeRun) => void;
   },
 ) => Promise<Outcome>;
+
+type Purges = ReturnType<typeof purgeRunner>;
+type PurgeRun = Parameters<Parameters<Parameters<Purges['begin']>[0]>[1]>[0];
 
 // What the Hub can send with the delivery settings it uses.
 type OpenDelivery = (settings: DeliverySettings) => Promise<OpenedDelivery>;
@@ -245,6 +284,8 @@ type Operation = {
   lock: (tx: SQL) => Promise<void>;
   method: 'DELETE' | 'POST' | 'PUT';
   name: OperationName;
+  // Whether it starts a purge, which runs alone.
+  purges?: true;
   // The path below the base path. A captured `id` reaches `run`: an identifier,
   // or a System's name.
   path: RegExp;
@@ -790,6 +831,38 @@ const OPERATIONS: readonly Operation[] = [
         },
     ),
   },
+  {
+    grant: null,
+    lock: limitRowWaits,
+    method: 'POST',
+    name: 'purge_system',
+    path: /^\/system-purges$/u,
+    purges: true,
+    read: taking(
+      PurgeSystemInputSchema,
+      ({ review, ...input }) =>
+        async (tx, { actor, clock, mayStill, now, purge }) => {
+          if (review === undefined) {
+            return refused(REVIEW_PURGE);
+          }
+          const reviewed = { ...input, review };
+          const started = await startPurge(tx, { ...reviewed, actor, now });
+          switch (started.kind) {
+            case 'started': {
+              purge({ change: started.change, clock, mayStill, purge: reviewed });
+              return done(started.change);
+            }
+            case 'nothing':
+            case 'transcripts_only': {
+              return done(null);
+            }
+            default: {
+              return refused(PURGE_REFUSALS[started.kind]);
+            }
+          }
+        },
+    ),
+  },
 ];
 
 // Why `caller` may not make a change, or undefined when it may.
@@ -828,6 +901,7 @@ export type OperatorDependencies = RunningAreas & {
   onError: (error: unknown) => void;
   onWarn: (message: string) => void;
   openDelivery: OpenDelivery;
+  purges: Purges;
   sql: SQL;
 };
 
@@ -840,6 +914,7 @@ export const createOperator = ({
   onWarn,
   openDelivery,
   prices,
+  purges,
   retention,
   sql,
 }: OperatorDependencies) => {
@@ -901,7 +976,7 @@ export const createOperator = ({
     if (run === undefined) {
       return refuse(INVALID_REQUEST);
     }
-    const outcome = await sql.begin(async (tx): Promise<Outcome> => {
+    const work = async (tx: SQL, purge: (run: PurgeRun) => void): Promise<Outcome> => {
       await operation.lock(tx);
       const held = await holdCaller(tx, token);
       const late = denial(held, operation);
@@ -909,15 +984,25 @@ export const createOperator = ({
         ? refused(late ?? UNAUTHORIZED)
         : run(tx, {
             actor: held.actor,
+            clock: now,
             delivery,
             id,
             limits,
+            mayStill: async (later) => {
+              const still = denial(await holdCaller(later, token), operation);
+              return still === undefined ? undefined : { denied: LOST_AUTHORITY };
+            },
             now: now(),
             openDelivery,
             prices,
+            purge,
             retention,
           });
-    });
+    };
+    const outcome =
+      operation.purges === true
+        ? ((await purges.begin(work)) ?? refused(PURGE_RUNNING))
+        : await sql.begin((tx) => work(tx, () => {}));
     if (outcome.kind === 'refused') {
       return deny(caller.actor, operation.name, outcome.refusal);
     }
@@ -988,7 +1073,20 @@ export const createOperator = ({
       : ok(await previewRetention(sql, { now: now(), windows }));
   };
 
+  // `GET /system-purge-preview`: what a purge would delete. A read too.
+  const purgePreview = async (request: Request) => {
+    const { data } = SystemPurgePreviewQuerySchema.safeParse(
+      Object.fromEntries(new URL(request.url).searchParams),
+    );
+    return data === undefined
+      ? refuse(INVALID_REQUEST)
+      : ok(await previewPurge(sql, { now: now(), system: data.system }));
+  };
+
   const route = async (request: Request, path: string) => {
+    if (path === '/system-purge-preview' && request.method === 'GET') {
+      return purgePreview(request);
+    }
     if (path === '/retention-preview' && request.method === 'GET') {
       return preview(request);
     }

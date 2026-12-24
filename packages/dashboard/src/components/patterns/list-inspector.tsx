@@ -130,13 +130,17 @@ export const useInspectorHeading = () => useContext(HeadingContext);
 // The inspector: one card with its title pinned at the top and `bar` pinned at
 // the bottom, and only `children` between them scrolling. Below 1024 px it is a
 // page: `back` leads to the list, and `bar` sits above the tab bar. `action` is
-// the title row's control on desktop, which `bar` offers on a phone.
+// the title row's control on desktop, which `bar` offers on a phone. `link` stands in
+// the title row at every width instead, and leads to more about the subject. `isPlain`
+// leaves out the selection's edge, for an inspector beside a list that has none.
 export function Inspector({
   action,
   back,
   bar,
   children,
   heading,
+  isPlain = false,
+  link,
   title,
 }: {
   action?: ReactNode;
@@ -144,6 +148,8 @@ export function Inspector({
   bar?: ReactNode;
   children: ReactNode;
   heading: RefObject<HTMLHeadingElement | null>;
+  isPlain?: boolean;
+  link?: ReactNode;
   title: string;
 }) {
   const id = useId();
@@ -151,7 +157,10 @@ export function Inspector({
   return (
     <section
       aria-labelledby={id}
-      className="flex flex-col max-lg:-mb-8 max-lg:pb-[max(0px,var(--keyboard-inset,0px)-var(--tab-space))] max-lg:min-h-[calc(100dvh-3.25rem-env(safe-area-inset-top)-var(--tab-space))] lg:max-h-[calc(100dvh-11rem)] lg:overflow-hidden lg:rounded-xl lg:border lg:border-t-[3px] lg:border-t-select lg:card-surface"
+      className={cn(
+        'flex flex-col max-lg:-mb-8 max-lg:pb-[max(0px,var(--keyboard-inset,0px)-var(--tab-space))] max-lg:min-h-[calc(100dvh-3.25rem-env(safe-area-inset-top)-var(--tab-space))] lg:max-h-[calc(100dvh-11rem)] lg:overflow-hidden lg:rounded-xl lg:border lg:card-surface',
+        !isPlain && 'lg:border-t-[3px] lg:border-t-select',
+      )}
     >
       <div className="lg:hidden">{back}</div>
       <header className="flex items-center justify-between gap-x-4 max-lg:pb-3 lg:min-h-16 lg:flex-none lg:border-b lg:px-4 lg:py-2.5">
@@ -163,9 +172,15 @@ export function Inspector({
         >
           {title}
         </h2>
-        <div className="flex flex-none items-center gap-2 max-lg:hidden">{action}</div>
+        {link !== undefined && <div className="flex-none">{link}</div>}
+        <div className="flex flex-none items-center gap-2 empty:hidden max-lg:hidden">{action}</div>
       </header>
-      <div className="max-lg:mb-4 max-lg:rounded-xl max-lg:border max-lg:border-t-[3px] max-lg:border-t-select max-lg:card-surface max-lg:[&_:is(a,button,input,select)]:scroll-mb-[calc(var(--keyboard-inset,0px)+11rem)] max-lg:[&_h3[tabindex]]:scroll-mb-96 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain">
+      <div
+        className={cn(
+          !isPlain && 'max-lg:border-t-[3px] max-lg:border-t-select',
+          'max-lg:mb-4 max-lg:rounded-xl max-lg:border max-lg:card-surface max-lg:[&_:is(a,button,input,select)]:scroll-mb-[calc(var(--keyboard-inset,0px)+11rem)] max-lg:[&_h3[tabindex]]:scroll-mb-96 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain',
+        )}
+      >
         <HeadingContext value={heading}>{children}</HeadingContext>
       </div>
       <div className="relative z-10 max-lg:sticky max-lg:bottom-[var(--keyboard-inset,var(--tab-space))] max-lg:-mx-3.5 max-lg:mt-auto max-lg:bg-background max-lg:shadow-[0_4px_0_var(--background)] sm:max-lg:-mx-[22px] lg:flex-none">
@@ -220,16 +235,22 @@ export function InspectorTrigger({
 // `back` to the list on a phone, why this inspector's controls are disabled, and on
 // a phone the trigger. `next` is what to do after the change instead, at every
 // width: it takes the trigger's place, which the feature then keeps in the
-// inspector's middle. It takes no room for a browser that can do no `operation`,
-// which is what the trigger starts.
+// inspector's middle. With `isWide` the trigger stands here at every width, for a title
+// row that has no room for it. It takes no room for a browser that can do no
+// `operation`, which is what the trigger starts. `isNews` is whether the outcome is of
+// something this page did, whose pressed button it then takes the focus of.
 export function RestBar({
   back,
+  isNews = true,
+  isWide = false,
   next,
   operation,
   outcome,
   trigger,
 }: {
   back?: ReactNode;
+  isNews?: boolean;
+  isWide?: boolean;
   next?: ReactNode;
   operation: string;
   outcome: Outcome | undefined;
@@ -239,7 +260,11 @@ export function RestBar({
   const isLast = !isSaying && trigger === undefined;
   return (
     <>
-      <OutcomeLine className={cn(isSaying && `${BAR} border-t`)} keepsFocus outcome={outcome} />
+      <OutcomeLine
+        className={cn(isSaying && `${BAR} border-t`)}
+        keepsFocus={isNews}
+        outcome={outcome}
+      />
       <OperatorControl operation={operation}>
         {(blocked) =>
           blocked !== undefined && (
@@ -247,7 +272,7 @@ export function RestBar({
               className={cn(
                 BAR,
                 'border-t text-[13px] text-muted-foreground',
-                !isLast && 'max-lg:pb-0',
+                !isLast && (isWide ? 'pb-2.5' : 'max-lg:pb-0'),
               )}
             >
               {blocked}
@@ -255,7 +280,7 @@ export function RestBar({
           )
         }
       </OperatorControl>
-      <div className={cn('flex items-center', next === undefined && 'lg:hidden')}>
+      <div className={cn('flex items-center', next === undefined && !isWide && 'lg:hidden')}>
         {isSaying && back !== undefined && (
           <div className={cn(BAR, 'pt-0 pr-0 sm:max-lg:pr-0 lg:hidden')}>{back}</div>
         )}
@@ -270,7 +295,11 @@ export function RestBar({
                   isSaying ? 'pt-0' : blocked === undefined && 'border-t',
                 )}
               >
-                <InspectorTrigger blocked={blocked} className="w-full" trigger={trigger} />
+                <InspectorTrigger
+                  blocked={blocked}
+                  className={isWide ? 'max-sm:w-full' : 'w-full'}
+                  trigger={trigger}
+                />
               </div>
             )}
           </OperatorControl>

@@ -90,7 +90,15 @@ const openPage = async (
   first: Partial<CollectorsRead>,
   answer: (request: string) => Promise<Response> | Response,
 ) => {
-  let read: CollectorsRead = { collectors: [], newSystemCodes: [], now: NOW, ...first };
+  let read: CollectorsRead = {
+    collectors: [],
+    newSystemCodes: [],
+    now: NOW,
+    purged: [],
+    purges: [],
+    retired: [],
+    ...first,
+  };
   const sent: string[] = [];
   const session = operatorSession({
     fetch: (path, init) => {
@@ -333,6 +341,28 @@ const unpaired = (name: string) =>
   row(name, { firstReport: undefined, pairedAt: undefined, pairingId: undefined });
 const items = () => [...document.querySelectorAll('[role="group"] li')].map((li) => li.textContent);
 
+test('after a purge that follows an unpairing, the page says of neither what is not so', async () => {
+  const at = await openPage('/collectors', { collectors: [row('server-1')] }, () => {
+    void at.reads({ collectors: [unpaired('server-1')] }, false);
+    return Response.json({ change: recordOf('unpair_system') });
+  });
+  await press('Unpair server-1');
+  await press('Unpair server-1');
+  expect(said()).toContain('server-1 is unpaired.');
+  const purge = {
+    at: NOW,
+    by: { kind: 'device', name: 'iPhone' },
+    id: '9',
+    outcome: 'running',
+    reason: undefined,
+    system: 'server-1',
+  } as const;
+  await at.reads({ collectors: [unpaired('server-1')], purges: [purge] });
+  await at.reads({ collectors: [], purges: [{ ...purge, outcome: 'applied' }] });
+  expect(said()).toContain('server-1 is purged.');
+  expect(said()).toContain('server-1 is unpaired. The Hub keeps no history of it.');
+});
+
 test('unpairing lists what changes and what stays, then leaves the System selected with its history', async () => {
   const both = { ...replacing('4'), silencedUntil: NOW + 60 * MINUTE };
   const at = await openPage(
@@ -386,14 +416,25 @@ test('a pairing replaced while the question is open is the only one named, and t
   expect(said()).toBe('Not unpaired: server-1 was paired again since. This is its new pairing.');
 });
 
-test('a System unpaired by someone else while the question is open says so', async () => {
+test('a System unpaired by someone else while the question is open says who did, and drops the question', async () => {
   const at = await openPage('/collectors', { collectors: [row('server-1')] }, () =>
     Response.json({ change: null }),
   );
   await press('Unpair server-1');
-  await at.reads({ collectors: [unpaired('server-1')] });
-  await press('Unpair server-1');
-  expect(said()).toContain('server-1 was already unpaired, so nothing changed.');
+  await at.reads({
+    collectors: [unpaired('server-1')],
+    retired: [
+      {
+        history: undefined,
+        name: 'server-1',
+        unpaired: { at: NOW, by: { kind: 'device', name: 'iPhone Safari' } },
+      },
+    ],
+  });
+  expect(page()).toContain('by iPhone Safari');
+  expect(document.querySelector('[role="group"]')).toBeNull();
+  expect(focused()).toBe('server-1');
+  expect(at.sent).toEqual([]);
 });
 
 test('a System with no history leaves the page on its name once unpaired', async () => {
@@ -411,9 +452,12 @@ test('a System with no history leaves the page on its name once unpaired', async
     },
   );
   await press('Unpair pi-1');
-  expect(items()).toContain('pi-1 leaves Fleet, Home and this page.');
+  expect(items()).toContain('pi-1 leaves Fleet and Home.');
+  expect(items()).toContain(
+    'Transcripts kept from an earlier pairing, if any. pi-1 has sent nothing since it was paired.',
+  );
   await press('Unpair pi-1');
-  expect(said()).toBe('pi-1 is unpaired. It sent nothing, so the Hub keeps no history of it.');
+  expect(said()).toBe('pi-1 is unpaired. The Hub keeps no history of it.');
   expect(focused()).toBe('pi-1');
 });
 

@@ -96,13 +96,16 @@ const changesOf = (row: CollectorRow, now: number): ReactNode[] => [
         </>,
       ]),
   row.lastSeenAt === undefined
-    ? `${row.name} leaves Fleet, Home and this page.`
+    ? `${row.name} leaves Fleet and Home.`
     : `${row.name} leaves Fleet and Home and moves to unpaired history.`,
 ];
 
 const staysOf = ({ lastSeenAt, name }: CollectorRow): string[] =>
   lastSeenAt === undefined
-    ? [`Nothing: ${name} has sent nothing to keep.`]
+    ? // An earlier purge can have kept some, which this page lists only without a pairing.
+      [
+        `Transcripts kept from an earlier pairing, if any. ${name} has sent nothing since it was paired.`,
+      ]
     : [
         'Its Vitals, records, Conditions and Sessions, under the usual retention.',
         `Pairing ${name} again continues the same history.`,

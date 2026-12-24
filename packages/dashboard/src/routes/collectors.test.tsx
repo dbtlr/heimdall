@@ -61,6 +61,9 @@ const DATA: CollectorsRead = {
     system,
   })),
   now: NOW,
+  purged: [],
+  purges: [],
+  retired: [],
 };
 
 // The Collectors page at `url`, reading `data` instead of the Hub.
@@ -143,6 +146,9 @@ test('with nothing paired and no code waiting, the page is first setup', async (
     collectors: [],
     newSystemCodes: [],
     now: NOW,
+    purged: [],
+    purges: [],
+    retired: [],
   });
   expect(html).toContain('Welcome to Heimdall');
   expect(html).toMatch(/<h1[^>]*>Collectors<\/h1>/u);

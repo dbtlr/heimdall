@@ -5,7 +5,6 @@ import { gunzip as gunzipCallback } from 'node:zlib';
 import { MAX_TRANSCRIPT_CHUNK_BYTES, MAX_TRANSCRIPT_REQUEST_BYTES } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
-import { storeReport } from './store.ts';
 import {
   gzip,
   listSystems,
@@ -15,6 +14,7 @@ import {
   report,
   sendChunk,
   startHub,
+  storeReport,
 } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 import { deleteTranscripts } from './transcripts.ts';

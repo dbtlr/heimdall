@@ -81,7 +81,9 @@ Each of these names one pairing by its `id`, so a late request cannot end a newe
 
 ## Delete a retired System’s history
 
-**A purge permanently deletes history.** Check the System name and back up the database first. If you only need to stop Reports, finish at the unpair step. Only this command purges. No browser, agent, or provisioner can.
+**A purge permanently deletes history.** Check the System name and back up the database first. If you only need to stop Reports, finish at the unpair step. An [approved browser](approve-devices.md) can [purge a System on **Collectors**](../dashboard/purge-a-system.md), and shows first what goes. No agent or provisioner can.
+
+The command below shows no preview and asks nothing.
 
 On the Hub’s System, choose one command.
 
@@ -90,11 +92,13 @@ On the Hub’s System, choose one command.
 | Keep transcripts and their Session insight | `heimdall-hub purge system laptop-1` |
 | Delete transcripts and their Session insight too | `heimdall-hub purge system laptop-1 --transcripts` |
 
-Both also delete the [Condition limits](../hub/README.md) that the System set for itself. Unpairing keeps them.
+Both also delete the [Condition limits](../hub/README.md) that the System has for itself, with any lock on them. Unpairing keeps them. Sessions that stay keep their cost and their project.
 
-The Hub refuses to purge a paired System or one with a pending Pairing code. After a purge the System leaves the unpaired view. Aggregate [Hub scale history](../dashboard/check-the-hub.md#check-capacity-in-doctor) remains.
+The Hub refuses to purge a paired System or one with a waiting Pairing code. An expired code does not matter. If another purge is running, the command waits for it. The Hub [records](../reference/http.md#change-records) each purge and how it ended. If you interrupt the command, or it fails, nothing is deleted.
 
-If you reuse the System name, retained Sessions belong to that name again. With `--transcripts`, the Hub also forgets deleted paths. A Collector can upload those files again.
+After a purge the System leaves the unpaired view. If you kept its transcripts, **Collectors** lists it under **Purged, transcripts kept**. Aggregate [Hub scale history](../dashboard/check-the-hub.md#check-capacity-in-doctor) remains.
+
+If you reuse the System name, read [what the new System takes over](../dashboard/purge-a-system.md#before-you-reuse-the-name) first. Retained Sessions belong to that name again. With `--transcripts`, the Hub also forgets deleted paths, so a Collector can upload those files again.
 
 ## Remove a forgotten Service’s history
 

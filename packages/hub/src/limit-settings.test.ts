@@ -10,11 +10,10 @@ import { parseConditionLimits, storeConditionLimits } from './condition-limits.t
 import { evaluateConditions } from './evaluate-conditions.ts';
 import { hubStatusRecorder } from './hub-status.ts';
 import { LIMITS_AREA } from './limit-settings.ts';
-import { purgeSystem } from './purge.ts';
 import { changeSettings, readSettingsVersion } from './stored-settings.ts';
 import type { SettingEdit } from './stored-settings.ts';
 import { SYSTEM_CONDITION_THRESHOLDS } from './system-conditions.ts';
-import { NOW, push, report, startHub, testLimits, unpair } from './testing/hub.ts';
+import { NOW, push, report, startHub, testLimits, unpair, purgeSystem } from './testing/hub.ts';
 import type { Hub } from './testing/hub.ts';
 import { migratedDatabase } from './testing/postgres.ts';
 

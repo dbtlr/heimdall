@@ -57,10 +57,48 @@ export type CollectorRow = {
 // and the id that withdraws it.
 export type NewSystemCode = { id: string; system: string; expiresAt: number };
 
+// Who made a change, as its record names them.
+export type ChangedBy = { kind: 'cli' | 'client' | 'device'; name: string | null };
+
+// What an unpaired System left: who unpaired it when, and the span of its Vitals.
+// Undefined where no record or no Vitals say.
+export type RetiredSystem = {
+  name: string;
+  unpaired: { at: number; by: ChangedBy } | undefined;
+  history: { from: number; to: number } | undefined;
+};
+
+// A System whose monitoring history is purged and whose transcripts are kept. `purged`
+// is undefined when no record says when.
+export type PurgedSystem = {
+  name: string;
+  // As the Hub stores them, compressed.
+  bytes: number;
+  files: number;
+  purged: { at: number; by: ChangedBy } | undefined;
+  sessions: number;
+};
+
+// The latest purge of one System, whatever came of it.
+export type SystemPurge = {
+  at: number;
+  by: ChangedBy;
+  // The Hub numbers records as it makes them.
+  id: string;
+  outcome: 'applied' | 'failed' | 'running';
+  reason: string | undefined;
+  system: string;
+};
+
 export type CollectorsRead = {
   now: number;
   // Paired Systems first, then unpaired ones, each by name.
   collectors: CollectorRow[];
   // By expiry, the soonest first.
   newSystemCodes: NewSystemCode[];
+  // Of the unpaired Systems in `collectors`.
+  retired: RetiredSystem[];
+  // By name.
+  purged: PurgedSystem[];
+  purges: SystemPurge[];
 };

@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import type { SQL } from 'bun';
 
 import { configArgs, hubConfig, invoke } from './testing/cli.ts';
-import { issueCode } from './testing/hub.ts';
+import { issueCode, lockWaits } from './testing/hub.ts';
 import { migratedDatabase, plainRows } from './testing/postgres.ts';
 import { storeToken } from './tokens.ts';
 
@@ -36,6 +36,7 @@ const PAIRING_TABLES = new Set(['paired_systems', 'pairing_codes', 'silences']);
 // What a purge without --transcripts keeps: the transcripts and every row
 // derived from them.
 const TRANSCRIPT_TABLES = new Set([
+  'kept_repositories',
   'parse_progress',
   'projected_holders',
   'projected_request_counts',
@@ -205,6 +206,10 @@ const seedSystem = async (sql: SQL, system: string, generation: number) => {
   await sql`
     INSERT INTO transcript_sources (system, sources, spool_bytes, sent_at)
     VALUES (${system}, '[]', 0, ${AT})
+  `;
+  await sql`
+    INSERT INTO kept_repositories (system, cwd, repository)
+    VALUES (${system}, '/work/feature', '/work/project')
   `;
   await sql`
     INSERT INTO transcript_source_harnesses (system, source, harness, sent_at)
@@ -490,6 +495,72 @@ test('purge system on a name the Hub holds nothing for says so and exits 1', asy
 
   expect(stderr).toContain('The Hub holds nothing for laptop-2.');
   expect(code).toBe(1);
+});
+
+const purges = (sql: SQL) =>
+  plainRows(
+    sql<Record<string, unknown>[]>`
+      SELECT actor_kind, target_name, detail -> 'scope' AS scope, outcome, reason
+      FROM change_records WHERE operation = 'purge_system' ORDER BY id`,
+  );
+
+test('purge system leaves a change record of what it deleted, and none for a refusal', async () => {
+  await using s = await setup();
+  await invoke(['purge', 'system', 'laptop-1', ...s.args]);
+  await invoke(['purge', 'system', 'nobody-1', ...s.args]);
+  expect(await purges(s.db.sql)).toEqual([]);
+
+  await invoke(['purge', 'system', 'old-1', ...s.args]);
+  await invoke(['purge', 'system', 'old-1', '--transcripts', ...s.args]);
+
+  const applied = { actor_kind: 'cli', outcome: 'applied', reason: null, target_name: 'old-1' };
+  expect(await purges(s.db.sql)).toEqual([
+    { ...applied, scope: ['monitoring'] },
+    { ...applied, scope: ['monitoring', 'transcripts'] },
+  ]);
+});
+
+test('a Hub that starts while the CLI purges leaves that purge alone, and it completes', async () => {
+  await using s = await setup();
+  const lock = await s.db.sql.reserve();
+  await lock`BEGIN`;
+  await lock`SELECT 1 FROM systems WHERE name = 'old-1' FOR UPDATE`;
+  const purged = invoke(['purge', 'system', 'old-1', ...s.args]);
+  await lockWaits(s.db.sql, 1);
+
+  let during: Record<string, unknown>[] = [];
+  await invoke(['serve', ...s.args], {
+    whileServing: async () => {
+      during = await purges(s.db.sql);
+      await lock`ROLLBACK`;
+      await lock.release();
+      await purged;
+    },
+  });
+
+  expect(during).toMatchObject([{ outcome: 'unknown' }]);
+  expect((await purged).code).toBe(0);
+  expect(await purges(s.db.sql)).toMatchObject([{ outcome: 'applied' }]);
+});
+
+test('a purge that a Hub left without a result is recorded as failed when the next one starts', async () => {
+  await using s = await setup();
+  await s.db.sql`
+    INSERT INTO change_records (at, last_at, actor_kind, operation, target_kind, target_name,
+      outcome, reason)
+    VALUES (${AT}, ${AT}, 'cli', 'purge_system', 'system', 'old-1', 'unknown', 'It runs.')`;
+  let during: Record<string, unknown>[] = [];
+  await invoke(['serve', ...s.args], {
+    whileServing: async () => {
+      during = await purges(s.db.sql);
+    },
+  });
+  expect(during).toMatchObject([
+    {
+      outcome: 'failed',
+      reason: 'The purge stopped before it finished, so nothing was deleted.',
+    },
+  ]);
 });
 
 // One Service down occurrence of `subject` on `system`, open when `cleared` is

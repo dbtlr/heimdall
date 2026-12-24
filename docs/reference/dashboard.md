@@ -27,7 +27,7 @@ Paths start at the dashboard’s private address. The default is `http://127.0.0
 | Hub settings | `/hub/settings`, `/hub/settings/<section>` | What the running Hub applied, and where each value came from. `item` opens one row of a section’s list, and `system` narrows Condition limits to one System. |
 | Access | `/access`, `/access/devices/<id>`, `/access/clients/<id>` | Approved devices, approval codes waiting, clients with their grants, and the recorded changes. `before` starts an older page of changes. From 1024 px, a client opens beside the list. Below that, a device or a client has its own page. |
 | Approve this device | `/access/approve` | Makes this browser an [approved device](../hosting/approve-devices.md) with a code |
-| Collectors | `/collectors` | Each pairing, its Reports, Pairing codes waiting, unpaired history, and the Collector's own CPU and memory. `system=<name>` selects a Collector, `range` sets its chart, and `zone` keeps the viewer’s time zone, which the `30d` and `1y` buckets follow |
+| Collectors | `/collectors` | Each pairing, its Reports, Pairing codes waiting, unpaired and purged Systems, and the Collector's own CPU and memory. `system=<name>` selects a Collector, `range` sets its chart, and `zone` keeps the viewer’s time zone, which the `30d` and `1y` buckets follow |
 | Doctor | `/doctor` | Hub capacity and recorded levels |
 | More | `/more` | Additional destinations, search, appearance, and versions on a phone |
 
@@ -231,19 +231,22 @@ See [Hub runtime status](../dashboard/check-the-hub.md#find-where-data-stopped) 
 
 ## Collectors
 
-**Collectors** lists every paired System, every Pairing code waiting, and every unpaired System whose history the Hub kept. The summary counts each group. From 1024 px, the list sits beside an inspector for the selected Collector. Below 1024 px, selecting a Collector opens it in place of the list, and **‹ Collectors** returns focus to its row. The `system` parameter keeps the selection, so Back and shared links restore it. Without it, desktop selects the first Collector of the first group.
+**Collectors** lists every paired System, every Pairing code waiting, every unpaired System whose history the Hub kept, and every purged System whose transcripts it kept. The summary counts each group. From 1024 px, the list sits beside an inspector for the selected Collector. Below 1024 px, selecting a Collector opens it in place of the list, and **‹ Collectors** returns focus to its row. The `system` parameter keeps the selection, so Back and shared links restore it. Without it, desktop selects the first Collector of the first group.
 
 | Group | A System belongs here when |
 | --- | --- |
 | **Needs a look** | The Hub's Stale System Condition is open (**Stale for** the time since the Hub raised it), no Report has been accepted since pairing (**Awaiting first Report**), or Reports rejected is open |
-| **Pairing codes for new Systems** | A code is waiting for a System that holds no token. A row shows the System's name, whether it is new or unpaired with history, and when the code expires, never the code. Select it to open that System |
+| **Pairing codes for new Systems** | A code is waiting for a System that holds no token. A row shows the System's name, whether it is new, unpaired with its history kept, or purged with its transcripts kept, and when the code expires, never the code. Select it to open that System |
 | **Reporting** | The Hub accepted a Report in the last 2 minutes (**Reporting**), or the System has gone quiet and the Hub has not judged it stale (**Quiet since**), as within the stale limit or during the Hub's hold after its own outage |
 | **Likely asleep** | The System reports that it sleeps and has been quiet for 2 minutes. The row says **Inferred: it sleeps** |
 | **Unpaired, history kept** | The System holds no token, no code waits for it, and the Hub kept its history |
+| **Purged, transcripts kept** | The Hub holds transcripts of the System and nothing else, whichever release purged it. A row shows their size as stored, compressed, and how many Sessions still count on **Agents** |
 
 The first match wins in that order, so a stale System that sleeps reads as stale. A code that replaces a current pairing appears as **Replacement code waiting** in that System's inspector, where the current token works until the code is redeemed. The System's row shows it too, unless its Reports are rejected or the pairing awaits its first accepted Report.
 
 The inspector shows the pairing's steps: **Paired**, **First accepted Report**, **Last accepted Report**, and any waiting replacement code. Then it shows the Collector's version and platform, **Last seen**, the clock offset and when the Hub measured it, and the transcripts waiting on the System. **Unknown: paired before the Hub recorded it** marks a pairing that sent an accepted Report before the Hub began recording first Reports. A pairing made before the Hub measured clock offsets shows it once the Hub heard from it at all, because only **Last seen** covers that time. **Last seen** also moves on a rejected Report or a transcript upload, so it never counts as an accepted Report. When Reports are rejected, the inspector gives the latest reason and **View intake** opens **Hub status**.
+
+For an unpaired System, the inspector shows who [unpaired](../hosting/maintenance.md#retire-a-system) it and when, and the first and last day of its Vitals. For a purged one, it shows who purged it and when, and what is still kept. **Not recorded** means that no change record says.
 
 Under the facts, **Collector process** graphs the Collector's own use, not the whole System's Vitals. **CPU** is in percent of all the System's cores, as the Collector measures its process. **Resident memory** is in MiB. Both lanes share one time axis. The solid or dashed line is each bucket's average, and the dotted line is the highest sample in the bucket. Beside each lane, **latest sample** gives the newest raw reading, with its age once it is over 2 minutes old.
 
@@ -257,10 +260,13 @@ An [approved browser](../hosting/approve-devices.md) also gets controls. Any oth
 | **Issue replacement code**, **Issue Pairing code**, **Issue another code** | After the pairing's steps | Issues a code for the selected System and replaces any code that waits for it |
 | **Withdraw code** | Beside it, while a code waits | Asks once, then [ends that code](../collectors/pair.md#withdraw-a-code) and leaves the System's token alone |
 | **Unpair**, with the System's name | Last in a paired System's inspector | Asks once, then [ends the pairing](../hosting/maintenance.md#unpair-without-the-hubs-command-line). The System stays selected, now under **Unpaired, history kept** |
+| **Purge**, with the System's name, or **Delete its transcripts** | At the foot of an unpaired or a purged System's inspector | Counts what goes and what stays, asks once, then [purges the System](../dashboard/purge-a-system.md) |
 
 A new code shows once, in the page that issued it, with the command to run and how long it works. It stays while that page is open, even after you select another System. The page never puts it in the address or in the browser's storage. When the code is used, replaced, withdrawn, or expires, the page drops it and says which.
 
-With no System paired, no code waiting, and no unpaired System with history, the page shows the first-setup drawing with a link to the pairing guide.
+While a purge runs, every browser that opens the System sees **Purging** with its name, and the page reads it again every 2 seconds. For a day after it was asked for, the inspector tells a purge that failed, and one that left nothing of the System.
+
+With no System paired, no code waiting, no unpaired System with history, and none with kept transcripts, the page shows the first-setup drawing with a link to the pairing guide.
 
 ## Appearance
 
