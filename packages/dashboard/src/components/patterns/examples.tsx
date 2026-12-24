@@ -605,37 +605,66 @@ export function ShownOnceExample() {
   const [expiry] = useState(() =>
     codeExpiry({ expiresAt: '2026-01-01T00:10:00Z', issuedAt: '2026-01-01T00:00:09Z' }),
   );
-  const [isShown, setShown] = useState(false);
-  return (
-    <div className="space-y-4">
-      <button className={BUTTON_LOOKS.quiet} onClick={() => setShown(!isShown)} type="button">
-        {isShown ? 'Leave the page' : 'Issue a code and a token'}
+  const [shown, setShown] = useState<'code' | 'token'>();
+  const close = () => setShown(undefined);
+  const foot = (
+    <TaskButtons>
+      <button className={BUTTON_LOOKS.primary} onClick={close} type="button">
+        Done
       </button>
-      {isShown && (
-        <>
-          <div className="card-surface space-y-3 rounded-xl border p-4">
-            <h3 className="font-semibold">laptop-3</h3>
-            <ShownOnce
-              command="heimdall-collector pair 7K3M-Q9XA"
-              copyLabel="Copy command"
-              expiry={expiry}
-              kind="code"
-              label="Pairing code for laptop-3"
-              value="7K3M-Q9XA"
-            />
-          </div>
-          <ShownOnce
-            copyLabel="Copy token"
-            kind="token"
-            label="Token for maintenance-agent"
-            on="page"
-            value="example-token-that-is-as-long-as-a-real-one"
-          >
-            Put it in the client’s configuration. If it is lost, replace the token: the old one
-            stops working at once.
-          </ShownOnce>
-        </>
-      )}
+    </TaskButtons>
+  );
+  return (
+    <div className="flex flex-wrap gap-2">
+      <button
+        aria-haspopup="dialog"
+        className={BUTTON_LOOKS.quiet}
+        onClick={() => setShown('code')}
+        type="button"
+      >
+        Issue a code
+      </button>
+      <button
+        aria-haspopup="dialog"
+        className={BUTTON_LOOKS.quiet}
+        onClick={() => setShown('token')}
+        type="button"
+      >
+        Add a client
+      </button>
+      <TaskDialog
+        foot={foot}
+        isKept
+        isOpen={shown === 'code'}
+        onClose={close}
+        title="Pairing code for laptop-3"
+      >
+        <ShownOnce
+          command="heimdall-collector pair 7K3M-Q9XA"
+          copyLabel="Copy command"
+          expiry={expiry}
+          kind="code"
+          label="Pairing code for laptop-3"
+          value="7K3M-Q9XA"
+        />
+      </TaskDialog>
+      <TaskDialog
+        foot={foot}
+        isKept
+        isOpen={shown === 'token'}
+        onClose={close}
+        title="Token for maintenance-agent"
+      >
+        <ShownOnce
+          copyLabel="Copy token"
+          kind="token"
+          label="Token for maintenance-agent"
+          value="example-token-that-is-as-long-as-a-real-one"
+        >
+          Put it in the client’s configuration. If it is lost, replace the token: the old one stops
+          working at once.
+        </ShownOnce>
+      </TaskDialog>
     </div>
   );
 }
