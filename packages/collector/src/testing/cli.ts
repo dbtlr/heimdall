@@ -1,6 +1,5 @@
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
-import { Readable } from 'node:stream';
 
 import { mockProcess } from '@loomcli/testing';
 
@@ -53,14 +52,8 @@ export const invoke = async (
     env: { HOME: home.path, ...env },
     ...(stdinIsTerminal
       ? { terminal: { columns: 80, keys: [], rows: 24, streams: [] } }
-      : { stdin: typeof stdin === 'string' ? stdin : '' }),
+      : { stdin: stdin ?? '' }),
   });
-  // The mock takes piped text only; bytes that are not text go in as the stream itself.
-  if (stdin instanceof Uint8Array) {
-    Object.defineProperty(mock, 'stdin', {
-      value: Object.assign(Readable.from([stdin]), { isRaw: false, isTTY: false }),
-    });
-  }
   // The mock records output without events, so poll it for the start of collecting.
   const watch = setInterval(() => {
     if (mock.stdout.text.includes('Sampling ')) {
