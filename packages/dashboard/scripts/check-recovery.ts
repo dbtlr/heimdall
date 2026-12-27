@@ -189,26 +189,19 @@ const agentsToSession = async (width: number) => {
   await page.context().close();
 };
 
-// Jobs, read before the outage and opened again from the bar during it. The router can
+// Activity, read before the outage and opened again from the bar during it. The router can
 // draw the earlier readings until its read fails, and the failure that replaces them has
 // to take the focus over from their title.
 const reopenDuringOutage = async (width: number) => {
   const page = await open('/services', width, 'dark');
-  const go = async (path: string, title: RegExp) => {
-    await page.evaluate((to) => {
-      const link = document.querySelector<HTMLAnchorElement>(`a[href="${to}"]`);
-      link?.focus();
-      link?.click();
-    }, path);
-    await opened(page, title);
-  };
-  const elsewhere = width < 1024 ? '/agents' : '/jobs';
-  const title = width < 1024 ? /^Agents$/u : /^Jobs$/u;
-  await go(elsewhere, title);
+  const activity = page.locator('a[href="/activity"]').filter({ visible: true }).first();
+  await activity.press('Enter');
+  await opened(page, /^Activity$/u);
   await page.goBack();
   await opened(page, /^Services$/u);
   await outage(page);
-  await go(elsewhere, /^Couldn’t load this page$/u);
+  await activity.press('Enter');
+  await opened(page, /^Couldn’t load this page$/u);
   assert.equal(
     await focusedTag(page),
     'H1',

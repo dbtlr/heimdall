@@ -162,7 +162,7 @@ The [check](scripts/check-recovery.ts) makes the server's reads fail in the brow
 
 - On **Fleet** or **Home**, **Jobs**, **Services**, **Activity**, a System, and a Condition, at 390 and 1440 px, a refresh during the outage keeps the page mounted with the same readings, header counts, and navigation, and adds **Couldn’t refresh this page** with **Last updated at** and **Retry**. **Retry** during the outage keeps the line. **Retry** from the keyboard after it removes the line and leaves focus on the page’s title.
 - Agents opens a picked project, and the project opens a Session. During the outage, opening another Session, which the browser has not read, shows **Couldn’t load this page** inside the navigation. **Try again** from the keyboard during the outage keeps that page and leaves focus on its title. After the outage, it opens the Session and leaves focus on the Session’s title.
-- At 390 and 1440 px, **Agents** or **Jobs**, opened again during the outage after the browser has read it, shows **Couldn’t load this page**, and focus moves to that title.
+- At 390 and 1440 px, **Activity**, opened again during the outage after the browser has read it, shows **Couldn’t load this page**, and focus moves to that title.
 - On **Jobs** at 1440 px, a refresh whose header reads alone fail keeps the header's counts and adds **Couldn’t refresh this page** with **Last updated at**.
 - At 390 and 1440 px, opening another System from a System's page, or another range on **Activity**, during the outage shows **Couldn’t load this page**, never the previous address's readings.
 - On **Jobs** at 1440 px, after a failed refresh, opening **Services** during the outage and going back once the server answers removes the line without waiting for the next refresh.
