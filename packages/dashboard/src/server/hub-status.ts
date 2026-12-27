@@ -382,7 +382,8 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
     };
     // The Hub's own Stale System Conditions decide which Systems are stale,
     // so pairing grace and the Hub's outages count as the Hub counts them. A
-    // silent Hub judges none, so what they say dates from when it was heard.
+    // silent Hub judges none, so these are the ones still open when it was last
+    // heard.
     const stale = systems.filter((s) => s.stale);
     const judged = stale.length > 0 ? 'warning' : 'ok';
     add(
