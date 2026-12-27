@@ -114,7 +114,10 @@ describe('marks and confirmation', () => {
       { job: undefined, kind: 'job_failing', latestRun: undefined, reason: 'Exited with 1.' },
       { subject: 'backup' },
     );
-    expect(evidenceWords(lost, NOW).observedShort).toEqual(['Run unavailable']);
+    expect(evidenceWords(lost, NOW)).toMatchObject({
+      observed: ['The latest run is unavailable.'],
+      observedShort: ['Run unavailable'],
+    });
   });
 
   test('attentionMark uses stored level regardless of evidence; dashboard-only items are unknown', () => {

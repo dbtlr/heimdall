@@ -25,9 +25,11 @@ const CELL_WORDS: Record<StripCell['kind'], string> = {
 
 // A job's last runs, oldest first, one cell each: succeeded, failed, or a
 // scheduled time that passed with no run. Without a strip the System's
-// Collector has sent no run history, which is not the same as runs it missed.
-export function Strip({ cells }: { cells: readonly StripCell[] | undefined }) {
-  if (cells === undefined) {
+// Collector has sent no run history, which is not the same as runs it missed. A
+// failing job did run, so an empty strip means only that its history is missing.
+export function Strip({ job }: { job: Pick<JobsRow, 'state' | 'strip'> }) {
+  const { state, strip: cells } = job;
+  if (cells === undefined || (cells.length === 0 && state === 'failing')) {
     return <span className="text-xs text-muted-foreground">no run history</span>;
   }
   if (cells.length === 0) {
@@ -105,8 +107,7 @@ function JobName({ job, withSystem = false }: { job: JobsRow; withSystem?: boole
   );
 }
 
-// A failing job did run, so without its latest run the Hub has only lost sight
-// of it.
+// A failing job did run, so without its latest run that run is unavailable.
 function LatestRun({ job, now }: { job: JobsRow; now: number }) {
   const words = latestRunWords(job, now);
   const missing = job.state === 'failing' ? 'unavailable' : 'not run yet';
@@ -164,7 +165,7 @@ function JobsTable({ jobs, now }: { jobs: readonly JobsRow[]; now: number }) {
             </td>
             <td className="px-3 py-3.5 text-muted-foreground">{job.system}</td>
             <td className="px-3 py-3.5">
-              <Strip cells={job.strip} />
+              <Strip job={job} />
             </td>
             <td className="px-3 py-3.5 tabular-nums">
               <LatestRun job={job} now={now} />
@@ -202,7 +203,7 @@ function JobCards({ jobs, now }: { jobs: readonly JobsRow[]; now: number }) {
             <Level job={job} />
           </div>
           <div className="mt-2">
-            <Strip cells={job.strip} />
+            <Strip job={job} />
           </div>
           <p className="mt-2 text-xs text-muted-foreground tabular-nums">
             Latest: <LatestRun job={job} now={now} />

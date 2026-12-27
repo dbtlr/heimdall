@@ -240,7 +240,7 @@ const serviceObserved = (checks: readonly ServiceCheck[], reason: string): Words
 
 const jobFailingObserved = (latestRun: JobRun | undefined, now: number): Words =>
   latestRun === undefined
-    ? { long: ['Heimdall holds no run of this job.'], short: ['Run unavailable'] }
+    ? { long: ['The latest run is unavailable.'], short: ['Run unavailable'] }
     : {
         long: [
           `Exited with status ${String(latestRun.exitStatus)} in the run that started `,

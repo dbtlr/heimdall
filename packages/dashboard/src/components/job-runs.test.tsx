@@ -134,4 +134,14 @@ describe('JobsList', () => {
     expect(html).not.toContain('not run yet');
     expect(html).toMatch(/Latest: <span[^>]*>unavailable</u);
   });
+
+  test('a failing job with no run in the history does not say that it has no runs yet', async () => {
+    const job = row({ state: 'failing', strip: [] });
+    const list = await render(<JobsList jobs={[job]} now={NOW} />);
+    const selected = await render(<SelectedJob job={job} now={NOW} runs={[]} />);
+    for (const html of [list, selected]) {
+      expect(html).toContain('no run history');
+      expect(html).not.toContain('no runs yet');
+    }
+  });
 });

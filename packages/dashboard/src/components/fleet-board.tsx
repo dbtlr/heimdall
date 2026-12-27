@@ -601,7 +601,7 @@ const RUN_MARK: Record<JobState, 'alert' | 'unknown' | 'up' | 'warning'> = {
 };
 
 // When a job's latest run finished, or, never having run, when it is due. A
-// failing job did run, even while the Hub holds no run of it.
+// failing job did run, even after the Hub dropped its latest run.
 const runTime = (job: FleetJob, now: number): Phrase => {
   if (job.lastRunAt !== undefined) {
     return [whenAt(job.lastRunAt, now)];

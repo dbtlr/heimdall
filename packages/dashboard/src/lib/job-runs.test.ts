@@ -168,7 +168,7 @@ describe('selectedJobView', () => {
     const labelOf = (cells: JobsRow['strip']) =>
       selectedJobView(row({ strip: cells }), [], NOW).stripLabel;
     expect(labelOf([missed, ...strip])).toBe('Last 2 runs · 1 missed · Oldest first');
-    expect(labelOf([missed])).toBe('No runs · 1 missed · Oldest first');
+    expect(labelOf([missed])).toBe('1 missed · Oldest first');
     expect(selectedJobView(row({ strip: [] }), [], NOW).stripLabel).toBeUndefined();
   });
 });

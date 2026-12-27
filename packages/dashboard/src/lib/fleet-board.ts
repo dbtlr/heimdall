@@ -114,9 +114,8 @@ export type ExceptionView = {
 };
 
 // What the page says of one alert or warning: its Condition, subject and
-// System, then, for a job, its latest success, that none was recorded, or, for
-// a failing job the Hub holds no runs of, that it is unavailable, and otherwise
-// how long it has been open, with the evidence it leads to.
+// System, then, for a job, its latest success, that none was recorded, or that
+// the Hub cannot say, and otherwise how long it has been open, with the evidence it leads to.
 export const exceptionView = (
   { item, lastSuccess }: FleetException,
   now: number,
@@ -124,13 +123,11 @@ export const exceptionView = (
   const base = { level: item.level, title: itemTitle(item) };
   const open = [`Open ${formatSpan(Math.max(0, now - item.firstDetected))}`];
   if (item.kind === 'job_failing' || item.kind === 'job_overdue') {
-    let when: Phrase = ['No run recorded'];
+    let when: Phrase = ['Last success unavailable'];
     if (lastSuccess?.kind === 'at') {
       when = ['Last success ', whenAt(lastSuccess.at, now)];
     } else if (lastSuccess?.kind === 'never') {
       when = ['No successful run recorded'];
-    } else if (item.kind === 'job_failing') {
-      when = ['Last success unavailable'];
     }
     return {
       ...base,

@@ -34,7 +34,7 @@ The **List-price cost** card opens on **Spend over time**: bars per local hour o
 
 - **At least** gives the subtotal that Heimdall could price.
 - **No list price** in a row means that none of the row’s requests have prices.
-- Pointing at a bar gives its amount in the same words. **$0.00** means that the hour or day had no requests, or that their list price was zero.
+- Pointing at a bar gives its amount. **No list price** means that the bar has unpriced requests and that its priced cost is zero. **$0.00** means that the hour or day had no requests, or that their list price was zero.
 - The list shows five rows, then one row that counts and sums the rest, so the rows add up to the period's total. Outside the Harness breakdown, lower-ranked entries share a chart segment.
 
 Selecting a row filters the Session list only. The headline figures, chart, and Cost by role stay the same. Selecting the row again, removing the filter above the list, changing the breakdown, or changing the period clears the selection. A model filter finds Sessions that used the model. Each row still includes every model that Session used in the selected period. Switching between **Spend over time** and **Compare models** keeps a model selection and clears any other.

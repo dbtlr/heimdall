@@ -154,7 +154,7 @@ describe('exceptionView', () => {
       },
       NOW,
     );
-    expect(overdue.when).toEqual(['No run recorded']);
+    expect(overdue.when).toEqual(['Last success unavailable']);
     const never = exceptionView({ item: jobFailing, lastSuccess: { kind: 'never' } }, NOW);
     expect(never.when).toEqual(['No successful run recorded']);
     const unreported = exceptionView(
