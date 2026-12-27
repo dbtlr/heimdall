@@ -161,3 +161,20 @@ test('the Cost tab of a Session with no priced request names no amount for what 
   expect(html).toContain('No list price, so there is no cost to split.');
   expect(html).not.toContain('$0.00');
 });
+
+test('the Cost tab splits a cost its requests show, before the Session totals catch up with a new price', () => {
+  const view: SessionView = {
+    ...VIEW,
+    totals: { ...VIEW.totals, costUsd: undefined, pricedCostUsd: 0, unpricedRequests: 2 },
+  };
+  const html = renderToStaticMarkup(
+    <SessionCost
+      go={() => {}}
+      lanes={agentLanes(view)}
+      search={sessionSearch({ tab: 'cost' })}
+      view={view}
+    />,
+  );
+  expect(html).toContain('What the $0.50 paid for');
+  expect(html).not.toContain('No list price');
+});

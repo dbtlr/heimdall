@@ -54,9 +54,10 @@ function CardTitle({ children }: { children: ReactNode }) {
 
 // What the Session's priced requests paid for, by token kind. With requests
 // but no price for any, nothing is known of the cost, so it names no amount.
+// Both come from the requests, since the stored totals follow a new price late.
 function PaidFor({ view }: { view: SessionView }) {
-  const { requests, unpricedRequests } = view.totals;
-  if (requests > 0 && unpricedRequests === requests) {
+  const cost = requestsCost(view.requests);
+  if (cost.text === 'No list price') {
     return (
       <Card>
         <CardTitle>What the cost paid for</CardTitle>
@@ -68,7 +69,7 @@ function PaidFor({ view }: { view: SessionView }) {
   const total = kinds.reduce((sum, kind) => sum + kind.costUsd, 0);
   return (
     <Card>
-      <CardTitle>What the {formatCost(view.totals.pricedCostUsd)} paid for</CardTitle>
+      <CardTitle>What the {formatCost(cost.pricedCostUsd)} paid for</CardTitle>
       <div className="flex h-3 overflow-hidden rounded-[3px]">
         {kinds.map((kind) => (
           <i
