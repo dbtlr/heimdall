@@ -148,7 +148,7 @@ At note level, Pending update and Reboot required appear on Maintenance. At warn
 
 **Hub status** combines evidence about listening, database access, intake, Session insight, stored totals, Conditions, delivery, upstream checks, prices, and retention.
 
-- **Hub silent** means the latest sign of life exceeded the expected interval. The page reports overall silence once. **Intake** then reads **Unknown**, because a silent Hub cannot notice a System going stale. Its count is of the Systems still marked stale when the Hub was last heard. The Listening check can also warn while other work continues.
+- **Hub silent** means the latest sign of life exceeded the expected interval. The page reports overall silence once. **Intake** then reads **Unknown**, because a silent Hub cannot notice a System going stale. It counts the paired Systems with an open Stale System Condition, which a silent Hub no longer updates. The Listening check can also warn while other work continues.
 - **Systems and Collectors** lists contact times, versions, clock offsets, transcript queues, problem Reports, and up to three pending Pairing codes. **View all Pairing codes** opens **Collectors**, and so does **View Collectors** on **Intake**.
 - **Session insight** lists up to three failed generations and the remaining count. **Storage** includes the five largest tables and the archive size.
 - **Details** shows Condition evaluations and migrations. A Hub without a runtime status table leaves some checks unknown.
