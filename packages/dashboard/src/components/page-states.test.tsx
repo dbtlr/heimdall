@@ -172,6 +172,22 @@ test('a Try again that fails from the keyboard leaves focus on the load failureâ
   expect(document.activeElement).toBe(page.querySelector('h1'));
 });
 
+test('a load failure that a refresh replaces hands its focus to the title of what replaced it', async () => {
+  const { answers, page, refresh } = await readingsPage(['fail']);
+  const title = page.querySelector('h1');
+  title?.setAttribute('tabindex', '-1');
+  title?.focus();
+
+  answers.push('fail');
+  await refresh();
+  expect(document.activeElement?.textContent).toBe('Couldnâ€™t load this page');
+
+  answers.push('ok');
+  await refresh();
+  expect(page.textContent).toContain('23 Services up');
+  expect(document.activeElement).toBe(page.querySelector('h1'));
+});
+
 test('an address no page answers shows the lost keeper and leads to the overview', async () => {
   const root = createRootRoute({ component: Outlet });
   const router = createRouter({

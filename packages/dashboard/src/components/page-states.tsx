@@ -92,22 +92,28 @@ function RefreshLine({ updatedAt }: { updatedAt: number }) {
 export function RouteError({ error }: ErrorComponentProps) {
   const { busy, retry } = useRetry();
   const scene = useRef<HTMLElement>(null);
-  // Try again replaces this page, with the page it opens or the failure
-  // again; focus that was on it moves to the title of what replaced it.
-  const tryAgain = async () => {
-    const focused = scene.current?.contains(document.activeElement) === true;
-    await retry();
-    if (focused && !document.body.contains(scene.current)) {
-      focusPage();
-    }
-  };
+  // Try again and a refresh replace this page, with the page itself or the failure
+  // again, which the router can draw more than once. Focus that was on it moves each
+  // time to the title of what replaced it, once that is in the document.
+  useLayoutEffect(() => {
+    const shown = scene.current;
+    return () => {
+      if (shown?.contains(document.activeElement) === true) {
+        queueMicrotask(() => {
+          if (document.activeElement === document.body) {
+            focusPage();
+          }
+        });
+      }
+    };
+  }, []);
   const detail = error instanceof Error ? error.message : String(error);
   return (
     <main className={`${contentFrame('wide')} py-4 sm:py-6`} ref={scene}>
       <KeeperScene
         actions={
           <>
-            <SceneRetry busy={busy} onRetry={tryAgain}>
+            <SceneRetry busy={busy} onRetry={retry}>
               Try again
             </SceneRetry>
             <SceneGuide href={GUIDE.dashboardRead}>Troubleshoot the dashboard</SceneGuide>

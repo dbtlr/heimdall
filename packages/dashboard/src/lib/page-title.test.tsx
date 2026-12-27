@@ -13,7 +13,6 @@ import {
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { NotFoundPage, RouteError } from '../components/page-states.tsx';
-import { routeTree } from '../routeTree.gen.ts';
 import { pageHead, titled } from './page-title.ts';
 import type { TitledMatch } from './page-title.ts';
 
@@ -70,14 +69,20 @@ test('a page that shows no subject is titled by what it says instead', async () 
   expect(await titlesAt('/nowhere')).toEqual(['Page not found · Heimdall']);
 });
 
-test('every route that shows a page gives it a title', () => {
+test('every route that shows a page gives it a title', async () => {
   const untitled: string[] = [];
-  const { routesById } = createRouter({ routeTree });
-  // A device's and a client's page are titled by Access, which renders them.
-  const pages = Object.values(routesById).filter(({ id }) => !id.startsWith('/access/'));
-  for (const { id, options } of pages) {
-    if (options.component !== undefined && options.head === undefined) {
-      untitled.push(id);
+  const routes = `${import.meta.dir}/../routes`;
+  for await (const file of new Bun.Glob('!(*.test).tsx').scan(routes)) {
+    const { Route }: { Route: { options: { component?: unknown; head?: unknown } } } = await import(
+      `${routes}/${file}`
+    );
+    // Access renders and titles the pages under it.
+    if (
+      Route.options.component !== undefined &&
+      Route.options.head === undefined &&
+      !file.startsWith('access.')
+    ) {
+      untitled.push(file);
     }
   }
 
