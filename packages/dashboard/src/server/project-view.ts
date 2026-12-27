@@ -346,6 +346,13 @@ const readActivity = async (
     // needs its first request after `from` or its last before `to`, both
     // within the burst, and one that holds none, its gap spanning a short
     // period or its requests changed since the refresh, is dropped.
+    //
+    // That one request is read from projected_requests in index order. The
+    // view's joins hide the order, so through it every request of the burst
+    // past the edge is read and sorted. The picked Sessions already leave out
+    // one being re-derived, so only the view's parser version is repeated.
+    // OFFSET 0 keeps the lateral whole, or each lookup would run again in the
+    // filter below.
     tx`
       WITH bursts AS MATERIALIZED (
         SELECT x.system, x.harness, x.source, x.session_id, x.started_at, x.ended_at
@@ -354,20 +361,25 @@ const readActivity = async (
           AND x.started_at <= ${to} AND x.ended_at >= ${from}
       ),
       lanes AS (
-        SELECT a.system, a.harness, a.source, a.session_id,
-               CASE WHEN a.started_at >= ${from} THEN a.started_at ELSE (
-                 SELECT x.at FROM insight.request_agents x
-                 WHERE (x.harness, x.system, x.source, x.session_id) = (a.harness, a.system, a.source, a.session_id)
-                   AND x.at >= ${from} AND x.at <= a.ended_at
-                 ORDER BY x.at LIMIT 1
-               ) END AS start,
-               CASE WHEN a.ended_at <= ${to} THEN a.ended_at ELSE (
-                 SELECT x.at FROM insight.request_agents x
-                 WHERE (x.harness, x.system, x.source, x.session_id) = (a.harness, a.system, a.source, a.session_id)
-                   AND x.at <= ${to} AND x.at >= a.started_at
-                 ORDER BY x.at DESC LIMIT 1
-               ) END AS last
+        SELECT a.system, a.harness, a.source, a.session_id, b.start, b.last
         FROM bursts a
+        CROSS JOIN LATERAL (
+          SELECT CASE WHEN a.started_at >= ${from} THEN a.started_at ELSE (
+                   SELECT x.at FROM projected_requests x
+                   WHERE (x.harness, x.system, x.source, x.session_id) = (a.harness, a.system, a.source, a.session_id)
+                     AND x.parser_version = (SELECT c.version FROM current_parsers c WHERE c.harness = a.harness)
+                     AND x.at >= ${from} AND x.at <= a.ended_at
+                   ORDER BY x.at LIMIT 1
+                 ) END AS start,
+                 CASE WHEN a.ended_at <= ${to} THEN a.ended_at ELSE (
+                   SELECT x.at FROM projected_requests x
+                   WHERE (x.harness, x.system, x.source, x.session_id) = (a.harness, a.system, a.source, a.session_id)
+                     AND x.parser_version = (SELECT c.version FROM current_parsers c WHERE c.harness = a.harness)
+                     AND x.at <= ${to} AND x.at >= a.started_at
+                   ORDER BY x.at DESC LIMIT 1
+                 ) END AS last
+          OFFSET 0
+        ) b
       )
       SELECT system, harness, source, session_id, start,
              least(last + ${`${String(RUNNING_MS)} milliseconds`}::interval, ${to}) AS end

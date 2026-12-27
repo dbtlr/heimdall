@@ -173,6 +173,33 @@ test('computes active time as clipped 5-minute request union across overlapping 
   expect(edged?.activeMs).toBeLessThanOrEqual(NOW + 1_000_000 - (edged?.overview.from ?? NOW));
 });
 
+test('a lane crossing the start of the range begins at its first request there, not one a superseded parser stored', async () => {
+  await using h = await startHub();
+  await h.db.sql`INSERT INTO systems (name) VALUES ('laptop-1')`;
+  // Local midnight is NOW in Etc/GMT-12, so Today runs from 0 to 600 s.
+  await addSession(h.db.sql, {
+    firstCwd: '/repos/notes-app',
+    id: 'crossing',
+    requests: [-60, 120, 240],
+  });
+  await h.db.sql`
+    INSERT INTO projected_requests (harness, parser_version, system, source, session_id, request_id,
+      at, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, generation, byte_offset)
+    SELECT harness, parser_version - 1, system, source, session_id, 'superseded',
+           ${new Date(NOW + 30_000)}, model, input_tokens, output_tokens, cache_read_tokens,
+           cache_write_tokens, generation, byte_offset
+    FROM projected_requests LIMIT 1
+  `;
+
+  const view = await readProjectView(h.db.sql, {
+    name: 'notes-app',
+    now: NOW + 600_000,
+    range: 'today',
+    timeZone: 'Etc/GMT-12',
+  });
+  expect(laneSeconds(view?.lanes)).toEqual([['crossing', 120, 540]]);
+});
+
 test('counts tools and skills across subagents in code-unit order, using stored counts or live fallback when crossing or stale', async () => {
   await using h = await startHub();
   await h.db.sql`INSERT INTO systems (name) VALUES ('laptop-1')`;
