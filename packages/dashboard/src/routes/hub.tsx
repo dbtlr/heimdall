@@ -3,10 +3,12 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 import { HubStatusContent } from '../components/hub-status.tsx';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { titled } from '../lib/page-title.ts';
 import { getHubStatus } from '../server/hub-status-fn.ts';
 
 export const Route = createFileRoute('/hub')({
   component: Hub,
+  head: titled('Hub status'),
   loader: keepReadings(() => getHubStatus()),
 });
 

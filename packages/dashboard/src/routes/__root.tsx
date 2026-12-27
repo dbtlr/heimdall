@@ -21,6 +21,8 @@ import { UpdateWatcher } from '../components/update-notice.tsx';
 import { fleetSummary } from '../lib/fleet.ts';
 import { keepReadings, readingsKept } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { pageHead } from '../lib/page-title.ts';
+import type { TitledMatch } from '../lib/page-title.ts';
 import { getFleetGlance } from '../server/fleet-overview-fn.ts';
 import { getHubVersion } from '../server/hub-status-fn.ts';
 import { getJumpIndex } from '../server/jump-index-fn.ts';
@@ -56,7 +58,7 @@ const readLayout = keepReadings(async ({ cause }: { cause: string }) => {
 
 export const Route = createRootRoute({
   component: Root,
-  head: () => ({
+  head: ({ match }: { match: TitledMatch }) => ({
     // The icons are files in public/ at fixed paths: mobile Safari showed no
     // icon for an SVG inlined in the page, and wants the PNG apple-touch-icon.
     links: [
@@ -78,7 +80,7 @@ export const Route = createRootRoute({
       // oxlint-disable-next-line unicorn/text-encoding-identifier-case -- HTML wants the name "utf-8".
       { charSet: 'utf-8' },
       { content: 'width=device-width, initial-scale=1, viewport-fit=cover', name: 'viewport' },
-      { title: 'Heimdall' },
+      ...pageHead(match).meta,
       { content: 'Heimdall', name: 'apple-mobile-web-app-title' },
     ],
   }),

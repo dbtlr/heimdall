@@ -3,10 +3,12 @@ import { createFileRoute } from '@tanstack/react-router';
 import { MaintenanceCards } from '../components/maintenance-cards.tsx';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { titled } from '../lib/page-title.ts';
 import { getMaintenance } from '../server/maintenance-fn.ts';
 
 export const Route = createFileRoute('/maintenance')({
   component: MaintenancePage,
+  head: titled('Maintenance'),
   loader: keepReadings(() => getMaintenance()),
 });
 

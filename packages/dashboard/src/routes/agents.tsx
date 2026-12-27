@@ -12,6 +12,7 @@ import { breakdownRows, nameOf } from '../lib/agents-breakdown.ts';
 import { agentsSearch, breakdownOf, sessionsQueryOf } from '../lib/agents-search.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { titled } from '../lib/page-title.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import { getAgentsOverview } from '../server/agents-overview-fn.ts';
 import type { AgentsRange, SessionsQuery } from '../server/agents-overview-types.ts';
@@ -20,6 +21,7 @@ type AgentsDeps = { query: SessionsQuery; range: AgentsRange; zone: string | und
 
 export const Route = createFileRoute('/agents')({
   component: Agents,
+  head: titled('Agents'),
   loader: keepReadings(({ deps: { query, range, zone } }: { deps: AgentsDeps }) =>
     zone === undefined
       ? undefined

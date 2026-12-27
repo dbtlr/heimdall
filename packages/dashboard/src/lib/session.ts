@@ -9,6 +9,7 @@ import type {
   SessionView,
 } from '../server/session-view-types.ts';
 import { costWords } from './fleet-board.ts';
+import { harnessName } from './lane.ts';
 
 // The main conversation, or one subagent, with its requests.
 export type AgentLane = {
@@ -505,3 +506,15 @@ export const stretchAt = (
 ): SessionStretch | undefined =>
   stretches.find((stretch) => stretch.startedAt <= at && at <= stretch.endedAt) ??
   stretches.findLast((stretch) => stretch.startedAt <= at);
+
+// What a Session worked on, as its page names it, and the System it ran on, for its
+// page's title in the browser.
+export const sessionTitle = ({
+  branch,
+  harness,
+  project,
+  system,
+}: Pick<SessionView, 'branch' | 'harness' | 'project' | 'system'>): string => {
+  const work = project ?? harnessName(harness);
+  return `${work}${branch === undefined ? '' : ` on ${branch}`} · Session on ${system}`;
+};

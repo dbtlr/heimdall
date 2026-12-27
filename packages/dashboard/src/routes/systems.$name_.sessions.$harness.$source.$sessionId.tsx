@@ -12,17 +12,27 @@ import { SessionTrace } from '../components/session-trace.tsx';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { showsLaunch } from '../lib/launch-tree.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { pageHead } from '../lib/page-title.ts';
+import type { TitledMatch } from '../lib/page-title.ts';
 import { sessionSearch } from '../lib/session-search.ts';
 import type { SessionSearch } from '../lib/session-search.ts';
-import { agentLanes } from '../lib/session.ts';
+import { agentLanes, sessionTitle } from '../lib/session.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import type { AgentsRange } from '../server/agents-overview-types.ts';
 import { getSessionView } from '../server/session-view-fn.ts';
+import type { SessionView } from '../server/session-view-types.ts';
 
 type SessionDeps = { range: AgentsRange | undefined; zone: string | undefined };
 
 export const Route = createFileRoute('/systems/$name_/sessions/$harness/$source/$sessionId')({
   component: SessionPage,
+  head: ({
+    loaderData,
+    match,
+  }: {
+    loaderData?: { view: SessionView } | undefined;
+    match: TitledMatch;
+  }) => pageHead(match, loaderData && sessionTitle(loaderData.view), 'Session not found'),
   loader: keepReadings(
     async ({
       deps,

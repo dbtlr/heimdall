@@ -6,12 +6,14 @@ import { ActiveServiceFilters, ServicesFilters } from '../components/service-fil
 import { ServicesTable } from '../components/services-table.tsx';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { titled } from '../lib/page-title.ts';
 import { filterServices, servicesSearch } from '../lib/services.ts';
 import type { ServiceFilters } from '../lib/services.ts';
 import { getServices } from '../server/services-fn.ts';
 
 export const Route = createFileRoute('/services')({
   component: ServicesPage,
+  head: titled('Services'),
   loader: keepReadings(() => getServices()),
   validateSearch: (search: { status?: unknown; system?: unknown } & SearchSchemaInput) =>
     servicesSearch(search),

@@ -16,11 +16,13 @@ import { pinWithin } from '../lib/activity-moment.ts';
 import { activityCounts, activitySearch, filterActivity, groupActivity } from '../lib/activity.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { titled } from '../lib/page-title.ts';
 import { getActivity } from '../server/activity-fn.ts';
 import type { ActivityRange } from '../server/activity-types.ts';
 
 export const Route = createFileRoute('/activity')({
   component: ActivityPage,
+  head: titled('Activity'),
   // Annotated, because Router infers `deps` only from a `loaderDeps` written first, which key order forbids.
   loader: keepReadings(({ deps }: { deps: { range: ActivityRange } }) =>
     getActivity({ data: deps }),

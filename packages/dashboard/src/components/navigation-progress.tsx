@@ -2,6 +2,7 @@ import { useRouterState } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
+import { useArrivalFocus } from '../lib/arrival-focus.ts';
 import { isNavigating, trackNavigation } from '../lib/navigation-progress.ts';
 import type { NavigationHost, NavigationPhase } from '../lib/navigation-progress.ts';
 import { cn } from '../lib/utils.ts';
@@ -47,9 +48,11 @@ const LINE: Record<NavigationPhase, string> = {
 // Wraps the page: while the next page takes a while to arrive, from any link,
 // the jump box, back and forward, or a range picker, a line runs along the top
 // edge and the page being left dims and takes no taps. The background refresh
-// of the page in view shows neither.
+// of the page in view shows neither. When a page arrives, its title takes the
+// focus; see useArrivalFocus.
 export function NavigationProgress({ children }: { children: ReactNode }) {
   const phase = useNavigationPhase();
+  const page = useArrivalFocus();
   return (
     <>
       <div
@@ -64,6 +67,7 @@ export function NavigationProgress({ children }: { children: ReactNode }) {
       <div
         aria-busy={phase === 'loading'}
         className="transition-opacity duration-200 motion-reduce:transition-none aria-busy:pointer-events-none aria-busy:opacity-40"
+        ref={page}
       >
         {children}
       </div>

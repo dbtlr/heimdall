@@ -24,6 +24,7 @@ import type {
   ViewLinksExample,
 } from '../components/patterns/examples.tsx';
 import { contentFrame } from '../lib/layout.ts';
+import { titled } from '../lib/page-title.ts';
 
 // The pattern gallery exists only in development. A production build answers
 // 404 here and leaves the examples out of its bundle.
@@ -42,6 +43,7 @@ export const Route = createFileRoute('/dev/patterns')({
     }
   },
   component: DevPatterns,
+  head: titled('Patterns'),
   validateSearch: ({
     item,
     range,

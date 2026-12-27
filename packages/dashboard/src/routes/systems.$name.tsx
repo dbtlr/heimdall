@@ -27,6 +27,8 @@ import { spanHolding } from '../lib/bucket-edges.ts';
 import { headerLine } from '../lib/detail.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { pageHead } from '../lib/page-title.ts';
+import type { TitledMatch } from '../lib/page-title.ts';
 import { atFromSearch } from '../lib/range.ts';
 import { loadSystem } from '../lib/system-load.ts';
 import { chartLayouts, desktopTab, layoutChange, systemSearch } from '../lib/system-search.ts';
@@ -106,6 +108,8 @@ function InspectWords({ bucket, t }: { bucket: BucketInspection | null; t: numbe
 
 export const Route = createFileRoute('/systems/$name')({
   component: SystemPage,
+  head: ({ match, params }: { match: TitledMatch; params: { name: string } }) =>
+    pageHead(match, params.name, 'System not found'),
   // Tab and sample selection reuse the loaded history; only range reloads it.
   loader: keepReadings(
     async ({

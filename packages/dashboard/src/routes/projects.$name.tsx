@@ -7,6 +7,8 @@ import { ProjectDossier, ProjectHeader } from '../components/project-dossier.tsx
 import { agentsSearch } from '../lib/agents-search.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { pageHead } from '../lib/page-title.ts';
+import type { TitledMatch } from '../lib/page-title.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import type { AgentsRange } from '../server/agents-overview-types.ts';
 import { getProjectView } from '../server/project-view-fn.ts';
@@ -15,6 +17,8 @@ type ProjectDeps = { range: AgentsRange; zone: string | undefined };
 
 export const Route = createFileRoute('/projects/$name')({
   component: ProjectPage,
+  head: ({ match, params }: { match: TitledMatch; params: { name: string } }) =>
+    pageHead(match, params.name, 'Project not found'),
   loader: keepReadings(({ params, deps }: { params: { name: string }; deps: ProjectDeps }) =>
     getProjectView({
       data: { name: params.name, range: deps.range, timeZone: deps.zone ?? 'UTC' },

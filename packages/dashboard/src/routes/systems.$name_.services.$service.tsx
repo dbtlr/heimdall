@@ -11,11 +11,15 @@ import { activityReturn, servicesReturn, withEvidenceReturn } from '../lib/activ
 import type { EvidenceSearch } from '../lib/activity-return.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { pageHead } from '../lib/page-title.ts';
+import type { TitledMatch } from '../lib/page-title.ts';
 import { supervisorLine } from '../lib/service-detail.ts';
 import { getServiceDetail } from '../server/service-detail-fn.ts';
 
 export const Route = createFileRoute('/systems/$name_/services/$service')({
   component: ServicePage,
+  head: ({ match, params }: { match: TitledMatch; params: { name: string; service: string } }) =>
+    pageHead(match, `${params.service} on ${params.name}`, 'Service not found'),
   loader: keepReadings(
     async ({
       deps,

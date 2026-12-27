@@ -3,6 +3,7 @@ import type { ErrorComponentProps } from '@tanstack/react-router';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 
+import { focusPage } from '../lib/arrival-focus.ts';
 import { GUIDE } from '../lib/guides.ts';
 import { refreshFailures } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
@@ -23,16 +24,6 @@ const useRetry = () => {
     }
   };
   return { busy, retry };
-};
-
-// Gives focus to the page's title, or its main region, as opening the page
-// would leave it for a keyboard.
-const focusPage = () => {
-  const target = document.querySelector<HTMLElement>('h1') ?? document.querySelector('main');
-  if (target !== null && !target.hasAttribute('tabindex')) {
-    target.tabIndex = -1;
-  }
-  target?.focus({ preventScroll: true });
 };
 
 // The plain line above a page whose latest refresh failed: what failed, when
