@@ -449,6 +449,7 @@ export {
   DeviceChangedSchema,
   ReleaseSettingInputSchema,
   RemovedSchema,
+  RevokeDetailSchema,
   OperatorSelfSchema,
   OperatorSilenceSchema,
   PairingCodeIssuedSchema,
@@ -488,4 +489,5 @@ export type {
   ReleaseSettingInput,
   SettingReleased,
   SilenceSetter,
+  WithdrawnPairingCode,
 } from './operator.ts';

@@ -6,6 +6,7 @@ import { LAST_USE_STEP_MS } from './approvals.ts';
 import type { Caller } from './authority.ts';
 import { recordChange } from './change-records.ts';
 import type { Actor } from './change-records.ts';
+import { withdrawCodesOf } from './pairing.ts';
 import { digest, newToken } from './tokens.ts';
 
 // Clients: the programs that identify themselves to the Hub, each with its own
@@ -153,21 +154,25 @@ export const replaceClientToken = async (
   return { change, client, token };
 };
 
-// Revokes client `id`. Undefined when no client has that id.
+// Revokes client `id`, and withdraws the Pairing codes it has waiting. Undefined when no
+// client has that id.
 export const revokeClient = async (
   tx: SQL,
   { actor, id, now }: { actor: Actor; id: string; now: number },
 ): Promise<ChangeRecord | undefined> => {
   const [revoked]: { name: string }[] =
     await tx`DELETE FROM clients WHERE id = ${id}::bigint RETURNING name`;
-  return revoked === undefined
-    ? undefined
-    : recordChange(tx, {
-        actor,
-        now,
-        operation: 'revoke_client',
-        target: targetOf({ id, name: revoked.name }),
-      });
+  if (revoked === undefined) {
+    return undefined;
+  }
+  const pairingCodes = await withdrawCodesOf(tx, { issuer: { id, kind: 'client' }, now });
+  return recordChange(tx, {
+    actor,
+    detail: { pairingCodes },
+    now,
+    operation: 'revoke_client',
+    target: targetOf({ id, name: revoked.name }),
+  });
 };
 
 export type ListedClient = Client & {

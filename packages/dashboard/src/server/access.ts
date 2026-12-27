@@ -26,7 +26,22 @@ const issuerOf = (row: IssuerRow): Issuer =>
 // How many rows a capped read left out, from the whole count each row carries.
 const omittedOf = (rows: { total: number }[]) => (rows[0]?.total ?? 0) - rows.length;
 
-const readDevices = async (tx: SQL) => {
+// The Systems of the Pairing codes that wait at `now`, by the kind and id of the caller
+// that issued each, as the Hub finds the codes to withdraw when it revokes one.
+const readPairingCodes = async (tx: SQL, now: number) => {
+  const rows: { actor_id: string; actor_kind: string; system: string }[] = await tx`
+    SELECT c.system, r.actor_kind, r.actor_id
+    FROM pairing_codes c JOIN change_records r ON r.operation = 'issue_pairing_code'
+      AND r.target_name = c.system AND r.target_id = c.id::text
+    WHERE c.expires_at > ${new Date(now)} AND r.actor_id IS NOT NULL
+    ORDER BY c.system`;
+  return (kind: 'client' | 'device', id: string) =>
+    rows.filter((row) => row.actor_kind === kind && row.actor_id === id).map((row) => row.system);
+};
+
+type CodesOf = Awaited<ReturnType<typeof readPairingCodes>>;
+
+const readDevices = async (tx: SQL, codesOf: CodesOf) => {
   const rows: (IssuerRow & {
     approval_code: string;
     approved_at: Date;
@@ -48,12 +63,13 @@ const readDevices = async (tx: SQL) => {
       issuer: issuerOf(row),
       lastUsedAt: row.last_used_at?.getTime(),
       name: row.name,
+      pairingCodes: codesOf('device', row.id),
     })),
     omitted: omittedOf(rows),
   };
 };
 
-const readClients = async (tx: SQL) => {
+const readClients = async (tx: SQL, codesOf: CodesOf) => {
   const rows: (IssuerRow & {
     created_at: Date;
     grants: ClientGrant[];
@@ -75,6 +91,7 @@ const readClients = async (tx: SQL) => {
       id: row.id,
       lastUsedAt: row.last_used_at?.getTime(),
       name: row.name,
+      pairingCodes: codesOf('client', row.id),
     })),
     omitted: omittedOf(rows),
   };
@@ -166,8 +183,9 @@ export const readAccess = (
     if (held?.present !== true) {
       return undefined;
     }
-    const devices = await readDevices(tx);
-    const clients = await readClients(tx);
+    const codesOf = await readPairingCodes(tx, now);
+    const devices = await readDevices(tx, codesOf);
+    const clients = await readClients(tx, codesOf);
     const waiting = await readWaiting(tx, now);
     const changes = await readChanges(tx, after);
     return {

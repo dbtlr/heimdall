@@ -4,7 +4,14 @@ import { ChevronRight } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
-import { formatSince, issuerName, lastUsed, lastUsedText } from '../lib/access.ts';
+import {
+  formatSince,
+  issuerName,
+  lastUsed,
+  lastUsedText,
+  revokedNotice,
+  withdrawsCodes,
+} from '../lib/access.ts';
 import { controlState } from '../lib/operator.ts';
 import { useHubChange } from '../lib/use-hub-change.ts';
 import type { AccessDevice, AccessRead, WaitingApproval } from '../server/access-types.ts';
@@ -174,15 +181,14 @@ export function RevokeDevice({
         }
         return sent;
       }}
-      onDone={() => notify({ kind: 'done', text: `${name} revoked.` })}
+      onDone={({ change: made }) => notify(revokedNotice(name, made))}
       returnTo={heading}
       title={isThis ? 'Revoke this device?' : `Revoke ${name}?`}
     >
       <p>
         {isThis ? 'This browser' : 'It'} goes back to read only at once. To change anything from it
-        again, approve it with a new code. The devices it approved and the clients it added stay. A
-        Pairing code it issued still works until it is used or expires. You can withdraw it under
-        Collectors.
+        again, approve it with a new code. The devices it approved and the clients it added stay.{' '}
+        {withdrawsCodes(device?.pairingCodes ?? [])}
       </p>
       {isLast && (
         <p className="mt-2">

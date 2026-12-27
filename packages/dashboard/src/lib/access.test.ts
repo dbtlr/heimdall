@@ -7,6 +7,7 @@ import {
   formatSince,
   lastUsed,
   lastUsedText,
+  revokedNotice,
   readCursor,
   suggestedName,
   toggledDraft,
@@ -33,6 +34,7 @@ const change = (over: Partial<AccessChange>): AccessChange => ({
 
 const code = { expiresAt: '2026-12-22T12:10:00.000Z', id: '3' };
 const until = '2026-12-22T14:00:00.000Z';
+const codeFor = (system: string) => ({ ...code, system });
 
 test.each([
   ['issue_approval_code', null, 'Approval code issued'],
@@ -42,6 +44,17 @@ test.each([
   ['create_client', null, 'Client server-1 added'],
   ['replace_client_token', null, 'Token of client server-1 replaced'],
   ['revoke_client', null, 'Client server-1 revoked'],
+  ['revoke_client', { pairingCodes: [] }, 'Client server-1 revoked'],
+  [
+    'revoke_client',
+    { pairingCodes: [codeFor('laptop-1')] },
+    'Client server-1 revoked, which withdrew its Pairing code for laptop-1',
+  ],
+  [
+    'revoke_device',
+    { pairingCodes: [codeFor('laptop-1'), codeFor('nas-1')] },
+    'Device server-1 revoked, which withdrew its Pairing codes for laptop-1 and nas-1',
+  ],
   [
     'set_client_grants',
     { added: ['silence', 'delivery_test'], removed: ['unpair'] },
@@ -317,4 +330,26 @@ test('a draft holds only the grants a person changed, and drops one the Hub alre
   expect(toggledDraft(['unpair'], draft, 'silence')).toEqual({});
   // Another device made the same change meanwhile.
   expect(unsavedDraft(['silence'], draft)).toEqual({});
+});
+
+const withdrew = (...systems: string[]) =>
+  revokedNotice('iPhone', { detail: { pairingCodes: systems.map(codeFor) } });
+
+test('a revocation says which Pairing codes it withdrew, and that a Hub which records none left them working', () => {
+  expect(withdrew()).toEqual({ kind: 'done', text: 'iPhone revoked.' });
+  expect(withdrew('laptop-1')).toEqual({
+    kind: 'done',
+    text: 'iPhone revoked. Its Pairing code for laptop-1 is withdrawn.',
+  });
+  expect(withdrew('laptop-1', 'nas-1').text).toBe(
+    'iPhone revoked. Its Pairing codes for laptop-1 and nas-1 are withdrawn.',
+  );
+  expect(revokedNotice('iPhone', { detail: null })).toEqual({
+    detail:
+      'This Hub version does not withdraw the Pairing codes it issued. One that waits still works until it expires or is withdrawn under Collectors. Upgrade the Hub.',
+    kind: 'done',
+    text: 'iPhone revoked.',
+  });
+  // Somebody else revoked it first, so this answer knows nothing of its codes.
+  expect(revokedNotice('iPhone', null)).toEqual({ kind: 'done', text: 'iPhone revoked.' });
 });

@@ -4,9 +4,11 @@ import {
   PURGE_SCOPES,
   readOverrideField,
   RETENTION_FIELDS,
+  RevokeDetailSchema,
 } from '@heimdall/schema';
-import type { ClientGrant, PurgeScope, RetentionField } from '@heimdall/schema';
+import type { ChangeRecord, ClientGrant, PurgeScope, RetentionField } from '@heimdall/schema';
 
+import type { Outcome } from '../components/patterns/outcome-line.tsx';
 import type { AccessChange, ChangeCursor, Issuer } from '../server/access-types.ts';
 import { capitalized, FIELD_NAMES } from './delivery-words.ts';
 import { listNames } from './phrase.ts';
@@ -269,6 +271,51 @@ const releasedName = (detail: AccessChange['detail']): string => {
   return RELEASED[field] ?? `${field} for ${textIn(detail, 'system') ?? 'the fleet'}`;
 };
 
+const codesWord = (systems: readonly string[]) =>
+  systems.length === 1 ? 'Pairing code' : 'Pairing codes';
+
+// The Systems whose Pairing codes ended with a revoked device or client. Undefined when the
+// Hub recorded none, not even an empty list: it is too old to withdraw them.
+const withdrawnIn = (detail: unknown): string[] | undefined =>
+  RevokeDetailSchema.safeParse(detail).data?.pairingCodes.map(({ system }) => system);
+
+const revoked = (subject: string, detail: AccessChange['detail']): string => {
+  const systems = withdrawnIn(detail) ?? [];
+  return systems.length === 0
+    ? `${subject} revoked`
+    : `${subject} revoked, which withdrew its ${codesWord(systems)} for ${listNames(systems)}`;
+};
+
+// What the question before a revocation says of the waiting Pairing codes that go with it.
+export const withdrawsCodes = (systems: readonly string[]): string | undefined =>
+  systems.length === 0
+    ? undefined
+    : `This also withdraws the ${codesWord(systems)} it issued for ${listNames(systems)}. Systems already paired stay paired.`;
+
+// What came of revoking `name`. `change` is null when somebody else revoked it first.
+export const revokedNotice = (
+  name: string,
+  change: Pick<ChangeRecord, 'detail'> | null,
+): Outcome => {
+  const systems = change === null ? [] : withdrawnIn(change.detail);
+  const text = `${name} revoked.`;
+  if (systems === undefined) {
+    return {
+      detail:
+        'This Hub version does not withdraw the Pairing codes it issued. One that waits still works until it expires or is withdrawn under Collectors. Upgrade the Hub.',
+      kind: 'done',
+      text,
+    };
+  }
+  return {
+    kind: 'done',
+    text:
+      systems.length === 0
+        ? text
+        : `${text} Its ${codesWord(systems)} for ${listNames(systems)} ${systems.length === 1 ? 'is' : 'are'} withdrawn.`,
+  };
+};
+
 // What each operation did, by the names the Hub recorded.
 const DID: Record<string, (name: string, change: AccessChange) => string> = {
   apply_configuration_document: (name, { detail }) => documentApplied(name, detail),
@@ -291,8 +338,8 @@ const DID: Record<string, (name: string, change: AccessChange) => string> = {
   rename_device: (name, { detail }) =>
     `Device ${textIn(detail, 'previousName') ?? ''} renamed to ${name}`,
   replace_client_token: (name) => `Token of client ${name} replaced`,
-  revoke_client: (name) => `Client ${name} revoked`,
-  revoke_device: (name) => `Device ${name} revoked`,
+  revoke_client: (name, { detail }) => revoked(`Client ${name}`, detail),
+  revoke_device: (name, { detail }) => revoked(`Device ${name}`, detail),
   set_client_grants: (name, { detail }) => {
     const [added, removed] = [grantsIn(detail?.added), grantsIn(detail?.removed)];
     return `Client ${name} ${[

@@ -372,8 +372,24 @@ test('access clients and revoke-client work with no Hub running, and never take 
       `2  provisioner, read-only, created ${at} by Desk Firefox, never used\n`,
     ].join(''),
   );
+  await operate(h.hub, ['PUT', `/clients/${agent.id}/grants`], {
+    body: { grants: ['pairing_codes'] },
+    token: desk.token,
+  });
+  // The command goes by the real clock, so the codes must wait by it too.
+  h.clock.now = Date.now();
+  for (const system of ['server-1', 'laptop-1']) {
+    // oxlint-disable-next-line no-await-in-loop -- one request at a time.
+    const issued = await operate(h.hub, ['POST', '/pairing-codes'], {
+      body: { system },
+      token: agent.token,
+    });
+    expect(issued.status).toBe(200);
+  }
   const revoked = await access('revoke-client', agent.id);
-  expect(revoked.stdout).toBe('Revoked agent. The Hub refuses its next request.\n');
+  expect(revoked.stdout).toBe(
+    'Revoked agent. The Hub refuses its next request.\nWithdrew the Pairing codes it issued for laptop-1 and server-1.\n',
+  );
   const again = await access('revoke-client', agent.id);
   expect(again.stderr).toContain(`No client has the id ${agent.id}.`);
   expect(again.code).toBe(1);

@@ -287,6 +287,8 @@ To change tokens without a gap, create a second client under another name with t
 
 Revoking ends the token at once and frees the name. **It cannot be undone.** Hub settings that the client locked stay locked until someone [releases them](../hub/README.md#release-a-managed-limit). A client you create later with the same name holds those locks again. Under **More › Access**, select the client, then **Revoke client**. Check the name and confirm with **Revoke client**. If you cannot use an approved device, [revoke it on the Hub’s System](../hosting/approve-devices.md#revoke-a-client).
 
-A change that the Hub was already making finishes first, except a purge, which then deletes nothing. The Hub refuses the client’s next one. A retention window that the client shortened stays shorter, and the next prune, within about an hour, deletes by it. To keep the history, [set the longer window again](../dashboard/change-retention.md) before then. A Pairing code it issued still works until it is used or expires. Withdraw any that waits under **Collectors**. Then check **Recent changes** for each System it issued a code for, and unpair any you did not pair yourself.
+A change that the Hub was already making finishes first, except a purge, which then deletes nothing. The Hub refuses the client’s next one. A retention window that the client shortened stays shorter, and the next prune, within about an hour, deletes by it. To keep the history, [set the longer window again](../dashboard/change-retention.md) before then.
+
+Revoking also withdraws every Pairing code the client issued that still waits, and the notice names their Systems. A System that already used a code stays paired. Check **Recent changes** for each System it issued a code for, and unpair any you did not pair yourself.
 
 [Integrations](README.md) · [Operator API](../reference/http.md#operator-api) · [User guide](../README.md)
