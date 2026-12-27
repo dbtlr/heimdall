@@ -20,7 +20,9 @@ import { DELIVERY_LOCK } from './delivery.ts';
 //    (`lockDeliveryTest`). Nothing takes both.
 // 3. The caller's row, then other devices' and clients' rows.
 // 4. The System's row in `pairing_codes`, then in `paired_systems`. Clearing
-//    away other Systems' expired codes comes last and waits for none of them.
+//    away other Systems' expired codes comes last and waits for none of them. A
+//    revocation takes the row of every System whose waiting code the caller issued, in
+//    no order: two revocations never meet there, because each holds the approvals lock.
 // 5. The System's row in `silences`.
 // 6. The System's open rows in `deliveries`.
 // 7. The area's row in `hub_settings_areas`, then its rows in `hub_settings`.

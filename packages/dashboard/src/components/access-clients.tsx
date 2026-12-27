@@ -17,7 +17,9 @@ import {
   GRANT_WORDS,
   issuerName,
   lastUsedText,
+  revokedNotice,
   toggledDraft,
+  withdrawsCodes,
 } from '../lib/access.ts';
 import type { GrantDraft } from '../lib/access.ts';
 import { controlState, HUB_TOO_OLD, HUB_UNREACHABLE } from '../lib/operator.ts';
@@ -285,13 +287,13 @@ export function RevokeClient({
         }
         return sent;
       }}
-      onDone={() => notify({ kind: 'done', text: `${name} revoked.` })}
+      onDone={({ change: made }) => notify(revokedNotice(name, made))}
       returnTo={heading}
       title={`Revoke ${name}?`}
     >
       Its token stops working at once, for good. It can still read. To let it make changes again,
-      add it as a new client. What it already changed stays. A Pairing code it issued still works
-      until it is used or expires. You can withdraw it under Collectors.
+      add it as a new client. What it already changed stays.{' '}
+      {withdrawsCodes(client?.pairingCodes ?? [])}
     </Confirmation>
   );
 }

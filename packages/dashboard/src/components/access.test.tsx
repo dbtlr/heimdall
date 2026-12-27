@@ -24,6 +24,7 @@ const device = (id: string, name: string): AccessDevice => ({
   issuer: { kind: 'cli' },
   lastUsedAt: undefined,
   name,
+  pairingCodes: [],
 });
 
 const accessRead = (change: Partial<AccessRead> = {}): AccessRead => ({
@@ -87,7 +88,9 @@ test('an approved browser is marked, and revoking it says what becomes of it, th
       () => who(),
       () => {
         who = () => refusal(401, 'unauthorized');
-        return Response.json({ change: record('revoke_device') });
+        return Response.json({
+          change: { ...record('revoke_device'), detail: { pairingCodes: [] } },
+        });
       },
     ),
     everywhere: true,
@@ -102,6 +105,31 @@ test('an approved browser is marked, and revoking it says what becomes of it, th
   expect(dialogs()).toEqual([]);
   expect(notices()).toContain('Desk Firefox revoked.');
   expect(buttons()).toEqual([]);
+});
+
+test('the question names the Pairing codes a device leaves waiting, and the notice the ones the Hub withdrew', async () => {
+  const phone = { ...device('2', 'iPhone'), pairingCodes: ['laptop-1'] };
+  const read = accessRead({ devices: [device('1', 'Desk Firefox'), phone] });
+  await showRouted(page(read), {
+    answer: answering(approvedAs('Desk Firefox'), () => {
+      const expiresAt = '2026-12-22T12:10:00.000Z';
+      const pairingCodes = ['laptop-1', 'nas-1'].map((system) => ({ expiresAt, id: '3', system }));
+      return Response.json({ change: { ...record('revoke_device'), detail: { pairingCodes } } });
+    }),
+    everywhere: true,
+    paths: ['/access'],
+  });
+  await press('Revoke Desk Firefox');
+  expect(text()).not.toContain('Pairing code');
+  await press('Cancel');
+  await press('Revoke iPhone');
+  expect(text()).toContain(
+    'This also withdraws the Pairing code it issued for laptop-1. Systems already paired stay paired.',
+  );
+  await press('Revoke device');
+  expect(notices()).toContain(
+    'iPhone revoked. Its Pairing codes for laptop-1 and nas-1 are withdrawn.',
+  );
 });
 
 test('revoking the last device warns that only the Hub’s command line can approve another', async () => {
@@ -375,6 +403,7 @@ const client = (id: string, name: string, grants: AccessClient['grants'] = []): 
   id,
   lastUsedAt: undefined,
   name,
+  pairingCodes: [],
 });
 
 const CLIENTS = [client('2', 'home-provisioner'), client('1', 'maintenance-agent', ['silence'])];
@@ -573,6 +602,7 @@ test('a revoked client leaves for the lists, and a lost answer keeps the questio
   let isLost = true;
   const { router } = await openClient(() => {
     refresh([CLIENTS[0]!]);
+    // This Hub records no Pairing codes, so it is one that leaves them working.
     return isLost
       ? refusal(502, 'hub_unreachable')
       : Response.json({ change: record('revoke_client') });
@@ -586,6 +616,7 @@ test('a revoked client leaves for the lists, and a lost answer keeps the questio
   expect(dialogs()).toEqual([]);
   expect(router.state.location.pathname).toBe('/access');
   expect(notices()).toContain('maintenance-agent revoked.');
+  expect(notices()).toContain('This Hub version does not withdraw the Pairing codes it issued.');
 });
 
 test('a client’s address marks Clients as the one current section', async () => {

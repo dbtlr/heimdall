@@ -1,4 +1,4 @@
-import type { ChangeRecord } from '@heimdall/schema';
+import type { ChangeRecord, OperatorCaller, WithdrawnPairingCode } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
 import { recordChange } from './change-records.ts';
@@ -181,6 +181,31 @@ export const withdrawCode = async (
     target: { id, kind: 'pairing_code', name: withdrawn.system },
   });
   return { change, kind: 'withdrawn' };
+};
+
+// Withdraws every code `issuer` issued that still waits, in the transaction that revokes
+// it, and answers them by System. Only the record of an issue says who made it. That
+// record names one code, so a newer one from someone else for the same System stays. The
+// issuer's row is already gone, so a code it was issuing is stored by now or never is.
+export const withdrawCodesOf = async (
+  tx: SQL,
+  { issuer, now }: { issuer: Pick<OperatorCaller, 'id' | 'kind'>; now: number },
+): Promise<WithdrawnPairingCode[]> => {
+  const withdrawn: { expires_at: Date; id: string; system: string }[] = await tx`
+    WITH withdrawn AS (
+      DELETE FROM pairing_codes c USING change_records r
+      WHERE r.operation = 'issue_pairing_code' AND r.target_name = c.system
+        AND r.target_id = c.id::text AND r.actor_kind = ${issuer.kind}
+        AND r.actor_id = ${issuer.id} AND c.expires_at > ${new Date(now)}
+      RETURNING c.id::text, c.system, c.expires_at
+    )
+    SELECT * FROM withdrawn ORDER BY system
+  `;
+  return withdrawn.map(({ expires_at: expiresAt, id, system }) => ({
+    expiresAt: expiresAt.toISOString(),
+    id,
+    system,
+  }));
 };
 
 // The id of the code `system` has waiting at `now`, held until `tx` ends so

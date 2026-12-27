@@ -1,6 +1,11 @@
 import { expect, test } from 'bun:test';
 
-import { PairingCodeIssuedSchema, PairingCodeWithdrawnSchema } from '@heimdall/schema';
+import {
+  ChangeRecordSchema,
+  PairingCodeIssuedSchema,
+  PairingCodeWithdrawnSchema,
+  RevokeDetailSchema,
+} from '@heimdall/schema';
 
 import {
   answerOf,
@@ -212,10 +217,102 @@ test('a client issues and withdraws codes only with the pairing_codes grant', as
   expect((await withdraw(h, agent.token, pairingCode.id))?.actor.name).toBe('agent');
 });
 
+test.each(['client', 'device'] as const)(
+  "revoking a %s withdraws each waiting code it issued, and nobody else's",
+  async (kind) => {
+    await using h = await startHub();
+    const desk = await approveDevice(h, 'Desk Firefox');
+    // The other kind holds the same id, and only its kind tells the two apart.
+    const phone = await approveDevice(h, 'iPhone');
+    await createClient(h, desk, 'first');
+    const agent = await createClient(h, desk, 'agent');
+    expect(agent.id).toBe(phone.id);
+    await operate(h.hub, ['PUT', `/clients/${agent.id}/grants`], {
+      body: { grants: ['pairing_codes'] },
+      token: desk.token,
+    });
+    const [revoked, namesake] = kind === 'client' ? [agent, phone] : [phone, agent];
+    const expired = await issueBy(h, revoked.token, 'pi-1');
+    h.clock.now += 10 * MINUTE;
+    const [server, laptop, lost, kept] = [
+      await issueBy(h, revoked.token, 'server-1'),
+      await issueBy(h, revoked.token),
+      await issueBy(h, revoked.token, 'nas-1'),
+      await issueBy(h, namesake.token, 'tablet-1'),
+    ];
+    const newer = await issueBy(h, desk.token, 'nas-1');
+    expect(newer.change.detail).toMatchObject({ replaced: { id: lost.pairingCode.id } });
+
+    const { body, status } = await answerOf(
+      operate(h.hub, ['DELETE', `/${kind}s/${revoked.id}`], { token: desk.token }),
+    );
+
+    expect(status).toBe(200);
+    const expiresAt = iso(NOW + 20 * MINUTE);
+    expect(body.change).toMatchObject({
+      detail: {
+        pairingCodes: [
+          { expiresAt, id: laptop.pairingCode.id, system: 'laptop-1' },
+          { expiresAt, id: server.pairingCode.id, system: 'server-1' },
+        ],
+      },
+      operation: `revoke_${kind}`,
+    });
+    for (const { pairingCode } of [expired, server, laptop, lost]) {
+      // oxlint-disable-next-line no-await-in-loop -- one request at a time.
+      expect((await redeem(h.hub, { code: pairingCode.code })).status).toBe(400);
+    }
+    expect(await reports(h, 'laptop-token')).toBe(200);
+    for (const { pairingCode } of [kept, newer]) {
+      // oxlint-disable-next-line no-await-in-loop -- one request at a time.
+      expect((await redeem(h.hub, { code: pairingCode.code })).status).toBe(200);
+    }
+    // The revoke's own record names them, so none leaves another.
+    expect((await records(h)).map(({ operation }) => operation)).not.toContain(
+      'withdraw_pairing_code',
+    );
+  },
+);
+
+test.each(['client', 'device'] as const)(
+  'a code that a %s is still issuing when it is revoked never pairs a System',
+  async (kind) => {
+    await using h = await startHub();
+    const desk = await approveDevice(h, 'Desk Firefox');
+    const caller =
+      kind === 'device' ? await approveDevice(h, 'iPhone') : await createClient(h, desk, 'agent');
+    if (kind === 'client') {
+      await operate(h.hub, ['PUT', `/clients/${caller.id}/grants`], {
+        body: { grants: ['pairing_codes'] },
+        token: desk.token,
+      });
+    }
+    await issueBy(h, desk.token);
+    const lock = await h.db.sql.reserve();
+    await lock`BEGIN`;
+    await lock`SELECT 1 FROM pairing_codes WHERE system = 'laptop-1' FOR UPDATE`;
+    const issuing = issueBy(h, caller.token);
+    await lockWaits(h.db.sql, 1);
+    const revoking = answerOf(
+      operate(h.hub, ['DELETE', `/${kind}s/${caller.id}`], { token: desk.token }),
+    );
+    await lockWaits(h.db.sql, 2);
+    await lock`COMMIT`;
+    await lock.release();
+
+    const { pairingCode } = await issuing;
+    expect((await revoking).body.change).toMatchObject({
+      detail: { pairingCodes: [{ id: pairingCode.id, system: 'laptop-1' }] },
+    });
+    expect((await redeem(h.hub, { code: pairingCode.code })).status).toBe(400);
+  },
+);
+
 // What can meet on one System that is paired and has a code waiting, and what
 // each answers. `end` unpairs over the API and names the pairing it ends;
-// `unpair` is the CLI's, which names the System.
-type Act = 'end' | 'redeem' | 'replace' | 'unpair' | 'withdraw';
+// `unpair` is the CLI's, which names the System. `revoke` ends the device that
+// issued the code; another one makes every other change.
+type Act = 'end' | 'redeem' | 'replace' | 'revoke' | 'unpair' | 'withdraw';
 
 // Runs `first` and `second` on laptop-1's waiting code so that both wait for
 // its row, in that order. Answers what each said, and what was left: the tokens
@@ -223,7 +320,8 @@ type Act = 'end' | 'redeem' | 'replace' | 'unpair' | 'withdraw';
 const meet = async (first: Act, second: Act) => {
   await using h = await startHub();
   const { token } = await approveDevice(h, 'Desk Firefox');
-  const { pairingCode } = await issueBy(h, token);
+  const issuer = await approveDevice(h, 'iPhone');
+  const { pairingCode } = await issueBy(h, issuer.token);
   const [pairing] = await h.db.sql`
     SELECT id::text FROM paired_systems WHERE system = 'laptop-1'`;
   let rotated: string | undefined;
@@ -241,6 +339,13 @@ const meet = async (first: Act, second: Act) => {
     replace: async () => {
       await issueBy(h, token);
       return 'done';
+    },
+    revoke: async () => {
+      const { body } = await answerOf(
+        operate(h.hub, ['DELETE', `/devices/${issuer.id}`], { token }),
+      );
+      const { detail } = ChangeRecordSchema.parse(body.change);
+      return RevokeDetailSchema.parse(detail).pairingCodes.length > 0 ? 'done' : 'none';
     },
     unpair: async () => (await unpair(h.db.sql, 'laptop-1')).kind,
     withdraw: async () => {
@@ -302,6 +407,12 @@ test.each([
   ['end', 'redeem', ['done', 'refused'], [], []],
   ['replace', 'end', ['done', 'done'], [], []],
   ['end', 'replace', ['done', 'done'], ['new'], []],
+  ['revoke', 'redeem', ['done', 'refused'], [], ['old']],
+  ['redeem', 'revoke', ['done', 'none'], [], ['new']],
+  ['revoke', 'replace', ['done', 'done'], ['new'], ['old']],
+  ['replace', 'revoke', ['done', 'none'], ['new'], ['old']],
+  ['revoke', 'unpair', ['done', 'unpaired'], [], []],
+  ['unpair', 'revoke', ['unpaired', 'none'], [], []],
 ] as const)(
   '%s then %s at once on one code leave one consistent pairing',
   async (first, second, said, codes, tokens) => {
@@ -345,22 +456,24 @@ test("another System's expired code that a change holds keeps no code waiting", 
   await lock.release();
 });
 
-test('codes issued, withdrawn, redeemed and cleared away at once on several Systems never deadlock', async () => {
+test('codes issued, withdrawn, redeemed, cleared away and revoked with their issuer at once on several Systems never deadlock', async () => {
   await using h = await startHub();
   const { token } = await approveDevice(h, 'Desk Firefox');
   const systems = ['laptop-1', 'server-1', 'nas-1', 'pi-1'];
   for (let round = 0; round < 10; round += 1) {
     // oxlint-disable no-await-in-loop -- each round starts from the one before.
-    const issued = await Promise.all(systems.map((system) => issueBy(h, token, system)));
+    const issuer = await approveDevice(h, `Issuer ${String(round)}`);
+    const issued = await Promise.all(systems.map((system) => issueBy(h, issuer.token, system)));
     // Half the rounds find every code expired, so each request clears them all.
     h.clock.now += round % 2 === 0 ? 10 * MINUTE : MINUTE;
-    const answers = await Promise.all(
-      issued.flatMap(({ pairingCode: { code, id, system } }) => [
+    const answers = await Promise.all([
+      operate(h.hub, ['DELETE', `/devices/${issuer.id}`], { token }),
+      ...issued.flatMap(({ pairingCode: { code, id, system } }) => [
         post(h, token, system),
         remove(h, token, id),
         redeem(h.hub, { code }),
       ]),
-    );
+    ]);
     expect(answers.map(({ status }) => status)).not.toContain(503);
     const ended = await Promise.all(
       systems.flatMap((system) => [

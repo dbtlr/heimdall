@@ -102,6 +102,7 @@ test('clients show their grants, who created them and their last use, and none o
       id: provisioner.id,
       lastUsedAt: undefined,
       name: 'provisioner',
+      pairingCodes: [],
     },
     {
       createdAt: NOW,
@@ -110,6 +111,7 @@ test('clients show their grants, who created them and their last use, and none o
       id: agent.id,
       lastUsedAt: NOW + MINUTE,
       name: 'agent',
+      pairingCodes: [],
     },
   ]);
   expect(read?.changes[0]).toMatchObject({
@@ -123,6 +125,31 @@ test('clients show their grants, who created them and their last use, and none o
     expect(payload).not.toContain(token);
   }
   expect(payload).not.toMatch(/hash/iu);
+});
+
+test('a device and a client each show the Systems whose waiting Pairing code they issued', async () => {
+  await using h = await startHub();
+  const desk = await approveDevice(h, 'Desk Firefox');
+  const agent = await createClient(h, desk, 'agent');
+  expect(agent.id).toBe(desk.id);
+  await operate(h.hub, ['PUT', `/clients/${agent.id}/grants`], {
+    body: { grants: ['pairing_codes'] },
+    token: desk.token,
+  });
+  const issue = (token: string, system: string) =>
+    operate(h.hub, ['POST', '/pairing-codes'], { body: { system }, token });
+  await issue(agent.token, 'pi-1');
+  h.clock.now = NOW + 10 * MINUTE;
+  await issue(agent.token, 'server-1');
+  await issue(agent.token, 'laptop-1');
+  await issue(agent.token, 'nas-1');
+  await issue(desk.token, 'nas-1');
+
+  const read = await readAccess(h.db.sql, { now: h.clock.now });
+
+  // An expired code and one that another caller replaced are nobody's to withdraw.
+  expect(read?.clients[0]?.pairingCodes).toEqual(['laptop-1', 'server-1']);
+  expect(read?.devices[0]?.pairingCodes).toEqual(['nas-1']);
 });
 
 test('clients past the cap are counted', async () => {

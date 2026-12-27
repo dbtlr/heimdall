@@ -74,13 +74,13 @@ Revoked iPhone. The Hub refuses its next request.
 
 The devices it approved and the clients it created keep working. If you revoke a stolen device, check both lists for what it added and revoke that too. It can also have replaced the token or changed the grants of **any** client, whoever created it. Check every client’s grants, first those under **History this client may delete**, then replace its token or revoke it.
 
-A Pairing code it issued still works until it is used or expires. Withdraw any that waits under **Collectors**. Then check **Recent changes** for each System it issued a code for, and unpair any you did not pair yourself.
+Revoking also withdraws every Pairing code it issued that still waits. If there was one, a second line names its System, such as `Withdrew the Pairing code it issued for laptop-1.` A System that already used a code stays paired. Check **Recent changes** for each System it issued a code for, and unpair any you did not pair yourself.
 
 A retention window that it shortened stays shorter, and the next prune, within about an hour, deletes by it. Check **Retention** under **Hub settings**, and set the longer window again before then to keep the history.
 
 ## Revoke a client
 
-A [client](../integrations/clients.md) is a program, such as an agent or a provisioner, with a token of its own. On an approved device, [revoke it under **More › Access**](../integrations/clients.md#revoke-a-client). If you cannot use one, revoke the client here. **Revoking cannot be undone.** A Pairing code it issued still works until it is used or expires. Withdraw any that waits under **Collectors**. Then check **Recent changes** for each System it issued a code for, and unpair any you did not pair yourself.
+A [client](../integrations/clients.md) is a program, such as an agent or a provisioner, with a token of its own. On an approved device, [revoke it under **More › Access**](../integrations/clients.md#revoke-a-client). If you cannot use one, revoke the client here. **Revoking cannot be undone.** It also withdraws every Pairing code the client issued that still waits. A System that already used a code stays paired. Check **Recent changes** for each System it issued a code for, and unpair any you did not pair yourself.
 
 1. On the Hub’s System, list the clients.
 

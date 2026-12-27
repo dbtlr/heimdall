@@ -17,6 +17,8 @@ export type AccessDevice = {
   // hour; undefined when it never has.
   lastUsedAt: number | undefined;
   name: string;
+  // The Systems whose waiting Pairing code it issued, which revoking it withdraws.
+  pairingCodes: string[];
 };
 
 export type AccessClient = {
@@ -28,6 +30,8 @@ export type AccessClient = {
   // As for a device.
   lastUsedAt: number | undefined;
   name: string;
+  // As for a device.
+  pairingCodes: string[];
 };
 
 export type WaitingApproval = { expiresAt: number; id: string; issuer: Issuer };
