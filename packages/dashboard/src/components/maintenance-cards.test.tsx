@@ -107,9 +107,11 @@ test('installed and available versions read as literals, the available one named
   expect(card).not.toContain('→');
 });
 
-test('a Service update links to that System’s Service page', async () => {
+test('a Service update links to that System’s Service page, which then leads back here', async () => {
   const card = (await render())['server-1'] ?? '';
-  expect(card).toMatch(/<a[^>]*href="\/systems\/server-1\/services\/grafana"[^>]*>grafana<\/a>/u);
+  expect(card).toMatch(
+    /<a[^>]*href="\/systems\/server-1\/services\/grafana\?from=maintenance"[^>]*>grafana<\/a>/u,
+  );
 });
 
 test('security and a pending reboot are stated as facts, not tinted as a level', async () => {

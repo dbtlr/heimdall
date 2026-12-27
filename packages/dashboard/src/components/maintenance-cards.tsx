@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
 
+import { MAINTENANCE_RETURN } from '../lib/activity-return.ts';
 import { isSecurityUpdate } from '../lib/condition-detail.ts';
 import {
   ago,
@@ -126,6 +127,7 @@ function ServiceUpdateRow({
       <Link
         className="min-w-0 break-all text-link hover:underline"
         params={{ name: system, service: update.name }}
+        search={MAINTENANCE_RETURN}
         to="/systems/$name/services/$service"
       >
         {update.name}

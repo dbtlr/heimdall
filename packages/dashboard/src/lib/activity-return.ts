@@ -1,7 +1,8 @@
 // The view a Service or Condition page was opened from rides in the evidence
 // page's URL beside `from`, so Back, a refresh or a shared link returns to the
-// same view: Activity's range, filters and pin beside `from=activity`, or the
-// Services filters beside `from=services`. `from` decides how the rest reads.
+// same view: Activity's range, filters and pin beside `from=activity`, the
+// Services filters beside `from=services`, or Maintenance, which has no view of
+// its own, as `from=maintenance`. `from` decides how the rest reads.
 
 import { activitySearch } from './activity.ts';
 import { servicesSearch } from './services.ts';
@@ -16,7 +17,11 @@ export type ServicesView = Partial<ReturnType<typeof servicesSearch>>;
 // An evidence page's search: the view it was opened from, if any.
 export type EvidenceSearch =
   | ({ from?: 'activity' } & Partial<ActivityView>)
-  | ({ from: 'services' } & ServicesView);
+  | ({ from: 'services' } & ServicesView)
+  | { from: 'maintenance' };
+
+// The search a Service link on Maintenance adds.
+export const MAINTENANCE_RETURN = { from: 'maintenance' } as const;
 
 // The search an evidence link adds for `view`; filters left unset stay out.
 export const evidenceSearch = (view: ActivityView): EvidenceSearch =>
@@ -52,9 +57,12 @@ export const servicesReturnSearch = (filters: ServiceFilters): EvidenceSearch =>
 export const servicesReturn = (search: Record<string, unknown>): ServicesView | undefined =>
   search.from === 'services' ? servicesSearch(search) : undefined;
 
-// What an evidence page keeps of its URL's return view, from Activity or from
-// Services, validated; nothing when it was opened from anywhere else.
+// What an evidence page keeps of its URL's return view, from Activity, Services
+// or Maintenance, validated; nothing when it was opened from anywhere else.
 export const withEvidenceReturn = (search: Record<string, unknown>): EvidenceSearch => {
+  if (search.from === MAINTENANCE_RETURN.from) {
+    return MAINTENANCE_RETURN;
+  }
   const services = servicesReturn(search);
   return services === undefined
     ? withActivityReturn(search)

@@ -68,3 +68,11 @@ test('a Service page keeps the validated Services filters it was opened from, an
   });
   expect(servicesReturn({ from: 'activity', status: ['down'] })).toBeUndefined();
 });
+
+test('a Service page keeps that it was opened from Maintenance, and nothing else beside it', () => {
+  expect(withEvidenceReturn({ from: 'maintenance', status: ['down'], stray: 'x' })).toEqual({
+    from: 'maintenance',
+  });
+  // A Condition is never opened from there.
+  expect(withActivityReturn({ from: 'maintenance' })).toEqual({});
+});
