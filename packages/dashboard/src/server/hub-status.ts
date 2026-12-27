@@ -381,13 +381,15 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
       return `${agoText(s.last_seen_at.getTime(), now)}${asleep ? ' · asleep' : ''}`;
     };
     // The Hub's own Stale System Conditions decide which Systems are stale,
-    // so pairing grace and the Hub's outages count as the Hub counts them.
+    // so pairing grace and the Hub's outages count as the Hub counts them. A
+    // silent Hub judges none, so what they say dates from when it was heard.
     const stale = systems.filter((s) => s.stale);
+    const judged = stale.length > 0 ? 'warning' : 'ok';
     add(
       'Intake',
-      stale.length > 0 ? 'warning' : 'ok',
+      isDown ? 'unknown' : judged,
       [
-        `${count(systems.length, 'System')} paired · ${stale.length === 0 ? 'none' : String(stale.length)} stale`,
+        `${count(systems.length, 'System')} paired · ${stale.length === 0 ? 'none' : String(stale.length)} stale${isDown ? ' when the Hub was last heard' : ''}`,
       ],
       [capped(stale.map((s) => `${s.name} last seen ${lastSeen(s)}`)).join(' · ')],
       { label: 'View Collectors', to: '/collectors' },

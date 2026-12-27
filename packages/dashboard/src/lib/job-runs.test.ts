@@ -139,6 +139,12 @@ describe('selectedJobView', () => {
     expect(view.shown).toEqual([]);
   });
 
+  test('a failing job whose latest run the Hub no longer holds does not read as one that never ran', () => {
+    const view = selectedJobView(row({ state: 'failing' }), undefined, NOW);
+    expect(view.outcome).toBe('failed');
+    expect(text(view.latest)).toBe('Unavailable');
+  });
+
   test('a job that has not run yet is unknown, and a System without run history has no runs to list', () => {
     expect(selectedJobView(row({ state: 'due' }), [], NOW).outcome).toBe('not-run');
     const mirrored = run(AT_1330, 0);
@@ -152,12 +158,17 @@ describe('selectedJobView', () => {
     expect(text(view.latest)).toBe('Passed 13:30 · 50 s · Exit 0');
   });
 
-  test('labels the strip with its actual cell count, oldest first', () => {
+  test('labels the strip with its actual runs, oldest first, and counts missed times apart', () => {
     const strip = [
       { at: AT_1330 - DAY, kind: 'ok' as const },
       { at: AT_1330, kind: 'failed' as const },
     ];
     expect(selectedJobView(row({ strip }), [], NOW).stripLabel).toBe('Last 2 runs · Oldest first');
+    const missed = { at: AT_1330 - 2 * DAY, kind: 'missed' as const };
+    const labelOf = (cells: JobsRow['strip']) =>
+      selectedJobView(row({ strip: cells }), [], NOW).stripLabel;
+    expect(labelOf([missed, ...strip])).toBe('Last 2 runs · 1 missed · Oldest first');
+    expect(labelOf([missed])).toBe('No runs · 1 missed · Oldest first');
     expect(selectedJobView(row({ strip: [] }), [], NOW).stripLabel).toBeUndefined();
   });
 });

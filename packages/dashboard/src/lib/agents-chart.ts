@@ -64,8 +64,15 @@ export const hourNames = (buckets: readonly CostBucket[], timeZone: string): str
   );
 };
 
-export type StackSegment = { color: string; key: string; pricedCostUsd: number };
-export type BarStack = { segments: StackSegment[]; total: number };
+export type StackSegment = {
+  color: string;
+  key: string;
+  pricedCostUsd: number;
+  unpricedRequests: number;
+};
+// `total` is the bar's priced cost, a lower bound while `unpricedRequests`
+// counts any request in it with no list price.
+export type BarStack = { segments: StackSegment[]; total: number; unpricedRequests: number };
 
 // The key of the segment that holds every key without a color of its own.
 export const OTHERS_KEY = '\u0000others';
@@ -76,7 +83,8 @@ const keyOf = (by: AgentsBreakdown, cell: CostCell): string =>
 // Each bar's stack split by `by`, the segments in the legend's order from the
 // bottom up, so a key sits at the same height in every bar. Keys with a color
 // of their own (the first LEGEND_SHOWN rows) get a segment each; the rest merge
-// into one "others" segment on top.
+// into one "others" segment on top. A key whose requests had no list price keeps
+// a segment with no cost, so the bar's words can say so.
 export const barStacks = (
   cells: readonly CostCell[],
   bucketCount: number,
@@ -88,22 +96,31 @@ export const barStacks = (
   const rank = (key: string) => order.get(key) ?? Number.MAX_SAFE_INTEGER;
   const isOther = (key: string) => rank(key) >= LEGEND_SHOWN;
   return Array.from({ length: bucketCount }, (_, bucket) => {
-    const costs = new Map<string, number>();
+    const amounts = new Map<string, Pick<StackSegment, 'pricedCostUsd' | 'unpricedRequests'>>();
     for (const cell of cells) {
-      if (cell.bucket === bucket && cell.pricedCostUsd > 0) {
+      if (cell.bucket === bucket && (cell.pricedCostUsd > 0 || cell.unpricedRequests > 0)) {
         const key = keyOf(by, cell);
         const shown = isOther(key) ? OTHERS_KEY : key;
-        costs.set(shown, (costs.get(shown) ?? 0) + cell.pricedCostUsd);
+        const sum = amounts.get(shown);
+        amounts.set(shown, {
+          pricedCostUsd: (sum?.pricedCostUsd ?? 0) + cell.pricedCostUsd,
+          unpricedRequests: (sum?.unpricedRequests ?? 0) + cell.unpricedRequests,
+        });
       }
     }
-    const segments = [...costs]
-      .map(([key, pricedCostUsd]) => ({
+    const segments = [...amounts]
+      .map(([key, { pricedCostUsd, unpricedRequests }]) => ({
         color: colors.get(key) ?? NEUTRAL_COLOR,
         key,
         pricedCostUsd,
+        unpricedRequests,
       }))
       .toSorted((a, b) => rank(a.key) - rank(b.key));
-    return { segments, total: segments.reduce((sum, segment) => sum + segment.pricedCostUsd, 0) };
+    return {
+      segments,
+      total: segments.reduce((sum, segment) => sum + segment.pricedCostUsd, 0),
+      unpricedRequests: segments.reduce((sum, segment) => sum + segment.unpricedRequests, 0),
+    };
   });
 };
 

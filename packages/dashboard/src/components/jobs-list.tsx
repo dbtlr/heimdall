@@ -2,7 +2,7 @@ import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
 import { jobRunsLink } from '../lib/job-runs.ts';
-import { dueWords, latestRunWords, scheduleZone } from '../lib/jobs.ts';
+import { dueWords, latestRunWords, scheduleZone, stripCounts } from '../lib/jobs.ts';
 import type { StripCell } from '../lib/jobs.ts';
 import { scheduleWords } from '../lib/recorded.ts';
 import { cn } from '../lib/utils.ts';
@@ -35,7 +35,7 @@ export function Strip({ cells }: { cells: readonly StripCell[] | undefined }) {
   }
   return (
     <span
-      aria-label={`Last ${String(cells.length)} runs: ${cells.map(({ kind }) => CELL_WORDS[kind]).join(', ')}`}
+      aria-label={`${stripCounts(cells).join(', ')}: ${cells.map(({ kind }) => CELL_WORDS[kind]).join(', ')}`}
       className="flex h-4 items-center gap-[3px]"
       role="img"
     >
@@ -105,15 +105,18 @@ function JobName({ job, withSystem = false }: { job: JobsRow; withSystem?: boole
   );
 }
 
+// A failing job did run, so without its latest run the Hub has only lost sight
+// of it.
 function LatestRun({ job, now }: { job: JobsRow; now: number }) {
   const words = latestRunWords(job, now);
+  const missing = job.state === 'failing' ? 'unavailable' : 'not run yet';
   return (
     <span
       className={cn(
         job.latestRun !== undefined && job.latestRun.exitStatus !== 0 && MARK_COLOR.alert,
       )}
     >
-      {words === undefined ? 'not run yet' : <PhraseText phrase={words} />}
+      {words === undefined ? missing : <PhraseText phrase={words} />}
     </span>
   );
 }
@@ -136,7 +139,7 @@ function JobsTable({ jobs, now }: { jobs: readonly JobsRow[]; now: number }) {
             System
           </th>
           <th className={HEAD} scope="col">
-            Last 14 runs
+            Run history
           </th>
           <th className={HEAD} scope="col">
             Latest run

@@ -27,6 +27,17 @@ const MAX_SPAN_MS = 1500 * DAY_MS;
 // scheduled time that passed with no run.
 export type StripCell = { at: number; kind: 'failed' | 'missed' | 'ok' };
 
+// What a strip holds, in parts: how many runs, and apart from them how many
+// scheduled times passed with no run, since a missed time is not a run.
+export const stripCounts = (cells: readonly StripCell[]): string[] => {
+  const missed = cells.filter(({ kind }) => kind === 'missed').length;
+  const runs = cells.length - missed;
+  return [
+    runs === 0 ? 'No runs' : `Last ${String(runs)} ${runs === 1 ? 'run' : 'runs'}`,
+    ...(missed > 0 ? [`${String(missed)} missed`] : []),
+  ];
+};
+
 type MissedInput = {
   graceMs: number;
   now: number;

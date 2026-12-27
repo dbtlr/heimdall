@@ -1,11 +1,17 @@
 import type { ReactNode } from 'react';
 
 import { breakdownRows, LEGEND_SHOWN } from '../lib/agents-breakdown.ts';
-import { barStacks, costDomain, hourNames, OTHERS_KEY } from '../lib/agents-chart.ts';
+import {
+  barStacks,
+  binAmountText,
+  costDomain,
+  hourNames,
+  OTHERS_KEY,
+} from '../lib/agents-chart.ts';
 import type { BarStack } from '../lib/agents-chart.ts';
 import { scaleTicks, yPercent } from '../lib/chart-scale.ts';
 import type { Domain } from '../lib/chart-scale.ts';
-import { formatClock, formatCost, formatDate } from '../lib/time.ts';
+import { formatClock, formatDate } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import type { AgentsBreakdown, PeriodOverview } from '../server/agents-overview-types.ts';
 import { SWITCH_LABELS } from './agents-breakdown.tsx';
@@ -69,8 +75,12 @@ export const partialNote = (overview: PeriodOverview): string => {
     : `the first bar counts from ${formatClock(from, overview.timeZone)}, and today's is partial`;
 };
 
+// What a bar cost in words, for a hover and the chart's text alternative.
+const barText = ({ total, unpricedRequests }: BarStack): string =>
+  binAmountText(total, unpricedRequests);
+
 // One bar: its segments stacked from the bottom, each as tall as its cost on
-// the value scale. With a pick, the segments of the other keys dim.
+// the value scale; a key with no priced request draws none. With a pick, the segments of the other keys dim.
 function Bar({
   dimmed,
   domain,
@@ -86,17 +96,19 @@ function Bar({
 }) {
   return (
     <div className="relative flex h-full min-w-0 flex-1 flex-col-reverse" title={title}>
-      {stack.segments.map((segment) => (
-        <span
-          className="block min-h-px w-full first:rounded-b-[2px] last:rounded-t-[2px]"
-          key={segment.key}
-          style={{
-            background: segment.color,
-            height: `${String(100 - yPercent(segment.pricedCostUsd, domain))}%`,
-            opacity: dimmed(segment.key) ? 0.25 : 1,
-          }}
-        />
-      ))}
+      {stack.segments
+        .filter((segment) => segment.pricedCostUsd > 0)
+        .map((segment) => (
+          <span
+            className="block min-h-px w-full first:rounded-b-[2px] last:rounded-t-[2px]"
+            key={segment.key}
+            style={{
+              background: segment.color,
+              height: `${String(100 - yPercent(segment.pricedCostUsd, domain))}%`,
+              opacity: dimmed(segment.key) ? 0.25 : 1,
+            }}
+          />
+        ))}
       {usual !== undefined && (
         <span
           aria-hidden="true"
@@ -136,11 +148,14 @@ export function CostPlot({
   const keyNames = new Map(rows.map((row) => [row.key, row.name]));
   const segmentName = (key: string) => (key === OTHERS_KEY ? 'Others' : (keyNames.get(key) ?? key));
   const summary = stacks
-    .map(({ segments, total }, index) => {
-      const parts = segments
-        .map((segment) => `${segmentName(segment.key)} ${formatCost(segment.pricedCostUsd)}`)
+    .map((stack, index) => {
+      const parts = stack.segments
+        .map(
+          ({ key, pricedCostUsd, unpricedRequests }) =>
+            `${segmentName(key)} ${binAmountText(pricedCostUsd, unpricedRequests)}`,
+        )
         .join(', ');
-      return `${barName(overview, index)} ${formatCost(total)}${parts === '' ? '' : ` (${parts})`}`;
+      return `${barName(overview, index)} ${barText(stack)}${parts === '' ? '' : ` (${parts})`}`;
     })
     .join('; ');
   return (
@@ -166,7 +181,7 @@ export function CostPlot({
               domain={domain}
               key={buckets[index]?.start ?? index}
               stack={stack}
-              title={`${barName(overview, index)}: ${formatCost(stack.total)}`}
+              title={`${barName(overview, index)}: ${barText(stack)}`}
               usual={index === stacks.length - 1 ? usual : undefined}
             />
           ))}

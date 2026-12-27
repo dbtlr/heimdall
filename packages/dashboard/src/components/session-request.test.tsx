@@ -135,3 +135,29 @@ test('By model gives a model with no list price no share, since its cost is unkn
   ).replaceAll(/<[^>]+>/gu, ' ');
   expect(text).toMatch(/mystery-model\s+No list price\s+1 requests, unpriced/u);
 });
+
+test('the Cost tab of a Session with no priced request names no amount for what it paid for', () => {
+  const unpriced: SessionRequest = { ...request('r1', 0), costUsd: undefined };
+  const view: SessionView = {
+    ...VIEW,
+    requests: [unpriced],
+    totals: {
+      ...VIEW.totals,
+      costUsd: undefined,
+      pricedCostUsd: 0,
+      requests: 1,
+      unpricedRequests: 1,
+    },
+  };
+  const html = renderToStaticMarkup(
+    <SessionCost
+      go={() => {}}
+      lanes={agentLanes(view)}
+      search={sessionSearch({ tab: 'cost' })}
+      view={view}
+    />,
+  );
+  expect(html).toContain('What the cost paid for');
+  expect(html).toContain('No list price, so there is no cost to split.');
+  expect(html).not.toContain('$0.00');
+});
