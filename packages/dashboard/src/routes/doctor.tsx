@@ -9,6 +9,7 @@ import { RangePicker } from '../components/range-picker.tsx';
 import { names, readingText, stamp } from '../lib/doctor.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { titled } from '../lib/page-title.ts';
 import { formatDateYear } from '../lib/time.ts';
 import { getScale } from '../server/scale-fn.ts';
 import { SCALE_GROUPS, scaleSearch } from '../server/scale-types.ts';
@@ -16,6 +17,7 @@ import type { ScaleRead, Statistic } from '../server/scale-types.ts';
 
 export const Route = createFileRoute('/doctor')({
   component: Doctor,
+  head: titled('Doctor'),
   loader: keepReadings(({ deps }: { deps: ReturnType<typeof scaleSearch> }) =>
     getScale({ data: deps }),
   ),

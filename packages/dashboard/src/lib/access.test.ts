@@ -2,13 +2,14 @@ import { expect, test } from 'bun:test';
 
 import type { AccessChange } from '../server/access-types.ts';
 import {
+  accessTitle,
   changeWords,
   cursorText,
   formatSince,
   lastUsed,
   lastUsedText,
-  revokedNotice,
   readCursor,
+  revokedNotice,
   suggestedName,
   toggledDraft,
   unsavedDraft,
@@ -352,4 +353,18 @@ test('a revocation says which Pairing codes it withdrew, and that a Hub which re
   });
   // Somebody else revoked it first, so this answer knows nothing of its codes.
   expect(revokedNotice('iPhone', null)).toEqual({ kind: 'done', text: 'iPhone revoked.' });
+});
+
+test('a device’s and a client’s page are titled by name, under Access', () => {
+  const read = {
+    clients: [{ id: '3', name: 'deploy-bot' }],
+    devices: [{ id: '3', name: 'iPhone' }],
+  };
+
+  expect(accessTitle(read, {})).toBe('Access');
+  expect(accessTitle(read, { deviceId: '3' })).toBe('iPhone · Access');
+  expect(accessTitle(read, { clientId: '3' })).toBe('deploy-bot · Access');
+  expect(accessTitle(read, { clientId: '9' })).toBe('Client not found · Access');
+  // A Hub too old for Access has nothing to look in.
+  expect(accessTitle(undefined, { deviceId: '3' })).toBe('Access');
 });

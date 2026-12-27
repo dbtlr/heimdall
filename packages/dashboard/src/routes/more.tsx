@@ -3,9 +3,13 @@ import { createFileRoute, useLoaderData } from '@tanstack/react-router';
 import { JumpBox } from '../components/jump-box.tsx';
 import { DeviceRows, MonitoringLinks, MoreLink } from '../components/more-menu.tsx';
 import { contentFrame } from '../lib/layout.ts';
+import { titled } from '../lib/page-title.ts';
 import { getJumpIndex } from '../server/jump-index-fn.ts';
 
-export const Route = createFileRoute('/more')({ component: More });
+export const Route = createFileRoute('/more')({
+  component: More,
+  head: titled('More'),
+});
 
 const CARD = 'rounded-xl border card-surface';
 const HEADING = 'pt-6 pb-2 text-base font-semibold';

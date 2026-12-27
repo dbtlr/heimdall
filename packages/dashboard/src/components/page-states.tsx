@@ -3,6 +3,7 @@ import type { ErrorComponentProps } from '@tanstack/react-router';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 
+import { focusPage, focusReplacement } from '../lib/arrival-focus.ts';
 import { GUIDE } from '../lib/guides.ts';
 import { refreshFailures } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
@@ -23,16 +24,6 @@ const useRetry = () => {
     }
   };
   return { busy, retry };
-};
-
-// Gives focus to the page's title, or its main region, as opening the page
-// would leave it for a keyboard.
-const focusPage = () => {
-  const target = document.querySelector<HTMLElement>('h1') ?? document.querySelector('main');
-  if (target !== null && !target.hasAttribute('tabindex')) {
-    target.tabIndex = -1;
-  }
-  target?.focus({ preventScroll: true });
 };
 
 // The plain line above a page whose latest refresh failed: what failed, when
@@ -101,22 +92,30 @@ function RefreshLine({ updatedAt }: { updatedAt: number }) {
 export function RouteError({ error }: ErrorComponentProps) {
   const { busy, retry } = useRetry();
   const scene = useRef<HTMLElement>(null);
-  // Try again replaces this page, with the page it opens or the failure
-  // again; focus that was on it moves to the title of what replaced it.
-  const tryAgain = async () => {
-    const focused = scene.current?.contains(document.activeElement) === true;
-    await retry();
-    if (focused && !document.body.contains(scene.current)) {
-      focusPage();
-    }
-  };
+  // Try again and a refresh replace this page, with the page itself or the failure
+  // again, which the router can draw more than once. Focus that was on it moves each
+  // time to the title of what replaced it, once that is in the document. This page can
+  // itself replace one that had just opened from an earlier read, and takes over from it.
+  useLayoutEffect(() => {
+    focusReplacement();
+    const shown = scene.current;
+    return () => {
+      if (shown?.contains(document.activeElement) === true) {
+        queueMicrotask(() => {
+          if (document.activeElement === document.body) {
+            focusPage();
+          }
+        });
+      }
+    };
+  }, []);
   const detail = error instanceof Error ? error.message : String(error);
   return (
     <main className={`${contentFrame('wide')} py-4 sm:py-6`} ref={scene}>
       <KeeperScene
         actions={
           <>
-            <SceneRetry busy={busy} onRetry={tryAgain}>
+            <SceneRetry busy={busy} onRetry={retry}>
               Try again
             </SceneRetry>
             <SceneGuide href={GUIDE.dashboardRead}>Troubleshoot the dashboard</SceneGuide>

@@ -495,3 +495,21 @@ export const suggestedName = ({
   const browser = named(BROWSERS, userAgent) ?? 'Browser';
   return `${browser}${machine === undefined ? '' : ` on ${machine}`}${app}`;
 };
+
+type Named = { id: string; name: string };
+
+// The title of Access, or of the device or client whose page is open under it. A Hub
+// too old for either has no names to give.
+export const accessTitle = (
+  read: { clients: readonly Named[]; devices: readonly Named[] } | undefined,
+  { clientId, deviceId }: { clientId?: string; deviceId?: string },
+): string => {
+  if (read === undefined || (clientId ?? deviceId) === undefined) {
+    return 'Access';
+  }
+  const name =
+    clientId === undefined
+      ? (read.devices.find(({ id }) => id === deviceId)?.name ?? 'Device not found')
+      : (read.clients.find(({ id }) => id === clientId)?.name ?? 'Client not found');
+  return `${name} · Access`;
+};

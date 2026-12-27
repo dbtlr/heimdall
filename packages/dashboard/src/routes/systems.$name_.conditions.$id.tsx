@@ -5,13 +5,28 @@ import { ConditionDetailPanel } from '../components/condition-detail.tsx';
 import { EvidenceBack } from '../components/evidence-back.tsx';
 import { NotFoundPage } from '../components/page-states.tsx';
 import { activityReturn, withActivityReturn } from '../lib/activity-return.ts';
-import { conditionDetailView } from '../lib/condition-detail.ts';
+import { conditionDetailView, conditionTitle } from '../lib/condition-detail.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { pageHead } from '../lib/page-title.ts';
+import type { TitledMatch } from '../lib/page-title.ts';
 import { getConditionDetail } from '../server/condition-detail-fn.ts';
+import type { ConditionDetail } from '../server/condition-detail-types.ts';
 
 export const Route = createFileRoute('/systems/$name_/conditions/$id')({
   component: ConditionPage,
+  head: ({
+    loaderData,
+    match,
+  }: {
+    loaderData?: { detail: ConditionDetail } | undefined;
+    match: TitledMatch;
+  }) =>
+    pageHead(
+      match,
+      loaderData && `${conditionTitle(loaderData.detail)} on ${loaderData.detail.system}`,
+      'Condition not found',
+    ),
   loader: keepReadings(async ({ params }: { params: { id: string; name: string } }) => ({
     detail: await getConditionDetail({ data: { id: params.id, name: params.name } }),
     now: Date.now(),

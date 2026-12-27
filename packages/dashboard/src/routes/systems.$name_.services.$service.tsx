@@ -11,11 +11,15 @@ import { activityReturn, servicesReturn, withEvidenceReturn } from '../lib/activ
 import type { EvidenceSearch } from '../lib/activity-return.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { pageHead } from '../lib/page-title.ts';
+import type { TitledMatch } from '../lib/page-title.ts';
 import { supervisorLine } from '../lib/service-detail.ts';
 import { getServiceDetail } from '../server/service-detail-fn.ts';
 
 export const Route = createFileRoute('/systems/$name_/services/$service')({
   component: ServicePage,
+  head: ({ match, params }: { match: TitledMatch; params: { name: string; service: string } }) =>
+    pageHead(match, `${params.service} on ${params.name}`, 'Service not found'),
   loader: keepReadings(
     async ({
       deps,
@@ -27,8 +31,7 @@ export const Route = createFileRoute('/systems/$name_/services/$service')({
       getServiceDetail({ data: { name: params.name, service: params.service, stop: deps.stop } }),
   ),
   // The selected stop is in the URL, so a link to it opens its Vitals. The
-  // Activity view or Services filters the page was opened from ride beside it,
-  // for the way back.
+  // page it was opened from rides beside it, with its view, for the way back.
   loaderDeps: ({ search }: { search: { stop?: number | undefined } }) => ({ stop: search.stop }),
   notFoundComponent: () => (
     <NotFoundPage title="Service not found">
@@ -57,14 +60,23 @@ function ServicePage() {
       >
         <div className="min-w-0">
           <EvidenceBack
-            fallback={{ label: 'Services', search: servicesReturn(search), to: '/services' }}
+            fallback={
+              search.from === 'maintenance'
+                ? { label: 'Maintenance', to: '/maintenance' }
+                : { label: 'Services', search: servicesReturn(search), to: '/services' }
+            }
             system={detail.system}
             view={back}
           />
           <header className="min-w-0">
             <h1 className="text-2xl leading-tight font-semibold wrap-anywhere">{service}</h1>
             <p className="text-sm text-muted-foreground wrap-anywhere">
-              <Link className="text-primary" params={{ name: system }} to="/systems/$name">
+              <Link
+                activeOptions={{ exact: true }}
+                className="text-primary"
+                params={{ name: system }}
+                to="/systems/$name"
+              >
                 {system}
               </Link>
               {where !== undefined && <> · {where}</>}

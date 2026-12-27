@@ -1,12 +1,14 @@
 // Check the shared controls on the production build against the sample fleet,
 // in a real browser: the Services filter dialog, the Session Trace's Show
 // choice, the range, kind and breakdown links, Service rows, the desktop
-// More menu and the phone More page, status
-// labels, linked-process labels and the unknown review seat's hatch. Each case
+// More menu and the phone More page, the title that takes the focus as a page
+// opens, status labels, linked-process labels and the unknown review seat's
+// hatch. Each case
 // opens a cold context and checks server rendering, keyboard use, focus,
 // dismissal, the URL and Back, touch, right to left, wrapping, target sizes
 // and contrast in Dusk and Daylight at each review width.
 import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { chromium } from 'playwright-core';
 import type { BrowserContextOptions, Page } from 'playwright-core';
@@ -258,6 +260,77 @@ const cases: Record<string, () => Promise<void>> = {
         () => document.querySelector('[role="dialog"]')?.contains(document.activeElement) ?? false,
       );
       assert.equal(inside, true, `Tab ${String(step + 1)} left the dialog`);
+    }
+  },
+  'a page opened from the keyboard is titled, and its title takes the focus with an outline':
+    async () => {
+      const problems: string[] = [];
+      await Promise.all(
+        WIDTHS.map(async (width) => {
+          const { context, page } = await open({ path: SERVICES, width });
+          // Waits for the title of the page that opened, then says what is wrong with it.
+          const arrives = async (heading: string, title: string) => {
+            const where = `${String(width)} px, ${title}`;
+            try {
+              await page.waitForFunction(
+                (text) =>
+                  document.activeElement?.matches('h1') &&
+                  document.activeElement.textContent === text,
+                heading,
+                { timeout: 5000 },
+              );
+            } catch {
+              problems.push(`${where}: focus is on ${await focused(page)}, not the title`);
+              return;
+            }
+            const { outline, name } = await page.evaluate(() => ({
+              name: document.title,
+              outline: getComputedStyle(document.activeElement!).outlineStyle,
+            }));
+            if (outline !== 'solid') {
+              problems.push(`${where}: the title has the outline ${outline}`);
+            }
+            if (name !== title) {
+              problems.push(`${where}: the page is titled ${name}`);
+            }
+          };
+          const follow = async (selector: string) => {
+            await page.locator(selector).filter({ visible: true }).first().focus();
+            await page.keyboard.press('Enter');
+          };
+          try {
+            await follow('main a[href="/systems/server-1/services/dev-db"]');
+            await arrives('dev-db', 'dev-db on server-1 · Heimdall');
+            await page.goBack(COMMIT);
+            await arrives('Services', 'Services · Heimdall');
+            // A bar keeps its link on screen, and still gives up the focus.
+            await follow(':is(header, [data-bottom-bar]) a[href="/activity"]');
+            await arrives('Activity', 'Activity · Heimdall');
+          } finally {
+            await context.close();
+          }
+        }),
+      );
+      assert.deepEqual(problems, []);
+    },
+  'a page that arrives late leaves a person typing in the jump box': async () => {
+    const { context, page } = await open({ path: SERVICES, width: 1440 });
+    try {
+      await page.route('**/_serverFn/**', async (route) => {
+        await sleep(600);
+        await route.continue();
+      });
+      await page.locator('header a[href="/jobs"]').click();
+      await page.keyboard.press('/');
+      await page.keyboard.type('serv');
+      await page.waitForFunction(() => document.title === 'Jobs · Heimdall');
+      await page.keyboard.type('er-1');
+      assert.equal(
+        await page.evaluate(() => document.querySelector<HTMLInputElement>('input:focus')?.value),
+        'server-1',
+      );
+    } finally {
+      await context.close();
     }
   },
   'arrows move the Show choice and keep it in the URL across a reload': async () => {

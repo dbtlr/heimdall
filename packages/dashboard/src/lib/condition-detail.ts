@@ -462,12 +462,17 @@ const packageRow = (item: LabelledPackage, now: number): PackageRow => ({
   versions: `${item.installed ?? 'unknown'} → ${item.available ?? 'unknown'}`,
 });
 
+// A Condition's kind and what it is about, as its page's title reads.
+export const conditionTitle = (detail: ConditionDetail): string => {
+  const subject = conditionSubject(detail);
+  const kindName = ATTENTION_NAMES[detail.kind];
+  return subject === '' ? kindName : `${kindName} ${subject}`;
+};
+
 // The page for one Condition occurrence, at `now` (epoch milliseconds).
 export const conditionDetailView = (detail: ConditionDetail, now: number): ConditionDetailView => {
   const { attention } = detail;
   const leading = leadingOf(detail);
-  const subject = conditionSubject(detail);
-  const kindName = ATTENTION_NAMES[detail.kind];
   return {
     chart: leading.chart,
     cleared: detail.clearedAt !== undefined,
@@ -490,7 +495,7 @@ export const conditionDetailView = (detail: ConditionDetail, now: number): Condi
       .join(' '),
     rate: rateOf(detail, now),
     system: detail.system,
-    title: subject === '' ? kindName : `${kindName} ${subject}`,
+    title: conditionTitle(detail),
     vitals:
       detail.vitals === undefined
         ? undefined

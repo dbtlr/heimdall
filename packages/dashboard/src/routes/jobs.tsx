@@ -6,11 +6,13 @@ import { JobsList } from '../components/jobs-list.tsx';
 import { jobsSummary } from '../lib/jobs.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { titled } from '../lib/page-title.ts';
 import { getJobs } from '../server/jobs-fn.ts';
 import { jobsSearch } from '../server/jobs-types.ts';
 
 export const Route = createFileRoute('/jobs')({
   component: JobsPage,
+  head: titled('Jobs'),
   // Annotated, because Router infers `deps` only from a `loaderDeps` written first, which key order forbids.
   loader: keepReadings(({ deps }: { deps: ReturnType<typeof jobsSearch> }) =>
     getJobs({ data: deps }),

@@ -2,9 +2,11 @@ import { createFileRoute, notFound, useLocation } from '@tanstack/react-router';
 import { useEffect } from 'react';
 
 import { HubSettingsContent } from '../components/hub-settings.tsx';
-import { settingsSectionOf } from '../lib/hub-settings.ts';
+import { settingsSectionLabel, settingsSectionOf } from '../lib/hub-settings.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { pageHead } from '../lib/page-title.ts';
+import type { TitledMatch } from '../lib/page-title.ts';
 import { unlistedModel } from '../lib/price-items.ts';
 import { getHubSettings } from '../server/hub-settings-fn.ts';
 import { settingsSearch } from '../server/hub-settings-search.ts';
@@ -17,6 +19,10 @@ export const Route = createFileRoute('/hub_/settings/$section')({
     }
   },
   component: HubSettingsSection,
+  head: ({ match, params }: { match: TitledMatch; params: { section: string } }) => {
+    const section = settingsSectionOf(params.section);
+    return pageHead(match, section && `${settingsSectionLabel(section)} · Hub settings`);
+  },
   loader: keepReadings(
     async ({
       deps,

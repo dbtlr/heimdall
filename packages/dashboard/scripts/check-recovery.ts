@@ -12,9 +12,10 @@
 // on the landing page during the outage shows the load failure for the layout
 // never read. An unknown address gets the keeper's 404 page.
 import assert from 'node:assert/strict';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { chromium } from 'playwright-core';
-import type { Page, Response } from 'playwright-core';
+import type { Page, Request, Response } from 'playwright-core';
 
 import { APPEARANCE_KEY } from '../src/lib/appearance.ts';
 
@@ -24,6 +25,20 @@ const READS = '**/_serverFn/**';
 const REFRESHED = 'text=Couldn’t refresh this page';
 const LOAD_FAILED = 'text=Couldn’t load this page';
 const browser = await chromium.launch();
+
+// The server reads each page has open, and when the last one began or ended.
+const reads = new WeakMap<Page, { ended: number; open: number }>();
+const readsOf = (page: Page) => reads.get(page) ?? { ended: 0, open: 0 };
+const countReads = (page: Page) => {
+  const count = (change: number) => (request: Request) => {
+    if (request.url().includes('/_serverFn/')) {
+      reads.set(page, { ended: Date.now(), open: readsOf(page).open + change });
+    }
+  };
+  page.on('request', count(1));
+  page.on('requestfinished', count(-1));
+  page.on('requestfailed', count(-1));
+};
 
 // A page in its own context. With `at`, the page's clock starts there, in UTC,
 // so a case can move it on and name the times the page shows.
@@ -42,8 +57,25 @@ const open = async (path: string, width: number, theme: 'dark' | 'light', at?: n
     { key: APPEARANCE_KEY, value: theme },
   );
   const page = await context.newPage();
+  countReads(page);
   await page.goto(new URL(path, origin).href, { waitUntil: 'networkidle' });
   return page;
+};
+
+// Waits for the page a link, Back or Try again opens: its title matches `title`, and no
+// read is open or has just ended, so a background read has landed too. The browser's own
+// network idle is reached once, by the first page, and is not waited for again.
+const QUIET_MS = 400;
+const opened = async (page: Page, title: RegExp) => {
+  await page.locator('h1').filter({ hasText: title }).waitFor();
+  const isQuiet = () => {
+    const { ended, open: reading } = readsOf(page);
+    return reading === 0 && Date.now() - ended >= QUIET_MS;
+  };
+  while (!isQuiet()) {
+    // oxlint-disable-next-line no-await-in-loop -- the wait is for time to pass.
+    await sleep(50);
+  }
 };
 
 // Makes every server read fail, as a database outage does, until `restore`.
@@ -113,42 +145,68 @@ const rideOutRefresh = async (path: string, width: number) => {
 };
 
 // Agents, a project picked there, its page, then a Session, each opened by its
-// link; then the Session again while the server fails, which shows the keeper
-// mending the bridge. Try again from the keyboard while it still fails leaves
-// focus on the scene's title, and once it answers, on the Session's.
+// link; then another Session, never read in this tab, while the server fails,
+// which shows the keeper mending the bridge. Try again from the keyboard while
+// it still fails leaves focus on the scene's title, and once it answers, on the
+// Session's.
 const agentsToSession = async (width: number) => {
   const page = await open('/agents?range=30d', width, 'light');
   await page.locator('a[href*="pick="]').first().click();
   await page.locator('a[href^="/projects/"]').first().click();
   await page.waitForURL(/\/projects\//u);
-  await page.waitForLoadState('networkidle');
+  const name = new URL(page.url()).pathname.split('/')[2] ?? '';
+  const project = new RegExp(`^${decodeURIComponent(name)}$`, 'u');
+  await opened(page, project);
   // A Session's row link, not its lane bar, which a neighboring bar can cover.
   const session = page.locator('a[href*="/sessions/"]:not([data-lane-row])').first();
   const href = await session.getAttribute('href');
   assert(href !== null, 'a project lists a Session');
+  const other = page
+    .locator(`a[href*="/sessions/"]:not([data-lane-row], [href="${href}"])`)
+    .first();
   await session.click();
   await page.waitForURL(/\/sessions\//u);
-  await page.waitForLoadState('networkidle');
+  await opened(page, /^Agents \//u);
   assert((await mainText(page)).trim() !== '', 'the Session opens');
   await page.goBack();
   await page.waitForURL(/\/projects\//u);
   // Back reloads the project in the background; let it land before the outage.
-  await page.waitForLoadState('networkidle');
+  await opened(page, project);
   const { restore } = await outage(page);
-  await page.locator(`a[href="${href}"]:not([data-lane-row])`).first().click();
-  await page.waitForSelector(LOAD_FAILED);
+  await other.click();
+  await opened(page, /^Couldn’t load this page$/u);
   assert(await page.getByRole('navigation').first().isVisible(), 'the layout stays up');
   const tryAgain = page.getByRole('button', { name: 'Try again' });
   await tryAgain.press('Enter');
-  await page.waitForLoadState('networkidle');
-  await page.locator(LOAD_FAILED).waitFor();
+  await opened(page, /^Couldn’t load this page$/u);
   assert.equal(await focusedTag(page), 'H1', 'a Try again that fails leaves focus on its title');
   await restore();
   await tryAgain.press('Enter');
-  await page.locator(LOAD_FAILED).waitFor({ state: 'detached' });
+  await opened(page, /^Agents \//u);
   assert((await mainText(page)).trim() !== '', 'Try again opens the Session');
   const focused = await focusedTag(page);
   assert(['H1', 'MAIN'].includes(focused), `Try again leaves focus on the page, not ${focused}`);
+  await page.context().close();
+};
+
+// Activity, read before the outage and opened again from the bar during it. The router can
+// draw the earlier readings until its read fails, and the failure that replaces them has
+// to take the focus over from their title.
+const reopenDuringOutage = async (width: number) => {
+  const page = await open('/services', width, 'dark');
+  const activity = page.locator('a[href="/activity"]').filter({ visible: true }).first();
+  await activity.press('Enter');
+  await opened(page, /^Activity$/u);
+  await page.goBack();
+  await opened(page, /^Services$/u);
+  await outage(page);
+  await activity.press('Enter');
+  await opened(page, /^Couldn’t load this page$/u);
+  assert.equal(
+    await focusedTag(page),
+    'H1',
+    'the failure takes the focus from the page it replaced',
+  );
   await page.context().close();
 };
 
@@ -348,6 +406,8 @@ const cases: Record<string, () => Promise<void>> = {
   'Crossing 1024 px up during the outage on /': () => crossLayout(768, 1024),
 };
 for (const width of [390, 1440]) {
+  cases[`A page read before the outage and opened again during it at ${String(width)} px`] = () =>
+    reopenDuringOutage(width);
   cases[`Another System opened from a System during the outage at ${String(width)} px`] = () =>
     stayElsewhere('/systems/server-1', 'a[href^="/systems/gateway-1"]', width);
   cases[`Another range on Activity during the outage at ${String(width)} px`] = () =>

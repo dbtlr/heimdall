@@ -6,6 +6,7 @@ import { CollectorsContent } from '../components/collectors.tsx';
 import { validZone } from '../lib/agents-search.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { titled } from '../lib/page-title.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
 import { getCollectors } from '../server/collectors-fn.ts';
 import { isLongRange, isRange } from '../server/fleet-overview-types.ts';
@@ -31,6 +32,7 @@ const zoneOf = (range: Range | undefined, zone: string | undefined) =>
 
 export const Route = createFileRoute('/collectors')({
   component: Collectors,
+  head: titled('Collectors'),
   // Every Collector, with the selected one's process over the range.
   loader: keepReadings(
     ({

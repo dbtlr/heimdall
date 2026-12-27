@@ -6,7 +6,7 @@ const BACK = 'flex min-h-11 items-center text-base text-primary';
 
 // The way back from a Service or Condition page. Opened from Activity, it
 // returns to Activity's range, filters and pin, and the System keeps a link of
-// its own; otherwise it is the page's usual way back, `fallback`, which for
+// its own; otherwise it is the way back the page gives, `fallback`, which for
 // Services carries the filters the page was opened from.
 export function EvidenceBack({
   fallback,
@@ -15,16 +15,27 @@ export function EvidenceBack({
 }: {
   fallback:
     | { label: string; search?: ServicesView | undefined; to: '/services' }
+    | { label: string; to: '/maintenance' }
     | { label: string; to: '/systems/$name' };
   system: string;
   view: ActivityView | undefined;
 }) {
   if (view === undefined) {
-    return fallback.to === '/services' ? (
-      <Link className={BACK} search={fallback.search ?? {}} to="/services">
-        ‹ {fallback.label}
-      </Link>
-    ) : (
+    if (fallback.to === '/services') {
+      return (
+        <Link className={BACK} search={fallback.search ?? {}} to="/services">
+          ‹ {fallback.label}
+        </Link>
+      );
+    }
+    if (fallback.to === '/maintenance') {
+      return (
+        <Link className={BACK} to="/maintenance">
+          ‹ {fallback.label}
+        </Link>
+      );
+    }
+    return (
       <Link
         activeOptions={{ exact: true }}
         className={BACK}

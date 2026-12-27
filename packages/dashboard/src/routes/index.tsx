@@ -19,6 +19,7 @@ import { maintenanceCard } from '../lib/home-maintenance.ts';
 import { homeFigures, homeVerdict } from '../lib/home.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
+import { titled } from '../lib/page-title.ts';
 import { emptyFleet } from '../lib/unpaired.ts';
 import { useDesktopWide } from '../lib/use-desktop-wide.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
@@ -61,6 +62,7 @@ const readLanding = keepReadings(async ({ deps }: { deps: LandingDeps }) => {
 
 export const Route = createFileRoute('/')({
   component: Landing,
+  head: titled(),
   // A refresh that fails keeps the readings on screen, which hold only the
   // layout last read. When the window has crossed 1024 px since, the layout
   // it shows now was never read, so the page fails as a first open does.
