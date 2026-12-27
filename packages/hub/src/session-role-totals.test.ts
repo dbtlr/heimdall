@@ -451,6 +451,27 @@ test('starting re-derivation forgets the stored role split with the Session tota
   expect(await plainRows(db.sql`SELECT * FROM stored_session_role_totals`)).toEqual([]);
 });
 
+test('insight.subagents hides the held subagents of a Session being derived again, and no other', async () => {
+  await using db = await migratedDatabase();
+  await setup(db.sql).simple();
+  await addSession(db.sql, { id: 's1', requests: [10], subagentRequests: [20] });
+  await addSession(db.sql, { id: 's2', requests: [10], subagentRequests: [30] });
+  const shown = () =>
+    plainRows(db.sql`SELECT session_id, agent_id FROM insight.subagents ORDER BY session_id`);
+  const s1 = { agent_id: 'a1', session_id: 's1' };
+  const s2 = { agent_id: 'a1', session_id: 's2' };
+  expect(await shown()).toEqual([s1, s2]);
+
+  await db.sql`
+    INSERT INTO rederiving_sessions (harness, system, source, session_id)
+    SELECT harness, system, source, session_id FROM insight.sessions WHERE session_id = 's1'
+  `;
+  expect(await shown()).toEqual([s2]);
+
+  await db.sql`DELETE FROM rederiving_sessions`;
+  expect(await shown()).toEqual([s1, s2]);
+});
+
 test('parser versions isolate subagent views and spawning call attribution', async () => {
   await using db = await migratedDatabase();
   await sessionWithSpawn(db.sql, 'unheld-call');
