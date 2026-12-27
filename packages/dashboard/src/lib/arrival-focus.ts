@@ -60,7 +60,8 @@ const TEXT_FIELD = 'input:not([type="checkbox"], [type="radio"]), textarea';
 // page that it was in, if any.
 type Asked = { before: Element | null; navigation: string | undefined };
 
-type Arrival = Asked & { page: Element; path: string };
+// `isFollowed` is whether a link or a command opened the page, rather than Back or Forward.
+type Arrival = Asked & { isFollowed: boolean; page: Element; path: string };
 
 const leadsTo = (element: Element | null, path: string): element is HTMLAnchorElement =>
   element instanceof HTMLAnchorElement && element.pathname === path;
@@ -74,8 +75,8 @@ const navigationOf = (element: Element | null, page: Element | null) =>
 
 // The followed link as the page that arrived draws it again, in the navigation of the same
 // name: opening a section of Hub settings from the page without one replaces both.
-const redrawnLink = ({ before, navigation, page, path }: Arrival) => {
-  if (navigation === undefined || !leadsTo(before, path)) {
+const redrawnLink = ({ before, isFollowed, navigation, page, path }: Arrival) => {
+  if (!isFollowed || navigation === undefined || !leadsTo(before, path)) {
     return undefined;
   }
   return [...page.querySelectorAll<HTMLAnchorElement>(`${NAMED} a`)].find(
@@ -87,7 +88,7 @@ const redrawnLink = ({ before, navigation, page, path }: Arrival) => {
 };
 
 // Whether `element` keeps the focus on the page that has just arrived.
-const keepsFocus = (element: Element, { before, page, path }: Arrival) => {
+const keepsFocus = (element: Element, { before, isFollowed, page, path }: Arrival) => {
   // The top bar's More panel is a dialog too, though not a modal one.
   if (element.matches(TEXT_FIELD) || element.closest('[role="dialog"]') !== null) {
     return true;
@@ -97,7 +98,7 @@ const keepsFocus = (element: Element, { before, page, path }: Arrival) => {
   }
   // The page put it there itself, as it does on the row a way back names. Otherwise only
   // the link that led here keeps it.
-  return element !== before || leadsTo(element, path);
+  return element !== before || (isFollowed && leadsTo(element, path));
 };
 
 // Moves focus to the title of each page that opens at another path, as DESIGN.md's
@@ -108,7 +109,15 @@ export const useArrivalFocus = () => {
   const page = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let asked: (Asked & { path: string }) | undefined;
+    let isFollowed = true;
     const unsubscribe = [
+      // The router's own events do not tell Back from a link. A page that corrects its
+      // address replaces it, which says nothing about how the page was opened.
+      router.history.subscribe(({ action: { type } }) => {
+        if (type !== 'REPLACE') {
+          isFollowed = type === 'PUSH';
+        }
+      }),
       // A page can correct its own address as it opens, which asks for the same path again.
       router.subscribe('onBeforeNavigate', ({ toLocation: { pathname } }) => {
         if (asked?.path !== pathname) {
@@ -124,7 +133,13 @@ export const useArrivalFocus = () => {
         if (fromLocation === undefined || !pathChanged || page.current === null) {
           return;
         }
-        const arrival = { before, navigation, page: page.current, path: toLocation.pathname };
+        const arrival = {
+          before,
+          isFollowed,
+          navigation,
+          page: page.current,
+          path: toLocation.pathname,
+        };
         if (activeElement !== null && keepsFocus(activeElement, arrival)) {
           return;
         }

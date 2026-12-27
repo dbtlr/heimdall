@@ -144,6 +144,17 @@ test('a followed link that the page still shows keeps the focus, but Back does n
   expect(focused()).toBe('Settings');
 });
 
+test('Back focuses the title even from a link that leads to the same page and was not followed', async () => {
+  const { back, follow, shown } = await open('/hub/settings/limits');
+  await follow('Prices');
+  [...shown.querySelectorAll('a')].find(({ textContent }) => textContent === 'Limits')?.focus();
+  expect(focused()).toBe('Limits');
+
+  await back();
+
+  expect(focused()).toBe('Settings');
+});
+
 test('a page that arrives while a person is in a text field leaves them there', async () => {
   const { router, shown } = await open('/services');
   shown.querySelector('input')?.focus();
