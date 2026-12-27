@@ -274,6 +274,40 @@ test.each(['client', 'device'] as const)(
   },
 );
 
+test.each(['client', 'device'] as const)(
+  'a code that a %s is still issuing when it is revoked never pairs a System',
+  async (kind) => {
+    await using h = await startHub();
+    const desk = await approveDevice(h, 'Desk Firefox');
+    const caller =
+      kind === 'device' ? await approveDevice(h, 'iPhone') : await createClient(h, desk, 'agent');
+    if (kind === 'client') {
+      await operate(h.hub, ['PUT', `/clients/${caller.id}/grants`], {
+        body: { grants: ['pairing_codes'] },
+        token: desk.token,
+      });
+    }
+    await issueBy(h, desk.token);
+    const lock = await h.db.sql.reserve();
+    await lock`BEGIN`;
+    await lock`SELECT 1 FROM pairing_codes WHERE system = 'laptop-1' FOR UPDATE`;
+    const issuing = issueBy(h, caller.token);
+    await lockWaits(h.db.sql, 1);
+    const revoking = answerOf(
+      operate(h.hub, ['DELETE', `/${kind}s/${caller.id}`], { token: desk.token }),
+    );
+    await lockWaits(h.db.sql, 2);
+    await lock`COMMIT`;
+    await lock.release();
+
+    const { pairingCode } = await issuing;
+    expect((await revoking).body.change).toMatchObject({
+      detail: { pairingCodes: [{ id: pairingCode.id, system: 'laptop-1' }] },
+    });
+    expect((await redeem(h.hub, { code: pairingCode.code })).status).toBe(400);
+  },
+);
+
 // What can meet on one System that is paired and has a code waiting, and what
 // each answers. `end` unpairs over the API and names the pairing it ends;
 // `unpair` is the CLI's, which names the System. `revoke` ends the device that
