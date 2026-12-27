@@ -6,6 +6,7 @@ import type { Attention, AttentionFacts } from '../server/attention-types.ts';
 import {
   anchorOf,
   attentionMark,
+  evidenceWords,
   isConfirmed,
   isMaintenanceNote,
   laneSummary,
@@ -108,6 +109,17 @@ const missing = (set: 'checks' | 'runs') =>
   attention({ kind: 'checks_missing', set }, { checkedAt: NOW - 3 * HOUR, evidence: 'old' });
 
 describe('marks and confirmation', () => {
+  test('a failing job whose run the Hub no longer holds does not read as one without a run', () => {
+    const lost = attention(
+      { job: undefined, kind: 'job_failing', latestRun: undefined, reason: 'Exited with 1.' },
+      { subject: 'backup' },
+    );
+    expect(evidenceWords(lost, NOW)).toMatchObject({
+      observed: ['The latest run is unavailable.'],
+      observedShort: ['Run unavailable'],
+    });
+  });
+
   test('attentionMark uses stored level regardless of evidence; dashboard-only items are unknown', () => {
     const alert = lowDisk('alert');
     expect(attentionMark(alert)).toBe('alert');

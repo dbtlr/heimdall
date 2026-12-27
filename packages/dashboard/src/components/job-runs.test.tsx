@@ -14,6 +14,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { JobsRow } from '../server/jobs-types.ts';
 import type { JobRun } from '../server/system-detail-types.ts';
 import { MissingJob, SelectedJob } from './job-runs.tsx';
+import { JobsList } from './jobs-list.tsx';
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 18, 14, 20);
@@ -117,5 +118,30 @@ describe('MissingJob', () => {
     expect(html).toContain('studio-1 records no job named');
     expect(html).toMatch(/href="\/jobs\?[^"]*system=server-1/u);
     expect(html).not.toMatch(/href="\/jobs\?[^"]*job=sync/u);
+  });
+});
+
+describe('JobsList', () => {
+  test('a strip counts runs and missed times apart, and a failing job without its run is not one that never ran', async () => {
+    const strip = [
+      { at: AT_1330 - 2 * DAY, kind: 'ok' as const },
+      { at: AT_1330 - DAY, kind: 'missed' as const },
+      { at: AT_1330, kind: 'failed' as const },
+    ];
+    const html = await render(<JobsList jobs={[row({ state: 'failing', strip })]} now={NOW} />);
+    expect(html).toContain('aria-label="Last 2 runs, 1 missed: succeeded, missed, failed"');
+    expect(html).toContain('Run history</th>');
+    expect(html).not.toContain('not run yet');
+    expect(html).toMatch(/Latest: <span[^>]*>unavailable</u);
+  });
+
+  test('a failing job with no run in the history does not say that it has no runs yet', async () => {
+    const job = row({ state: 'failing', strip: [] });
+    const list = await render(<JobsList jobs={[job]} now={NOW} />);
+    const selected = await render(<SelectedJob job={job} now={NOW} runs={[]} />);
+    for (const html of [list, selected]) {
+      expect(html).toContain('no run history');
+      expect(html).not.toContain('no runs yet');
+    }
   });
 });

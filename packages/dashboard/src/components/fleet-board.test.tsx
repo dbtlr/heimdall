@@ -425,7 +425,7 @@ describe('FleetBoardView', () => {
       /<section aria-labelledby="fleet-exceptions"[\s\S]*?<\/section>/u.exec(html)?.[0] ?? '';
     expect(band).toContain('href="/jobs?job=backup&amp;system=server-1"');
     expect(band).toMatch(
-      /Alert[\s\S]*Job failing backup on server-1[\s\S]*No run recorded[\s\S]*View runs/u,
+      /Alert[\s\S]*Job failing backup on server-1[\s\S]*Last success unavailable[\s\S]*View runs/u,
     );
   });
 

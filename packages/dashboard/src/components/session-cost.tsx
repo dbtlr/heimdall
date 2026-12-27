@@ -52,13 +52,24 @@ function CardTitle({ children }: { children: ReactNode }) {
   return <h2 className="mb-2.5 text-[13.5px] font-normal text-muted-foreground">{children}</h2>;
 }
 
-// What the Session's priced requests paid for, by token kind.
+// What the Session's priced requests paid for, by token kind. With requests
+// but no price for any, nothing is known of the cost, so it names no amount.
+// Both come from the requests, since the stored totals follow a new price late.
 function PaidFor({ view }: { view: SessionView }) {
+  const cost = requestsCost(view.requests);
+  if (cost.text === 'No list price') {
+    return (
+      <Card>
+        <CardTitle>What the cost paid for</CardTitle>
+        <p className="text-[13.5px]">No list price, so there is no cost to split.</p>
+      </Card>
+    );
+  }
   const kinds = costByKind(view.requests);
   const total = kinds.reduce((sum, kind) => sum + kind.costUsd, 0);
   return (
     <Card>
-      <CardTitle>What the {formatCost(view.totals.pricedCostUsd)} paid for</CardTitle>
+      <CardTitle>What the {formatCost(cost.pricedCostUsd)} paid for</CardTitle>
       <div className="flex h-3 overflow-hidden rounded-[3px]">
         {kinds.map((kind) => (
           <i

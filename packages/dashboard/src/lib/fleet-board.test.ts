@@ -154,9 +154,14 @@ describe('exceptionView', () => {
       },
       NOW,
     );
-    expect(overdue.when).toEqual(['No run recorded']);
+    expect(overdue.when).toEqual(['Last success unavailable']);
     const never = exceptionView({ item: jobFailing, lastSuccess: { kind: 'never' } }, NOW);
     expect(never.when).toEqual(['No successful run recorded']);
+    const unreported = exceptionView(
+      { item: jobFailing, lastSuccess: { kind: 'unreported' } },
+      NOW,
+    );
+    expect(unreported.when).toEqual(['Last success unavailable']);
   });
 
   test('a down Service leads to its checks and anything else to its Condition, with how long it is open', () => {

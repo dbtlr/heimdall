@@ -149,11 +149,20 @@ export const scheduleWords = (schedule: readonly ScheduleEntry[]): string => {
 
 // A job's schedule, how its latest run went, and whether it is overdue. Bad
 // when it is failing, a warning when it is overdue, even before its first run,
-// and otherwise unknown when it has never run.
+// and otherwise unknown when it has never run. Job failing can stay open after
+// the Hub lost the latest run, as when a Report's runs are over budget, so that
+// job reads as failing and not as one that never ran.
 export const jobLine = (job: RecordedJob, now: number): { state: RecordState; text: Phrase } => {
   const schedule = `${scheduleWords(job.schedule)}.`;
   const run = job.latestRun;
+  const failing = job.open.includes('job_failing');
   const overdue = job.open.includes('job_overdue');
+  if (run === undefined && failing) {
+    return {
+      state: 'bad',
+      text: [`${schedule} Failing. Latest run unavailable.${overdue ? ' Overdue.' : ''}`],
+    };
+  }
   if (run === undefined) {
     return {
       state: overdue ? 'warning' : 'unknown',
@@ -166,7 +175,7 @@ export const jobLine = (job: RecordedJob, now: number): { state: RecordState; te
       ? `succeeded in ${took}`
       : `failed with exit status ${String(run.exitStatus)} after ${took}`;
   let state: RecordState = 'good';
-  if (job.open.includes('job_failing') || run.exitStatus !== 0) {
+  if (failing || run.exitStatus !== 0) {
     state = 'bad';
   } else if (overdue) {
     state = 'warning';

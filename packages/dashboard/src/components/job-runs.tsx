@@ -100,7 +100,7 @@ export function SelectedJob({
         {view.stripLabel !== undefined && (
           <p className="mb-1.5 text-xs text-muted-foreground">{view.stripLabel}</p>
         )}
-        <Strip cells={job.strip} />
+        <Strip job={job} />
       </div>
       <dl className="mt-3 text-sm">
         <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 border-t">

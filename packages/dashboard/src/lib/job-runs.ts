@@ -6,7 +6,7 @@
 
 import type { JobsRow } from '../server/jobs-types.ts';
 import type { JobRun } from '../server/system-detail-types.ts';
-import { dueWords } from './jobs.ts';
+import { dueWords, stripCounts } from './jobs.ts';
 import { whenAt } from './phrase.ts';
 import type { Phrase } from './phrase.ts';
 import { formatSpan } from './time.ts';
@@ -48,8 +48,8 @@ export type SelectedJobView = {
   // System's Collector sends no run history.
   runs: RunLine[] | undefined;
   shown: RunLine[];
-  // "Last N runs · Oldest first" with the strip's actual cell count;
-  // undefined when the strip has no cell.
+  // "Last N runs · N missed · Oldest first", counting only actual runs as
+  // runs; undefined when the strip has no cell.
   stripLabel: string | undefined;
 };
 
@@ -79,7 +79,8 @@ const outcomeOf = (job: JobsRow, runs: readonly JobRun[] | undefined): JobOutcom
 
 // "Failed 13:30 · 12 s · Exit 1"; a recovery adds "Previous run failed".
 // An overdue job states its deadline elsewhere, so here it names its last
-// success, or that no run is recorded, as the design contract asks.
+// success, or that no run is recorded, as the design contract asks. A failing
+// job did run, so without its latest run it says only that it is unavailable.
 const latestWords = (
   outcome: JobOutcome,
   latest: JobRun | undefined,
@@ -95,7 +96,7 @@ const latestWords = (
       : ['Last success ', whenAt(success.started, now)];
   }
   if (latest === undefined) {
-    return ['No run recorded'];
+    return [outcome === 'failed' ? 'Unavailable' : 'No run recorded'];
   }
   return [
     latest.exitStatus === 0 ? 'Passed ' : 'Failed ',
@@ -120,7 +121,7 @@ export const selectedJobView = (
     historical: item.exitStatus !== 0 && !(index === 0 && outcome === 'failed'),
     started: item.started,
   }));
-  const cells = job.strip?.length ?? 0;
+  const cells = job.strip ?? [];
   return {
     due: {
       label: job.wasDueAt === undefined ? 'Next due' : 'Deadline',
@@ -132,8 +133,6 @@ export const selectedJobView = (
     runs: lines,
     shown: lines?.slice(0, RUNS_SHOWN) ?? [],
     stripLabel:
-      cells === 0
-        ? undefined
-        : `Last ${String(cells)} ${cells === 1 ? 'run' : 'runs'} · Oldest first`,
+      cells.length === 0 ? undefined : [...stripCounts(cells), 'Oldest first'].join(' · '),
   };
 };

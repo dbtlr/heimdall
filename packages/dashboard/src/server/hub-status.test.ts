@@ -245,6 +245,24 @@ test('a silent Hub transitions past the listening limit and suppresses individua
   expect(row(hoursLater, 'Conditions').text).toBe('Condition evaluation last ran 3 h ago');
 });
 
+test('Intake is unknown while the Hub is silent, and dates what it says of stale Systems', async () => {
+  await using h = await startHub();
+  await runningHub(h);
+  const silent = NOW + 3 * 3_600_000;
+  expect(row(await readHubStatus(h.db.sql, silent), 'Intake')).toEqual({
+    detail: '',
+    state: 'unknown',
+    text: '2 Systems paired · none stale when the Hub was last heard',
+  });
+
+  await raise(h, 'laptop-1', 'system_stale', 'warning');
+  expect(row(await readHubStatus(h.db.sql, silent), 'Intake')).toEqual({
+    detail: 'laptop-1 last seen 3 h ago',
+    state: 'unknown',
+    text: '2 Systems paired · 1 stale when the Hub was last heard',
+  });
+});
+
 test('hung passes, failing passes, and stalled parser rebuilds report individually while the Hub writes', async () => {
   await using h = await startHub();
   await push(h.hub, report('server-1', [NOW]), { token: 'server-token' });
