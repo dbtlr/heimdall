@@ -369,9 +369,10 @@
     @apply bg-background font-sans text-foreground antialiased;
   }
 
-  /* A page's title, focused as the page arrives: outlined after the keyboard only. */
+  /* A page's title, focused as the page arrives: outlined after the keyboard only,
+     and close, since a line of text can follow it without a gap. */
   h1[tabindex='-1'] {
-    @apply rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4;
+    @apply rounded-sm focus-visible:outline-2 focus-visible:outline-offset-1;
   }
 
   ::selection {
