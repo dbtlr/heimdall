@@ -3,7 +3,7 @@ import type { ErrorComponentProps } from '@tanstack/react-router';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 
-import { focusPage } from '../lib/arrival-focus.ts';
+import { focusPage, focusReplacement } from '../lib/arrival-focus.ts';
 import { GUIDE } from '../lib/guides.ts';
 import { refreshFailures } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
@@ -94,8 +94,10 @@ export function RouteError({ error }: ErrorComponentProps) {
   const scene = useRef<HTMLElement>(null);
   // Try again and a refresh replace this page, with the page itself or the failure
   // again, which the router can draw more than once. Focus that was on it moves each
-  // time to the title of what replaced it, once that is in the document.
+  // time to the title of what replaced it, once that is in the document. This page can
+  // itself replace one that had just opened from an earlier read, and takes over from it.
   useLayoutEffect(() => {
+    focusReplacement();
     const shown = scene.current;
     return () => {
       if (shown?.contains(document.activeElement) === true) {

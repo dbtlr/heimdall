@@ -189,6 +189,34 @@ const agentsToSession = async (width: number) => {
   await page.context().close();
 };
 
+// Jobs, read before the outage and opened again from the bar during it. The router can
+// draw the earlier readings until its read fails, and the failure that replaces them has
+// to take the focus over from their title.
+const reopenDuringOutage = async (width: number) => {
+  const page = await open('/services', width, 'dark');
+  const go = async (path: string, title: RegExp) => {
+    await page.evaluate((to) => {
+      const link = document.querySelector<HTMLAnchorElement>(`a[href="${to}"]`);
+      link?.focus();
+      link?.click();
+    }, path);
+    await opened(page, title);
+  };
+  const elsewhere = width < 1024 ? '/agents' : '/jobs';
+  const title = width < 1024 ? /^Agents$/u : /^Jobs$/u;
+  await go(elsewhere, title);
+  await page.goBack();
+  await opened(page, /^Services$/u);
+  await outage(page);
+  await go(elsewhere, /^Couldn’t load this page$/u);
+  assert.equal(
+    await focusedTag(page),
+    'H1',
+    'the failure takes the focus from the page it replaced',
+  );
+  await page.context().close();
+};
+
 // Another System, or another range, opened from a page's own links while the
 // server fails. The router calls this load a stay, but the address is another
 // one, never read in this tab, so no readings belong to it: the page must show
@@ -385,6 +413,8 @@ const cases: Record<string, () => Promise<void>> = {
   'Crossing 1024 px up during the outage on /': () => crossLayout(768, 1024),
 };
 for (const width of [390, 1440]) {
+  cases[`A page read before the outage and opened again during it at ${String(width)} px`] = () =>
+    reopenDuringOutage(width);
   cases[`Another System opened from a System during the outage at ${String(width)} px`] = () =>
     stayElsewhere('/systems/server-1', 'a[href^="/systems/gateway-1"]', width);
   cases[`Another range on Activity during the outage at ${String(width)} px`] = () =>

@@ -11,6 +11,7 @@ import {
 } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
+import { ROUTER_OPTIONS } from '../router-options.tsx';
 import { NavigationProgress } from './navigation-progress.tsx';
 import { settle, show, useDocument } from './ui/test-dom.ts';
 
@@ -151,4 +152,122 @@ test('a page that arrives while a person is in a text field leaves them there', 
   await settle();
 
   expect(document.activeElement?.tagName).toBe('INPUT');
+});
+
+const Sections = () => (
+  <main>
+    <h1>Settings</h1>
+    <nav aria-label="Sections">
+      <Link params={{ section: 'limits' }} to="/hub/settings/$section">
+        Limits
+      </Link>
+    </nav>
+  </main>
+);
+
+// Two routes that each draw the same navigation, as Hub settings with and without a
+// section do, and a page whose reads can fail.
+const openRedrawn = async (path: string, answers: ('fail' | 'ok')[] = []) => {
+  const root = createRootRoute({
+    component: () => (
+      <NavigationProgress>
+        <Outlet />
+      </NavigationProgress>
+    ),
+  });
+  const index = createRoute({
+    component: () => <Sections />,
+    getParentRoute: () => root,
+    path: '/hub/settings',
+  });
+  const section = createRoute({
+    component: () => <Sections />,
+    getParentRoute: () => root,
+    path: '/hub/settings/$section',
+  });
+  const services = createRoute({
+    component: () => (
+      <main>
+        <h1>Services</h1>
+        <Link to="/jobs">Row</Link>
+      </main>
+    ),
+    getParentRoute: () => root,
+    path: '/services',
+  });
+  const jobs = createRoute({
+    component: () => (
+      <main>
+        <h1>Jobs</h1>
+        <Link to="/jobs">Same page</Link>
+      </main>
+    ),
+    getParentRoute: () => root,
+    loader: async () => {
+      await Promise.resolve();
+      if (answers.shift() === 'fail') {
+        throw new Error('canceling statement due to statement timeout');
+      }
+      return {};
+    },
+    path: '/jobs',
+  });
+  const router = createRouter({
+    ...ROUTER_OPTIONS,
+    history: createMemoryHistory({ initialEntries: [path] }),
+    isServer: false,
+    routeTree: root.addChildren([index, section, services, jobs]),
+  });
+  await router.load();
+  const shown = show(<RouterProvider router={router} />);
+  await settle();
+  const follow = async (name: string) => {
+    const link = [...shown.querySelectorAll('a')].find(({ textContent }) => textContent === name);
+    link?.focus();
+    link?.click();
+    await settle();
+  };
+  return { follow, router };
+};
+
+test('a followed link that the new page draws again in the same navigation gets the focus back', async () => {
+  const { follow } = await openRedrawn('/hub/settings');
+
+  await follow('Limits');
+
+  expect(focused()).toBe('Limits');
+});
+
+test('a link that the new page has only outside a navigation does not take the focus', async () => {
+  const { follow } = await openRedrawn('/services');
+
+  await follow('Row');
+
+  expect(focused()).toBe('Jobs');
+});
+
+test('a page shown from an earlier read, then replaced by a load failure, hands it the focus', async () => {
+  const { follow, router } = await openRedrawn('/services', ['ok', 'fail']);
+  await follow('Row');
+  router.history.back();
+  await settle();
+
+  await follow('Row');
+
+  expect(document.activeElement?.tagName).toBe('H1');
+  expect(focused()).toBe('Couldn’t load this page');
+});
+
+test('a page that arrives while a panel is open leaves the focus in the panel', async () => {
+  const { router } = await open('/services');
+  const panel = document.body.appendChild(document.createElement('div'));
+  panel.setAttribute('role', 'dialog');
+  const choice = panel.appendChild(document.createElement('button'));
+  choice.textContent = 'System';
+  choice.focus();
+
+  await router.navigate({ to: '/jobs' });
+  await settle();
+
+  expect(focused()).toBe('System');
 });

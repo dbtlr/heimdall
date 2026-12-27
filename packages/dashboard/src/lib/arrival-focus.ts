@@ -18,25 +18,78 @@ const shownTitle = () => {
   return titles.find((title) => !isClipped(title)) ?? items.find(isShown) ?? titles[0];
 };
 
+// The title that focusPage gave the focus to, until a person moves on from it.
+let held: HTMLElement | undefined;
+
+const releaseHeld = () => {
+  // A title that is taken out of the page can lose the focus with an event too. It is
+  // out by the time this runs, and stays held for what replaces it.
+  queueMicrotask(() => {
+    if (held?.isConnected === true && document.activeElement !== held) {
+      held = undefined;
+    }
+  });
+};
+
 // Gives focus to the page's title, or its main region, as opening the page
 // would leave it for a keyboard.
 export const focusPage = () => {
   const target = shownTitle() ?? document.querySelector('main');
-  if (target !== null && !target.hasAttribute('tabindex')) {
+  if (target === null) {
+    return;
+  }
+  if (!target.hasAttribute('tabindex')) {
     target.tabIndex = -1;
   }
-  target?.focus({ preventScroll: true });
+  target.focus({ preventScroll: true });
+  held = target;
+  target.addEventListener('focusout', releaseHeld);
+};
+
+// Moves the focus on from a title that has just been replaced while it held it, as when
+// a page shown from an earlier read turns out not to load.
+export const focusReplacement = () => {
+  if (held?.isConnected === false && document.activeElement === document.body) {
+    focusPage();
+  }
 };
 
 const TEXT_FIELD = 'input:not([type="checkbox"], [type="radio"]), textarea';
 
-// Whether `element` keeps the focus on the page that has just arrived at `path`. `before`
-// is what had it when the page was asked for.
-const keepsFocus = (
-  element: Element,
-  { before, page, path }: { before: Element | null; page: Element; path: string },
-) => {
-  if (element.matches(TEXT_FIELD) || element.closest('[aria-modal="true"]') !== null) {
+// What had the focus when a page was asked for, and the name of the navigation inside the
+// page that it was in, if any.
+type Asked = { before: Element | null; navigation: string | undefined };
+
+type Arrival = Asked & { page: Element; path: string };
+
+const leadsTo = (element: Element | null, path: string): element is HTMLAnchorElement =>
+  element instanceof HTMLAnchorElement && element.pathname === path;
+
+const NAMED = 'nav[aria-label]';
+
+const navigationOf = (element: Element | null, page: Element | null) =>
+  page?.contains(element) === true
+    ? (element?.closest(NAMED)?.getAttribute('aria-label') ?? undefined)
+    : undefined;
+
+// The followed link as the page that arrived draws it again, in the navigation of the same
+// name: opening a section of Hub settings from the page without one replaces both.
+const redrawnLink = ({ before, navigation, page, path }: Arrival) => {
+  if (navigation === undefined || !leadsTo(before, path)) {
+    return undefined;
+  }
+  return [...page.querySelectorAll<HTMLAnchorElement>(`${NAMED} a`)].find(
+    (link) =>
+      leadsTo(link, path) &&
+      link.closest(NAMED)?.getAttribute('aria-label') === navigation &&
+      isShown(link),
+  );
+};
+
+// Whether `element` keeps the focus on the page that has just arrived.
+const keepsFocus = (element: Element, { before, page, path }: Arrival) => {
+  // The top bar's More panel is a dialog too, though not a modal one.
+  if (element.matches(TEXT_FIELD) || element.closest('[role="dialog"]') !== null) {
     return true;
   }
   if (!page.contains(element) || !isShown(element)) {
@@ -44,7 +97,7 @@ const keepsFocus = (
   }
   // The page put it there itself, as it does on the row a way back names. Otherwise only
   // the link that led here keeps it.
-  return element !== before || (element instanceof HTMLAnchorElement && element.pathname === path);
+  return element !== before || leadsTo(element, path);
 };
 
 // Moves focus to the title of each page that opens at another path, as DESIGN.md's
@@ -54,25 +107,32 @@ export const useArrivalFocus = () => {
   const router = useRouter();
   const page = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    let asked: { before: Element | null; path: string } | undefined;
+    let asked: (Asked & { path: string }) | undefined;
     const unsubscribe = [
       // A page can correct its own address as it opens, which asks for the same path again.
       router.subscribe('onBeforeNavigate', ({ toLocation: { pathname } }) => {
         if (asked?.path !== pathname) {
-          asked = { before: document.activeElement, path: pathname };
+          const before = document.activeElement;
+          asked = { before, navigation: navigationOf(before, page.current), path: pathname };
         }
       }),
       router.subscribe('onRendered', ({ fromLocation, pathChanged, toLocation }) => {
-        const { before = null } = asked ?? {};
+        const { before, navigation } = asked ?? { before: null, navigation: undefined };
         asked = undefined;
         const { activeElement } = document;
         // The first page opens as the browser leaves it.
         if (fromLocation === undefined || !pathChanged || page.current === null) {
           return;
         }
-        const arrival = { before, page: page.current, path: toLocation.pathname };
-        if (activeElement === null || !keepsFocus(activeElement, arrival)) {
+        const arrival = { before, navigation, page: page.current, path: toLocation.pathname };
+        if (activeElement !== null && keepsFocus(activeElement, arrival)) {
+          return;
+        }
+        const link = redrawnLink(arrival);
+        if (link === undefined) {
           focusPage();
+        } else {
+          link.focus({ preventScroll: true });
         }
       }),
     ];

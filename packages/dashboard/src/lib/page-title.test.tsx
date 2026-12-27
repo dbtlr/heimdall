@@ -80,7 +80,7 @@ test('every route that shows a page gives it a title', async () => {
     if (
       Route.options.component !== undefined &&
       Route.options.head === undefined &&
-      !file.startsWith('access.')
+      !/^access\.(?:clients|devices|index)\./u.test(file)
     ) {
       untitled.push(file);
     }
