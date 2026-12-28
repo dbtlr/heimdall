@@ -14,6 +14,8 @@ Use the [reference](docs/reference/README.md), schemas and tests to check curren
 
 - Before mocking, implementing, or reviewing dashboard UI, read [the dashboard design contract](packages/dashboard/DESIGN.md). Apply its signal and layout rules to the changed screens and run the relevant review checks.
 - Before changing a dashboard control, read [the dashboard agent guide](packages/dashboard/AGENTS.md). It points to the pinned ui-sdk skill in `skills/ui-sdk` and the guide installed with the package.
+- Command lines are Loom Applications. Before changing a command, an option, configuration loading or a CLI test, follow the `loom-typescript` skill. For a changelog fragment or a release cut, follow `loom-changelog` with [the fragment guide](.changes/README.md). Heimdall keeps its own `packages/service`, runtime log and `install-*.sh` in place of Loom's.
+- To upgrade Loom, set every `@loomcli/*` library to one version and `@loomcli/loom` to its own latest version. Then run `bun run --cwd packages/collector loom init --only skill`, which refreshes the managed files in `.agents/skills/loom-*`. Keep Heimdall's own rules in this file, because an edited skill file stops refreshing.
 
 ## Working here
 
