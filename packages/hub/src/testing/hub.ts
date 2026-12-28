@@ -76,8 +76,9 @@ export const purgeSystem = (
 export { settleLostPurges } from '../purge-run.ts';
 export { previewPurge } from '../purge-preview.ts';
 
-// Seeds Sessions, Harness processes, Vitals, and Conditions at times on a timeline.
-export { CWD, timeline } from './timeline.ts';
+// Seeds Sessions, Harness processes, Vitals, and Conditions at times on a timeline. seedParsers
+// makes this Hub's parser versions current first, for a database that a Hub will run on.
+export { CWD, seedParsers, timeline } from './timeline.ts';
 export type { RequestFixture, SubagentFixture, ToolCallFixture } from './timeline.ts';
 
 // What the dashboard's dev seed uses to fill a scratch database the way a Hub

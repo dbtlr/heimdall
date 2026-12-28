@@ -5,6 +5,7 @@ import {
   migrate,
   refreshSessionInsight,
   report,
+  seedParsers,
   storeReport,
   storeToken,
   syncPrices,
@@ -1565,6 +1566,8 @@ const fill = async (sql: SQL) => {
   await refuseUnlessScratch(sql);
   await migrate(sql);
   await sql.unsafe(`TRUNCATE ${TABLES.join(', ')} RESTART IDENTITY CASCADE`);
+  // Before any Session, so a Hub run on this database keeps them listed.
+  await seedParsers(sql);
   await syncPrices(sql, { bundled: BUNDLED_PRICES, configured: [] });
   // What a Hub records when it starts: its settings and their sources, and
   // the Condition limits with what each level set.
