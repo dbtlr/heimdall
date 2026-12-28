@@ -1,1 +1,0 @@
-- **A busy project's page opens faster on Today** (HMD-438). With many long Sessions running across local midnight, the page read every request since midnight, twice, to find where each Session's activity began. It now reads only the first one. At fleet scale, a project with 40 such Sessions opens in about 0.7 seconds instead of about one.
