@@ -1,6 +1,14 @@
 import { beforeAll, expect, test } from 'bun:test';
 
-import { NOW, push, report, startHub, storeToken, timeline } from '@heimdall/hub/testing';
+import {
+  lockWaits,
+  NOW,
+  push,
+  report,
+  startHub,
+  storeToken,
+  timeline,
+} from '@heimdall/hub/testing';
 
 import { readJumpIndex } from './jump-index.ts';
 
@@ -117,4 +125,36 @@ test('the jump index offers only projects with a request in the 30 days, the one
 
   expect(index.projects).toEqual(['fleet']);
   expect(index.sessions.map(({ sessionId }) => sessionId)).toEqual(['busy', 'quiet', 'trail']);
+});
+
+test('the jump index names Systems and Sessions from one snapshot while a change lands', async () => {
+  await using h = await startHub();
+  await h.db.sql`INSERT INTO systems (name) VALUES ('server-1')`;
+  const writer = await h.db.sql.reserve();
+  // One connection runs the reader's statements in the order sent, so the
+  // Systems are read before it stops at the Services.
+  const reader = await h.db.sql.reserve();
+  await writer.unsafe('BEGIN');
+  await writer.unsafe('LOCK TABLE mirrored_records IN ACCESS EXCLUSIVE MODE');
+  let writing = true;
+  const pending = readJumpIndex(reader, { now: NOW });
+  try {
+    await lockWaits(h.db.sql, 1);
+    await h.db.sql`INSERT INTO systems (name) VALUES ('retired-1')`;
+    await addSession(h.db.sql, { id: 'landed', requests: [-60], system: 'retired-1' });
+    await writer.unsafe('COMMIT');
+    writing = false;
+
+    expect(await pending).toMatchObject({ sessions: [], systems: ['laptop-1', 'server-1'] });
+    const fresh = await readJumpIndex(h.db.sql, { now: NOW });
+    expect(fresh.systems).toEqual(['laptop-1', 'retired-1', 'server-1']);
+    expect(fresh.sessions.map(({ sessionId }) => sessionId)).toEqual(['landed']);
+  } finally {
+    if (writing) {
+      await writer.unsafe('ROLLBACK');
+    }
+    await writer.release();
+    await pending;
+    await reader.release();
+  }
 });

@@ -1,10 +1,11 @@
 import type { SQL } from 'bun';
 
-import { projectOf } from './fleet-overview.ts';
+import { inSnapshot, projectOf } from './fleet-overview.ts';
 import type { JumpIndex } from './jump-index-types.ts';
 import { JUMP_SESSION_DAYS } from './jump-index-types.ts';
 import { serviceSubjects } from './services.ts';
 import { sessionSpans } from './session-spans.ts';
+import { settleAll } from './snapshot.ts';
 
 type PlaceRow = {
   first_cwd: string | null;
@@ -33,8 +34,12 @@ const projectsOf = (rows: PlaceRow[]) =>
 // by name; each paired System's Services by name; the Sessions whose
 // transcript ran in the last 30 days, newest first; and the projects of the
 // Sessions with a request in those 30 days, found as the Agents page finds its
-// Sessions. Each project opens its own page. Names only.
-export const readJumpIndex = async (sql: SQL, { now }: { now: number }): Promise<JumpIndex> => {
+// Sessions. Each project opens its own page. Names only. Call it inside
+// readSnapshot; readJumpIndex does.
+export const readJumpIndexSnapshot = async (
+  sql: SQL,
+  { now }: { now: number },
+): Promise<JumpIndex> => {
   const since = new Date(now - JUMP_SESSION_DAYS * 86_400_000);
   const to = new Date(now);
   const [systems, services, sessions, places]: [
@@ -42,7 +47,7 @@ export const readJumpIndex = async (sql: SQL, { now }: { now: number }): Promise
     { name: string; system: string }[],
     SessionRow[],
     PlaceRow[],
-  ] = await Promise.all([
+  ] = await settleAll([
     sql`SELECT name FROM systems UNION SELECT system AS name FROM paired_systems ORDER BY name`,
     sql`SELECT system, name FROM (${serviceSubjects(sql)}) r ORDER BY name, system`,
     sql`
@@ -79,3 +84,5 @@ export const readJumpIndex = async (sql: SQL, { now }: { now: number }): Promise
     systems: systems.map(({ name }) => name),
   };
 };
+
+export const readJumpIndex = inSnapshot(readJumpIndexSnapshot);
