@@ -1,6 +1,7 @@
 import { beforeAll, expect, test } from 'bun:test';
 
 import { migrate, MIGRATIONS } from './migrations.ts';
+import type { Migration } from './migrations.ts';
 import { migratedDatabase, startTestServer, testDatabase } from './testing/postgres.ts';
 
 // A test run on its own would otherwise pay for `initdb` within its timeout.
@@ -118,4 +119,46 @@ test('a client from before an upgrade keeps the grants it had and gains none', a
     VALUES ('agent', 'agent', '\\x00', 1, 'Desk Firefox', now(), ${held}::text[])`;
   await migrate(db.sql);
   expect(await db.sql`SELECT grants FROM clients`).toEqual([{ grants: held }]);
+});
+
+// Released before this rule, and an applied migration is never edited. A new
+// migration raises the timeout instead of joining this list.
+const RELEASED_WITHOUT_RAISE = [21, 55];
+
+// The versions that rewrite rows from the Session archive without raising the
+// statement timeout first. Reads each migration's own text: a run would not
+// show it, as one transaction carries an earlier migration's raise into the
+// next. A function's body is left out, since defining it moves no rows. A
+// statement reads the archive when it names one of its tables, or a
+// `computed_session_*` view or function.
+const backfillsWithoutRaise = (migrations: readonly Migration[]) =>
+  migrations
+    .filter(({ sql }) => {
+      const run = sql
+        .replaceAll(/--[^\n]*/g, '')
+        .replaceAll(/AS \$(\w*)\$[\s\S]*?\$\1\$/g, '')
+        .split(';');
+      const backfill = run.findIndex(
+        (statement) =>
+          /\b(INSERT INTO|UPDATE \w+(\s+\w+)?\s+SET|DELETE FROM|TABLE \w+( ON COMMIT DROP)? AS)\b/.test(
+            statement,
+          ) &&
+          /\b(projected|stored_session|computed_session)_\w+/.test(
+            statement.replace(/\bINSERT INTO \w+/, ''),
+          ),
+      );
+      const raise = run.findIndex((statement) => /SET LOCAL statement_timeout/.test(statement));
+      return backfill !== -1 && (raise === -1 || raise > backfill);
+    })
+    .map(({ version }) => version);
+
+test('a migration that backfills from the Session archive raises the statement timeout itself', () => {
+  expect(backfillsWithoutRaise(MIGRATIONS)).toEqual(RELEASED_WITHOUT_RAISE);
+
+  // The rule finds the three whose raise production needed.
+  const withoutRaises = MIGRATIONS.map(({ sql, version }) => ({
+    sql: sql.replaceAll(/SET LOCAL statement_timeout[^;]*;/g, ''),
+    version,
+  }));
+  expect(backfillsWithoutRaise(withoutRaises)).toEqual(expect.arrayContaining([52, 54, 58]));
 });
