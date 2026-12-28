@@ -107,43 +107,93 @@ test('runBoundedCommand kills descendants retaining pipes on timeout', async () 
   expect(status === '' || status.includes(') Z ')).toBe(true);
 });
 
+// Waits for the descendant's go file, then says whether each inherited pipe lost its
+// reader. A cancelled pipe can close a moment after the result, so it tries for about a
+// second. Both waits are bounded, so a failed run leaves nothing behind. Each probe runs
+// in a subshell, because macOS's shell keeps a failed echo's text and adds it to the next
+// write.
+const PIPE_PROBE = `trap '' PIPE
+n=0
+while [ ! -e "$1" ] && [ $n -lt 1000 ]; do sleep 0.01; n=$((n+1)); done
+out=held err=held n=0
+while [ "$out $err" != "released released" ] && [ $n -lt 100 ]; do
+  (echo probe) || out=released
+  (echo probe >&2) || err=released
+  sleep 0.01; n=$((n+1))
+done
+echo "$out $err" > "$2.part" && mv "$2.part" "$2"`;
+
+// What a file holds once it has any text. The limit is inside the test's own, so a file
+// that never comes fails on the assertion that wanted it.
+const written = async (path: string) => {
+  const deadline = Date.now() + 3000;
+  let text = '';
+  while (text === '' && Date.now() < deadline) {
+    // oxlint-disable-next-line no-await-in-loop -- wait for another process's write.
+    await Bun.sleep(2);
+    // oxlint-disable-next-line no-await-in-loop -- recheck the file.
+    text = await readFile(path, 'utf8').catch(() => '');
+  }
+  return text.trim();
+};
+
 test('runBoundedCommand timeout and abort both release pipes inherited by a detached descendant', async () => {
-  await Promise.all(
-    (['timeout', 'abort'] as const).map(async (mode) => {
+  // A limit no run reaches. The test fires its timer once the descendant has started,
+  // so a slow start cannot kill the child before the descendant holds the pipes.
+  const timeoutMs = 123_456;
+  const set = spyOn(globalThis, 'setTimeout');
+  try {
+    for (const mode of ['timeout', 'abort'] as const) {
+      set.mockClear();
+      // oxlint-disable-next-line no-await-in-loop -- one spied timer at a time.
       await using dir = await tempStateDir();
       const pidFile = join(dir.path, 'escaped-descendant');
+      const go = join(dir.path, 'go');
+      const outcome = join(dir.path, 'outcome');
       const controller = new AbortController();
-      const started = Date.now();
       const pending = runBoundedCommand(
         [
           process.execPath,
           '--eval',
-          "const child = Bun.spawn({ cmd: ['/bin/sleep', '2'], detached: true, stderr: 'inherit', stdout: 'inherit' }); await Bun.write(Bun.argv.at(-1), String(child.pid)); child.unref();",
+          "const [script, go, outcome, pidFile] = Bun.argv.slice(-4); const child = Bun.spawn({ cmd: ['/bin/sh', '-c', script, 'sh', go, outcome], detached: true, stderr: 'inherit', stdout: 'inherit' }); await Bun.write(pidFile, String(child.pid)); child.unref();",
+          PIPE_PROBE,
+          go,
+          outcome,
           pidFile,
         ],
-        { signal: controller.signal, timeoutMs: mode === 'timeout' ? 50 : 1000 },
+        { signal: controller.signal, timeoutMs },
       );
-      if (mode === 'abort') {
-        const deadline = Date.now() + 1000;
-        // oxlint-disable-next-line no-await-in-loop -- wait for child pid file.
-        while (!(await Bun.file(pidFile).exists()) && Date.now() < deadline) {
-          // oxlint-disable-next-line no-await-in-loop -- wait for child pid file.
-          await Bun.sleep(2);
-        }
-        expect(await Bun.file(pidFile).exists()).toBe(true);
-        controller.abort();
-      }
+      const fire = set.mock.calls.find(([, delay]) => delay === timeoutMs)?.[0];
+      let pid = 0;
       try {
+        // oxlint-disable-next-line no-await-in-loop -- one mode at a time.
+        pid = Number(await written(pidFile));
+        expect(pid).toBeGreaterThan(0);
+        const stopped = Date.now();
+        if (mode === 'abort') {
+          controller.abort();
+        } else {
+          (fire as () => void)();
+        }
+        // oxlint-disable-next-line no-await-in-loop -- one mode at a time.
         expect(await pending).toEqual({ kind: mode === 'abort' ? 'cancelled' : 'timed out' });
-        expect(Date.now() - started).toBeLessThan(1000);
+        // The descendant is still waiting for its go file, so the result did not wait for it.
+        expect(Date.now() - stopped).toBeLessThan(1000);
+        // oxlint-disable-next-line no-await-in-loop -- one mode at a time.
+        await Bun.write(go, '');
+        // oxlint-disable-next-line no-await-in-loop -- one mode at a time.
+        expect(await written(outcome)).toBe('released released');
       } finally {
-        const pid = Number(await readFile(pidFile, 'utf8'));
-        try {
-          process.kill(pid, 'SIGKILL');
-        } catch {
-          /* already exited */
+        if (pid > 0) {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            /* already exited */
+          }
         }
       }
-    }),
-  );
+    }
+  } finally {
+    set.mockRestore();
+  }
 });
