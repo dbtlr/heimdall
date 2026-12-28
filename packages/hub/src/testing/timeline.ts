@@ -1,6 +1,7 @@
 import type { ConditionLevel } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
+import { PARSERS } from '../projection.ts';
 import { refreshSessionInsight } from '../stored-insight.ts';
 
 // The working directory of a fixture Session or process unless it names another.
@@ -120,6 +121,20 @@ const caughtUp = async (sql: SQL) => {
   }
 };
 
+// Makes every parser this Hub runs the current one, even for a Harness with no
+// source, which a Hub's own passes can leave out. A database a Hub will run on
+// needs this before its Sessions are seeded: rows at an earlier version drop
+// out of the views when the Hub switches.
+export const seedParsers = async (sql: SQL) => {
+  for (const { harness, version } of PARSERS) {
+    // oxlint-disable-next-line no-await-in-loop -- one row per Harness.
+    await sql`
+      INSERT INTO current_parsers (harness, version) VALUES (${harness}, ${version})
+      ON CONFLICT (harness) DO UPDATE SET version = excluded.version
+    `;
+  }
+};
+
 // Seeds the rows the Hub derives or receives, so a test or a dev seed need not
 // go through a Collector and a parser for each one. Every time is in seconds
 // after `origin` (epoch milliseconds), so a fixture reads as a timeline. The
@@ -129,8 +144,8 @@ export const timeline = (origin: number) => {
   const at = (seconds: number) => new Date(origin + seconds * 1000);
 
   // Adds a Session whose main transcript spans its requests, and the requests,
-  // and its subagents' and tool calls when it has them. Its Harness gets a
-  // current parser.
+  // and its subagents' and tool calls when it has them, all at its Harness's
+  // current parser version, which is 1 when nothing has set one.
   const addSession = async (
     sql: SQL,
     {
@@ -166,13 +181,17 @@ export const timeline = (origin: number) => {
       INSERT INTO current_parsers (harness, version) VALUES (${harness}, 1)
       ON CONFLICT DO NOTHING
     `;
+    const [current]: { version: number }[] = await sql`
+      SELECT version FROM current_parsers WHERE harness = ${harness}
+    `;
+    const version = Number(current?.version);
     await sql`
       INSERT INTO projected_sessions (
         harness, parser_version, system, source, session_id, path, started_at, ended_at,
         first_cwd, last_cwd, first_git_branch, last_git_branch, first_harness_version,
         last_harness_version
       )
-      VALUES (${harness}, 1, ${system}, ${source}, ${id}, ${path},
+      VALUES (${harness}, ${version}, ${system}, ${source}, ${id}, ${path},
               ${at(Math.min(...mainRequests.map((r) => r.at)))},
               ${at(Math.max(...mainRequests.map((r) => r.at)))}, ${firstCwd},
               ${lastCwd ?? firstCwd}, ${gitBranch ?? null}, ${gitBranch ?? null},
@@ -196,7 +215,7 @@ export const timeline = (origin: number) => {
             harness, parser_version, system, source, session_id, agent_id, agent_type, depth,
             parent_agent_id, workflow_run, workflow_phase, started_at, ended_at
           )
-          VALUES (${harness}, 1, ${system}, ${source}, ${id}, ${agent.agentId},
+          VALUES (${harness}, ${version}, ${system}, ${source}, ${id}, ${agent.agentId},
                   ${agent.agentType ?? null}, ${agent.depth ?? null},
                   ${agent.parentAgentId ?? null}, ${agent.workflowRun ?? null},
                   ${agent.workflowPhase ?? null}, ${at(Math.min(...times))},
@@ -211,7 +230,7 @@ export const timeline = (origin: number) => {
             input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, stop_reason,
             skill, generation, byte_offset
           )
-          VALUES (${harness}, 1, ${system}, ${source}, ${id},
+          VALUES (${harness}, ${version}, ${system}, ${source}, ${id},
                   ${agent?.agentId ?? entry.agentId ?? null},
                   ${requestId(agent?.agentId, index)}, ${at(entry.at)}, ${entry.model ?? model},
                   ${entry.inputTokens ?? inputTokens}, ${entry.outputTokens ?? outputTokens},
@@ -228,7 +247,7 @@ export const timeline = (origin: number) => {
           harness, parser_version, system, source, session_id, agent_id, call_id, request_id, at,
           kind, name, mcp_server, generation, byte_offset
         )
-        VALUES (${harness}, 1, ${system}, ${source}, ${id}, ${call.agentId ?? null},
+        VALUES (${harness}, ${version}, ${system}, ${source}, ${id}, ${call.agentId ?? null},
                 ${`${id}-call-${String(index)}`},
                 ${call.requestIndex === undefined ? null : requestId(call.agentId, call.requestIndex)},
                 ${at(call.at)}, ${call.kind ?? 'tool'}, ${call.name}, ${call.mcpServer ?? null},
