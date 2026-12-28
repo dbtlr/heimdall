@@ -5,7 +5,7 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { timeAtFraction } from '../lib/activity-moment.ts';
 import type { AxisBreak } from '../lib/axis-breaks.ts';
 import type { Tick } from '../lib/axis.ts';
-import { harnessColor } from '../lib/lane.ts';
+import { chartHarnesses, harnessColor } from '../lib/lane.ts';
 import { formatWhen, pinnedX, spanBox, xPercent } from '../lib/time.ts';
 import type { Window } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
@@ -170,36 +170,107 @@ export function AxisTrack({
   );
 }
 
-// One bar per stretch of an agent Session, colored by Harness: a color that
-// means nothing else. A stretch that began before the window starts at its
+// The strip's parts, in pixels: the room that keeps the first row clear of the
+// plot above it, then a row for each Harness with a gap between them.
+const STRIP_TOP = 2;
+const ROW_HEIGHT = 4;
+const ROW_GAP = 1;
+const ROWS_HEIGHT = chartHarnesses.length * (ROW_HEIGHT + ROW_GAP) - ROW_GAP;
+
+// The height of the strip on every lane, whatever ran on it.
+export const STRETCHES_HEIGHT = STRIP_TOP + ROWS_HEIGHT;
+
+// A row's faint track, which places a lone bar without its color.
+const ROW_TRACK = 'rounded-[1px] bg-plot/12';
+
+// One bar per stretch. A stretch that began before the window starts at its
 // left edge.
-export function SessionStretches({
-  height,
+function StretchBars({
+  className,
   stretches,
   window,
 }: {
-  height: number;
+  className?: string | undefined;
   stretches: readonly AxisStretch[];
   window: Window;
 }) {
+  return stretches.map((stretch) => {
+    const { left, width } = spanBox({ end: stretch.endedAt, start: stretch.startedAt }, window);
+    return (
+      <div
+        className={cn('absolute inset-y-0 min-w-[3px] rounded-[1px]', className)}
+        data-stretch={stretch.harness}
+        key={`${stretch.harness}-${String(stretch.startedAt)}`}
+        style={{
+          backgroundColor: harnessColor(stretch.harness),
+          left: `${String(left)}%`,
+          width: `${String(width)}%`,
+        }}
+      />
+    );
+  });
+}
+
+// The agent Sessions of a lane, in a row for each Harness that has a color of
+// its own, in the legend's order, so none covers another while both run. Any
+// other Harness draws in the neutral color behind the rows, whose bars then
+// take an edge that sets them off from it.
+export function SessionStretches({
+  stretches,
+  window,
+}: {
+  stretches: readonly AxisStretch[];
+  window: Window;
+}) {
+  const others = stretches.filter(({ harness }) => !chartHarnesses.includes(harness));
   return (
-    <div aria-hidden="true" className="relative overflow-hidden" data-stretches style={{ height }}>
-      {stretches.map((stretch) => {
-        const { left, width } = spanBox({ end: stretch.endedAt, start: stretch.startedAt }, window);
-        return (
+    <div
+      aria-hidden="true"
+      className="relative overflow-hidden"
+      data-stretches
+      style={{ height: STRETCHES_HEIGHT, paddingTop: STRIP_TOP }}
+    >
+      <div className="relative flex flex-col" style={{ gap: ROW_GAP, height: ROWS_HEIGHT }}>
+        <StretchBars stretches={others} window={window} />
+        {chartHarnesses.map((harness) => (
           <div
-            className="absolute inset-y-px min-w-[3px] rounded-[2px]"
-            data-stretch={stretch.harness}
-            key={`${stretch.harness}-${String(stretch.startedAt)}`}
-            style={{
-              backgroundColor: harnessColor(stretch.harness),
-              left: `${String(left)}%`,
-              width: `${String(width)}%`,
-            }}
-          />
-        );
-      })}
+            className={cn('relative', ROW_TRACK)}
+            data-harness-row
+            key={harness}
+            style={{ height: ROW_HEIGHT }}
+          >
+            <StretchBars
+              className={others.length > 0 ? 'ring-1 ring-card' : undefined}
+              stretches={stretches.filter((stretch) => stretch.harness === harness)}
+              window={window}
+            />
+          </div>
+        ))}
+      </div>
     </div>
+  );
+}
+
+// A Harness's mark in a legend: the strip's rows in small, with its own filled.
+export function HarnessMark({ harness }: { harness: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-flex w-3.5 flex-none flex-col"
+      data-harness-mark={harness}
+      style={{ gap: ROW_GAP }}
+    >
+      {chartHarnesses.map((row) => (
+        <i
+          className={ROW_TRACK}
+          key={row}
+          style={{
+            backgroundColor: row === harness ? harnessColor(harness) : undefined,
+            height: ROW_HEIGHT,
+          }}
+        />
+      ))}
+    </span>
   );
 }
 
