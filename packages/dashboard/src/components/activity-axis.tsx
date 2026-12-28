@@ -7,7 +7,7 @@ import type { ActivityLine } from '../lib/activity.ts';
 import { axisBreaks } from '../lib/axis-breaks.ts';
 import { spanTicks } from '../lib/axis.ts';
 import type { Tick } from '../lib/axis.ts';
-import { chartHarnesses, harnessColor, harnessName } from '../lib/lane.ts';
+import { chartHarnesses, harnessName } from '../lib/lane.ts';
 import { LANE_GRID } from '../lib/layout.ts';
 import { formatDated, pinnedX } from '../lib/time.ts';
 import type { Window } from '../lib/time.ts';
@@ -16,23 +16,30 @@ import { cn } from '../lib/utils.ts';
 import type { ActivityRange, AxisLane } from '../server/activity-types.ts';
 import { KindGlyph } from './activity-list.tsx';
 import type { Pin } from './activity-list.tsx';
-import { AxisBreaks, AxisTrack, SessionStretches, TickRules } from './axis-track.tsx';
+import {
+  AxisBreaks,
+  AxisTrack,
+  HarnessMark,
+  SessionStretches,
+  STRETCHES_HEIGHT,
+  TickRules,
+} from './axis-track.tsx';
 import { ConditionGlyph } from './condition-glyph.tsx';
 import { CpuPlot } from './cpu-plot.tsx';
 import { TIME_AXIS_HEIGHT, TimeAxis } from './time-axis.tsx';
 
 // The sizes of the axis's parts, in pixels. Each element takes its size from
-// these, and the placeholder that holds the axis's room until the time zone is
-// known adds up the lanes and the time axis, so the page does not shift when the
-// zone arrives. The divider and the legend are text that wraps to as many lines
-// as the width takes, so the placeholder shows them rather than adding up lines.
+// these, and the stretches strip from STRETCHES_HEIGHT. The placeholder that
+// holds the axis's room until the time zone is known adds up the lanes and the
+// time axis, so the page does not shift when the zone arrives. The divider and
+// the legend are text that wraps to as many lines as the width takes, so the
+// placeholder shows them rather than adding up lines.
 // A lane, top to bottom: its border, padding, marks strip, plot, and stretches
 // strip, then padding. Every lane but the first of its group has the border.
 const LANE_BORDER = 1;
 const LANE_PADDING = 4;
 const MARKS_STRIP_HEIGHT = 16;
 const LANE_PLOT_HEIGHT = 44;
-const STRETCHES_STRIP_HEIGHT = 8;
 // On a phone a lane's label stacks above its track: one line and the gap under it.
 // From sm up it sits beside the track, which is the taller.
 const LANE_LABEL_LINE = 16;
@@ -56,7 +63,7 @@ const groupHeight = (count: number, phone: boolean): number =>
         (2 * LANE_PADDING +
           MARKS_STRIP_HEIGHT +
           LANE_PLOT_HEIGHT +
-          STRETCHES_STRIP_HEIGHT +
+          STRETCHES_HEIGHT +
           (phone ? LANE_LABEL_LINE + LANE_LABEL_GAP : 0)) +
       (count - 1) * LANE_BORDER;
 
@@ -216,11 +223,7 @@ function Lane({
             window={window}
           />
         </div>
-        <SessionStretches
-          height={STRETCHES_STRIP_HEIGHT}
-          stretches={lane.stretches}
-          window={window}
-        />
+        <SessionStretches stretches={lane.stretches} window={window} />
       </AxisTrack>
     </div>
   );
@@ -243,7 +246,7 @@ function AxisLegend() {
       </span>
       {chartHarnesses.map((harness) => (
         <span className={LEGEND_ITEM} key={harness}>
-          <i className={SWATCH} style={{ backgroundColor: harnessColor(harness) }} />
+          <HarnessMark harness={harness} />
           {harnessName(harness)} Session
         </span>
       ))}

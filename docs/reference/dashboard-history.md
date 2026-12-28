@@ -22,7 +22,7 @@ Each line has three separate targets. Its time pins that moment on the axis. Its
 
 ## Activity pins
 
-Each System has a lane with CPU, Session activity, and marks for changes. The dashed CPU line uses the limit the Hub stored. Faint rules continue the ticks across every lane. Hatching marks an axis bucket with no Report. A paired System that sleeps and has been quiet since the Hub last heard from it is shaded with a moon from that contact to now. Earlier gaps stay hatched, even on a System that sleeps. A System with Sessions and no Vitals shows a hatched lane. A Session bar can combine adjacent stretches of work from the same Harness. Gaps shorter than 1/720 of the selected range merge into one bar.
+Each System has a lane with CPU, Session activity, and marks for changes. The dashed CPU line uses the limit the Hub stored. Faint rules continue the ticks across every lane. Hatching marks an axis bucket with no Report. A paired System that sleeps and has been quiet since the Hub last heard from it is shaded with a moon from that contact to now. Earlier gaps stay hatched, even on a System that sleeps. A System with Sessions and no Vitals shows a hatched lane. Session bars sit in a row for each Harness, in the legend’s order, so Harnesses that run at once stay visible together. Any other Harness draws in gray behind the rows. A Session bar can combine adjacent stretches of work from the same Harness. Gaps shorter than 1/720 of the selected range merge into one bar.
 
 | Activity range | CPU average per point |
 | --- | --- |

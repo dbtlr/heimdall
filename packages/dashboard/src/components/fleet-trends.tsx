@@ -6,7 +6,7 @@ import { axisBreaks } from '../lib/axis-breaks.ts';
 import { axisTicks } from '../lib/axis.ts';
 import { LEVEL_STROKE } from '../lib/conditions.ts';
 import { rowStatus } from '../lib/fleet-board.ts';
-import { chartHarnesses, harnessColor, harnessName } from '../lib/lane.ts';
+import { chartHarnesses, harnessName } from '../lib/lane.ts';
 import { formatSpanShort } from '../lib/time.ts';
 import type { Window } from '../lib/time.ts';
 import { useTimeZone } from '../lib/use-time-zone.ts';
@@ -14,14 +14,13 @@ import { cn } from '../lib/utils.ts';
 import type { FleetSystemRow } from '../server/fleet-board-types.ts';
 import { BUCKET_MS } from '../server/fleet-overview.ts';
 import type { Pin } from './activity-list.tsx';
-import { AxisBreaks, AxisTrack, SessionStretches, TickRules } from './axis-track.tsx';
+import { AxisBreaks, AxisTrack, HarnessMark, SessionStretches, TickRules } from './axis-track.tsx';
 import { CpuPlot } from './cpu-plot.tsx';
 import { StatusLabel, statusInk } from './patterns/status-label.tsx';
 import { TIME_AXIS_HEIGHT, TimeAxis } from './time-axis.tsx';
 
-// A Trends lane, in pixels: the CPU plot, then the strip of Session stretches.
+// The height of a Trends lane's CPU plot, in pixels.
 const PLOT_HEIGHT = 40;
-const STRETCHES_HEIGHT = 8;
 
 // The label column, the track, and the newest reading, the same on every lane
 // and the tick row, so a moment sits at one x on all of them.
@@ -146,11 +145,7 @@ function TrendLane({ onDrag, onPin, pin, row, shownAt, ticks, timeZone, window }
             />
           )}
         </div>
-        <SessionStretches
-          height={STRETCHES_HEIGHT}
-          stretches={row.stretches ?? []}
-          window={window}
-        />
+        <SessionStretches stretches={row.stretches ?? []} window={window} />
       </AxisTrack>
       <NewestCpu now={window.to} row={row} />
     </div>
@@ -170,11 +165,7 @@ export function TrendsLegend() {
       </span>
       {chartHarnesses.map((harness) => (
         <span className={LEGEND_ITEM} key={harness}>
-          <i
-            aria-hidden="true"
-            className={SWATCH}
-            style={{ backgroundColor: harnessColor(harness) }}
-          />
+          <HarnessMark harness={harness} />
           {harnessName(harness)}
         </span>
       ))}
