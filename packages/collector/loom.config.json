@@ -1,4 +1,8 @@
 {
-  "paths": { "changes": "../../.changes", "changelog": "../../CHANGELOG.md" },
+  "paths": {
+    "changes": "../../.changes",
+    "changelog": "../../CHANGELOG.md",
+    "skillRoot": "<repository>"
+  },
   "sharedVersion": ["../hub/package.json", "../dashboard/package.json"]
 }

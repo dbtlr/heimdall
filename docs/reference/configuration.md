@@ -1,6 +1,6 @@
 # Configuration
 
-For a setting with several sources, the first available value wins. The order is command flag, environment variable, configuration file, then default.
+For a setting with several sources, the first available value wins. The order is command flag, environment variable, configuration file, then default. An environment variable must be set in the environment that starts the binary. The released binaries read no `.env` file.
 
 The Hub records what `serve` applied and where each value came from as it starts listening. **Hub settings** on the dashboard and the [`hub_settings`](http.md#hub-settings) MCP tool show that record. The Hub decides each source from how it was started: a flag on its command line, a non-empty variable, or a key present in the file. It never infers a source from the value. [Condition limits](#condition-settings), [delivery settings](#delivery-settings), [prices](#price-settings), and [retention windows](#retention-windows) are not among them, because the Hub stores those in its database. The record holds no database URL, ntfy topic or token, or file path.
 
