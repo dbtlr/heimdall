@@ -16,7 +16,8 @@ import { LABELS_OVER_MARKS } from './plot-scale.tsx';
 // moment by pointer or keyboard, the pin's line, the Session stretches under a
 // trace, the breaks where it has no reading, and the tick rules across it.
 // Activity's lanes and Fleet's Trends compose them, so a moment, a gap, and a
-// Session sit at the same place on every axis.
+// Session sit at the same place on every axis. Their legends draw a Harness's
+// mark from the strip's own rows.
 
 type Drag = {
   // The time under the pointer, undefined while the track has no width.

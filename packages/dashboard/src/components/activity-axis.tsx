@@ -29,10 +29,11 @@ import { CpuPlot } from './cpu-plot.tsx';
 import { TIME_AXIS_HEIGHT, TimeAxis } from './time-axis.tsx';
 
 // The sizes of the axis's parts, in pixels. Each element takes its size from
-// these, and the placeholder that holds the axis's room until the time zone is
-// known adds up the lanes and the time axis, so the page does not shift when the
-// zone arrives. The divider and the legend are text that wraps to as many lines
-// as the width takes, so the placeholder shows them rather than adding up lines.
+// these, and the stretches strip from STRETCHES_HEIGHT. The placeholder that
+// holds the axis's room until the time zone is known adds up the lanes and the
+// time axis, so the page does not shift when the zone arrives. The divider and
+// the legend are text that wraps to as many lines as the width takes, so the
+// placeholder shows them rather than adding up lines.
 // A lane, top to bottom: its border, padding, marks strip, plot, and stretches
 // strip, then padding. Every lane but the first of its group has the border.
 const LANE_BORDER = 1;
