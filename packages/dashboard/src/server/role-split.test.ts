@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { beforeAll, expect, test } from 'bun:test';
 
 import { NOW, refreshSessionInsight, startHub, timeline } from '@heimdall/hub/testing';
 import type { SQL } from 'bun';
@@ -22,6 +22,13 @@ const start = async () => {
   `;
   return h;
 };
+
+// The first database in a process starts PostgreSQL and migrates the template, which takes
+// seconds on a busy machine. It happens here, so no test's own limit pays for it.
+beforeAll(async () => {
+  const h = await startHub();
+  await h[Symbol.asyncDispose]();
+}, 60_000);
 
 type Role = { role: string; seat?: string; source?: 'preamble' | 'tag' };
 
@@ -177,11 +184,10 @@ test('readRoleSplit over a narrow period probes only the period’s Sessions in 
     INSERT INTO model_prices (model, valid_from, source, input_per_mtok, output_per_mtok, context_window)
     VALUES ('test-model', '2020-01-01', 'bundled', 1, 2, 2000000)
   `;
+  // Added first: adding a Session refreshes every stale one, and refreshing the old
+  // Sessions, which have no requests, would cost seconds and drop their role totals.
+  await addSession(h.db.sql, { ...dollar, id: 'today-1', requests: [-HOUR_S] });
   const oldTime = new Date(NOW - 14 * DAY_MS);
-  await h.db.sql`
-    INSERT INTO current_parsers (harness, version) VALUES ('claude-code', 1)
-    ON CONFLICT (harness) DO NOTHING
-  `;
   await h.db.sql`
     INSERT INTO projected_sessions (harness, parser_version, system, source, session_id, started_at, ended_at, first_request_at, last_request_at)
     SELECT 'claude-code', 1, 'server-1', 'claude-code', 'old-' || n, ${oldTime}, ${oldTime}, ${oldTime}, ${oldTime}
@@ -212,10 +218,12 @@ test('readRoleSplit over a narrow period probes only the period’s Sessions in 
     SELECT k.harness, k.system, k.source, k.session_id, 'main', NULL, 1, 1, 1, 0, k.id
     FROM session_keys k WHERE k.session_id LIKE 'old-%'
   `;
-  await addSession(h.db.sql, { ...dollar, id: 'today-1', requests: [-HOUR_S] });
-  await refreshed(h.db.sql);
   await h.db
     .sql`ANALYZE stored_session_spans, stored_session_role_totals, projected_sessions`.simple();
+
+  const [held] = await h.db.sql`SELECT count(*)::int AS rows FROM stored_session_role_totals`;
+  // The old Sessions' role totals are there to be scanned, beside today's one.
+  expect(held).toEqual({ rows: 1001 });
 
   const today = { from: new Date(NOW - 3 * HOUR_S * 1000), to: new Date(NOW) };
   const { roleTuples, sessionTuples, split } = await readSnapshot(h.db.sql, async (tx) => {
