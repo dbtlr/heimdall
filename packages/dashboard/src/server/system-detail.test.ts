@@ -1,6 +1,7 @@
-import { describe, expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 
 import {
+  lockWaits,
   NOW,
   parseConditionLimits,
   pruneVitals,
@@ -23,6 +24,12 @@ import {
   readSystemPage,
   readSystemRecords,
 } from './system-detail.ts';
+
+// The first database in a process starts PostgreSQL and migrates the template, which takes
+// seconds on a busy machine. It happens here, so no test's own limit pays for it.
+beforeAll(async () => {
+  await using _h = await startHub();
+}, 60_000);
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -559,6 +566,36 @@ describe('readSystemDetail', () => {
 });
 
 describe('readSample', () => {
+  test('reads the sample and its 5-minute bucket in one snapshot while a change lands', async () => {
+    await using h = await startHub();
+    await hear(h, 'server-1', { times: every15s(-600, 0) });
+    const writer = await h.db.sql.reserve();
+    await writer.unsafe('BEGIN');
+    // The rollup is read after the sample, so the read stops between the two.
+    await writer.unsafe('LOCK TABLE vitals_rollups IN ACCESS EXCLUSIVE MODE');
+    let writing = true;
+    const pending = inspect(h, undefined);
+    try {
+      await lockWaits(h.db.sql, 1);
+      await writer`UPDATE vitals_samples SET cpu_busy_percent = 90 WHERE system = 'server-1'`;
+      await writer`UPDATE vitals_rollups SET cpu_busy_max = 90 WHERE system = 'server-1'`;
+      await writer.unsafe('COMMIT');
+      writing = false;
+
+      expect(await pending).toMatchObject({ bucket: { high: 23.4 }, cpuBusyPercent: 23.4 });
+      expect(await inspect(h, undefined)).toMatchObject({
+        bucket: { high: 90 },
+        cpuBusyPercent: 90,
+      });
+    } finally {
+      if (writing) {
+        await writer.unsafe('ROLLBACK');
+      }
+      await writer.release();
+      await pending;
+    }
+  });
+
   test('snaps to nearest sample, inspects linked and unlinked Sessions with repository names, and excludes ended/idle ones', async () => {
     await using h = await startHub();
     expect(await readSample(h.db.sql, { at: undefined, name: 'server-1' })).toBeUndefined();

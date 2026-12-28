@@ -47,7 +47,7 @@ import { readRollupBuckets } from './rollup-buckets.ts';
 import { readServices } from './services.ts';
 import type { Silence } from './silences-types.ts';
 import { readSilences } from './silences.ts';
-import { readSnapshot } from './snapshot.ts';
+import { readSnapshot, settleAll } from './snapshot.ts';
 import type {
   BucketInspection,
   BucketProcess,
@@ -722,8 +722,8 @@ type RequestCountRow = {
 // The raw Vitals sample of System `name` nearest `at`, or its newest when `at`
 // is undefined, with the Harness processes running then, the Sessions they ran,
 // the requests answered in it, and the processes holding the most memory. Undefined when the System has no sample.
-// Read-only.
-export const readSample = async (
+// Read-only. Call it inside readSnapshot.
+const readSampleSnapshot = async (
   sql: SQL,
   { at, name }: { at: number | undefined; name: string },
 ): Promise<SampleInspection | undefined> => {
@@ -767,7 +767,7 @@ export const readSample = async (
     UnlinkedRow[],
     RequestCountRow[],
     SampleInspection['memoryHolders'],
-  ] = await Promise.all([
+  ] = await settleAll([
     sql`
       SELECT system, bucket, samples, cpu_busy_min, cpu_busy_sum, cpu_busy_max
       FROM vitals_rollups
@@ -1170,6 +1170,10 @@ const readSystemRecordsSnapshot = async (
     },
   };
 };
+
+// The sample, its Sessions and its requests must come from the same snapshot.
+export const readSample = (sql: SQL, input: Parameters<typeof readSampleSnapshot>[1]) =>
+  readSnapshot(sql, (tx) => readSampleSnapshot(tx, input));
 
 // Current levels and their transitions must come from the same snapshot.
 export const readSystemDetail = (sql: SQL, input: Parameters<typeof readSystemDetailSnapshot>[1]) =>

@@ -1,0 +1,1 @@
+- **The sample inspector and the jump box each answer from one snapshot** (HMD-442). Data that arrived while either was being read could show in one part of the answer and not another, such as a sample's CPU reading beside a 5-minute bucket that had since changed.

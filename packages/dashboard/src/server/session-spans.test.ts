@@ -5,7 +5,7 @@ import type { SQL } from 'bun';
 
 import { readPeriodSessions } from './agents-overview.ts';
 import { readHomeAgents } from './home-agents.ts';
-import { readJumpIndex } from './jump-index.ts';
+import { readJumpIndexSnapshot } from './jump-index.ts';
 
 beforeAll(async () => {
   await using _h = await startHub();
@@ -44,7 +44,7 @@ test.each([
     "the Agents page's 30 days",
     (tx: SQL) => readPeriodSessions(tx, { from: new Date(NOW - 30 * DAY_MS), to: new Date(NOW) }),
   ],
-  ['the jump index', (tx: SQL) => readJumpIndex(tx, { now: NOW })],
+  ['the jump index', (tx: SQL) => readJumpIndexSnapshot(tx, { now: NOW })],
 ])('%s examine the stretches of the Sessions in the window, not the archive', async (_, read) => {
   await using h = await startHub();
   await h.db.sql`INSERT INTO systems (name) VALUES ('server-1')`;
