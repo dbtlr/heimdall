@@ -19,4 +19,4 @@ after   the dashboard Service uses the port in dashboard.toml, or its default
 2. `HEIMDALL_HUB_URL` has no file key. Set it in the environment that starts the dashboard.
 3. Restart each Service whose settings you moved.
 
-**Validation.** While the Hub or dashboard Service runs, the `health` line of `service status` holds the address and port you set. For the Collector, the `system` line names its Hub.
+**Validation.** While the Hub or dashboard Service runs, the `health` line of `service status` starts with `ok` and holds the address and port you set. For the Collector, the `system` line names its Hub.
