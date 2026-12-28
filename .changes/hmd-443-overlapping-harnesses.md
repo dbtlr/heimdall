@@ -1,0 +1,1 @@
+- **Harnesses that run at once are both visible in Trends and Activity** (HMD-443). Each Harness has its own row under a System's CPU line, in the same place on every lane, and the legend shows which row is whose. The bars used to share one strip, so a later Session could hide another Harness and make it look finished.
