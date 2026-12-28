@@ -10,6 +10,78 @@ From the release after v0.10.1, sections group entries as Breaking Changes, Feat
 
 This file holds released sections only. Pending entries live in [`.changes/`](.changes/README.md) until a release cut compiles them ([Releasing](docs/releasing.md)).
 
+## v0.20.0 - 2026-12-28
+
+### Breaking Changes
+
+- **The binaries ignore `.env` files and `bunfig.toml`** (HMD-448). They used to read both from the folder they started in, which is the home directory for an installed Service. A `bunfig.toml` there could stop a binary from starting.
+
+### Migration
+
+**Affected surface.** A `HEIMDALL_` variable set only in a `.env` file in the folder where a binary starts.
+
+**Why.** An unrelated file in that folder could change a binary's settings or stop it from starting.
+
+**Before and after.** `~/.env` holds `HEIMDALL_DASHBOARD_PORT=3100`.
+
+```text
+before  the dashboard Service listens on port 3100
+after   the dashboard Service uses the port in dashboard.toml, or its default
+```
+
+**Steps.**
+
+1. Move each setting to the file key that the [configuration reference](docs/reference/configuration.md) lists for it. The dashboard reads its database URL from `~/.config/heimdall/hub.toml`.
+2. `HEIMDALL_HUB_URL` has no file key. Set it in the environment that starts the dashboard.
+3. Restart each Service whose settings you moved.
+
+**Validation.** While the Hub or dashboard Service runs, the `health` line of `service status` starts with `ok` and holds the address and port you set. For the Collector, the `system` line names its Hub.
+
+### Features
+
+- **Choose how long monitoring history is kept** (HMD-387). An approved browser sets how long the Hub keeps raw Vitals, from 2 to 90 days, and five-minute rollups, from 90 to 3,650 days, without a restart. The defaults stay 14 and 365 days. See [Change how long history is kept](docs/dashboard/change-retention.md).
+- **See what a shorter window deletes before you confirm it** (HMD-387). Hub settings draws the days that would go, counts the rows and Systems, and asks once. The next hourly prune deletes them, and setting the longer window again before then keeps them. Raw Vitals always stay at least a day longer than the longest Condition window.
+- **Set retention from a script, an agent, or a provisioner** (HMD-387). `heimdall-hub settings set` takes `retention.rawVitalsDays` and `retention.rollupDays`, a configuration document takes `[initial.retention]` or `[managed.retention]`, and a client with the new `retention` grant can lengthen a window. `heimdall-hub settings apply` needs `--shorten-retention` to shorten one.
+- **Large prunes no longer risk the statement timeout** (HMD-387). The Hub deletes old Vitals in small batches and goes on until its backlog is gone.
+- **An older Hub ignores longer windows** (HMD-387). It prunes at 14 and 365 days as soon as it starts. Back up the database before you [run an older Hub again](docs/reference/configuration.md#run-an-older-hub-again).
+
+- **Purge a retired System from the dashboard** (HMD-388). On **Collectors**, an approved browser sees what a purge of an unpaired System deletes and keeps, with counts, sizes and dates, and confirms it once. Its transcripts and Sessions stay unless you choose them too, and you can delete them later. See [Purge a retired System](docs/dashboard/purge-a-system.md).
+- **Kept Sessions keep their project** (HMD-388). A purge used to drop the repository of every Session it kept, so their cost left the project's totals. It now keeps each working directory's repository with the transcripts. Systems purged by an earlier release cannot be repaired.
+- **A purge survives a closed page and a stopped Hub** (HMD-388). It leaves a change record, from `heimdall-hub purge system` too, that says whether it finished. One that stopped midway deleted nothing and reads as failed.
+- **No upload brings a purged System back** (HMD-388). The Hub now refuses a Report or a transcript that arrives with a token which ended before it was stored, and nobody can pair the name while its purge deletes. An expired Pairing code no longer holds up a purge.
+
+- **Let a program delete history without a browser** (HMD-389). Three new client grants on **Access** allow one deletion each: `shorten_retention`, `purge_monitoring`, and `purge_transcripts`. None includes another, no other grant includes one, and no existing client gains any. See [Give an agent or provisioner its own identity](docs/integrations/clients.md#create-a-client).
+- **Agents can preview and purge a retired System** (HMD-389). The MCP server adds `preview_system_purge` and `purge_system`. It also adds `preview_retention` and `change_retention`, which lengthens or shortens a window as the client’s grants allow. The Hub refuses a purge if the System was paired again or holds something new since the preview.
+- **`collectors` tells what purges left** (HMD-389). The MCP tool lists purged Systems whose transcripts are kept, and how the latest purge of each System ended.
+- **Recent changes names each deletion** (HMD-389). A purge says which history of which System it deleted, and a configuration document says which window it shortened.
+
+- **Each change opens in front of the page, and the page stays still** (HMD-431). A question or a short form opens in a dialog, and on a phone as a sheet with its buttons within reach of the thumb. From 1024 px, a longer editor, such as a client's grants or a Hub setting, opens in a panel on the right with the page readable beside it. Buttons no longer turn into questions in place. **Escape** closes a dialog and returns you to the button that opened it.
+- **A notice says what a change did** (HMD-431). It shows over the page and leaves by itself, or stays until you dismiss it when there is a next step. If the Hub refuses a change, the dialog stays open with the reason above its buttons and what you typed.
+- **One place to set, change, and clear a silence** (HMD-431). **Silence alerts** and **Change silence** open the same dialog, and one line on the System's page says who holds the silence and until when.
+- **On a phone, a Hub setting opens its own page first** (HMD-431). The page shows the value in use and where it came from. **Change** opens the editor over it. Keyboard and screen reader focus follows to the page, and back to the row.
+
+### Fixes
+
+- **Saving a client's grants never restores one that another device just removed** (HMD-432). **Access** now sends only the boxes you changed, and the Hub applies them to the grants it holds at that moment. A removal that landed just before a save used to be undone. Upgrade the Hub with the dashboard: the new dashboard cannot save grants on an older Hub, and says so.
+- **A program can add and remove a client's grants without sending the whole list** (HMD-432). `PUT /clients/<id>/grants` also takes `added` and `removed`. See [Client endpoints](docs/reference/http.md#client-endpoints).
+
+- **The dashboard no longer sends a device’s or client’s token to a proxy** (HMD-434). It ignores `http_proxy` and `https_proxy` when it forwards a change to the Hub, and connects straight to the Hub’s address. If the dashboard reached the Hub only through such a proxy, set `HEIMDALL_HUB_URL` to an address it can reach directly.
+
+- **A long purge no longer delays the Conditions of other Systems** (HMD-433). While a purge deleted a System, several of the Hub's Condition checks each waited up to 30 seconds for it, so problems on other Systems surfaced late. The Hub now skips a System while its purge deletes.
+- **A purged System stays purged** (HMD-433). A Hub that was judging a System while someone unpaired and purged it could bring it back with a Stale System alert. The purge now waits for that check and deletes what it left.
+
+- **Revoking a device or client also withdraws the Pairing codes it issued** (HMD-445). A code it left waiting used to work for the rest of its 10 minutes, so whoever held it could take over that System's Reports. **Access** names the codes before you confirm and after they are withdrawn, and so do **Recent changes** and `heimdall-hub access`. Systems already paired stay paired. Upgrade the Hub with the dashboard: an older Hub leaves the codes working, and the dashboard says so.
+
+- **The dashboard no longer states a cost, a run count or a healthy state that it cannot know** (HMD-435). A cost bar with unpriced requests says **No list price** or **At least**, and so does its screen-reader text. A Session with no priced request no longer says what $0.00 paid for. The **Run history** strip on **Jobs** counts missed times apart from runs. **Intake** on **Hub status** reads **Unknown** while the Hub is silent. A failing job stays marked as failing after the Hub drops its latest result, instead of reading as a job that never ran.
+
+- **A busy project's page opens faster on Today** (HMD-438). With many long Sessions running across local midnight, the page read every request since midnight, twice, to find where each Session's activity began. It now reads only the first one. At fleet scale, a project with 40 such Sessions opens in about 0.7 seconds instead of about one.
+
+- **Every dashboard page has its own browser title, and opening one moves keyboard and screen reader focus to it** (HMD-436). Tabs, history and bookmarks read **Jobs · Heimdall** or **dev-db on server-1 · Heimdall** instead of **Heimdall** alone. After a link, a jump or Back, focus lands on the title of the page that opens. It used to stay on a link in the top or bottom bar, and to fall back to the start of the document after a link inside a page. A Service opened from **Maintenance** leads back to **Maintenance**. On a Service page, a screen reader no longer calls the link to its System the current page.
+
+- **Harnesses that run at once are both visible in Trends and Activity** (HMD-443). Each Harness has its own row under a System's CPU line, in the same place on every lane, and the legend shows which row is whose. The bars used to share one strip, so a later Session could hide another Harness and make it look finished.
+
+- **Heimdall runs on Loom 0.23** (HMD-447, HMD-448). The Hub, Collector, and dashboard read the same configuration files, take the same commands, and print the same help pages as on Loom 0.21. The error for an option typed before its command's name no longer suggests `service status`, which takes `--host`, `--port`, `--hub`, or `--state-dir` only as a hidden option. The exit code is still 2.
+
 ## v0.19.0 - 2026-12-23
 
 ### Breaking Changes
