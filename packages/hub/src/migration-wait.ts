@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import type { SQL } from 'bun';
 
+import { isDeadlock } from './deadlock.ts';
 import type { MigrationStop } from './migration-stop.ts';
 import { MIGRATIONS, migrate } from './migrations.ts';
 
@@ -50,8 +51,9 @@ export const oncePerInterval = (intervalMs: number, now: () => number): (() => b
 // The other sessions holding a lock on a table in this database or an advisory
 // lock, longest-open first, with sessions whose start the Hub's role cannot see
 // last. Once the migration has rolled back, nothing says which of them blocked it,
-// so this lists them all, which for a Hub's database is a backup, another Hub
-// migrating, or a stuck session.
+// so this lists them all, such as a backup, another Hub migrating, a dashboard read,
+// or a stuck session. After a deadlock the session that blocked it may have finished,
+// and hold nothing.
 // PostgreSQL shows state and start time only for the Hub's own role's sessions or
 // a role with pg_read_all_stats, so for other sessions those come back empty.
 export const lockHolders = async (sql: SQL): Promise<LockHolder[]> => {
@@ -103,11 +105,11 @@ const describeHolder = (holder: LockHolder): string => {
   return `pid ${String(holder.pid)}${inParens} on ${holder.locked}`;
 };
 
-// The line logged while a migration waits for a lock.
+// The line logged when a lock stops a migration, before it is tried again.
 export const describeLockWait = (holders: readonly LockHolder[]): string =>
   holders.length === 0
-    ? 'Waiting for a database lock. Could not tell which session holds it. Retrying.'
-    : `Waiting for a database lock. Held by ${holders.map(describeHolder).join('; ')}. Retrying.`;
+    ? 'The migration could not get a database lock. Found no session to name. Retrying.'
+    : `The migration could not get a database lock. Sessions holding locks now: ${holders.map(describeHolder).join('; ')}. Retrying.`;
 
 // The lock timeout the host asks for in `HEIMDALL_MIGRATION_LOCK_TIMEOUT_MS`,
 // for tests that cannot wait out the default; none when it names no positive
@@ -117,12 +119,13 @@ export const lockTimeoutOption = (env: Record<string, string | undefined>) => {
   return Number.isInteger(lockTimeoutMs) && lockTimeoutMs > 0 ? { lockTimeoutMs } : {};
 };
 
-// Runs `migrate`, and when another session's lock stalls it, rolls back, reports
-// the holders to `onBlocked` at most once a minute, waits with backoff, and tries
-// again until the migrations apply. Any other error rejects at once. A `stop`
-// ends the backoff, or cancels the migration that is running, and rejects with
-// whatever error that left; the caller tells it from a failure by the signal.
-// If the database does not end the migration within seconds, `sql` is closed.
+// Runs `migrate`, and when another session's lock stalls it, or PostgreSQL ends
+// it to break a deadlock, rolls back, reports the holders to `onBlocked` at most
+// once a minute, waits with backoff, and tries again until the migrations apply.
+// Any other error rejects at once. A `stop` ends the backoff, or cancels the
+// migration that is running, and rejects with whatever error that left; the
+// caller tells it from a failure by the signal. If the database does not end the
+// migration within seconds, `sql` is closed.
 // `lockTimeoutMs`, `lookupHolders`, `now`, and `sleep` are for tests.
 export const migrateWhenFree = async (
   sql: SQL,
@@ -156,7 +159,7 @@ export const migrateWhenFree = async (
         stop,
       });
     } catch (error) {
-      if (!isLockNotAvailable(error) || stopped()) {
+      if (!(isLockNotAvailable(error) || isDeadlock(error)) || stopped()) {
         throw error;
       }
       if (mayLog()) {

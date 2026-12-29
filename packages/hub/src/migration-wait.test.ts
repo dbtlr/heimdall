@@ -140,10 +140,10 @@ test('backoff, interval throttling, and lock wait formatting follow their bounds
     state: 'idle in transaction',
   };
   expect(describeLockWait([holder])).toBe(
-    'Waiting for a database lock. Held by pid 4242 (application_name "pg_dump", idle in transaction since 2026-10-10T01:02:03.000Z) on systems. Retrying.',
+    'The migration could not get a database lock. Sessions holding locks now: pid 4242 (application_name "pg_dump", idle in transaction since 2026-10-10T01:02:03.000Z) on systems. Retrying.',
   );
   expect(describeLockWait([])).toBe(
-    'Waiting for a database lock. Could not tell which session holds it. Retrying.',
+    'The migration could not get a database lock. Found no session to name. Retrying.',
   );
 });
 
@@ -391,3 +391,65 @@ test('a holder lookup that fails does not end the wait', async () => {
   expect(applied).toEqual([9999]);
   expect(blocked).toEqual([[]]);
 });
+
+// Waits, on its first try, until another session queues behind it, then asks for
+// the table that session holds. Its short deadlock_timeout makes PostgreSQL end
+// this transaction, never the other one.
+const DEADLOCKING = {
+  sql: `
+    SET LOCAL deadlock_timeout = '10ms';
+    ALTER TABLE systems ADD COLUMN note text;
+    DO $$ BEGIN
+      WHILE EXISTS (
+        SELECT 1 FROM pg_locks WHERE relation = 'held'::regclass AND pid <> pg_backend_pid()
+      ) AND NOT EXISTS (
+        SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+      ) LOOP
+        PERFORM pg_sleep(0.01);
+      END LOOP;
+    END $$;
+    ALTER TABLE held ADD COLUMN note text;
+  `,
+  version: 9999,
+};
+
+test('a migration that loses a deadlock to another session is tried again and applies every migration', async () => {
+  await using db = await ready();
+  await db.sql`CREATE TABLE held (x int)`;
+  await using other = new SQL({ max: 1, url: db.url.href });
+  await other.unsafe('BEGIN');
+  await other.unsafe(`SET LOCAL deadlock_timeout = '1min'`);
+  await other.unsafe('LOCK TABLE held IN ACCESS SHARE MODE');
+
+  const migrations = [...MIGRATIONS, DEADLOCKING];
+  let blocked = 0;
+  let released: Promise<unknown> = Promise.resolve();
+  const applying = migrateWhenFree(db.sql, {
+    migrations,
+    onBlocked: () => {
+      blocked += 1;
+    },
+    // The other session has its lock once the migration rolls back.
+    sleep: async () => {
+      await released;
+    },
+  });
+  const settled = failureOf(applying);
+  await until(
+    async () =>
+      (
+        await db.sql`
+          SELECT 1 FROM pg_locks
+          WHERE relation = 'systems'::regclass AND mode = 'AccessExclusiveLock' AND granted
+        `
+      ).length === 1,
+  );
+  released = (async () => {
+    await other.unsafe('LOCK TABLE systems IN ACCESS SHARE MODE');
+    await other.unsafe('COMMIT');
+  })();
+
+  expect(await settled).toBeUndefined();
+  expect(await applying).toEqual(migrations.slice(SYSTEMS_MIGRATIONS.length).map((m) => m.version));
+  expect(blocked).toBe(1);
+}, 15_000);

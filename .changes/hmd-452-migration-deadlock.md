@@ -1,0 +1,1 @@
+- **The Hub retries a migration that hits a deadlock** (HMD-452). A dashboard read during an upgrade could make the Hub fail to start with "Could not prepare the database". The Hub now rolls back and tries the migration again.
