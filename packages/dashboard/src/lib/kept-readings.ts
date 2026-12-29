@@ -20,13 +20,52 @@ type ShownMatch = {
   routeId: string;
   updatedAt: number;
 };
-type ShowingRouter = { state: { matches: readonly ShownMatch[] } };
+type ShowingRouter = {
+  invalidate: (options: { filter: (match: { routeId: string }) => boolean }) => Promise<void>;
+  state: { matches: readonly ShownMatch[] };
+  subscribe: (event: 'onResolved', listener: () => void) => () => void;
+};
 
 let shownBy: ShowingRouter | undefined;
 
-// Registers the browser's router, whose matches are the pages on screen.
+// The latest read of each address, with its `data` once it answered. One that failed is
+// not lost: reading again at once would only repeat it.
+type Read = { call: LoaderCall; data?: unknown; hasFailed: boolean };
+const reads = new Map<string, Read>();
+
+// Whether the router gave a read up while the page it was for still shows what it held
+// before. A page whose address changes as it opens, as when it adds the viewer's zone, can
+// lose the read it opened with so. The router then takes the page for fresh, and it would
+// keep its old readings until the next refresh.
+const isLost = ({ call, data, hasFailed }: Read, shown: ShownMatch | undefined) =>
+  call.abortController.signal.aborted &&
+  !hasFailed &&
+  shown !== undefined &&
+  shown.loaderData !== data;
+
+// Registers the browser's router, whose matches are the pages on screen, and reads a page
+// again at once when the read it opened with was lost.
 export const keepReadingsOf = (router: ShowingRouter): void => {
   shownBy = router;
+  router.subscribe('onResolved', () => {
+    const lost = new Set<string>();
+    for (const [address, read] of reads) {
+      const { abortController, route } = read.call;
+      const shown = router.state.matches.find((match) => isShownAddress(match, read.call));
+      if (isLost(read, shown)) {
+        lost.add(route.id);
+      }
+      if (shown === undefined || abortController.signal.aborted) {
+        reads.delete(address);
+      }
+    }
+    if (lost.size > 0) {
+      // Once the router is done with the navigation that it is telling of.
+      queueMicrotask(() => {
+        void router.invalidate({ filter: ({ routeId }) => lost.has(routeId) });
+      });
+    }
+  });
 };
 
 // The pages whose latest refresh failed, by match, with their route, the
@@ -100,11 +139,17 @@ const forget = (call: LoaderCall) => {
 export const keepReadings =
   <Call, Data>(load: (call: Call) => Data | Promise<Data>) =>
   async (call: Call & LoaderCall): Promise<Data> => {
+    const read: Read = { call, hasFailed: false };
+    if (shownBy !== undefined) {
+      reads.set(`${call.route.id} ${addressOf(call)}`, read);
+    }
     try {
       const data = await load(call);
+      read.data = data;
       forget(call);
       return data;
     } catch (error) {
+      read.hasFailed = !call.abortController.signal.aborted;
       const shown =
         call.cause === 'stay' &&
         !call.abortController.signal.aborted &&

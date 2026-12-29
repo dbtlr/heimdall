@@ -472,6 +472,7 @@ function ClearSilence({ onCleared, timeZone }: { onCleared: () => void; timeZone
               : `Silence cleared.${resumedText(detail)}`;
           notify({ kind: 'done', text }, { about: silenceOf(detail.name) });
         }}
+        operation="clear_silence"
         title={`Clear the silence on ${detail.name}?`}
       >
         {asking !== undefined && `It would end ${dayAndClock(asking.until, now, timeZone)}. `}

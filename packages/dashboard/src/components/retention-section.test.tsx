@@ -437,6 +437,47 @@ test('a lost answer says so, and the page then finds the change', async () => {
   expect(dialogs()).toEqual([]);
 });
 
+test('a length typed while a change is out stays a draft of what that change stored', async () => {
+  const answer = Promise.withResolvers<Response>();
+  const p = await open(retentionOf(), { change: () => answer.promise });
+  await draft(p.user, '30');
+  await press(p.user, 'Keep 30 days');
+  await fill(p.user, field(), '31');
+  answer.resolve(stored(2));
+  await settle();
+  // The page still shows what it read before the change, which nobody else made.
+  expect(words(dialog())).not.toContain('Somebody else');
+  await press(p.user, 'Keep 31 days');
+  expect(p.changes()).toHaveLength(1);
+  await p.read(retentionOf(30, { activeVersion: 2, stored: [windowOf(30)], storedVersion: 2 }));
+  await rested();
+  expect(notices()).toEqual(['Raw Vitals are now kept for 30 days.']);
+  expect(dialogs()).toEqual(['Raw Vitals']);
+  expect(field().value).toBe('31');
+  expect(words(dialog())).toContain('1 change not applied');
+  expect(words(dialog())).toContain('Active: 30 days');
+  expect(words(dialog())).not.toContain('after you read it');
+  await press(p.user, 'Keep 31 days');
+  expect(p.changes().map(({ body }) => body)).toEqual([
+    { edits: [{ field: 'rawVitalsDays', value: 30 }], version: 1 },
+    { edits: [{ field: 'rawVitalsDays', value: 31 }], version: 2 },
+  ]);
+});
+
+test('a length typed while an answer was being lost outlives the change that the page then finds', async () => {
+  const answer = Promise.withResolvers<Response>();
+  const p = await open(retentionOf(), { change: () => answer.promise });
+  await draft(p.user, '30');
+  await press(p.user, 'Keep 30 days');
+  await fill(p.user, field(), '31');
+  answer.reject(new Error('gone'));
+  await settle();
+  await p.read(retentionOf(30, { activeVersion: 2, stored: [windowOf(30)], storedVersion: 2 }));
+  expect(notices()).toContain('The answer was lost, but the Hub has the change.');
+  expect(dialogs()).toEqual(['Raw Vitals']);
+  expect(field().value).toBe('31');
+});
+
 test('a shorter window cannot be sent while the Hub gives no preview', async () => {
   const p = await open(retentionOf(), { preview: () => undefined });
   await draft(p.user, '7');

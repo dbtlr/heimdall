@@ -533,6 +533,7 @@ export function RetiredInspector({
           }
           lead={<p>This cannot be undone.</p>}
           onConfirm={confirm}
+          operation={PURGE_SYSTEM}
           outcome={outcome}
           returnTo={heading}
           settlesMs={DOUBLE_PRESS_MS}

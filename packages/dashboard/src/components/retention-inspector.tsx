@@ -11,6 +11,7 @@ import {
   activeDays,
   DAY_MS,
   daysText,
+  draftAfter,
   growthOf,
   judgedBy,
   minutesSpan,
@@ -472,6 +473,7 @@ function DeleteQuestion({
       onConfirm={onConfirm}
       onDone={onDone}
       onRefused={() => {}}
+      operation={CHANGE_RETENTION}
       settlesMs={DOUBLE_PRESS_MS}
       stays={staysOf(field, { cutoff, now })}
       title={
@@ -525,7 +527,9 @@ export function RetentionInspector({
   const { problem, state: standing, storedVersion } = read.version;
   const onMade = useMadeNotice(read.version, field);
   const drafting = retentionDraftingOf(read, field, task);
-  const { days, isDrafted, isMoved, isShorter, text } = drafting;
+  const { days, isDrafted, isShorter, text } = drafting;
+  const isAwaited = task.awaits !== undefined && (storedVersion ?? 0) < task.awaits;
+  const isMoved = drafting.isMoved && !isAwaited;
   const words = WINDOW_WORDS[field];
   const active = activeDays(read, field);
   const stored = storedWindow(read, field);
@@ -578,12 +582,7 @@ export function RetentionInspector({
   const isFound = lost !== undefined && storedDays(read, field) === lost;
   useEffect(() => {
     if (isFound && lost !== undefined) {
-      updateRetention(field, {
-        base: undefined,
-        isEditing: false,
-        refusal: undefined,
-        text: undefined,
-      });
+      updateRetention(field, { ...draftAfter(field, lost), refusal: undefined });
       onMade({ text: FOUND }, storedVersion ?? 0);
     }
   }, [field, isFound, lost, onMade, storedVersion]);
@@ -592,13 +591,13 @@ export function RetentionInspector({
   const close = (left: Partial<RetentionTask> = {}) =>
     updateRetention(field, { isEditing: false, ...left });
   const discard = () => close({ base: undefined, refusal: undefined, text: undefined });
-  // Closes the editor on a change that was made. A question over it closes before that,
-  // so that the focus goes back to the page.
+  // Closes the editor on a change that was made, unless a length was typed since. A
+  // question over it closes before that, so that the focus goes back to the page.
   const settle = (to: number, version: number) => {
     const was = storedDays(read, field);
     const goes =
       held !== undefined && reachView(held, { active: was, days: to, now }).cut !== undefined;
-    close({ base: undefined, isPending: false, text: undefined });
+    updateRetention(field, { ...draftAfter(field, to), awaits: version, isPending: false });
     onMade(
       {
         text: `${words.title} ${field === 'rawVitalsDays' ? 'are' : 'is'} now kept for ${daysText(to)}.`,
@@ -693,6 +692,7 @@ export function RetentionInspector({
     blocked = 'The Hub gave no preview. Change the length, or try again in a moment.';
   }
   const isHeldBack =
+    isAwaited ||
     days === undefined ||
     !isDrafted ||
     isTooShort !== undefined ||

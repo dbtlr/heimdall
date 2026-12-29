@@ -251,6 +251,7 @@ export function ReplaceToken({
         })
       }
       onDone={(answer) => onToken({ client: answer.client, value: answer.token })}
+      operation="replace_client_token"
       returnTo={heading}
       stays={['Its name and grants.', 'What it can read, which needs no token.']}
       title={`Replace the token of ${client?.name ?? ''}?`}
@@ -288,6 +289,7 @@ export function RevokeClient({
         return sent;
       }}
       onDone={({ change: made }) => notify(revokedNotice(name, made))}
+      operation="revoke_client"
       returnTo={heading}
       title={`Revoke ${name}?`}
     >

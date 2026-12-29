@@ -238,6 +238,7 @@ const useWithdrawal = (
         asked={asked}
         confirm="Withdraw code"
         onConfirm={() => codes.withdraw(system, target ?? '')}
+        operation="withdraw_pairing_code"
         returnTo={heading}
         title={`Withdraw the code for ${system}?`}
       >

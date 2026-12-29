@@ -283,7 +283,7 @@ The value is under the `heimdall:appearance` key in the browser’s local storag
 
 ## What this browser can change
 
-Each page load asks the Hub once whether this browser is an [approved device](../glossary.md#authority-to-change-hub-state), and again after a change. While the Hub does not answer, a visible page asks every 30 seconds and its controls stay disabled.
+Each page load asks the Hub once whether this browser is an [approved device](../glossary.md#authority-to-change-hub-state), and again after a change. While the Hub does not answer, a visible page asks every 30 seconds and its controls stay disabled. An open question or editor gives the reason and sends no change.
 
 The browser keeps the names of the [operations](http.md#approval-endpoints) it could use last under `heimdall:operations` in local storage, so an approved page has its final layout from the first frame. The names give no authority. No page script can read the device’s token.
 
@@ -320,6 +320,7 @@ Under the header, every browser reads whether a silence holds, until when, and w
 | Event | Behavior |
 | --- | --- |
 | Visible page, every 15 seconds | The dashboard reads the page again unless another load is running. The Session page keeps its current data. |
+| A page’s address changes as it opens | If that cuts off the page’s read, the dashboard reads the page again at once. |
 | Hidden page becomes visible | The dashboard resumes data refresh and checks the build. A different build triggers a reload. |
 | Visible page, on load and every minute | The browser checks the server’s build. A change offers **New version ready** and **Reload**. **More** also offers **Update** beside the dashboard version. |
 | A script fails to load | A confirmed build change can trigger one reload per minute. If the server is unreachable, the page shows the error. |

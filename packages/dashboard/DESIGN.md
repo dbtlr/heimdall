@@ -98,7 +98,7 @@ Extend the existing component for the action first. Prefer a native element when
 | Say where a setting came from, who locked it, or that it is a draft | [Source and draft labels](src/components/patterns/source-label.tsx) | The feature supplies the origin, the manager and the count. |
 | Say whether a stored setting is in use | [Setting outcomes](src/components/patterns/setting-outcome.tsx) in an outcome line | The Hub's recorded version decides between pending and active. |
 | Ask a question or open an editor over the page | [Task dialog](src/components/patterns/task-dialog.tsx) | The dialog primitive manages focus and dismissal. The pattern picks the sheet, the middle, or the side. The feature owns whether it is open. |
-| Confirm a destructive change | [Confirmation](src/components/patterns/confirmation.tsx), in a task dialog | The pattern manages the wait and the refusal. The feature supplies the words and the change. |
+| Confirm a destructive change | [Confirmation](src/components/patterns/confirmation.tsx), in a task dialog | The pattern manages the wait, the refusal, and a Hub that is away. The feature supplies the words, the change, and the `operation` it needs. |
 | Say that a change was made, or that a command without a dialog failed | [Notice](src/components/patterns/notice.tsx) | The pattern shows it over the page, and lets one that needs no action leave. The feature supplies the words. |
 | Run a command or remove a filter | [Active filters](src/components/patterns/active-filters.tsx) | A named button invokes the feature's action. |
 | Choose one local view | [Exclusive choice](src/components/patterns/exclusive-choice.tsx) | The radio group manages keyboard selection. The feature owns the value. |
