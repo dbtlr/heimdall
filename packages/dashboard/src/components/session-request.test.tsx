@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { describe, expect, mock, spyOn, test } from 'bun:test';
 
 import userEvent from '@testing-library/user-event';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -7,8 +7,9 @@ import { sessionSearch } from '../lib/session-search.ts';
 import { agentLanes } from '../lib/session.ts';
 import type { SessionRequest, SessionView } from '../server/session-view-types.ts';
 import { SessionCost } from './session-cost.tsx';
+import { SessionTimeline } from './session-timeline.tsx';
 import { SessionTrace } from './session-trace.tsx';
-import { show, useDocument } from './ui/test-dom.ts';
+import { settle, show, useDocument } from './ui/test-dom.ts';
 
 useDocument();
 
@@ -177,4 +178,32 @@ test('the Cost tab splits a cost its requests show, before the Session totals ca
   );
   expect(html).toContain('What the $0.50 paid for');
   expect(html).not.toContain('No list price');
+});
+
+test.each([
+  ['Timeline', SessionTimeline],
+  ['Cost', SessionCost],
+  ['Trace', SessionTrace],
+])('the %s tab has no Tab stop without a name', async (_name, Tab) => {
+  // This document lays nothing out, and a chart draws nothing until it has a size.
+  const size = spyOn(HTMLDivElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 1000, 190),
+  );
+  const page = show(
+    <Tab go={() => {}} lanes={agentLanes(VIEW)} search={sessionSearch({})} view={VIEW} />,
+  );
+  await settle();
+  size.mockRestore();
+  expect(page.querySelector('svg.recharts-surface') !== null).toBe(Tab !== SessionTrace);
+  // A control is named by its text too, and anything else, such as a chart, only by a label.
+  const unnamed = [
+    ...page.querySelectorAll('a[href], button, input, summary, [tabindex="0"]'),
+  ].filter(
+    (stop) =>
+      stop.getAttribute('tabindex') !== '-1' &&
+      !stop.hasAttribute('aria-label') &&
+      !stop.hasAttribute('aria-labelledby') &&
+      !(stop.matches('a, button, summary') && stop.textContent?.trim() !== ''),
+  );
+  expect(unnamed.map((stop) => stop.outerHTML.slice(0, 200))).toEqual([]);
 });

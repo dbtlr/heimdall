@@ -122,7 +122,12 @@ export function Measurement({ data, statistic }: { data: ScaleRead; statistic: S
         <section className="min-w-0">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h2 className="text-base font-semibold">{names[statistic]}</h2>
+              <h2
+                className="rounded-sm text-base font-semibold focus-visible:outline-2 focus-visible:outline-offset-4"
+                tabIndex={-1}
+              >
+                {names[statistic]}
+              </h2>
               {pass && current && (
                 <p className={muted}>For {formatDateYear(current.day, 'UTC')} UTC</p>
               )}

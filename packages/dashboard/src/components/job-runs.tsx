@@ -89,7 +89,11 @@ export function SelectedJob({
       data-outcome={view.outcome}
     >
       <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-3">
-        <h2 className="text-base font-semibold wrap-anywhere" id="selected-job">
+        <h2
+          className="rounded-sm text-base font-semibold wrap-anywhere focus-visible:outline-2 focus-visible:outline-offset-4"
+          id="selected-job"
+          tabIndex={-1}
+        >
           {job.name}{' '}
           <span className="text-[13px] font-normal text-muted-foreground">· {job.system}</span>
         </h2>
