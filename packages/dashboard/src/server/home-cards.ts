@@ -1,12 +1,14 @@
-// What Home's Maintenance, What changed, and Jobs cards read. Each read is one
-// statement over every paired System, so the count of statements does not
+// What Home's Maintenance, What changed, and Jobs cards read. Each read is a
+// fixed number of statements over every paired System, so the count does not
 // grow with Systems, Services, jobs, or changes.
 
 import { nextScheduledTime } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
 import { isSecurityUpdate } from '../lib/condition-detail.ts';
-import { homeJob, orderJobs } from '../lib/home-jobs.ts';
+import { orderJobs } from '../lib/home-jobs.ts';
+import { jobResult, jobWithResult, namedRun } from '../lib/job-result.ts';
+import type { LastSuccess } from '../lib/job-result.ts';
 import { withoutServicePackages } from '../lib/maintenance.ts';
 import type { Attention } from './attention-types.ts';
 import type {
@@ -22,6 +24,7 @@ import type {
 import { bySystem, conditionKind, scheduleOf, toRun } from './hub-rows.ts';
 import type { RunRow } from './hub-rows.ts';
 import { readServiceStops } from './service-stops.ts';
+import { pairedJobs, readStoredResults } from './stored-results.ts';
 import { pendingPackageOf } from './update-observations.ts';
 
 type HeldRow = {
@@ -87,25 +90,20 @@ export const readHeldPackages = async (
 };
 
 type JobRow = {
-  has_run_set: boolean;
   latest_run: RunRow['latest_run'] | null;
   latest_success: RunRow['latest_run'] | null;
   name: string;
+  runs_sent: boolean;
   schedule: unknown;
   system: string;
   time_zone: string | null;
 };
 
-// A job's latest success as the Hub holds it: when it finished, `never` when
-// the System sends readable runs and the job has none that succeeded,
-// `unreported` when the Hub cannot say: no runs sent, runs over budget, or
-// this job's runs unreadable.
-const successOf = (row: JobRow): JobSuccess => {
-  const success = row.latest_success ?? (row.latest_run?.exitStatus === 0 ? row.latest_run : null);
-  if (success !== null) {
-    return { at: Date.parse(success.finished), kind: 'at' };
+const successOf = (success: LastSuccess): JobSuccess => {
+  if (success === undefined) {
+    return { kind: 'never' };
   }
-  return { kind: row.has_run_set ? 'never' : 'unreported' };
+  return success === 'unavailable' ? { kind: 'unreported' } : { at: success.finished, kind: 'at' };
 };
 
 // When a job that never ran is next scheduled, in its System's zone; undefined
@@ -119,44 +117,72 @@ const dueAtOf = (row: JobRow, now: number): number | undefined =>
         timeZone: row.time_zone,
       });
 
+const readJobRows = (sql: SQL): Promise<JobRow[]> => sql`
+  SELECT r.system, r.name, r.record->'schedule' AS schedule, u.latest_run, u.latest_success,
+         s.time_zone, rs.system IS NOT NULL AS runs_sent
+  FROM mirrored_records r
+  JOIN paired_systems p ON p.system = r.system
+  LEFT JOIN mirrored_runs u ON u.system = r.system AND u.job = r.name
+  LEFT JOIN run_sets rs ON rs.system = r.system
+  LEFT JOIN systems s ON s.name = r.system
+  WHERE r.kind = 'job'
+`;
+
 // Every job a paired System's provisioner recorded, with its latest run and
 // the Job failing and Job overdue Conditions open on it in `attention`; a job
 // that never ran is due at its next scheduled time in its System's zone. In
-// the order Home lists them. One statement however many Systems or jobs.
+// the order Home lists them. Two statements however many Systems or jobs.
 export const readRecordedJobs = async (
   sql: SQL,
   { attention, now }: { attention: readonly Attention[]; now: number },
 ): Promise<RecordedJob[]> => {
-  const rows: JobRow[] = await sql`
-    SELECT r.system, r.name, r.record->'schedule' AS schedule, u.latest_run, u.latest_success,
-           s.time_zone,
-           rs.system IS NOT NULL AND rs.over_budget_bytes IS NULL
-             AND NOT (rs.unreadable ? r.name) AS has_run_set
-    FROM mirrored_records r
-    JOIN paired_systems p ON p.system = r.system
-    LEFT JOIN mirrored_runs u ON u.system = r.system AND u.job = r.name
-    LEFT JOIN run_sets rs ON rs.system = r.system
-    LEFT JOIN systems s ON s.name = r.system
-    WHERE r.kind = 'job'
-  `;
-  const open = (row: JobRow, kind: 'job_failing' | 'job_overdue') =>
+  const [rows, storedOf] = await Promise.all([
+    readJobRows(sql),
+    // `attention` holds the last success of a job that is overdue.
+    readStoredResults(
+      sql,
+      pairedJobs(
+        sql,
+        sql`
+          NOT EXISTS (
+            SELECT 1 FROM conditions c
+            WHERE c.system = r.system AND c.subject = r.name AND c.kind = 'job_overdue'
+              AND c.cleared_at IS NULL
+          )
+        `,
+      ),
+    ),
+  ]);
+  const open = <Kind extends 'job_failing' | 'job_overdue'>(row: JobRow, kind: Kind) =>
     attention.find(
-      (item) => item.kind === kind && item.system === row.system && item.subject === row.name,
+      (item): item is Extract<Attention, { kind: Kind }> =>
+        item.kind === kind && item.system === row.system && item.subject === row.name,
     );
   return orderJobs(
     rows.map((row): RecordedJob => {
       const latestRun = row.latest_run === null ? undefined : toRun(row.latest_run);
-      return Object.assign(
-        homeJob({
-          dueAt: dueAtOf(row, now),
-          failing: open(row, 'job_failing') !== undefined,
+      const failing = open(row, 'job_failing') !== undefined;
+      const overdue = open(row, 'job_overdue');
+      const result = jobResult({
+        failing,
+        mirrored: {
           latestRun,
-          name: row.name,
-          overdueSince: open(row, 'job_overdue')?.firstDetected,
-          system: row.system,
-        }),
-        { exitStatus: latestRun?.exitStatus, lastSuccess: successOf(row) },
-      );
+          latestSuccess: row.latest_success === null ? undefined : toRun(row.latest_success),
+        },
+        runsSent: row.runs_sent,
+        stored: storedOf(row.system, row.name),
+      });
+      const facts = {
+        dueAt: dueAtOf(row, now),
+        failing,
+        name: row.name,
+        overdueSince: overdue?.firstDetected,
+        system: row.system,
+      };
+      return Object.assign(jobWithResult(facts, result), {
+        exitStatus: namedRun(result.latestRun)?.exitStatus,
+        lastSuccess: successOf(overdue === undefined ? result.lastSuccess : overdue.latestSuccess),
+      });
     }),
   );
 };

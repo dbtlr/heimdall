@@ -4,6 +4,7 @@
 import { filesRecordDigest } from '@heimdall/schema';
 import type { ConditionKind } from '@heimdall/schema';
 
+import type { HeldRuns } from '../lib/job-result.ts';
 import type { JobRun, ScheduleEntry, ServiceCheck } from './system-detail-types.ts';
 
 export const field = (input: unknown, key: string): unknown =>
@@ -21,6 +22,9 @@ export type RunRow = {
   job: string;
   latest_run: { exitStatus: number; finished: string; started: string };
 };
+
+// A job's latest runs as the Hub mirrors them, the success null for a job with none.
+export type MirroredRunRow = RunRow & { latest_success: RunRow['latest_run'] | null };
 
 export const text = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined;
@@ -58,6 +62,14 @@ export const toRun = (run: RunRow['latest_run']): JobRun => ({
   finished: Date.parse(run.finished),
   started: Date.parse(run.started),
 });
+
+// The latest runs of a job as the Hub mirrors them.
+export const heldRuns = (row: Omit<MirroredRunRow, 'job'>): HeldRuns => ({
+  latestRun: toRun(row.latest_run),
+  latestSuccess: row.latest_success === null ? undefined : toRun(row.latest_success),
+});
+
+export const NO_RUNS: HeldRuns = { latestRun: undefined, latestSuccess: undefined };
 
 // The checks of a Service: its supervisor's first, then the others by name.
 export const byCheck = (a: ServiceCheck, b: ServiceCheck) =>

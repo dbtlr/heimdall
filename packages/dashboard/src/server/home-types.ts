@@ -162,13 +162,19 @@ export const CHANGES_SINCE_MS = 24 * 60 * 60_000;
 
 // How a recorded job stands on Home: failing when its latest run failed or Job
 // failing is open, overdue when Job overdue is open, ok after a run that
-// succeeded, and due when it has never run.
-export type JobState = 'due' | 'failing' | 'ok' | 'overdue';
+// succeeded, and due when it has never run. It is unknown when no Condition is
+// open and the Hub cannot say how its latest run went: it holds none, or only
+// an earlier one that failed.
+export type JobState = MirroredJobState | 'unknown';
+
+// The states that the mirrored latest run and the open Conditions alone give.
+export type MirroredJobState = 'due' | 'failing' | 'ok' | 'overdue';
 
 // One recorded job on a paired System. `at` is when the state began: when its
 // latest run finished for failing and ok, when Job overdue was raised for
-// overdue, and its next scheduled time for due, undefined when none is known.
-// `lastRunAt` is when its latest run finished, undefined when it never ran.
+// overdue, its next scheduled time for due, and when the earlier run finished
+// for unknown; undefined when none is known. `lastRunAt` is when the latest run
+// the Hub can name finished, undefined when it names none.
 export type HomeJob = {
   at: number | undefined;
   lastRunAt: number | undefined;
@@ -179,12 +185,13 @@ export type HomeJob = {
 
 // What the Hub holds of a job's latest success: when it finished; `never` when
 // the System sends readable runs and none succeeded; `unreported` when the Hub
-// cannot say: no runs sent, runs over budget, or the job's runs unreadable.
+// cannot say: no runs sent, or the latest ones over budget or unreadable and no
+// success in the history.
 // Never a time of zero.
 export type JobSuccess = { at: number; kind: 'at' } | { kind: 'never' | 'unreported' };
 
-// A recorded job with its latest run's exit status, undefined when it never
-// ran, and its latest success.
+// A recorded job with its latest run's exit status, undefined when the Hub
+// names no run of it, and its latest success.
 export type RecordedJob = HomeJob & { exitStatus: number | undefined; lastSuccess: JobSuccess };
 
 // `agents` is undefined until the viewer's time zone is known. `changes` are

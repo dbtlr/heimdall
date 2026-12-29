@@ -265,6 +265,7 @@ const JOB_COLOR: Record<JobState, string> = {
   failing: MARK_COLOR.alert,
   ok: 'text-status-good',
   overdue: MARK_COLOR.warning,
+  unknown: 'text-muted-foreground',
 };
 
 // Home's Jobs card: every recorded job, failing first, then overdue, then the

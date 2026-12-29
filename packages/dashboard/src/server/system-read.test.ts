@@ -336,7 +336,7 @@ test('an overdue job before its first run shows the Jobs page’s missed times e
   const found = await jobs(mcp.client, { job: 'backup' });
   expect(found.timeZone).toBe('UTC');
   expect(found.runsAt).toBe(iso(-80));
-  expect(found.jobs[0]?.state).toBe(page.jobs[0]?.state);
+  expect<string | undefined>(found.jobs[0]?.state).toBe(page.jobs[0]?.state);
   expect(page.jobs[0]?.strip?.map((cell) => cell.kind)).toEqual(['missed', 'missed']);
   expect(found.jobs).toEqual([
     {

@@ -6,6 +6,7 @@ import { scheduledTimesBetween, SYSTEM_MAX_RUNS } from '@heimdall/schema';
 import type { HomeJob } from '../server/home-types.ts';
 import type { JobsRow } from '../server/jobs-types.ts';
 import type { JobRun, ScheduleEntry } from '../server/system-detail-types.ts';
+import { namedRun } from './job-result.ts';
 import { whenAt } from './phrase.ts';
 import type { Phrase } from './phrase.ts';
 import { formatSpan } from './time.ts';
@@ -156,14 +157,17 @@ type Due = Pick<JobsRow, 'graceMinutes' | 'nextDue' | 'wasDueAt'>;
 
 // When the latest run started, which reads against the schedule, how long it
 // took, and its exit status: "03:00 · 4 min · exit 1", the day too when it is
-// not today; undefined for a job that never ran.
-export const latestRunWords = ({ latestRun }: Latest, now: number): Phrase | undefined =>
-  latestRun === undefined
-    ? undefined
-    : [
-        whenAt(latestRun.started, now),
-        ` · ${formatSpan(latestRun.finished - latestRun.started)} · exit ${String(latestRun.exitStatus)}`,
-      ];
+// not today; else that it is unavailable, or that the job has not run.
+export const latestRunWords = ({ latestRun }: Latest, now: number): Phrase => {
+  const run = namedRun(latestRun);
+  if (run === undefined) {
+    return [latestRun === undefined ? 'not run yet' : 'unavailable'];
+  }
+  return [
+    whenAt(run.started, now),
+    ` · ${formatSpan(run.finished - run.started)} · exit ${String(run.exitStatus)}`,
+  ];
+};
 
 // When the job is next due; while Job overdue is open, when it was due and
 // how long the Hub waits for a run, even if Job failing ranks the job failing.

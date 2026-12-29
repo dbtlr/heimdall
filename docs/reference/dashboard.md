@@ -44,9 +44,9 @@ The jump box loads the name index on first focus. When you focus it again, it re
 
 From 1024 px, `/` shows **Fleet**. It uses the same snapshot rules and counts as Home below 1024 px.
 
-The first line gives each count against its whole: Systems reporting, with those asleep, not heard from, and without a Report; Services down, up, unknown, and last known; jobs failing, overdue, passed, and not run yet; and, once the browser’s time zone is known, Sessions running. A running Session had a request in the last five minutes. Failing alert delivery appears below the counts with a link to **Hub status**.
+The first line gives each count against its whole: Systems reporting, with those asleep, not heard from, and without a Report; Services down, up, unknown, and last known; jobs failing, overdue, passed, not run yet, and unknown; and, once the browser’s time zone is known, Sessions running. A running Session had a request in the last five minutes. Failing alert delivery appears below the counts with a link to **Hub status**.
 
-Open alerts, then warnings, follow on a line each. Notes and Service restarted notes never appear there, and a day with none shows no band. Each line names the Condition, subject, and System. A job’s line gives its last success or **No successful run recorded**. It says **Last success unavailable** when the latest Report’s runs cannot show it, for example because they were too large to send. Other lines give how long the Condition has been open. The line opens the evidence:
+Open alerts, then warnings, follow on a line each. Notes and Service restarted notes never appear there, and a day with none shows no band. Each line names the Condition, subject, and System. A job’s line gives its last success or **No successful run recorded**. It says **Last success unavailable** when neither the latest Report’s runs nor the run history can show it. [A dropped result](#a-dropped-result) explains when that happens. Other lines give how long the Condition has been open. The line opens the evidence:
 
 | Condition | Action | Destination |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ Three frames follow:
 | Frame | Shows | Limit |
 | --- | --- | --- |
 | **Agent work** | Today’s list-price cost since local midnight, what is usually spent by now, and the costliest projects. A partly priced amount reads **At least**, and an unpriced one reads **No list price**. | 6 projects, then the rest summed. **All agent work** opens Agents. |
-| **Latest runs** | Each recorded job’s latest outcome, failing first, each opening **View runs**. | 8 jobs, then a count and **Show all jobs**. |
+| **Latest runs** | Each recorded job’s latest outcome, failing first, each opening **View runs**. **Run unavailable** marks a job whose [result was dropped](#a-dropped-result) and whose latest run the history cannot show. | 8 jobs, then a count and **Show all jobs**. |
 | **Disk outlook** | Each mount’s use and an estimate of when it reaches the Hub’s next Low disk limit, fitted to up to seven days. | 6 mounts, then a count. **Show all** adds `disks=all`. |
 
 ## Home and System tiles
@@ -130,7 +130,25 @@ See [Service stops](conditions.md#services) for what the Collector can observe.
 
 The list orders failing jobs before overdue jobs. **Run history** is a strip of up to 14 entries, oldest first. An entry is a run or a missed scheduled time. The selected job’s label counts them apart, such as **Last 13 runs · 1 missed**. A run can count for a scheduled time if it starts before the next scheduled time or the end of the grace period, whichever comes later.
 
-`/jobs?system=<system>&job=<job>` selects one job on one System, which **View runs** opens. Job names can repeat across Systems, so the address names both. The selected job shows its actual runs, newest first: at most 14, each with its start, outcome, duration, and exit status. A scheduled time with no run appears only in the strip, never as a run. **Next due** follows the schedule, so a retry does not move it. While Job overdue is open, the job shows its **Deadline** instead. **Latest run** for an overdue job that is not failing shows its last success or **No run recorded**. For a job that is both failing and overdue, it shows the failed latest run. Job failing can stay open after the Hub drops the job’s latest result, for example when a System’s runs are too large for a Report. The job then still reads as failing. The list says that its latest run is unavailable. The selected job shows the newest run in the history, and says **Unavailable** only when the history has none for the job. When the Hub’s run history holds no run from the System, its earlier runs are unknown, although the Hub can still know a job’s latest run. The page then lists no runs and says so. A run in the history of any job on the System makes the history known, including a run of a forgotten job. The page does not list the forgotten job. When the System is not paired or records no job of that name, the page says so and links to the same name on other Systems. Selecting a job on the page moves keyboard focus to its heading, and **Show all jobs** or Back returns focus to the job in the list, or to the page’s title if the job is not there. Bare `/jobs` lists every job with nothing selected, as does an address that does not name both a valid System and a job.
+`/jobs?system=<system>&job=<job>` selects one job on one System, which **View runs** opens. Job names can repeat across Systems, so the address names both. The selected job shows its actual runs, newest first: at most 14, each with its start, outcome, duration, and exit status. A scheduled time with no run appears only in the strip, never as a run. **Next due** follows the schedule, so a retry does not move it. While Job overdue is open, the job shows its **Deadline** instead. **Latest run** for an overdue job that is not failing shows its last success, **Last success unavailable**, or **No run recorded**. For a job that is both failing and overdue, it shows the failed latest run. When the Hub’s run history holds no run from the System, its earlier runs are unknown, although the Hub can still know a job’s latest run. The page then lists no runs and says so. A run in the history of any job on the System makes the history known, including a run of a forgotten job. The page does not list the forgotten job. When the System is not paired or records no job of that name, the page says so and links to the same name on other Systems. Selecting a job on the page moves keyboard focus to its heading, and **Show all jobs** or Back returns focus to the job in the list, or to the page’s title if the job is not there. Bare `/jobs` lists every job with nothing selected, as does an address that does not name both a valid System and a job.
+
+### A dropped result
+
+The Hub drops the latest results of a System’s jobs when they are too large for a Report. It keeps the run history. Every page then names the same run for a job, by these rules:
+
+| The run history holds | The page shows |
+| --- | --- |
+| A run of the job | The newest one, with its time. It can be older than the job’s real latest run. |
+| A newest run that passed, for a job with Job failing open | The latest run as unavailable, because that run is not the one that failed. |
+| No run of the job | The latest run as unavailable. |
+
+The last success is the newest run in the history that passed, or unavailable when there is none.
+
+The Hub keeps a job’s older result when it cannot read the latest one, or when the System’s clock stepped back and a Report claims an earlier time than the one the Hub holds. The page then shows whichever run started later, the kept one or the newest in the history, by the same rules. A job that was forgotten and recorded again shows its newest run from the history until it next runs.
+
+An open Condition still decides whether the job is failing or overdue. A failed run from the history does not make a job failing. With no Condition open, the page names that run without the alert mark, and Fleet’s counts include the job as unknown. **Not run yet**, **No run recorded**, and **Never succeeded** appear only when the job’s latest results were not dropped and the history holds no such run.
+
+### Missed times
 
 The strip can show a missed time without an open Job overdue Condition. The Hub evaluates overdue work using awake time. The strip compares scheduled times with reported runs. [Job Conditions](conditions.md#jobs) define the difference between failing and overdue.
 

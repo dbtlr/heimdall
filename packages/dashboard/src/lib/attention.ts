@@ -13,6 +13,7 @@ import type {
   ServiceTarget,
 } from '../server/attention-types.ts';
 import type { Disk, JobRun, ServiceCheck } from '../server/system-detail-types.ts';
+import type { LastSuccess } from './job-result.ts';
 import { whenAt } from './phrase.ts';
 import type { Phrase } from './phrase.ts';
 import { scheduleWords } from './recorded.ts';
@@ -250,17 +251,16 @@ const jobFailingObserved = (latestRun: JobRun | undefined, now: number): Words =
         short: [`Exit status ${String(latestRun.exitStatus)}`],
       };
 
-const jobOverdueObserved = (
-  latestSuccess: JobRun | undefined,
-  reason: string,
-  now: number,
-): Words =>
-  latestSuccess === undefined
-    ? { long: [`Never succeeded. ${reason}`], short: ['Never succeeded'] }
-    : {
-        long: ['Last success ', whenAt(latestSuccess.started, now), `. ${reason}`],
-        short: ['Last success ', whenAt(latestSuccess.started, now)],
-      };
+const jobOverdueObserved = (latestSuccess: LastSuccess, reason: string, now: number): Words => {
+  if (latestSuccess === undefined) {
+    return { long: [`Never succeeded. ${reason}`], short: ['Never succeeded'] };
+  }
+  const success: Phrase =
+    latestSuccess === 'unavailable'
+      ? ['Last success unavailable']
+      : ['Last success ', whenAt(latestSuccess.started, now)];
+  return { long: [...success, `. ${reason}`], short: success };
+};
 
 const diskObserved = (disk: Disk | undefined, reason: string): Words => {
   if (disk === undefined || disk.totalBytes <= 0) {

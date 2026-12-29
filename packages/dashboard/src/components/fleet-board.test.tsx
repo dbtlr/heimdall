@@ -44,7 +44,7 @@ const row = (name: string, more: Partial<FleetSystemRow> = {}): FleetSystemRow =
   cpuLimitPercent: undefined,
   disk: { mount: '/', totalBytes: 100, usedBytes: 40, usedPercent: 40 },
   gaps: [],
-  jobs: { due: 0, failing: 0, ok: 1, overdue: 0, total: 1 },
+  jobs: { due: 0, failing: 0, ok: 1, overdue: 0, total: 1, unknown: 0 },
   lastSeenAt: NOW - 5000,
   latest: { cpuBusyPercent: 23, current: true, memoryUsedPercent: 51, t: NOW - 5000 },
   levels: {},
@@ -126,7 +126,7 @@ const quiet = (more: Partial<FleetBoard> = {}): FleetBoard => ({
   jobs: { omitted: 0, recent: [job('server-1', 'backup')] },
   now: NOW,
   summary: {
-    jobs: { due: 0, failing: 0, ok: 1, overdue: 0, total: 1 },
+    jobs: { due: 0, failing: 0, ok: 1, overdue: 0, total: 1, unknown: 0 },
     open: { alert: 0, note: 2, warning: 0 },
     running: 0,
     services: { down: 0, lastKnown: 0, restarted: 3, total: 2, unknown: 0, up: 2 },
@@ -365,7 +365,7 @@ describe('FleetBoardView', () => {
         },
         systems: [
           row('server-1', {
-            jobs: { due: 0, failing: 1, ok: 0, overdue: 0, total: 1 },
+            jobs: { due: 0, failing: 1, ok: 0, overdue: 0, total: 1, unknown: 0 },
             open: { alert: 1, warning: 0 },
           }),
           row('server-2', { levels: { cpu: 'warning' } }),
@@ -427,6 +427,39 @@ describe('FleetBoardView', () => {
     expect(band).toMatch(
       /Alert[\s\S]*Job failing backup on server-1[\s\S]*Last success unavailable[\s\S]*View runs/u,
     );
+  });
+
+  test('a job whose latest run was dropped is never due or red for an earlier failure', async () => {
+    const dropped = { at: undefined, exitStatus: undefined, lastRunAt: undefined };
+    const unreported = { kind: 'unreported' as const };
+    const html = await render(
+      quiet({
+        jobs: {
+          omitted: 0,
+          recent: [
+            {
+              ...job('server-1', 'scan'),
+              ...dropped,
+              at: NOW - HOUR,
+              lastSuccess: unreported,
+              state: 'overdue',
+            },
+            { ...job('server-1', 'copy'), exitStatus: 1, state: 'unknown' },
+            { ...job('server-1', 'mail'), ...dropped, lastSuccess: unreported, state: 'unknown' },
+          ],
+        },
+      }),
+    );
+    const card = /<section aria-labelledby="fleet-runs"[\s\S]*?<\/section>/u.exec(html)?.[0] ?? '';
+    const [, scan = '', copy = '', mail = ''] = card
+      .split('<li')
+      .map((item) => item.replaceAll(/<[^>]*>/gu, ' '));
+    expect(scan).toMatch(/Overdue\s+Run unavailable/u);
+    expect(copy).toContain('Failed');
+    expect(copy).not.toContain('unavailable');
+    expect(mail).toMatch(/Unavailable\s+Run unavailable/u);
+    expect(card).not.toContain('Due');
+    expect(card).not.toContain('data-level="alert"');
   });
 
   test('each capped list counts what it left out and links to all of it', async () => {

@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
+import { namedRun } from '../lib/job-result.ts';
 import { jobRunsLink } from '../lib/job-runs.ts';
 import { dueWords, latestRunWords, scheduleZone, stripCounts } from '../lib/jobs.ts';
 import type { StripCell } from '../lib/jobs.ts';
@@ -26,10 +27,12 @@ const CELL_WORDS: Record<StripCell['kind'], string> = {
 // A job's last runs, oldest first, one cell each: succeeded, failed, or a
 // scheduled time that passed with no run. Without a strip the System's
 // Collector has sent no run history, which is not the same as runs it missed. A
-// failing job did run, so an empty strip means only that its history is missing.
-export function Strip({ job }: { job: Pick<JobsRow, 'state' | 'strip'> }) {
-  const { state, strip: cells } = job;
-  if (cells === undefined || (cells.length === 0 && state === 'failing')) {
+// job whose latest run is unavailable may have run, and a failing job did, so an
+// empty strip then means only that its history is missing.
+export function Strip({ job }: { job: Pick<JobsRow, 'latestRun' | 'state' | 'strip'> }) {
+  const { latestRun, state, strip: cells } = job;
+  const lacksRuns = state === 'failing' || latestRun === 'unavailable';
+  if (cells === undefined || (cells.length === 0 && lacksRuns)) {
     return <span className="text-xs text-muted-foreground">no run history</span>;
   }
   if (cells.length === 0) {
@@ -67,15 +70,21 @@ function Level({ job }: { job: JobsRow }) {
       </span>
     );
   }
-  const due = job.state === 'due';
+  const ok = job.state === 'ok';
+  let word = 'OK';
+  if (job.state === 'due') {
+    word = 'Not run yet';
+  } else if (job.state === 'unknown') {
+    word = namedRun(job.latestRun) === undefined ? 'Unavailable' : 'Failed';
+  }
   return (
     <>
       <span
         aria-hidden="true"
-        className={cn('inline-block size-2 rounded-full', RECORD_DOT[due ? 'unknown' : 'good'])}
-        data-level={due ? 'unknown' : 'ok'}
+        className={cn('inline-block size-2 rounded-full', RECORD_DOT[ok ? 'good' : 'unknown'])}
+        data-level={ok ? 'ok' : 'unknown'}
       />
-      <span className="sr-only">{due ? 'Not run yet' : 'OK'}</span>
+      <span className="sr-only">{word}</span>
     </>
   );
 }
@@ -112,17 +121,12 @@ function JobName({ job, withSystem = false }: { job: JobsRow; withSystem?: boole
   );
 }
 
-// A failing job did run, so without its latest run that run is unavailable.
+// Red only for the open failure, not for an earlier one from the history.
 function LatestRun({ job, now }: { job: JobsRow; now: number }) {
-  const words = latestRunWords(job, now);
-  const missing = job.state === 'failing' ? 'unavailable' : 'not run yet';
+  const failed = (namedRun(job.latestRun)?.exitStatus ?? 0) !== 0;
   return (
-    <span
-      className={cn(
-        job.latestRun !== undefined && job.latestRun.exitStatus !== 0 && MARK_COLOR.alert,
-      )}
-    >
-      {words === undefined ? missing : <PhraseText phrase={words} />}
+    <span className={cn(failed && job.state === 'failing' && MARK_COLOR.alert)}>
+      <PhraseText phrase={latestRunWords(job, now)} />
     </span>
   );
 }

@@ -5,6 +5,7 @@
 
 import type { ConditionLevel } from '@heimdall/schema';
 
+import type { LastSuccess } from '../lib/job-result.ts';
 import type { Disk, JobRun, ScheduleEntry, ServiceCheck } from './system-detail-types.ts';
 
 export { OLD_EVIDENCE_MS } from '@heimdall/schema';
@@ -60,14 +61,14 @@ export type AttentionFacts =
   | {
       kind: 'job_failing';
       job: JobTarget | undefined;
+      // Undefined when the Hub cannot name the run that failed.
       latestRun: JobRun | undefined;
       reason: string;
     }
   | {
       kind: 'job_overdue';
       job: JobTarget | undefined;
-      // The latest successful run, undefined when the job never succeeded.
-      latestSuccess: JobRun | undefined;
+      latestSuccess: LastSuccess;
       reason: string;
       schedule: ScheduleEntry[];
     }
