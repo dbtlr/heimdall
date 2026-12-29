@@ -12,6 +12,7 @@ import {
   startHub,
 } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
+import type { SQL } from 'bun';
 
 import { hubVerdict } from '../components/hub-status.tsx';
 import { phraseText } from '../lib/phrase.ts';
@@ -418,4 +419,47 @@ test('pairing notes beyond three lead to every Pairing code on Collectors, and I
     label: 'View Collectors',
     to: '/collectors',
   });
+});
+
+// Runs `land` once, before the first statement of `sql` or of its transactions
+// that names `table`. A lock would stop the read too late to tell: a transaction takes
+// its snapshot before its first statement waits on one.
+const landingBefore = (sql: SQL, table: string, land: () => Promise<unknown>): SQL => {
+  let hasLanded = false;
+  const wrap = (target: SQL): SQL =>
+    new Proxy(target, {
+      apply: (query, self, args: [TemplateStringsArray, ...unknown[]]) => {
+        const run = () => Reflect.apply(query, self, args) as Promise<unknown>;
+        if (hasLanded || !args[0].join('').includes(table)) {
+          return run();
+        }
+        hasLanded = true;
+        return land().then(run);
+      },
+      get: (query, key) =>
+        key === 'begin'
+          ? (options: string, work: (tx: SQL) => Promise<unknown>) =>
+              query.begin(options, (tx) => work(wrap(tx)))
+          : Reflect.get(query, key),
+    });
+  return wrap(sql);
+};
+
+test('the Hub’s version and its checks come from one snapshot while an upgrade lands', async () => {
+  await using h = await startHub();
+  await runningHub(h);
+  const before = await readHubStatus(h.db.sql, NOW);
+  const upgrade = () =>
+    h.db.sql.begin(async (tx) => {
+      await tx`UPDATE hub_status SET version = '2.0.0', started_at = ${new Date(NOW)}`;
+      await tx`INSERT INTO schema_migrations (version, applied_at) VALUES (100000, ${new Date(NOW)})`;
+    });
+
+  const status = await readHubStatus(landingBefore(h.db.sql, 'hub_listening', upgrade), NOW);
+
+  expect(row(status, 'Listening')).toEqual(row(before, 'Listening'));
+  expect(row(status, 'Database').text).not.toContain('schema 100000');
+  const fresh = await readHubStatus(h.db.sql, NOW);
+  expect(row(fresh, 'Listening').detail).toContain('Hub v2.0.0');
+  expect(row(fresh, 'Database').text).toContain('schema 100000');
 });

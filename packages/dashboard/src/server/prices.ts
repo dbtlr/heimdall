@@ -288,96 +288,99 @@ const readUsedModels = async (tx: SQL): Promise<UsedRow[]> => tx`
     sum(t.unpriced_requests)::float8 AS unpriced
   FROM insight.session_model_totals t GROUP BY 1 ORDER BY 2 DESC, 1`;
 
+type PricesInput = { isWhole?: boolean; now: number; query: PricesQuery };
+
 // The prices answer at `now`. `isWhole` is for a page, which shows every model's
 // history and has no cap of an agent's answer.
-export const readPrices = async (
-  sql: SQL,
-  { isWhole = false, now, query }: { isWhole?: boolean; now: number; query: PricesQuery },
-): Promise<PricesRead> =>
-  readSnapshot(sql, async (tx) => {
-    const { row } = await readRuntime(tx);
-    const running = await readRunningPrices(tx, row);
-    const stored = await readStoredPrices(tx);
-    const overrides = stored?.overrides ?? [];
-    const used = await readUsedModels(tx);
-    const inUse = used.filter(({ model }) => model !== UNATTRIBUTED_MODEL);
-    const names = new Set([
-      ...inUse.map(({ model }) => model),
-      ...overrides.map(({ model }) => model),
-    ]);
-    const { model: named } = query;
-    if (named !== undefined) {
-      names.add(named);
-    }
-    const matching = [...names].filter(
-      (model) => isWhole || named === undefined || model === named,
-    );
-    const shown = isWhole ? matching : matching.slice(0, PRICES_MAX_MODELS);
-    const dated = await readDatedPrices(tx, shown);
-    const today = new Date(now).toISOString().slice(0, 10);
-    let omittedHistory = 0;
-    const models = shown.map((model): PricedModel => {
-      const prices = (dated.get(model) ?? []).map(datedPrice);
-      const counts = inUse.find((each) => each.model === model);
-      const most = isWhole ? prices.length : PRICES_MAX_HISTORY;
-      const hasHistory = isWhole || named !== undefined;
-      omittedHistory += hasHistory ? Math.max(0, prices.length - most) : 0;
-      return {
-        current: tiersOf(prices).flatMap((tier) => inUseAt(prices, tier, today) ?? []),
-        // The newest ones are the ones that apply.
-        history: hasHistory
-          ? prices.toSorted((a, b) => (a.from < b.from ? 1 : -1)).slice(0, most)
-          : null,
-        model,
-        requests: counts?.requests ?? 0,
-        unpricedRequests: counts?.unpriced ?? 0,
-      };
-    });
-    const own = overrides.filter(({ model }) => isWhole || named === undefined || model === named);
-    const listed = isWhole ? own : own.slice(0, PRICES_MAX_OVERRIDES);
+export const readPrices = async (sql: SQL, input: PricesInput): Promise<PricesRead> =>
+  readSnapshot(sql, (tx) => readPricesSnapshot(tx, input));
 
-    const run = row?.last_runs.prices;
-    const [listening]: { heard_at: Date | null }[] = await tx`SELECT heard_at FROM hub_listening`;
-    const { asOf, isDown } = hubLiveness(listening?.heard_at?.getTime(), row, now);
-    let pass: PricesRead['source']['pass'] = 'unknown';
-    if (run !== undefined) {
-      pass =
-        run.off === true
-          ? 'ok'
-          : judgePass({
-              asOf,
-              down: isDown,
-              hubStartedAt: row?.started_at.getTime(),
-              label: 'prices',
-              now,
-              run,
-            }).state;
-    }
-    const { source: origin, value: active } = priceSourceOf({
-      applied: await readApplied(tx, row),
-      running,
-      stored,
-    });
+// The same answer inside a snapshot that the caller opened.
+export const readPricesSnapshot = async (
+  tx: SQL,
+  { isWhole = false, now, query }: PricesInput,
+): Promise<PricesRead> => {
+  const { row } = await readRuntime(tx);
+  const running = await readRunningPrices(tx, row);
+  const stored = await readStoredPrices(tx);
+  const overrides = stored?.overrides ?? [];
+  const used = await readUsedModels(tx);
+  const inUse = used.filter(({ model }) => model !== UNATTRIBUTED_MODEL);
+  const names = new Set([
+    ...inUse.map(({ model }) => model),
+    ...overrides.map(({ model }) => model),
+  ]);
+  const { model: named } = query;
+  if (named !== undefined) {
+    names.add(named);
+  }
+  const matching = [...names].filter((model) => isWhole || named === undefined || model === named);
+  const shown = isWhole ? matching : matching.slice(0, PRICES_MAX_MODELS);
+  const dated = await readDatedPrices(tx, shown);
+  const today = new Date(now).toISOString().slice(0, 10);
+  let omittedHistory = 0;
+  const models = shown.map((model): PricedModel => {
+    const prices = (dated.get(model) ?? []).map(datedPrice);
+    const counts = inUse.find((each) => each.model === model);
+    const most = isWhole ? prices.length : PRICES_MAX_HISTORY;
+    const hasHistory = isWhole || named !== undefined;
+    omittedHistory += hasHistory ? Math.max(0, prices.length - most) : 0;
     return {
-      latest: stored?.latest ?? null,
-      models,
-      now: new Date(now).toISOString(),
-      omitted: {
-        history: omittedHistory,
-        models: matching.length - shown.length,
-        overrides: own.length - listed.length,
-      },
-      overrides: listed,
-      recalculation: await readRecalculation(tx),
-      source: {
-        active,
-        fetchedModels: (await readPriceModels(tx)).fetched,
-        lastFetchAt: iso(stored?.appliedAt),
-        origin,
-        pass,
-        stored: stored?.source ?? null,
-      },
-      unattributedRequests: used.find(({ model }) => model === UNATTRIBUTED_MODEL)?.requests ?? 0,
-      version: versionOf(stored?.version ?? 0, running?.running),
+      current: tiersOf(prices).flatMap((tier) => inUseAt(prices, tier, today) ?? []),
+      // The newest ones are the ones that apply.
+      history: hasHistory
+        ? prices.toSorted((a, b) => (a.from < b.from ? 1 : -1)).slice(0, most)
+        : null,
+      model,
+      requests: counts?.requests ?? 0,
+      unpricedRequests: counts?.unpriced ?? 0,
     };
   });
+  const own = overrides.filter(({ model }) => isWhole || named === undefined || model === named);
+  const listed = isWhole ? own : own.slice(0, PRICES_MAX_OVERRIDES);
+
+  const run = row?.last_runs.prices;
+  const [listening]: { heard_at: Date | null }[] = await tx`SELECT heard_at FROM hub_listening`;
+  const { asOf, isDown } = hubLiveness(listening?.heard_at?.getTime(), row, now);
+  let pass: PricesRead['source']['pass'] = 'unknown';
+  if (run !== undefined) {
+    pass =
+      run.off === true
+        ? 'ok'
+        : judgePass({
+            asOf,
+            down: isDown,
+            hubStartedAt: row?.started_at.getTime(),
+            label: 'prices',
+            now,
+            run,
+          }).state;
+  }
+  const { source: origin, value: active } = priceSourceOf({
+    applied: await readApplied(tx, row),
+    running,
+    stored,
+  });
+  return {
+    latest: stored?.latest ?? null,
+    models,
+    now: new Date(now).toISOString(),
+    omitted: {
+      history: omittedHistory,
+      models: matching.length - shown.length,
+      overrides: own.length - listed.length,
+    },
+    overrides: listed,
+    recalculation: await readRecalculation(tx),
+    source: {
+      active,
+      fetchedModels: (await readPriceModels(tx)).fetched,
+      lastFetchAt: iso(stored?.appliedAt),
+      origin,
+      pass,
+      stored: stored?.source ?? null,
+    },
+    unattributedRequests: used.find(({ model }) => model === UNATTRIBUTED_MODEL)?.requests ?? 0,
+    version: versionOf(stored?.version ?? 0, running?.running),
+  };
+};

@@ -4,6 +4,7 @@ import { NOW, pruneVitals, startHub, testRetention, timeline } from '@heimdall/h
 import type { Hub } from '@heimdall/hub/testing';
 
 import { hasRawFrom, readRetention, readRetentionReach } from './retention.ts';
+import { readSnapshot } from './snapshot.ts';
 import { readVitalsWindow } from './vitals-window.ts';
 
 // A test run on its own would otherwise pay for `initdb` within its timeout.
@@ -104,4 +105,20 @@ test('each day and week back from now counts its rows, and the oldest says since
     raw: { bars: [1, 1, 2], oldestAt: at(-3 * DAY).toISOString() },
     rollups: { bars: [1, 0, 4], oldestAt: at(-20 * DAY).toISOString() },
   });
+});
+
+test('a Hub upgrade that brings the counts mid-read leaves them out, not empty', async () => {
+  await using h = await startHub({ fresh: true });
+  const { sql } = h.db;
+  await sql`INSERT INTO systems (name) VALUES ('server-1')`;
+  await addVitals(sql, 'server-1', -MINUTE);
+  // A Hub too old to keep counts, whose upgrade commits the table with its rows.
+  await sql.unsafe('CREATE TABLE counts AS TABLE kept_vitals; DROP TABLE kept_vitals CASCADE');
+
+  const reach = await readSnapshot(sql, async (tx) => {
+    await tx`SELECT count(*) FROM systems`;
+    await sql.unsafe('CREATE TABLE kept_vitals AS TABLE counts');
+    return readRetentionReach(tx, { now: NOW });
+  });
+  expect(reach).toBeUndefined();
 });

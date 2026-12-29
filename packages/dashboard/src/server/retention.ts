@@ -158,8 +158,10 @@ export const readRetentionReach = async (
   tx: SQL,
   { now }: { now: number },
 ): Promise<RetentionReach | undefined> => {
-  const [counts]: { present: boolean }[] =
-    await tx`SELECT to_regclass('kept_vitals') IS NOT NULL AS present`;
+  // to_regclass alone finds a table that arrived after this snapshot, which sees no rows
+  // in it. A read of the catalog goes by the snapshot.
+  const [counts]: { present: boolean }[] = await tx`
+    SELECT EXISTS (SELECT 1 FROM pg_class WHERE oid = to_regclass('kept_vitals')) AS present`;
   if (counts?.present !== true) {
     return undefined;
   }

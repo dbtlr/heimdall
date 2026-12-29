@@ -222,220 +222,222 @@ const passesOf = (
       state: run.off === true ? 'ok' : judge(pass, run),
     }));
 
+type HubSettingsInput = { maxSystems?: number; now: number; query: HubSettingsQuery };
+
 // The settings answer at `now`, narrowed to one System's limits when the
 // query names one. Undefined when it names a System that is neither paired
 // nor given limits of its own. `maxSystems` lists more Systems than an agent's
 // answer holds, for a page that has to judge a draft against every one.
 export const readHubSettings = async (
   sql: SQL,
-  {
-    maxSystems = HUB_SETTINGS_MAX_SYSTEMS,
-    now,
-    query,
-  }: { maxSystems?: number; now: number; query: HubSettingsQuery },
+  input: HubSettingsInput,
 ): Promise<HubSettingsRead | undefined> =>
-  readSnapshot(sql, async (tx) => {
-    const runtime = await readRuntime(tx);
-    const applied = await readApplied(tx, runtime.row);
-    // `to_jsonb` reads the row whatever its columns, so a Hub older than the
-    // settings and overrides columns reads as one that recorded none. So does
-    // an older Hub started after a newer one, whose start left the newer
-    // Hub's record in place: only a record of this start counts.
-    const [status]: { settings: unknown }[] =
-      runtime.kind === 'recorded'
-        ? await tx`SELECT to_jsonb(h) -> 'settings' -> 'conditions' AS settings FROM hub_status h`
-        : [];
-    const settings = RunningSettingsSchema.safeParse(status?.settings).data;
-    const running =
-      settings?.startedAt === runtime.row?.started_at.getTime() ? settings : undefined;
-    const kept = await readStored(tx);
-    const storedOf = (system: string) => kept?.limits.stored.get(system) ?? [];
-    const [listening]: { heard_at: Date | null }[] = await tx`SELECT heard_at FROM hub_listening`;
-    const rows: LimitsRow[] = await tx`
+  readSnapshot(sql, (tx) => readHubSettingsSnapshot(tx, input));
+
+// The same answer inside a snapshot that the caller opened.
+export const readHubSettingsSnapshot = async (
+  tx: SQL,
+  { maxSystems = HUB_SETTINGS_MAX_SYSTEMS, now, query }: HubSettingsInput,
+): Promise<HubSettingsRead | undefined> => {
+  const runtime = await readRuntime(tx);
+  const applied = await readApplied(tx, runtime.row);
+  // `to_jsonb` reads the row whatever its columns, so a Hub older than the
+  // settings and overrides columns reads as one that recorded none. So does
+  // an older Hub started after a newer one, whose start left the newer
+  // Hub's record in place: only a record of this start counts.
+  const [status]: { settings: unknown }[] =
+    runtime.kind === 'recorded'
+      ? await tx`SELECT to_jsonb(h) -> 'settings' -> 'conditions' AS settings FROM hub_status h`
+      : [];
+  const settings = RunningSettingsSchema.safeParse(status?.settings).data;
+  const running = settings?.startedAt === runtime.row?.started_at.getTime() ? settings : undefined;
+  const kept = await readStored(tx);
+  const storedOf = (system: string) => kept?.limits.stored.get(system) ?? [];
+  const [listening]: { heard_at: Date | null }[] = await tx`SELECT heard_at FROM hub_listening`;
+  const rows: LimitsRow[] = await tx`
       SELECT c.system, c.limits, to_jsonb(c) -> 'overrides' AS overrides,
         EXISTS (SELECT 1 FROM paired_systems p WHERE p.system = c.system) AS paired
       FROM condition_limits c ORDER BY c.system`;
-    const [paired]: { systems: number; named: boolean }[] = await tx`
+  const [paired]: { systems: number; named: boolean }[] = await tx`
       SELECT count(*)::int AS systems, coalesce(bool_or(system = ${query.system ?? ''}), false) AS named
       FROM paired_systems`;
-    const delivery = await readDelivery(tx, now);
-    const models = await readPriceModels(tx);
-    const oldest = await readOldestKept(tx);
-    const retention = await readRetention(tx);
-    const [sizes]: { database: string; transcripts: string }[] = await tx`
+  const delivery = await readDelivery(tx, now);
+  const models = await readPriceModels(tx);
+  const oldest = await readOldestKept(tx);
+  const retention = await readRetention(tx);
+  const [sizes]: { database: string; transcripts: string }[] = await tx`
       SELECT pg_database_size(current_database())::text AS database,
         coalesce(pg_total_relation_size(to_regclass('transcript_chunks')), 0)::text AS transcripts`;
 
-    const named = query.system;
-    if (
-      named !== undefined &&
-      paired?.named !== true &&
-      !rows.some((r) => r.system === named) &&
-      storedOf(named).length === 0
-    ) {
-      return undefined;
+  const named = query.system;
+  if (
+    named !== undefined &&
+    paired?.named !== true &&
+    !rows.some((r) => r.system === named) &&
+    storedOf(named).length === 0
+  ) {
+    return undefined;
+  }
+
+  const row = runtime.row;
+  const runs = row?.last_runs ?? {};
+  const hubStartedAt = row?.started_at.getTime();
+  const { asOf, isDown, lastHeard } = hubLiveness(listening?.heard_at?.getTime(), row, now);
+  const judge = (name: string, run: PassRecord) =>
+    judgePass({ asOf, down: isDown, hubStartedAt, label: name, now, run }).state;
+
+  // A Hub that recorded which stored version it uses takes its limits from
+  // there. An older one takes them from hub.toml.
+  const ownSource = running === undefined ? 'file' : 'stored';
+  const sourceOf = (set: string[] | null): SettingSourceRead =>
+    set === null ? 'unknown' : ownSource;
+  const fleetRow = rows.find((r) => r.system === '');
+  const fleetSet = fleetRow === undefined ? null : fieldsSet(fleetRow.overrides);
+  const fleetLimits = fleetRow === undefined ? null : limitsOf(fleetRow.limits);
+  const own: HubSettingsSystemLimits[] = rows.flatMap((r) => {
+    const limits = limitsOf(r.limits);
+    if (r.system === '' || limits === null) {
+      return [];
     }
-
-    const row = runtime.row;
-    const runs = row?.last_runs ?? {};
-    const hubStartedAt = row?.started_at.getTime();
-    const { asOf, isDown, lastHeard } = hubLiveness(listening?.heard_at?.getTime(), row, now);
-    const judge = (name: string, run: PassRecord) =>
-      judgePass({ asOf, down: isDown, hubStartedAt, label: name, now, run }).state;
-
-    // A Hub that recorded which stored version it uses takes its limits from
-    // there. An older one takes them from hub.toml.
-    const ownSource = running === undefined ? 'file' : 'stored';
-    const sourceOf = (set: string[] | null): SettingSourceRead =>
-      set === null ? 'unknown' : ownSource;
-    const fleetRow = rows.find((r) => r.system === '');
-    const fleetSet = fleetRow === undefined ? null : fieldsSet(fleetRow.overrides);
-    const fleetLimits = fleetRow === undefined ? null : limitsOf(fleetRow.limits);
-    const own: HubSettingsSystemLimits[] = rows.flatMap((r) => {
-      const limits = limitsOf(r.limits);
-      if (r.system === '' || limits === null) {
-        return [];
-      }
-      const set = fieldsSet(r.overrides);
-      return [
-        {
-          limits,
-          paired: r.paired,
-          set,
-          source: sourceOf(set),
-          stored: storedOf(r.system),
-          system: r.system,
-        },
-      ];
-    });
-    // A System whose first own limits the Hub does not use yet is still judged
-    // by the fleet's.
-    const waiting = [...(kept?.limits.stored.keys() ?? [])].filter(
-      (system) => system !== '' && !rows.some((r) => r.system === system),
-    );
-    if (fleetLimits !== null && waiting.length > 0) {
-      const isPaired: { system: string }[] =
-        await tx`SELECT system FROM paired_systems WHERE system IN ${tx(waiting)}`;
-      own.push(
-        ...waiting.map((system) => ({
-          limits: fleetLimits,
-          paired: isPaired.some((each) => each.system === system),
-          set: [],
-          source: 'stored' as const,
-          stored: storedOf(system),
-          system,
-        })),
-      );
-      own.sort((x, y) => (x.system < y.system ? -1 : 1));
-    }
-    const settingOwn = own.filter((s) => s.set === null || s.set.length > 0 || s.stored.length > 0);
-    const shown = named === undefined ? settingOwn : settingOwn.filter((s) => s.system === named);
-
-    const failingSince = deliveryFailingSince(delivery?.failing_since, runs.delivery, now);
-    const runningDelivery = await readRunningDelivery(tx, row);
-    const inUse = deliveryUsed(runningDelivery, applied);
-    let deliveryState: HubSettingsRead['delivery']['state'] = 'unknown';
-    if (row !== undefined && !isDown) {
-      if (!row.delivery_configured) {
-        deliveryState = inUse.server === null ? 'not_set_up' : 'off';
-      } else if (inUse.unreadable.length > 0) {
-        deliveryState = 'cannot_send';
-      } else {
-        deliveryState = failingSince === undefined ? 'current' : 'failing';
-      }
-    }
-
-    const prices = runs.prices;
-    const runningPrices = await readRunningPrices(tx, row);
-    const storedPrices = await readStoredPrices(tx);
-    let pricesPass: HubSettingsPass['state'] = 'unknown';
-    if (prices?.off === true) {
-      pricesPass = 'ok';
-    } else if (prices !== undefined) {
-      pricesPass = judge('prices', prices);
-    }
-
-    return {
-      conditionLimits: {
-        builtin: applied?.conditions.builtin ?? null,
-        fleet: {
-          limits: fleetLimits,
-          set: fleetSet,
-          source: fleetSet?.length === 0 ? 'builtin' : sourceOf(fleetSet),
-          stored: storedOf(''),
-        },
-        omitted: { systems: Math.max(0, shown.length - maxSystems) },
-        pairedSystems: paired?.systems ?? 0,
-        systems: shown.slice(0, maxSystems),
-        systemsSettingOwn: settingOwn.length,
-        version: versionOf(kept?.limits.version ?? 0, running),
+    const set = fieldsSet(r.overrides);
+    return [
+      {
+        limits,
+        paired: r.paired,
+        set,
+        source: sourceOf(set),
+        stored: storedOf(r.system),
+        system: r.system,
       },
-      delivery: {
-        ...inUse,
-        failingSince: deliveryState === 'failing' ? iso(failingSince) : null,
-        lastPushAt: iso(delivery?.last_push),
-        notPushed: delivery?.unpushed ?? 0,
-        openDeliveries: delivery?.open ?? 0,
-        state: deliveryState,
-        stored: kept?.delivery.stored ?? [],
-        version: versionOf(kept?.delivery.version ?? 0, runningDelivery?.running),
-      },
-      hub: {
-        lastHeardAt: iso(lastHeard),
-        settingsRecorded: applied !== undefined,
-        silent: isDown,
-        startedAt: iso(row?.started_at),
-        status: runtime.kind,
-        version: row?.version ?? null,
-      },
-      now: new Date(now).toISOString(),
-      // The pass always runs, and does nothing while delivery is off.
-      passes: passesOf(
-        row?.delivery_configured === false && runs.delivery !== undefined
-          ? { ...runs, delivery: { ...runs.delivery, off: true } }
-          : runs,
-        judge,
-      ),
-      prices: {
-        lastFetchAt: iso(
-          storedPrices?.appliedAt ??
-            (runningPrices === undefined ? prices?.succeeded_at : undefined),
-        ),
-        models: { configured: models.configured, fetched: models.fetched, total: models.models },
-        overrides:
-          storedPrices === undefined || runningPrices === undefined
-            ? {
-                models: applied?.priceOverrides?.models ?? null,
-                source: applied?.priceOverrides?.source ?? 'unknown',
-              }
-            : {
-                models: new Set(storedPrices.overrides.map(({ model }) => model)).size,
-                source: 'stored',
-              },
-        pass: pricesPass,
-        source: priceSourceOf({ applied, running: runningPrices, stored: storedPrices }),
-        version: versionOf(storedPrices?.version ?? 0, runningPrices?.running),
-      },
-      retention: {
-        databaseBytes: Number(sizes?.database ?? 0),
-        jobRunDays: builtin(applied, (a) => a.retention.jobRunDays),
-        oldestRollupAt: iso(oldest.rollup),
-        oldestSampleAt: iso(oldest.raw),
-        rawVitalsDays: windowOf(retention, 'rawVitalsDays'),
-        rollupDays: windowOf(retention, 'rollupDays'),
-        serviceStopDays: builtin(applied, (a) => a.retention.serviceStopDays),
-        stored: retention.stored,
-        transcriptBytes: Number(sizes?.transcripts ?? 0),
-        version: versionOf(retention.version, retention.running),
-      },
-      startup: {
-        configFile: { valuesRead: applied?.configFile.valuesRead ?? null },
-        database: { source: applied?.database.source ?? 'unknown' },
-        host: setting(applied, (a) => a.host),
-        insightReader: setting(applied, (a) => a.insightReader),
-        listening: applied?.listening ?? null,
-        port: setting(applied, (a) => a.port),
-      },
-      system: named ?? null,
-    };
+    ];
   });
+  // A System whose first own limits the Hub does not use yet is still judged
+  // by the fleet's.
+  const waiting = [...(kept?.limits.stored.keys() ?? [])].filter(
+    (system) => system !== '' && !rows.some((r) => r.system === system),
+  );
+  if (fleetLimits !== null && waiting.length > 0) {
+    const isPaired: { system: string }[] =
+      await tx`SELECT system FROM paired_systems WHERE system IN ${tx(waiting)}`;
+    own.push(
+      ...waiting.map((system) => ({
+        limits: fleetLimits,
+        paired: isPaired.some((each) => each.system === system),
+        set: [],
+        source: 'stored' as const,
+        stored: storedOf(system),
+        system,
+      })),
+    );
+    own.sort((x, y) => (x.system < y.system ? -1 : 1));
+  }
+  const settingOwn = own.filter((s) => s.set === null || s.set.length > 0 || s.stored.length > 0);
+  const shown = named === undefined ? settingOwn : settingOwn.filter((s) => s.system === named);
+
+  const failingSince = deliveryFailingSince(delivery?.failing_since, runs.delivery, now);
+  const runningDelivery = await readRunningDelivery(tx, row);
+  const inUse = deliveryUsed(runningDelivery, applied);
+  let deliveryState: HubSettingsRead['delivery']['state'] = 'unknown';
+  if (row !== undefined && !isDown) {
+    if (!row.delivery_configured) {
+      deliveryState = inUse.server === null ? 'not_set_up' : 'off';
+    } else if (inUse.unreadable.length > 0) {
+      deliveryState = 'cannot_send';
+    } else {
+      deliveryState = failingSince === undefined ? 'current' : 'failing';
+    }
+  }
+
+  const prices = runs.prices;
+  const runningPrices = await readRunningPrices(tx, row);
+  const storedPrices = await readStoredPrices(tx);
+  let pricesPass: HubSettingsPass['state'] = 'unknown';
+  if (prices?.off === true) {
+    pricesPass = 'ok';
+  } else if (prices !== undefined) {
+    pricesPass = judge('prices', prices);
+  }
+
+  return {
+    conditionLimits: {
+      builtin: applied?.conditions.builtin ?? null,
+      fleet: {
+        limits: fleetLimits,
+        set: fleetSet,
+        source: fleetSet?.length === 0 ? 'builtin' : sourceOf(fleetSet),
+        stored: storedOf(''),
+      },
+      omitted: { systems: Math.max(0, shown.length - maxSystems) },
+      pairedSystems: paired?.systems ?? 0,
+      systems: shown.slice(0, maxSystems),
+      systemsSettingOwn: settingOwn.length,
+      version: versionOf(kept?.limits.version ?? 0, running),
+    },
+    delivery: {
+      ...inUse,
+      failingSince: deliveryState === 'failing' ? iso(failingSince) : null,
+      lastPushAt: iso(delivery?.last_push),
+      notPushed: delivery?.unpushed ?? 0,
+      openDeliveries: delivery?.open ?? 0,
+      state: deliveryState,
+      stored: kept?.delivery.stored ?? [],
+      version: versionOf(kept?.delivery.version ?? 0, runningDelivery?.running),
+    },
+    hub: {
+      lastHeardAt: iso(lastHeard),
+      settingsRecorded: applied !== undefined,
+      silent: isDown,
+      startedAt: iso(row?.started_at),
+      status: runtime.kind,
+      version: row?.version ?? null,
+    },
+    now: new Date(now).toISOString(),
+    // The pass always runs, and does nothing while delivery is off.
+    passes: passesOf(
+      row?.delivery_configured === false && runs.delivery !== undefined
+        ? { ...runs, delivery: { ...runs.delivery, off: true } }
+        : runs,
+      judge,
+    ),
+    prices: {
+      lastFetchAt: iso(
+        storedPrices?.appliedAt ?? (runningPrices === undefined ? prices?.succeeded_at : undefined),
+      ),
+      models: { configured: models.configured, fetched: models.fetched, total: models.models },
+      overrides:
+        storedPrices === undefined || runningPrices === undefined
+          ? {
+              models: applied?.priceOverrides?.models ?? null,
+              source: applied?.priceOverrides?.source ?? 'unknown',
+            }
+          : {
+              models: new Set(storedPrices.overrides.map(({ model }) => model)).size,
+              source: 'stored',
+            },
+      pass: pricesPass,
+      source: priceSourceOf({ applied, running: runningPrices, stored: storedPrices }),
+      version: versionOf(storedPrices?.version ?? 0, runningPrices?.running),
+    },
+    retention: {
+      databaseBytes: Number(sizes?.database ?? 0),
+      jobRunDays: builtin(applied, (a) => a.retention.jobRunDays),
+      oldestRollupAt: iso(oldest.rollup),
+      oldestSampleAt: iso(oldest.raw),
+      rawVitalsDays: windowOf(retention, 'rawVitalsDays'),
+      rollupDays: windowOf(retention, 'rollupDays'),
+      serviceStopDays: builtin(applied, (a) => a.retention.serviceStopDays),
+      stored: retention.stored,
+      transcriptBytes: Number(sizes?.transcripts ?? 0),
+      version: versionOf(retention.version, retention.running),
+    },
+    startup: {
+      configFile: { valuesRead: applied?.configFile.valuesRead ?? null },
+      database: { source: applied?.database.source ?? 'unknown' },
+      host: setting(applied, (a) => a.host),
+      insightReader: setting(applied, (a) => a.insightReader),
+      listening: applied?.listening ?? null,
+      port: setting(applied, (a) => a.port),
+    },
+    system: named ?? null,
+  };
+};

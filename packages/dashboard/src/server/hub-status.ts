@@ -267,9 +267,9 @@ const SETTINGS_OF: Partial<Record<string, SettingsSection>> = {
 // Direct database reads, with counts only from parser failures. No transcript
 // content, failure reason, or delivery destination is selected or sent to the
 // browser.
-export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> => {
-  const runtime = await readRuntime(sql);
-  return readSnapshot(sql, async (tx) => {
+export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =>
+  readSnapshot(sql, async (tx) => {
+    const runtime = await readRuntime(tx);
     const checks: HubCheck[] = [];
     const add = (
       part: string,
@@ -808,4 +808,3 @@ export const readHubStatus = async (sql: SQL, now: number): Promise<HubStatus> =
     ];
     return { checks, details, down, runtime: runtime.kind, tables, version: runtime.row?.version };
   });
-};
