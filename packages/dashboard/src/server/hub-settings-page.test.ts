@@ -4,10 +4,12 @@ import {
   changeSettings,
   evaluateSystemConditions,
   LIMITS_AREA,
+  lockWaits,
   NOW,
   push,
   report,
   startHub,
+  storeToken,
   SYSTEM_CONDITION_THRESHOLDS,
 } from '@heimdall/hub/testing';
 import type { Hub } from '@heimdall/hub/testing';
@@ -127,4 +129,41 @@ test('after a change, a System’s charts and a Condition’s page draw the acti
   expect(after?.transitions.length).toBeGreaterThan(0);
   const system = await readSystemDetail(h.db.sql, { name: 'server-1', now: NOW, range: '24h' });
   expect(system?.limitPercent?.disk.warning).toBe(77);
+});
+
+test('the page’s settings, cleared limits and paired Systems come from one snapshot while a change lands', async () => {
+  await using h = await startHub();
+  const limits = await started(h, {
+    section: { systems: { 'laptop-1': { disk: { warning: 84 } } } },
+  });
+  const writer = await h.db.sql.reserve();
+  // One connection runs the reader's statements in the order sent, so the
+  // stored limits are read before it stops at the Hub's listening record.
+  const reader = await h.db.sql.reserve();
+  await writer.unsafe('BEGIN');
+  await writer.unsafe('LOCK TABLE hub_listening IN ACCESS EXCLUSIVE MODE');
+  let writing = true;
+  const pending = readHubSettingsPage(reader, { now: NOW, system: undefined });
+  try {
+    await lockWaits(h.db.sql, 1);
+    await change(h, [{ field: 'disk.warning', system: 'laptop-1', value: null }], NOW + MINUTE);
+    await storeToken(h.db.sql, { pairedAt: NOW, system: 'edge-1', token: 'edge-token' });
+    await writer.unsafe('COMMIT');
+    writing = false;
+
+    const page = await pending;
+    expect(page).toMatchObject({ cleared: [], paired: ['laptop-1', 'server-1'] });
+    expect(page?.read.conditionLimits.pairedSystems).toBe(2);
+    await limits.refresh();
+    const fresh = await read(h);
+    expect(fresh.paired).toEqual(['edge-1', 'laptop-1', 'server-1']);
+    expect(fresh.cleared).toHaveLength(1);
+  } finally {
+    if (writing) {
+      await writer.unsafe('ROLLBACK');
+    }
+    await Promise.allSettled([pending]);
+    await reader.release();
+    await writer.release();
+  }
 });

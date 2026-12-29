@@ -2,8 +2,8 @@ import { StoredLimitSchema } from '@heimdall/schema';
 import type { HubSettingsRead, PricesRead, StoredLimit } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
-import { readHubSettings } from './hub-settings.ts';
-import { readPrices } from './prices.ts';
+import { readHubSettingsSnapshot } from './hub-settings.ts';
+import { readPricesSnapshot } from './prices.ts';
 import { readRetentionReach } from './retention.ts';
 import type { RetentionReach } from './retention.ts';
 import { readSnapshot } from './snapshot.ts';
@@ -64,25 +64,27 @@ const readCleared = async (sql: SQL): Promise<ClearedLimit[]> => {
   });
 };
 
-// What the Hub settings page shows at `now`. Undefined when `system` names one
-// that is neither paired nor given limits of its own. `model` is one to read the
-// prices of although no Session used it, and `hasReach` whether it draws how far back
+type PageInput = {
+  hasReach?: boolean;
+  model?: string | undefined;
+  now: number;
+  system: string | undefined;
+};
+
+// What the Hub settings page shows at `now`, from one snapshot. Undefined when `system`
+// names one that is neither paired nor given limits of its own. `model` is one to read
+// the prices of although no Session used it, and `hasReach` whether it draws how far back
 // the kept history goes.
 export const readHubSettingsPage = async (
   sql: SQL,
-  {
-    hasReach = false,
-    model,
-    now,
-    system,
-  }: {
-    hasReach?: boolean;
-    model?: string | undefined;
-    now: number;
-    system: string | undefined;
-  },
+  input: PageInput,
+): Promise<HubSettingsPage | undefined> => readSnapshot(sql, (tx) => readPageSnapshot(tx, input));
+
+const readPageSnapshot = async (
+  tx: SQL,
+  { hasReach = false, model, now, system }: PageInput,
 ): Promise<HubSettingsPage | undefined> => {
-  const read = await readHubSettings(sql, {
+  const read = await readHubSettingsSnapshot(tx, {
     maxSystems: Number.POSITIVE_INFINITY,
     now,
     query: {},
@@ -90,23 +92,21 @@ export const readHubSettingsPage = async (
   if (read === undefined) {
     return undefined;
   }
-  const rows: { system: string }[] = await sql`SELECT system FROM paired_systems ORDER BY system`;
+  const rows: { system: string }[] = await tx`SELECT system FROM paired_systems ORDER BY system`;
   const paired = rows.map((row) => row.system);
   const own = read.conditionLimits.systems.map((each) => each.system);
   const systems = [...new Set([...paired, ...own])].toSorted();
   return system !== undefined && !systems.includes(system)
     ? undefined
     : {
-        cleared: await readCleared(sql),
+        cleared: await readCleared(tx),
         paired,
-        prices: await readPrices(sql, {
+        prices: await readPricesSnapshot(tx, {
           isWhole: true,
           now,
           query: model === undefined ? {} : { model },
         }),
-        reach: hasReach
-          ? await readSnapshot(sql, (tx) => readRetentionReach(tx, { now }))
-          : undefined,
+        reach: hasReach ? await readRetentionReach(tx, { now }) : undefined,
         read: { ...read, system: system ?? null },
         systems,
       };

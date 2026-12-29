@@ -1,0 +1,1 @@
+- **Hub settings and Hub status each show one moment** (HMD-457). A change or a Hub upgrade that lands while a page loads can no longer mix the old state with the new in one answer.
