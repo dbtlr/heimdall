@@ -6,6 +6,7 @@ import { costWords } from '../lib/fleet-board.ts';
 import { isRunning } from '../lib/home-agents.ts';
 import { harnessColor, harnessName } from '../lib/lane.ts';
 import { listNames } from '../lib/phrase.ts';
+import { pricingOf } from '../lib/pricing.ts';
 import { laneRows } from '../lib/project-activity.ts';
 import {
   formatClock,
@@ -177,7 +178,9 @@ function ProjectFigures({ view }: { view: ProjectView }) {
       label: 'List-price cost',
       note: [
         rangeName(overview.range),
-        days === undefined ? '' : `${formatCost(totals.pricedCostUsd / days)} a day`,
+        days === undefined || pricingOf(totals) === 'none'
+          ? ''
+          : `${pricingOf(totals) === 'at-least' ? 'at least ' : ''}${formatCost(totals.pricedCostUsd / days)} a day`,
         unpriced,
       ]
         .filter((part) => part !== '')

@@ -2,9 +2,13 @@ import type { PeriodTotals } from '../server/agents-overview-types.ts';
 import type { MissedTags, RoleSplit } from '../server/role-split-types.ts';
 import { costClassColor, costClassLabel, listSeats, roleText } from './cost-roles.ts';
 import type { CostClass } from './cost-roles.ts';
+import { costWords } from './fleet-board.ts';
+import { addTotals, NO_REQUESTS, pricingOf } from './pricing.ts';
 
 /** One review seat's row in the Review column, in the strip's order. */
 export type SeatRow = {
+  // The cost in words, as other pages state a list-price amount.
+  amount: string;
   costUsd: number;
   key: string;
   name: string;
@@ -14,11 +18,13 @@ export type SeatRow = {
 
 /** One of the three columns under the strip. */
 export type ClassColumn = {
+  // As a seat's amount.
+  amount: string;
   class: CostClass;
   color: string;
-  costUsd: number;
   label: string;
-  // The class's share of the priced cost, rounded; undefined when nothing was priced.
+  // The class's share of the priced cost, rounded; undefined when nothing was
+  // priced, in the class or at all.
   percent: number | undefined;
 };
 
@@ -31,8 +37,7 @@ export type CostByRoleView = {
   seats: SeatRow[];
   // Empty when nothing in the period was priced.
   strip: StripSegment[];
-  totalUsd: number;
-  unpricedRequests: number;
+  totals: PeriodTotals;
 };
 
 const CLASSES: CostClass[] = ['main', 'review', 'delegated'];
@@ -40,14 +45,19 @@ const CLASSES: CostClass[] = ['main', 'review', 'delegated'];
 const plural = (count: number, one: string, many: string) =>
   `${String(count)} ${count === 1 ? one : many}`;
 
+const sum = (all: readonly PeriodTotals[]) => all.reduce(addTotals, NO_REQUESTS);
+
 // The seats as the strip and its list draw them.
 const seatRows = (seats: RoleSplit['seats']): SeatRow[] =>
   listSeats(seats.map((seat) => ({ cost: seat.pricedCostUsd, seat: seat.seat }))).map(
-    ({ cost, key, name, shade }) => ({ costUsd: cost, key, name, shade }),
+    ({ cost, key, name, seats: listed, shade }) => ({
+      amount: costWords(sum(seats.filter(({ seat }) => listed.includes(seat)))),
+      costUsd: cost,
+      key,
+      name,
+      shade,
+    }),
   );
-
-const sum = (totals: readonly PeriodTotals[]) =>
-  totals.reduce((all, { pricedCostUsd }) => all + pricedCostUsd, 0);
 
 /**
  * What the Cost by role card draws for a split: a strip of main, each review
@@ -57,15 +67,19 @@ const sum = (totals: readonly PeriodTotals[]) =>
  */
 export function costByRole(split: RoleSplit): CostByRoleView {
   const { classes } = split;
-  const totalUsd = sum(Object.values(classes));
+  const totals = sum(Object.values(classes));
+  const totalUsd = totals.pricedCostUsd;
   const share = (costUsd: number) => (totalUsd > 0 ? (costUsd / totalUsd) * 100 : 0);
   const seats = seatRows(split.seats);
   const columns = CLASSES.map((costClass) => ({
+    amount: costWords(classes[costClass]),
     class: costClass,
     color: costClassColor(costClass),
-    costUsd: classes[costClass].pricedCostUsd,
     label: costClassLabel(costClass),
-    percent: totalUsd > 0 ? Math.round(share(classes[costClass].pricedCostUsd)) : undefined,
+    percent:
+      totalUsd > 0 && pricingOf(classes[costClass]) !== 'none'
+        ? Math.round(share(classes[costClass].pricedCostUsd))
+        : undefined,
   }));
   const segments: StripSegment[] = [
     {
@@ -91,20 +105,19 @@ export function costByRole(split: RoleSplit): CostByRoleView {
     columns,
     seats,
     strip: totalUsd > 0 ? segments.filter(({ widthPercent }) => widthPercent > 0) : [],
-    totalUsd,
-    unpricedRequests: Object.values(classes).reduce(
-      (all, { unpricedRequests }) => all + unpricedRequests,
-      0,
-    ),
+    totals,
   };
 }
 
 /** The note beside the card's title: the period, and any requests left unpriced. */
-export function costByRoleNote(periodName: string, unpricedRequests: number): string {
+export function costByRoleNote(periodName: string, totals: PeriodTotals): string {
   const note = `${periodName}, at list price`;
-  return unpricedRequests > 0
-    ? `${note} · at least, ${plural(unpricedRequests, 'request', 'requests')} unpriced`
-    : note;
+  const pricing = pricingOf(totals);
+  if (pricing === 'exact') {
+    return note;
+  }
+  const unpriced = `${plural(totals.unpricedRequests, 'request', 'requests')} unpriced`;
+  return `${note} · ${pricing === 'at-least' ? 'at least, ' : ''}${unpriced}`;
 }
 
 /**

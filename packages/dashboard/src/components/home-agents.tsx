@@ -1,7 +1,9 @@
 import { Link } from '@tanstack/react-router';
 
+import { costWords } from '../lib/fleet-board.ts';
 import { RUNNING_SHOWN, shownRunning, wholeDollars } from '../lib/home-agents.ts';
 import { harnessName } from '../lib/lane.ts';
+import { amountText, pricingOf } from '../lib/pricing.ts';
 import { modelName } from '../lib/session-format.ts';
 import { formatCost, formatSpan, formatWeekday } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
@@ -17,10 +19,6 @@ const ROW =
 
 // What is usually spent by now: whole dollars from $10, cents below.
 const usualText = (usd: number) => (usd >= 10 ? wholeDollars(usd) : formatCost(usd));
-
-// The day's cost, "At least" when a request in it has no list price.
-const dayCostText = ({ pricedCostUsd, unpricedRequests }: DayCost) =>
-  `${unpricedRequests > 0 ? 'at least ' : ''}${formatCost(pricedCostUsd)}`;
 
 const barColor = (day: DayCost, today: boolean): string => {
   if (today) {
@@ -38,7 +36,7 @@ function DayBars({ days, timeZone }: { days: readonly DayCost[]; timeZone: strin
   const label = days
     .map(
       (day, index) =>
-        `${index === days.length - 1 ? 'today' : formatWeekday(day.start, timeZone)} ${dayCostText(day)}`,
+        `${index === days.length - 1 ? 'today' : formatWeekday(day.start, timeZone)} ${costWords(day)}`,
     )
     .join(', ');
   return (
@@ -56,7 +54,7 @@ function DayBars({ days, timeZone }: { days: readonly DayCost[]; timeZone: strin
               className={cn('min-h-px flex-1 rounded-t-[2px]', barColor(day, today))}
               key={day.start}
               style={{ height: `${String(height)}%` }}
-              title={`${today ? 'Today' : formatWeekday(day.start, timeZone)}: ${dayCostText(day)}`}
+              title={`${today ? 'Today' : formatWeekday(day.start, timeZone)}: ${costWords(day)}`}
             />
           );
         })}
@@ -66,20 +64,20 @@ function DayBars({ days, timeZone }: { days: readonly DayCost[]; timeZone: strin
   );
 }
 
-// Today's list-price cost, large, marked "At least" when a request has no
-// list price, and what is usually spent by now when enough days show it.
+// Today's list-price cost, large, marked "At least" when only some requests
+// have a list price, and what is usually spent by now when enough days show it.
 function TodayCost({ agents }: { agents: HomeAgents }) {
   const { today, usualByNow } = agents;
   return (
     <div className="min-w-0">
       <p className="flex flex-wrap items-center gap-x-2">
-        {today.unpricedRequests > 0 && (
+        {pricingOf(today) === 'at-least' && (
           <span className="rounded-md bg-secondary px-1.5 text-xs font-semibold text-muted-foreground">
             At least
           </span>
         )}
         <span className="text-[28px] leading-tight font-semibold tracking-[-0.01em] tabular-nums">
-          {formatCost(today.pricedCostUsd)}
+          {amountText(today)}
         </span>
       </p>
       <p className="text-[13px] text-muted-foreground">
@@ -151,10 +149,10 @@ function RunningRow({
             </span>
           </span>
           <span className="flex-none text-[14px] tabular-nums">
-            {session.unpricedRequests > 0 && (
+            {pricingOf(session) === 'at-least' && (
               <span className="text-xs text-muted-foreground">at least </span>
             )}
-            {formatCost(session.pricedCostUsd)}
+            {amountText(session)}
           </span>
         </span>
         <span className="mt-0.5 block truncate text-[12.5px] text-muted-foreground">

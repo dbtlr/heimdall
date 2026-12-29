@@ -4,11 +4,14 @@ import type { ReactNode } from 'react';
 import { LEVEL_FILL } from '../lib/conditions.ts';
 import { formatGiB } from '../lib/detail.ts';
 import { harnessColor, harnessName } from '../lib/lane.ts';
-import { formatBucket, formatClock, formatCost } from '../lib/time.ts';
+import { amountText, pricingOf } from '../lib/pricing.ts';
+import { formatBucket, formatClock } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import type { BucketInspection, BucketProcess } from '../server/system-detail-types.ts';
 import { InZone } from './date-time.tsx';
 import { MoreItems } from './more-items.tsx';
+
+type Cost = Pick<BucketInspection, 'costUsd' | 'requests' | 'unpricedRequests'>;
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -30,6 +33,10 @@ const resident = (bytes: number): string =>
   bytes >= GIB ? `${formatGiB(bytes)} GiB` : `${String(Math.round(bytes / MIB))} MiB`;
 
 const plural = (count: number, one: string) => `${String(count)} ${one}${count === 1 ? '' : 's'}`;
+
+// What requests cost, inside a sentence.
+const costText = ({ costUsd, ...counts }: Cost): string =>
+  `${pricingOf(counts) === 'at-least' ? 'at least ' : ''}${amountText({ ...counts, pricedCostUsd: costUsd })}`;
 
 // A Harness process's line: its CPU time and peak in the bucket, and its
 // Sessions.
@@ -183,15 +190,12 @@ export function BucketInspector({
             )}
             <dt className="text-muted-foreground">Agent cost</dt>
             <dd>
-              <b className="font-semibold">
-                {bucket.unpricedRequests > 0 && 'at least '}
-                {formatCost(bucket.costUsd)}
-              </b>
+              <b className="font-semibold">{costText(bucket)}</b>
               {/* The cost bar under a 3-hour bucket is its whole day. */}
               {bucket.day !== undefined && ' in this bucket'}
               <span className="block text-xs text-muted-foreground">
                 {bucket.day !== undefined &&
-                  `${bucket.day.unpricedRequests > 0 ? 'at least ' : ''}${formatCost(bucket.day.costUsd)} that day, as its cost bar shows · `}
+                  `${costText(bucket.day)} that day, as its cost bar shows · `}
                 {plural(bucket.sessions, 'Session')} working {place}
               </span>
             </dd>

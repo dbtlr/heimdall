@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 
 import type { AgentsOverview, CostCell, KeyTotals } from '../server/agents-overview-types.ts';
 import { breakdownRows, foldRows } from './agents-breakdown.ts';
-import { binAmountText, keySeries } from './agents-chart.ts';
+import { keySeries } from './agents-chart.ts';
 
 const totals = (key: string, pricedCostUsd: number, unpricedRequests = 0): KeyTotals => ({
   key,
@@ -33,37 +33,22 @@ test('the rows past the fold add up as one omitted group, so the shown rows and 
   });
 });
 
-const cell = (
-  bucket: number,
-  model: string,
-  pricedCostUsd: number,
-  unpricedRequests = 0,
-): CostCell => ({
+const cell = (bucket: number, model: string, pricedCostUsd: number): CostCell => ({
   bucket,
   harness: 'claude-code',
   model,
   pricedCostUsd,
   project: 'api',
+  requests: 1,
   system: 'server-1',
-  unpricedRequests,
+  unpricedRequests: 0,
 });
 
 test('every model takes its cost per bar from the same cells, on one scale', () => {
   const cells = [cell(0, 'a', 1), cell(0, 'a', 2), cell(2, 'a', 1), cell(1, 'b', 6)];
   const series = keySeries(cells, 3, 'model');
-  expect(series.values.get('a')).toEqual([3, 0, 1]);
-  expect(series.values.get('b')).toEqual([0, 6, 0]);
+  const costs = (key: string) => series.totals.get(key)?.map(({ pricedCostUsd }) => pricedCostUsd);
+  expect(costs('a')).toEqual([3, 0, 1]);
+  expect(costs('b')).toEqual([0, 6, 0]);
   expect(series.most).toBe(6);
-});
-
-test('a bar whose requests lack a list price says so rather than $0, and a partly priced one is a lower bound', () => {
-  const series = keySeries(
-    [cell(0, 'new', 0, 2), cell(1, 'new', 1.5, 1), cell(2, 'new', 1)],
-    3,
-    'model',
-  );
-  const words = [0, 1, 2].map((bin) =>
-    binAmountText(series.values.get('new')?.[bin] ?? 0, series.unpriced.get('new')?.[bin] ?? 0),
-  );
-  expect(words).toEqual(['No list price', 'At least $1.50', '$1.00']);
 });

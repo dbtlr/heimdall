@@ -15,6 +15,7 @@ type CellRow = {
   model: string;
   priced_cost_usd: number;
   repository: string | null;
+  requests: number;
   system: string;
   unpriced_requests: number;
 };
@@ -78,6 +79,7 @@ export const readCells = async (
     )
     SELECT w.i AS bucket, k.harness, k.system, t.model, k.repository, k.cwd,
            coalesce(sum(t.priced_cost_usd), 0)::float8 AS priced_cost_usd,
+           sum(t.requests)::float8 AS requests,
            sum(t.unpriced_requests)::float8 AS unpriced_requests
     FROM windows w
     JOIN spans k ON k.last_request_at >= w.start_at AND k.first_request_at < w.end_at
@@ -151,6 +153,7 @@ const readCrossingCells = async (
     )
     SELECT t.window_index - 1 AS bucket, k.harness, k.system, t.model, k.repository, k.cwd,
            coalesce(sum(t.priced_cost_usd), 0)::float8 AS priced_cost_usd,
+           sum(t.requests)::float8 AS requests,
            sum(t.unpriced_requests)::float8 AS unpriced_requests
     FROM keyed k, edges e
     CROSS JOIN LATERAL session_windows_model_totals(k.harness, k.system, k.source, k.session_id,
@@ -187,6 +190,7 @@ const wholeCells = (
           model,
           priced_cost_usd: pricedCostUsd ?? 0,
           repository: session.repository,
+          requests,
           system: session.system,
           unpriced_requests: unpricedRequests,
         });
@@ -240,6 +244,7 @@ export const readCostChart = async (
       model: row.model,
       pricedCostUsd: row.priced_cost_usd,
       project: projectOf(row.repository, row.cwd) ?? NO_KEY,
+      requests: row.requests,
       system: row.system,
       unpricedRequests: row.unpriced_requests,
     };
@@ -249,6 +254,7 @@ export const readCostChart = async (
       merged.set(id, cell);
     } else {
       seen.pricedCostUsd += cell.pricedCostUsd;
+      seen.requests += cell.requests;
       seen.unpricedRequests += cell.unpricedRequests;
     }
   }

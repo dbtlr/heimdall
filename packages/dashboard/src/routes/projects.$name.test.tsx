@@ -133,3 +133,25 @@ test('opened from Agents, the page keeps its period and view, links Sessions on 
     /Yesterday 23:00<\/time>[^<]*<\/a><p[^>]*>[^<]* · Last request Today 11:59/u,
   );
 });
+
+test('the cost a day is left out while no request in the period has a list price', async () => {
+  await using h = await seeded();
+  const unpriced = await renderAt('/projects/notes-app');
+  expect(unpriced).toContain('>30 days · 1 unpriced<');
+
+  await h.db.sql`
+    INSERT INTO model_prices (model, valid_from, source, input_per_mtok, output_per_mtok, context_window)
+    VALUES ('test-model', '2020-01-01', 'bundled', 30, 0, 2000000)
+  `;
+  await timeline(NOW).addSession(h.db.sql, {
+    firstCwd: '/repos/notes-app',
+    id: 'priced',
+    inputTokens: 1_000_000,
+    model: 'test-model',
+    outputTokens: 0,
+    requests: [-60],
+  });
+  expect(await renderAt('/projects/notes-app')).toContain(
+    '>30 days · at least $1.00 a day · 1 unpriced<',
+  );
+});

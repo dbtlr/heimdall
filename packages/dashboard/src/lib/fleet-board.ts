@@ -15,7 +15,8 @@ import { itemTitle } from './home.ts';
 import { jobRunsLink } from './job-runs.ts';
 import { whenAt } from './phrase.ts';
 import type { Phrase } from './phrase.ts';
-import { formatCost, formatSpan } from './time.ts';
+import { amountText, pricingOf } from './pricing.ts';
+import { formatSpan } from './time.ts';
 
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${String(count)} ${count === 1 ? one : many}`;
@@ -230,9 +231,5 @@ export const jobsCell = ({ due, failing, ok, overdue }: JobFigures): CellPart[] 
 
 // A list-price amount: "At least" the priced subtotal when some requests have
 // no price, and "No list price" when none has.
-export const costWords = ({ pricedCostUsd, requests, unpricedRequests }: PeriodTotals): string => {
-  if (requests > 0 && unpricedRequests === requests) {
-    return 'No list price';
-  }
-  return `${unpricedRequests > 0 ? 'At least ' : ''}${formatCost(pricedCostUsd)}`;
-};
+export const costWords = (totals: PeriodTotals): string =>
+  `${pricingOf(totals) === 'at-least' ? 'At least ' : ''}${amountText(totals)}`;

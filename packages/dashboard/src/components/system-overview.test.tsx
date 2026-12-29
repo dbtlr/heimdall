@@ -304,6 +304,50 @@ describe('the System chart groups', () => {
     expect(readings(group(html, 'cpu-memory'))[0]).toBe('4% avg · 0–14% low–high');
   });
 
+  test('a day’s cost bar names its Harnesses and states missing prices as the Agents bars do', async () => {
+    const DAY = 24 * HOUR;
+    const edges = Array.from({ length: 31 }, (_, index) => NOW - 30 * DAY + index * DAY);
+    const cost = (
+      day: number,
+      harness: string,
+      costUsd: number,
+      requests: number,
+      unpriced: number,
+    ) => ({ costUsd, harness, requests, t: edges[day] ?? 0, unpriced });
+    const html = await overview(
+      detail({
+        bucketMs: DAY,
+        edges,
+        from: NOW - 30 * DAY,
+        gaps: [],
+        long: {
+          changeEdges: edges,
+          costs: [
+            cost(1, 'codex', 0, 2, 2),
+            // Two requests priced at $0 beside an unpriced one.
+            cost(2, 'claude-code', 0, 2, 0),
+            cost(2, 'codex', 0, 1, 1),
+            cost(3, 'claude-code', 1.5, 2, 1),
+            cost(4, 'claude-code', 2, 1, 0),
+          ],
+          dayEdges: edges,
+          reboots: [],
+          sessions: 1,
+        },
+        range: '30d',
+        sleeps: false,
+        status: 'up',
+      }),
+    );
+    const bars = html.slice(html.indexOf('aria-label="Agent cost per bucket"'));
+    expect([...bars.matchAll(/ title="([^"]*)"/gu)].slice(0, 4).map(([, title]) => title)).toEqual([
+      'No list price',
+      'At least $0.00: Claude Code $0.00, Codex No list price',
+      'At least $1.50: Claude Code At least $1.50',
+      'Claude Code $2.00',
+    ]);
+  });
+
   test('the phone tabs carry the same groups and readings, in the rows’ label column', async () => {
     const vitals = await inRouter(() => (
       <SystemCharts

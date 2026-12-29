@@ -3,6 +3,8 @@ import { expect, test } from 'bun:test';
 import { NOW, refreshSessionInsight, startHub, timeline } from '@heimdall/hub/testing';
 import type { SQL } from 'bun';
 
+import { breakdownRows } from '../lib/agents-breakdown.ts';
+import { barStacks } from '../lib/agents-chart.ts';
 import { readCostChart } from './agents-costs.ts';
 import { readAgentsOverview, readSessionDetails, todayPeriod } from './agents-overview.ts';
 
@@ -146,6 +148,38 @@ test('merges working directories that name one project while keeping Systems apa
     { pricedCostUsd: 1, project: 'api', system: 'laptop-1' },
     { pricedCostUsd: 2, project: 'api', system: 'server-1' },
   ]);
+});
+
+test('a bar counts the same requests as the total, priced at $0 or unpriced, in Sessions inside and across bars', async () => {
+  await using h = await start();
+  await h.db.sql`
+    INSERT INTO model_prices (model, valid_from, source, input_per_mtok, output_per_mtok, context_window)
+    VALUES ('free-model', '2020-01-01', 'bundled', 0, 0, 2000000)
+  `;
+  const free = { ...dollar, model: 'free-model', system: 'server-1' };
+  // The bar from 10:00 holds all of the first Session and the end of the second.
+  await addSession(h.db.sql, {
+    ...free,
+    id: 'inside',
+    requests: [-1.9 * HOUR_S, { at: -1.8 * HOUR_S, model: 'unknown' }],
+  });
+  await addSession(h.db.sql, {
+    ...free,
+    id: 'across',
+    requests: [-2.5 * HOUR_S, -1.7 * HOUR_S, { at: -1.6 * HOUR_S, model: 'unknown' }],
+  });
+
+  const overview = await readAgentsOverview(h.db.sql, {
+    now: NOW,
+    range: 'today',
+    timeZone: 'UTC',
+  });
+
+  const { buckets, cells } = overview.chart;
+  const stacks = barStacks(cells, buckets.length, 'model', breakdownRows(overview, 'model'));
+  expect(stacks[9]?.totals).toEqual({ pricedCostUsd: 0, requests: 1, unpricedRequests: 0 });
+  expect(stacks[10]?.totals).toEqual({ pricedCostUsd: 0, requests: 4, unpricedRequests: 2 });
+  expect(overview.today).toEqual({ pricedCostUsd: 0, requests: 5, unpricedRequests: 2 });
 });
 
 const requestsExamined = (sql: SQL, read: (tx: SQL) => Promise<unknown>) =>

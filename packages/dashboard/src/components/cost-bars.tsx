@@ -1,9 +1,11 @@
 import { spanHolding } from '../lib/bucket-edges.ts';
 import { niceDomain } from '../lib/chart-scale.ts';
+import { costWords } from '../lib/fleet-board.ts';
 import { harnessColor, harnessName } from '../lib/lane.ts';
 import { costBars } from '../lib/long-history.ts';
 import type { CostBar } from '../lib/long-history.ts';
-import { formatCost, spanBox } from '../lib/time.ts';
+import { pricingOf } from '../lib/pricing.ts';
+import { spanBox } from '../lib/time.ts';
 import type { Window } from '../lib/time.ts';
 import type { CostBucket } from '../server/system-detail-types.ts';
 import { DetailTrack } from './detail-track.tsx';
@@ -14,16 +16,18 @@ import { ScaledPlot } from './plot-scale.tsx';
 export const dollars = (value: number): string =>
   Number.isInteger(value) ? `$${String(value)}` : `$${value.toFixed(2)}`;
 
-// What a bar's tooltip says: its Harness parts, led by "No list price" when no
-// request in the day was priced and "At least" when some were not.
-export const barWords = (bar: CostBar): string => {
-  const parts = bar.parts
-    .map(({ costUsd, harness }) => `${harnessName(harness)} $${costUsd.toFixed(2)}`)
-    .join(', ');
-  if (bar.unpriced === 0) {
-    return parts;
+// What a bar's tooltip says: its Harness parts, led by the day's "At least"
+// amount when only some requests in it were priced, and "No list price" alone
+// when none was.
+export const barWords = ({ parts, totals }: CostBar): string => {
+  const pricing = pricingOf(totals);
+  if (pricing === 'none') {
+    return costWords(totals);
   }
-  return bar.totalUsd === 0 ? 'No list price' : `At least ${formatCost(bar.totalUsd)}: ${parts}`;
+  const words = parts
+    .map((part) => `${harnessName(part.harness)} ${costWords(part.totals)}`)
+    .join(', ');
+  return pricing === 'exact' ? words : `${costWords(totals)}: ${words}`;
 };
 
 // The list-price cost of the System's requests per local day over a long
@@ -44,7 +48,7 @@ export function CostBars({
   window: Window;
 }) {
   const bars = costBars(costs);
-  const top = Math.max(0, ...bars.map(({ totalUsd }) => totalUsd));
+  const top = Math.max(0, ...bars.map(({ totals }) => totals.pricedCostUsd));
   const domain = niceDomain([0, Math.max(1, top)], top >= 10 ? 5 : 0.5);
   return (
     <DetailTrack>
@@ -68,14 +72,14 @@ export function CostBars({
                 style={{ left: `${String(left)}%`, width: `${String(width)}%` }}
                 title={barWords(bar)}
               >
-                {bar.parts.map(({ costUsd, harness }) => (
+                {bar.parts.map(({ harness, totals }) => (
                   <i
                     // A gap each side keeps neighboring bars apart.
                     className="mx-[12%] block min-w-px last:rounded-t-[1px]"
                     key={harness}
                     style={{
                       backgroundColor: harnessColor(harness),
-                      height: `${String((costUsd / domain[1]) * 100)}%`,
+                      height: `${String((totals.pricedCostUsd / domain[1]) * 100)}%`,
                     }}
                   />
                 ))}

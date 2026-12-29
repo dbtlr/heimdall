@@ -2,10 +2,10 @@ import { Link } from '@tanstack/react-router';
 
 import { costClassColor, roleText, shadeSeats } from '../lib/cost-roles.ts';
 import { harnessName } from '../lib/lane.ts';
-import { costliestOf, outlineOf, treeTotalText } from '../lib/launch-tree.ts';
+import { costliestOf, memberCost, outlineOf, treeTotalText } from '../lib/launch-tree.ts';
 import type { OutlineRow } from '../lib/launch-tree.ts';
 import { whenAt } from '../lib/phrase.ts';
-import { formatCost, formatSpan } from '../lib/time.ts';
+import { formatSpan } from '../lib/time.ts';
 import { cn } from '../lib/utils.ts';
 import type {
   LaunchTree,
@@ -130,11 +130,6 @@ const dotColors = (members: readonly TreeMember[]) => {
 // How many levels the outline indents, so a deep tree still fits a phone.
 const INDENT_LEVELS = 6;
 
-const memberCost = (member: TreeMember) =>
-  member.costUsd === undefined
-    ? `at least ${formatCost(member.pricedCostUsd)}`
-    : formatCost(member.costUsd);
-
 function OutlineLine({
   color,
   costliest,
@@ -248,7 +243,7 @@ function TreeTotal({
           ) : (
             <>
               This Session alone
-              <span className="hidden sm:inline">, subagents included,</span> is {text.own}.
+              <span className="hidden sm:inline">, subagents included,</span> {text.own}.
             </>
           )}
         </span>

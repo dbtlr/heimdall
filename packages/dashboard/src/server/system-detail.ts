@@ -298,8 +298,15 @@ const readCostBuckets = async (
   for (const row of await readCells(sql, period, windows, name)) {
     const t = spans[row.bucket]?.start ?? 0;
     const key = JSON.stringify([t, row.harness]);
-    const cost = costs.get(key) ?? { costUsd: 0, harness: row.harness, t, unpriced: 0 };
+    const cost = costs.get(key) ?? {
+      costUsd: 0,
+      harness: row.harness,
+      requests: 0,
+      t,
+      unpriced: 0,
+    };
     cost.costUsd += row.priced_cost_usd;
+    cost.requests += row.requests;
     cost.unpriced += row.unpriced_requests;
     costs.set(key, cost);
   }
@@ -1023,6 +1030,7 @@ export const readBucket = (
       const rows = costs.filter((cost) => cost.bucket === bucket);
       return {
         costUsd: rows.reduce((total, cost) => total + cost.priced_cost_usd, 0),
+        requests: rows.reduce((total, cost) => total + cost.requests, 0),
         unpricedRequests: rows.reduce((total, cost) => total + cost.unpriced_requests, 0),
       };
     };

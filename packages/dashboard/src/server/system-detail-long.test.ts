@@ -244,9 +244,9 @@ describe('the System page over 30 d and 1 y', () => {
 
     const month = await detail(h, '30d');
     expect(month.long?.costs).toEqual([
-      { costUsd: 10, harness: 'claude-code', t: TODAY - 3 * DAY, unpriced: 0 },
-      { costUsd: 5, harness: 'codex', t: TODAY - DAY, unpriced: 0 },
-      { costUsd: 5, harness: 'codex', t: TODAY, unpriced: 0 },
+      { costUsd: 10, harness: 'claude-code', requests: 2, t: TODAY - 3 * DAY, unpriced: 0 },
+      { costUsd: 5, harness: 'codex', requests: 1, t: TODAY - DAY, unpriced: 0 },
+      { costUsd: 5, harness: 'codex', requests: 1, t: TODAY, unpriced: 0 },
     ]);
     expect(month.long?.sessions).toBe(2);
 
@@ -326,7 +326,13 @@ describe("the long ranges in the viewer's zone", () => {
     });
     expect(bucket).toMatchObject({
       costUsd: 15,
-      day: { costUsd: 20, end: BERLIN_20 + DAY, start: BERLIN_20, unpricedRequests: 0 },
+      day: {
+        costUsd: 20,
+        end: BERLIN_20 + DAY,
+        requests: 4,
+        start: BERLIN_20,
+        unpricedRequests: 0,
+      },
       end: BERLIN_20 + 3 * HOUR,
       sessions: 2,
       t: BERLIN_20,
@@ -409,7 +415,7 @@ describe("the long ranges in the viewer's zone", () => {
     expect(found.edges?.[0]).toBe(first);
     expect(found.long?.reboots).toEqual([boot]);
     expect(found.long?.costs).toEqual([
-      { costUsd: 5, harness: 'claude-code', t: first, unpriced: 0 },
+      { costUsd: 5, harness: 'claude-code', requests: 1, t: first, unpriced: 0 },
     ]);
     expect(found.conditions.map(({ kind }) => kind)).toEqual(['high_cpu']);
     expect(found.changes.map(({ kind }) => kind)).toEqual(['version']);

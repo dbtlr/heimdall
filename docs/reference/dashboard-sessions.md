@@ -32,10 +32,13 @@ The **List-price cost** card opens on **Spend over time**: bars per local hour o
 
 **Project**, **System**, and **Harness** group Sessions. **Model** groups individual requests. Rows show their share of the priced subtotal. An unpriced request can change the ordering once a price is available.
 
-- **At least** gives the subtotal that Heimdall could price.
-- **No list price** in a row means that none of the row’s requests have prices.
-- Pointing at a bar gives its amount. **No list price** means that the bar has unpriced requests and that its priced cost is zero. **$0.00** means that the hour or day had no requests, or that their list price was zero.
-- The list shows five rows, then one row that counts and sums the rest, so the rows add up to the period's total. Outside the Harness breakdown, lower-ranked entries share a chart segment.
+Pointing at a bar gives its amount. Bars, rows, and headline figures use the same words, and so do Cost by role, Fleet’s **Agent work**, Home, the daily cost bars on a System’s page, and a Session’s launch card. Home’s top card gives whole dollars, rounded down after **at least**:
+
+- **At least** gives the subtotal that Heimdall could price when some requests have no price. **At least $0.00** means that the priced requests cost nothing, or less than half a cent. An override of $0 for a local model does this.
+- **No list price** means that there were requests and none of them has a price.
+- **$0.00** means that there were no requests, or that all of them have prices and together cost nothing, or less than half a cent.
+
+The list shows five rows, then one row that counts and sums the rest, so the rows add up to the period's total. Outside the Harness breakdown, lower-ranked entries share a chart segment.
 
 Selecting a row filters the Session list only. The headline figures, chart, and Cost by role stay the same. Selecting the row again, removing the filter above the list, changing the breakdown, or changing the period clears the selection. A model filter finds Sessions that used the model. Each row still includes every model that Session used in the selected period. Switching between **Spend over time** and **Compare models** keeps a model selection and clears any other.
 
@@ -67,7 +70,7 @@ The totals strip shows the lifetime list-price cost. When the address carries a 
 
 The launch card appears when a Session has a role, a launcher, or Sessions it launched. A launcher ID can be missing, refer to multiple Sessions, or point back to the Session itself. When the dashboard cannot resolve the ID, the card explains why.
 
-**Cost by role** groups requests into main, review by seat, and delegated work. A conversation can inherit the role above it. With more than six known seats, the list keeps the five costliest and groups the rest. Review seats use shades of orchid. Hatching marks review work with an unknown seat. A role inferred from a T3 preamble alone supplies no launcher or review seat. See [session tags and roles](../sessions/roles.md).
+**Cost by role** groups requests into main, review by seat, and delegated work. A conversation can inherit the role above it. With more than six known seats, the list keeps the five costliest and groups the rest. A class or seat with no priced request reads **No list price** and has no share. Review seats use shades of orchid. Hatching marks review work with an unknown seat. A role inferred from a T3 preamble alone supplies no launcher or review seat. See [session tags and roles](../sessions/roles.md).
 
 ## Refresh lag
 

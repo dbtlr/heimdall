@@ -6,7 +6,7 @@ import type {
   TreeMember,
   TreeTotal,
 } from '../server/session-view-types.ts';
-import { costliestOf, outlineOf, showsLaunch, treeTotalText } from './launch-tree.ts';
+import { costliestOf, memberCost, outlineOf, showsLaunch, treeTotalText } from './launch-tree.ts';
 
 const member = (sessionId: string, parent?: string): TreeMember => ({
   branch: undefined,
@@ -19,6 +19,7 @@ const member = (sessionId: string, parent?: string): TreeMember => ({
       : { harness: 'claude-code', sessionId: parent, source: 'claude-code', system: 'laptop-1' },
   pricedCostUsd: 1,
   project: undefined,
+  requests: 4,
   role: 'research',
   roleClass: 'delegated',
   seat: undefined,
@@ -84,7 +85,7 @@ const OWN: SessionTotals = {
   mainRequests: 0,
   outputTokens: 0,
   pricedCostUsd: 18.42,
-  requests: 0,
+  requests: 100,
   unpricedRequests: 0,
 };
 
@@ -106,7 +107,7 @@ describe('treeTotalText', () => {
   test('formats fully priced totals and lower bounds when requests are unpriced', () => {
     expect(treeTotalText(tree({}), OWN)).toEqual({
       note: '6 Sessions, every request priced.',
-      own: '$18.42',
+      own: 'is $18.42',
       value: '$31.89',
     });
 
@@ -118,7 +119,7 @@ describe('treeTotalText', () => {
       }),
     ).toEqual({
       note: '6 Sessions, 3 requests unpriced.',
-      own: 'at least $18.42',
+      own: 'is at least $18.42',
       value: 'At least $31.89',
     });
     expect(treeTotalText(tree({ costUsd: undefined, unpricedRequests: 1 }), OWN).note).toBe(
@@ -126,12 +127,30 @@ describe('treeTotalText', () => {
     );
   });
 
+  test('says "No list price" when no request of the tree, the Session or a member has a price', () => {
+    const none = { costUsd: undefined, pricedCostUsd: 0 };
+    expect(
+      treeTotalText(tree({ ...none, unpricedRequests: 400 }), {
+        ...OWN,
+        ...none,
+        unpricedRequests: 100,
+      }),
+    ).toEqual({
+      note: '6 Sessions, 400 requests unpriced.',
+      own: 'has no list price',
+      value: 'No list price',
+    });
+    expect(memberCost({ ...member('a'), ...none, unpricedRequests: 4 })).toBe('No list price');
+    expect(memberCost({ ...member('a'), ...none, unpricedRequests: 1 })).toBe('at least $0.00');
+    expect(memberCost(member('a'))).toBe('$1.00');
+  });
+
   test('shows a priced subtotal when members are untotaled and omits own when root is untotaled', () => {
     expect(
       treeTotalText(tree({ costUsd: undefined, missingSessions: 2, pricedCostUsd: 27.02 }), OWN),
     ).toEqual({
       note: '4 of 6 Sessions totaled; 2 are not totaled yet, so there is no list-price total.',
-      own: '$18.42',
+      own: 'is $18.42',
       value: 'Priced subtotal $27.02',
     });
     expect(
