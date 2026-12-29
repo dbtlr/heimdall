@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 
+import { controlState, HUB_UNREACHABLE } from '../../lib/operator.ts';
 import type { Sent } from '../../lib/operator.ts';
+import { useOperator } from '../operator.tsx';
 import { BUTTON_LOOKS } from '../ui/button-look.ts';
 import { OutcomeLine, outcomeOf } from './outcome-line.tsx';
 import type { Outcome } from './outcome-line.tsx';
@@ -85,6 +87,11 @@ export function FactLists({
   );
 }
 
+const REVOKED: Outcome = {
+  kind: 'failed',
+  text: 'This browser is no longer approved, so nothing changed.',
+};
+
 // Asks once, in a dialog over the page, before a change: the subject in the title,
 // what changes and what stays, Cancel and one button. That button is red unless the
 // change loses nothing, which `isDestructive={false}` says. It waits for the change
@@ -95,7 +102,8 @@ export function FactLists({
 // press that comes too soon after the question to be an answer to it, such as the
 // second of a double tap. `onRefused` takes over a change that was not made, or may not
 // have been, and closes the question. A browser that was revoked meanwhile keeps the
-// reason and loses the button.
+// reason and loses the button. While the Hub is away, the question says so and sends no
+// `operation`, the one that its button asks for.
 export function Confirmation<T>({
   asked,
   changes,
@@ -107,6 +115,7 @@ export function Confirmation<T>({
   onConfirm,
   onDone,
   onRefused,
+  operation,
   outcome,
   returnTo,
   settlesMs = 0,
@@ -123,6 +132,7 @@ export function Confirmation<T>({
   onConfirm: () => Promise<Sent<T>>;
   onDone?: (answer: T) => void;
   onRefused?: (sent: Exclude<Sent<T>, { kind: 'done' }>) => void;
+  operation: string;
   outcome?: Outcome | undefined;
   returnTo?: Focus;
   settlesMs?: number;
@@ -132,6 +142,9 @@ export function Confirmation<T>({
   const [isPending, setPending] = useState(false);
   const [sent, setSent] = useState<Sent<T>>();
   const askedAt = useRef(0);
+  const reasonId = useId();
+  const { access } = useOperator();
+  const isBlocked = controlState(access, operation) === 'blocked';
   const { close, isOpen, next, trigger } = asked;
   useEffect(() => {
     if (isOpen) {
@@ -139,14 +152,19 @@ export function Confirmation<T>({
       setSent(undefined);
     }
   }, [isOpen]);
-  const isRevoked = sent?.kind === 'refused' && sent.code === 'unauthorized';
+  // The Hub said so of this change, or of this browser since the question opened, and may
+  // be away again: then the page remembers no operation that the browser could use.
+  const isRevoked =
+    (sent?.kind === 'refused' && sent.code === 'unauthorized') ||
+    (access.kind === 'reader' && access.revoked) ||
+    (access.kind === 'unreachable' && access.operations.length === 0);
   const cancel = () => {
     if (!isPending) {
       close();
     }
   };
   const run = async () => {
-    if (isPending || performance.now() - askedAt.current < settlesMs) {
+    if (isPending || isBlocked || performance.now() - askedAt.current < settlesMs) {
       return;
     }
     setPending(true);
@@ -172,9 +190,16 @@ export function Confirmation<T>({
             outcome={
               isPending
                 ? { kind: 'working', text: 'Waiting for the Hub…' }
-                : (outcome ?? (sent && outcomeOf(sent)))
+                : (outcome ??
+                  (sent && outcomeOf(sent)) ??
+                  (isRevoked && isOpen ? REVOKED : undefined))
             }
           />
+          {isBlocked && !isRevoked && (
+            <p className="pb-3 text-[13px] text-muted-foreground" id={reasonId}>
+              {HUB_UNREACHABLE}
+            </p>
+          )}
           <TaskButtons>
             <button
               aria-disabled={isPending}
@@ -186,7 +211,8 @@ export function Confirmation<T>({
             </button>
             {!isRevoked && (
               <button
-                aria-disabled={isPending}
+                aria-describedby={isBlocked ? reasonId : undefined}
+                aria-disabled={isPending || isBlocked}
                 className={BUTTON_LOOKS[isDestructive ? 'danger' : 'primary']}
                 onClick={() => {
                   void run();

@@ -53,6 +53,7 @@ export function SettingLock<T>({
         confirm="Release the lock"
         isDestructive={false}
         onConfirm={onRelease}
+        operation="release_setting"
         returnTo={heading}
         title={`Release ${name} from ${manager}?`}
       >

@@ -189,6 +189,7 @@ export function UnpairQuestion({
         await select(name, { isOpening: false });
         return unpair(target);
       }}
+      operation="unpair_system"
       returnTo={heading}
       stays={staysOf(target)}
       title={`Unpair ${name}?`}

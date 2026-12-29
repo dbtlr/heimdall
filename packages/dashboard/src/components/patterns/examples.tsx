@@ -560,6 +560,7 @@ export function ConfirmationExample() {
             return { answer: null, kind: 'done' };
           }}
           onDone={() => setDevices([])}
+          operation="revoke_device"
           returnTo={heading}
           title="Revoke Work laptop?"
         >
@@ -587,6 +588,7 @@ export function ConfirmationExample() {
               retryAfterS: undefined,
             };
           }}
+          operation="unpair_system"
           stays={[
             'Its Vitals, records, Conditions and Sessions, under the usual retention.',
             'Pairing server-2 again continues the same history.',

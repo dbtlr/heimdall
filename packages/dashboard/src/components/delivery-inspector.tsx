@@ -335,6 +335,7 @@ function TurnOff({
         ]}
         confirm="Turn delivery off"
         onConfirm={() => turn(false)}
+        operation={CHANGE_DELIVERY}
         returnTo={heading}
         stays={[
           'Conditions, levels and silences. Alerts still show on this dashboard.',

@@ -289,6 +289,7 @@ export function ApprovalCodeDialog({
           code.withdrawn();
           notify({ kind: 'done', text: 'Approval code withdrawn.' });
         }}
+        operation="withdraw_approval_code"
         title="Withdraw this code?"
       >
         It stops working at once. You can issue another.

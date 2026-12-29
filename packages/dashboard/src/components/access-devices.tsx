@@ -182,6 +182,7 @@ export function RevokeDevice({
         return sent;
       }}
       onDone={({ change: made }) => notify(revokedNotice(name, made))}
+      operation="revoke_device"
       returnTo={heading}
       title={isThis ? 'Revoke this device?' : `Revoke ${name}?`}
     >
@@ -365,6 +366,7 @@ function WithdrawCode({
         })
       }
       onDone={() => notify({ kind: 'done', text: 'Approval code withdrawn.' })}
+      operation="withdraw_approval_code"
       returnTo={heading}
       title={`Withdraw the code from ${waiting === undefined ? '' : issuerOf(waiting)}?`}
     >

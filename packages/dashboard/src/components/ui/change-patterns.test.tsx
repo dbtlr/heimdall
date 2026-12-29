@@ -92,6 +92,7 @@ function Row({
         confirm={`Confirm ${name}`}
         onConfirm={confirm}
         onDone={onDone}
+        operation="unpair_system"
         returnTo={heading}
         stays={['Its history.']}
         title={`Unpair ${name}?`}
@@ -140,6 +141,7 @@ function Release() {
         confirm="Release the lock"
         isDestructive={false}
         onConfirm={() => Promise.resolve(REFUSED)}
+        operation="release_setting"
         title="Release it?"
       />
     </>
@@ -246,6 +248,7 @@ function Shorten({
           lead={<p>Nothing brings them back.</p>}
           onConfirm={confirm}
           onRefused={(sent) => setRefusal(sent.kind)}
+          operation="change_retention"
           settlesMs={settlesMs}
           title="Keep 7 days?"
         />
@@ -291,6 +294,81 @@ test('a press that comes with the question does not answer it', async () => {
   await settle();
   expect(confirm).not.toHaveBeenCalled();
   expect(dialogs()).toEqual(['Raw Vitals', 'Keep 7 days?']);
+});
+
+test('while the Hub is away, a question says why its button is held and sends nothing, and it loses the button once the browser is revoked', async () => {
+  let hub: 'answers' | 'away' | 'revoked' = 'answers';
+  const session = operatorSession({
+    fetch: () =>
+      Promise.resolve(
+        {
+          answers: () =>
+            Response.json({
+              caller: { id: '1', kind: 'device', name: 'iPhone' },
+              operations: ['unpair_system'],
+            }),
+          away: () => Response.json({ code: 'hub_unreachable', error: 'x' }, { status: 502 }),
+          revoked: () => Response.json({ code: 'unauthorized', error: 'x' }, { status: 401 }),
+        }[hub](),
+      ),
+    memory: { read: () => [], write: () => {} },
+    reread: () => {},
+  });
+  const confirm = mock((_name: string) => Promise.resolve(REFUSED));
+  const root = createRootRoute({
+    component: () => (
+      <OperatorProvider session={session}>
+        <TwoRows confirm={confirm} />
+      </OperatorProvider>
+    ),
+  });
+  const router = createRouter({
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+    routeTree: root,
+  });
+  await router.load();
+  show(<RouterProvider router={router} />);
+  await settle();
+  const pointer = user();
+  await pointer.click(button('Unpair server-2')!);
+  await settle();
+  const held = () => button('Confirm server-2')?.getAttribute('aria-disabled');
+  const reason = () => {
+    const id = button('Confirm server-2')?.getAttribute('aria-describedby');
+    return id == null ? undefined : document.querySelector(`#${CSS.escape(id)}`)?.textContent;
+  };
+  expect([held(), reason()]).toEqual(['false', undefined]);
+
+  hub = 'away';
+  await session.ask();
+  await settle();
+  expect([held(), reason()]).toEqual([
+    'true',
+    'The dashboard can’t reach the Hub, so nothing can be changed right now.',
+  ]);
+  await pointer.click(button('Confirm server-2')!);
+  await pointer.click(button('Confirm server-2')!);
+  await settle();
+  expect(confirm).not.toHaveBeenCalled();
+  expect(dialogs()).toEqual(['Unpair server-2?']);
+
+  hub = 'answers';
+  await session.ask();
+  await settle();
+  expect([held(), reason()]).toEqual(['false', undefined]);
+
+  // The Hub can go away again after it has said that the browser is revoked.
+  for (const next of ['revoked', 'away'] as const) {
+    hub = next;
+    // oxlint-disable-next-line no-await-in-loop -- one answer after another.
+    await session.ask();
+    // oxlint-disable-next-line no-await-in-loop -- as above.
+    await settle();
+    expect(button('Confirm server-2') === undefined).toBe(true);
+    expect(said()).toBe('This browser is no longer approved, so nothing changed.');
+  }
+  expect(dialogs()).toEqual(['Unpair server-2?']);
+  expect(confirm).not.toHaveBeenCalled();
 });
 
 const notices = () =>

@@ -52,6 +52,9 @@ export const rangeText = (field: RetentionField) => {
 };
 
 export type RetentionTask = {
+  // The version that this browser's latest change stored. Until the page has read it, what
+  // the page shows as stored is older than the draft.
+  awaits?: number | undefined;
   // What was stored when the draft began.
   base?: number | undefined;
   isEditing: boolean;
@@ -82,6 +85,22 @@ export const storedDays = (read: Pick<RetentionRead, 'stored'>, field: Retention
 export const activeDays = (read: RetentionRead, field: RetentionField): number =>
   read[field].value ?? storedDays(read, field);
 
+// Digits, with thousands separators where they belong.
+const daysIn = (text: string): number =>
+  /^\s*(?:\d+|\d{1,3}(?:,\d{3})+)\s*$/u.test(text) ? Number(text.replaceAll(',', '')) : Number.NaN;
+
+// What is left of the draft of a window once the Hub has stored `sent` days: the length
+// typed after that went out, in the editor it is being typed in.
+export const draftAfter = (
+  field: RetentionField,
+  sent: number,
+): Pick<RetentionTask, 'base' | 'isEditing' | 'text'> => {
+  const { isEditing, text } = retentionTask(field);
+  return text === undefined || daysIn(text) === sent
+    ? { base: undefined, isEditing: false, text: undefined }
+    : { base: sent, isEditing, text };
+};
+
 export type RetentionDrafting = {
   // The length drafted, or undefined for one that is no length. It is the stored one
   // while nothing is typed.
@@ -94,10 +113,6 @@ export type RetentionDrafting = {
   problem: LimitProblem | undefined;
   text: string;
 };
-
-// Digits, with thousands separators where they belong.
-const daysIn = (text: string): number =>
-  /^\s*(?:\d+|\d{1,3}(?:,\d{3})+)\s*$/u.test(text) ? Number(text.replaceAll(',', '')) : Number.NaN;
 
 export const retentionDraftingOf = (
   read: Pick<RetentionRead, 'stored'>,
