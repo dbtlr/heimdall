@@ -80,7 +80,8 @@ function Level({ job }: { job: JobsRow }) {
   );
 }
 
-const jobKey = (job: JobsRow) => `${job.system}/${job.name}`;
+// Names a job on one System, since job names repeat across Systems.
+export const jobKey = ({ name, system }: Pick<JobsRow, 'name' | 'system'>) => `${system}/${name}`;
 
 // When the job runs, in its System's zone when the viewer's differs, and
 // what schedules it.
@@ -98,7 +99,11 @@ export function JobSchedule({ job }: { job: JobsRow }) {
 function JobName({ job, withSystem = false }: { job: JobsRow; withSystem?: boolean }) {
   return (
     <>
-      <Link className="font-medium wrap-anywhere hover:underline" {...jobRunsLink(job)}>
+      <Link
+        className="font-medium wrap-anywhere hover:underline"
+        data-opens={jobKey(job)}
+        {...jobRunsLink(job)}
+      >
         {job.name}
       </Link>
       {withSystem && <span className="ml-2 text-xs text-muted-foreground">{job.system}</span>}

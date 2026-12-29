@@ -2,11 +2,12 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 import type { SearchSchemaInput } from '@tanstack/react-router';
 
 import { MissingJob, SelectedJob } from '../components/job-runs.tsx';
-import { JobsList } from '../components/jobs-list.tsx';
+import { jobKey, JobsList } from '../components/jobs-list.tsx';
 import { jobsSummary } from '../lib/jobs.ts';
 import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { titled } from '../lib/page-title.ts';
+import { useOpenedPage } from '../lib/use-opened-page.ts';
 import { getJobs } from '../server/jobs-fn.ts';
 import { jobsSearch } from '../server/jobs-types.ts';
 
@@ -31,6 +32,9 @@ function JobsPage() {
     selection?.found === true
       ? jobs.find(({ name, system }) => system === selection.system && name === selection.job)
       : undefined;
+  const opened = useOpenedPage(
+    selection === undefined ? false : jobKey({ name: selection.job, system: selection.system }),
+  );
   const others = selected === undefined ? jobs : jobs.filter((job) => job !== selected);
   return (
     <main className={`${contentFrame('wide')} pb-8`}>
@@ -41,7 +45,10 @@ function JobsPage() {
         </div>
         {selection !== undefined && (
           <Link
+            activeOptions={{ exact: true }}
             className="inline-flex min-h-11 items-center text-[13px] font-medium text-primary hover:underline"
+            // The focus goes to the job's link, and the page scrolls only as far as that.
+            resetScroll={false}
             search={{}}
             to="/jobs"
           >
@@ -50,9 +57,9 @@ function JobsPage() {
         )}
       </header>
       {selection !== undefined && (
-        <div className="mb-6">
+        <div {...opened.page} className="mb-6">
           {selected !== undefined && selection.found ? (
-            <SelectedJob job={selected} now={now} runs={selection.runs} />
+            <SelectedJob job={selected} key={jobKey(selected)} now={now} runs={selection.runs} />
           ) : (
             <MissingJob jobs={jobs} selection={selection} />
           )}
@@ -66,7 +73,11 @@ function JobsPage() {
           No job is recorded on a paired System.
         </p>
       ) : (
-        others.length > 0 && <JobsList jobs={others} legend={selected === undefined} now={now} />
+        others.length > 0 && (
+          <div {...opened.list}>
+            <JobsList jobs={others} legend={selected === undefined} now={now} />
+          </div>
+        )
       )}
     </main>
   );

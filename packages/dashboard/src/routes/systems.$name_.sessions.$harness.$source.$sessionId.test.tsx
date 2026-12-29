@@ -77,7 +77,12 @@ const renderAt = async (path: string) => {
     createRoute({ component: () => null, getParentRoute: () => root, path: address });
   const router = createRouter({
     history: createMemoryHistory({ initialEntries: [path] }),
-    routeTree: root.addChildren([session, stub('/agents'), stub('/projects/$name')]),
+    routeTree: root.addChildren([
+      session,
+      stub('/agents'),
+      stub('/projects/$name'),
+      stub('/systems/$name'),
+    ]),
   });
   await router.load();
   return renderToStaticMarkup(<RouterProvider router={router} />);
@@ -125,4 +130,12 @@ test('opened without a period, the page states the lifetime amount alone', async
   const totals = /aria-label="Totals"[\s\S]*?<\/section>/u.exec(html)?.[0] ?? '';
   expect(totals).toContain('At least $2.00');
   expect(totals).not.toContain('Today');
+});
+
+test('no link in a Session’s title is the current page', async () => {
+  await using _h = await seeded();
+  const html = await renderAt(SESSION);
+  const title = /<h1[\s\S]*?<\/h1>/u.exec(html)?.[0] ?? '';
+  expect(title).toMatch(/<a[^>]*href="\/systems\/server-1"[^>]*>server-1<\/a>/u);
+  expect(title).not.toContain('aria-current');
 });

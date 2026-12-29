@@ -1,7 +1,6 @@
-import { createFileRoute, Link, useLocation } from '@tanstack/react-router';
+import { createFileRoute, Link } from '@tanstack/react-router';
 import type { SearchSchemaInput } from '@tanstack/react-router';
 import { ChevronRight } from 'lucide-react';
-import { useEffect } from 'react';
 
 import { ConditionGlyph } from '../components/condition-glyph.tsx';
 import { Measurement } from '../components/doctor.tsx';
@@ -11,6 +10,7 @@ import { keepReadings } from '../lib/kept-readings.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { titled } from '../lib/page-title.ts';
 import { formatDateYear } from '../lib/time.ts';
+import { useOpenedPage } from '../lib/use-opened-page.ts';
 import { getScale } from '../server/scale-fn.ts';
 import { SCALE_GROUPS, scaleSearch } from '../server/scale-types.ts';
 import type { ScaleRead, Statistic } from '../server/scale-types.ts';
@@ -27,20 +27,13 @@ export const Route = createFileRoute('/doctor')({
 });
 
 // The anchor of a measurement's row in the list, which its page's way back
-// names, so leaving a measurement returns to the row it was opened from.
+// names, so the router scrolls to the row that leaving a measurement focuses.
 const measurementAnchor = (statistic: Statistic) => `measurement-${statistic}`;
 
-// The list of measurements beside the overview. Arriving with a row's anchor,
-// as the way back from a measurement does, focuses that row's link; the
-// router has already scrolled to it, so keyboard focus resumes where it left.
+// The list of measurements beside the overview. Leaving a measurement focuses its
+// row's link, whichever way back was taken.
 function OtherMeasurements({ data }: { data: ScaleRead }) {
   const { range } = Route.useSearch();
-  const hash = useLocation({ select: (location) => location.hash });
-  useEffect(() => {
-    if (hash !== '') {
-      document.getElementById(hash.replace(/^#/u, ''))?.focus({ preventScroll: true });
-    }
-  }, [hash]);
   const day = data.latest.at(-1)?.day;
   return (
     <section className="mt-5">
@@ -78,6 +71,7 @@ function OtherMeasurements({ data }: { data: ScaleRead }) {
                   <li className="border-t" key={statistic}>
                     <Link
                       className="flex min-h-11 items-center gap-2 py-2 text-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+                      data-opens={statistic}
                       id={measurementAnchor(statistic)}
                       to="/doctor"
                       search={{ range, statistic }}
@@ -111,10 +105,16 @@ function Doctor() {
   const { range, statistic } = Route.useSearch();
   const overview = statistic === 'max_requests';
   const latest = data?.latest.at(-1);
+  const opened = useOpenedPage(overview ? false : statistic);
   return (
     <main className={`${contentFrame('wide')} pb-8`}>
+      {/* Keyed apart, so one way back never keeps the focus that the other had. */}
       {overview ? (
-        <Link className="mt-1 flex min-h-11 items-center text-sm text-link lg:hidden" to="/more">
+        <Link
+          className="mt-1 flex min-h-11 items-center text-sm text-link lg:hidden"
+          key="more"
+          to="/more"
+        >
           ‹ More
         </Link>
       ) : (
@@ -122,6 +122,7 @@ function Doctor() {
           activeOptions={{ includeHash: true }}
           className="mt-1 flex min-h-11 items-center text-sm text-link"
           hash={measurementAnchor(statistic)}
+          key="measurements"
           to="/doctor"
           search={{ range }}
         >
@@ -146,8 +147,15 @@ function Doctor() {
               No newer check recorded. Showing the last available measurements.
             </p>
           )}
-          <Measurement key={statistic} data={data} statistic={statistic} />
-          {overview && <OtherMeasurements data={data} />}
+          {/* The overview shows a measurement of its own, which nobody opened. */}
+          <div {...(overview ? {} : opened.page)}>
+            <Measurement key={statistic} data={data} statistic={statistic} />
+          </div>
+          {overview && (
+            <div {...opened.list}>
+              <OtherMeasurements data={data} />
+            </div>
+          )}
         </>
       )}
     </main>

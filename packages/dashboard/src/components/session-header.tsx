@@ -147,7 +147,12 @@ export function SessionTitle({
         Agents
       </Link>{' '}
       /{' '}
-      <Link className="text-muted-foreground" params={{ name: view.system }} to="/systems/$name">
+      <Link
+        activeOptions={{ exact: true }}
+        className="text-muted-foreground"
+        params={{ name: view.system }}
+        to="/systems/$name"
+      >
         {view.system}
       </Link>{' '}
       / {/* A project whose name a path cannot carry is named without a link. */}

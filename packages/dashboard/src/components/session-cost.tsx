@@ -151,7 +151,7 @@ function RunningCost({
         role="img"
         style={{ height: 190 }}
       >
-        <ComposedChart data={points} margin={{ ...NO_MARGIN, top: 28 }}>
+        <ComposedChart accessibilityLayer={false} data={points} margin={{ ...NO_MARGIN, top: 28 }}>
           <defs>
             <ReviewHatchPattern id={UNKNOWN_SEAT_PATTERN} />
           </defs>
@@ -214,7 +214,7 @@ function RunningCost({
         role="img"
         style={{ height: 64 }}
       >
-        <ComposedChart data={context} margin={{ ...NO_MARGIN, top: 14 }}>
+        <ComposedChart accessibilityLayer={false} data={context} margin={{ ...NO_MARGIN, top: 14 }}>
           <XAxis allowDataOverflow dataKey="t" domain={domain} hide type="number" />
           <YAxis domain={[0, 'dataMax']} hide />
           {compactions.map((command) => (
