@@ -2,6 +2,7 @@ import type { RetentionField, RetentionWindows } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
 import { retryOnDeadlock } from './transcripts.ts';
+import { purgingSystems, unlessPurging } from './uploads.ts';
 
 const DAY_MS = 86_400_000;
 
@@ -26,8 +27,8 @@ export type Pruned = {
   vitalsRollups: number;
 };
 
-// What the two retention windows cover. Vitals go before Harness process readings, the
-// order a System's purge deletes them in (purge.ts). The process rows stay.
+// What the two retention windows cover, in the order a prune takes them. The process rows
+// stay.
 export const VITALS_TABLES: readonly VitalsTable[] = [
   {
     isBySystem: true,
@@ -91,7 +92,9 @@ export const PRUNE_BUDGET_MS = 20_000;
 type Batch = { count: number; next: Date | null };
 
 // Deletes the oldest pruned rows of one table after `after`, of one System where the
-// table goes by System, and answers how many, and where the next batch goes on.
+// table goes by System, and answers how many, and where the next batch goes on. It leaves
+// a System alone while a purge of it runs or waits to: of one System it then answers that
+// nothing is left.
 const deleteBatch = async (
   sql: SQL,
   { isBySystem, table, ...by }: VitalsTable,
@@ -105,26 +108,44 @@ const deleteBatch = async (
   const { time } = by;
   const within = `${isBySystem ? 'system = $1 AND ' : '$1::text IS NOT NULL AND '}
     ${time} > coalesce($2::timestamptz, '-infinity') AND ${isPruned(by, '$3')}`;
-  const attempt = () =>
-    sql.begin(async (tx) => {
-      const [last]: { at: Date }[] = await tx.unsafe(
-        `SELECT ${time} AS at FROM ${table} WHERE ${within}
+  // `purging` names the Systems that a statement over all of them leaves out.
+  const run = async (tx: SQL, purging: readonly string[]): Promise<Batch> => {
+    const [last]: { at: Date }[] = await tx.unsafe(
+      `SELECT ${time} AS at FROM ${table} WHERE ${within}
        ORDER BY ${isBySystem ? 'system, ' : ''}${time} OFFSET $4 LIMIT 1`,
-        [system, after, cutoff, batchRows - 1],
-      );
-      const next = last?.at ?? null;
-      const deleted = await tx.unsafe(
-        `DELETE FROM ${table} WHERE ${within} AND ${time} <= coalesce($4::timestamptz, 'infinity')`,
-        [system, after, cutoff, next],
-      );
-      return { count: deleted.count, next };
-    });
+      [system, after, cutoff, batchRows - 1],
+    );
+    const next = last?.at ?? null;
+    // A Harness process reading names its System through its process.
+    const spared =
+      purging.length === 0
+        ? ''
+        : `AND NOT EXISTS (
+             SELECT 1 FROM harness_processes p
+             WHERE p.id = ${table}.process
+               AND p.system IN (SELECT jsonb_array_elements_text($5::text::jsonb)))`;
+    const deleted = await tx.unsafe(
+      `DELETE FROM ${table} WHERE ${within} AND ${time} <= coalesce($4::timestamptz, 'infinity')
+       ${spared}`,
+      [system, after, cutoff, next, ...(spared === '' ? [] : [JSON.stringify(purging)])],
+    );
+    return { count: deleted.count, next };
+  };
+  const attempt = async () =>
+    isBySystem
+      ? ((await unlessPurging(sql, system, (tx) => run(tx, []))) ?? { count: 0, next: null })
+      : sql.begin(async (tx) => run(tx, await purgingSystems(tx)));
   return retryOnDeadlock((ms) => Bun.sleep(ms), attempt);
 };
 
+// Whether a delete over every System may take a row: its `system` is none of `purging`.
+const mayPrune = (tx: SQL, purging: readonly string[]) =>
+  tx`system NOT IN (SELECT jsonb_array_elements_text(${JSON.stringify(purging)}::text::jsonb))`;
+
 // Deletes the Vitals that have outlived the windows in force at `now` (epoch
 // milliseconds), in bounded batches that each commit, and answers what it deleted and
-// whether that was all of it. A row exactly at its cutoff stays until a later prune.
+// whether that was all it could: the rows of a System being purged are left to a later
+// prune. A row exactly at its cutoff stays until a later prune.
 // `windows` is read again before each batch: one that became longer meanwhile keeps what
 // is left, and one that became shorter is for the next pass, so that no pass deletes
 // more than the windows it began with say.
@@ -181,7 +202,12 @@ export const pruneVitals = async (
   }
   // The hours and days that nothing is left of.
   const oldest = cutoffAt(now, begun.rawVitalsDays);
-  await sql`DELETE FROM kept_vitals WHERE rows = 0 AND since < ${oldest}`;
+  await sql.begin(async (tx) => {
+    const purging = await purgingSystems(tx);
+    await tx`
+      DELETE FROM kept_vitals WHERE rows = 0 AND since < ${oldest}
+        AND ${mayPrune(tx, purging)}`;
+  });
   return { finished: true, pruned };
 };
 
@@ -190,12 +216,17 @@ export const pruneVitals = async (
 export const SERVICE_STOP_RETENTION_DAYS = 90;
 
 // Retention follows stopped_at, not when an ended view arrives. An ongoing
-// stop stays however old it is, so a later Report can settle it.
-export const pruneServiceStops = async (sql: SQL, now: number): Promise<number> => {
-  const cutoff = new Date(now - SERVICE_STOP_RETENTION_DAYS * DAY_MS);
-  const deleted = await sql`DELETE FROM service_stops WHERE NOT ongoing AND stopped_at < ${cutoff}`;
-  return deleted.count;
-};
+// stop stays however old it is, so a later Report can settle it. So do the stops of a
+// System being purged, until a later prune.
+export const pruneServiceStops = (sql: SQL, now: number): Promise<number> =>
+  sql.begin(async (tx) => {
+    const purging = await purgingSystems(tx);
+    const cutoff = new Date(now - SERVICE_STOP_RETENTION_DAYS * DAY_MS);
+    const deleted = await tx`
+      DELETE FROM service_stops WHERE NOT ongoing AND stopped_at < ${cutoff}
+        AND ${mayPrune(tx, purging)}`;
+    return deleted.count;
+  });
 
 // How long the Hub keeps a job run, counted from its `started`, unless the run
 // is among its job's latest runs.
@@ -209,12 +240,16 @@ export const JOB_RUNS_KEPT_PER_JOB = 14;
 // run goes when it started more than 90 days before `now` and 14 later runs
 // of its job exist. The latest runs are found through the primary key, which
 // leads with System, job, and start, and the old candidates through the index
-// on the start, so the cost follows the runs old enough to go.
-export const pruneJobRuns = async (sql: SQL, now: number): Promise<number> => {
-  const cutoff = new Date(now - JOB_RUN_RETENTION_DAYS * DAY_MS);
-  const deleted = await sql`
+// on the start, so the cost follows the runs old enough to go. The runs of a System
+// being purged are left to a later prune.
+export const pruneJobRuns = (sql: SQL, now: number): Promise<number> =>
+  sql.begin(async (tx) => {
+    const purging = await purgingSystems(tx);
+    const cutoff = new Date(now - JOB_RUN_RETENTION_DAYS * DAY_MS);
+    const deleted = await tx`
     DELETE FROM job_runs old
     WHERE old.started_at < ${cutoff}
+      AND ${mayPrune(tx, purging)}
       AND (
         SELECT count(*) FROM (
           SELECT 1 FROM job_runs later
@@ -223,8 +258,8 @@ export const pruneJobRuns = async (sql: SQL, now: number): Promise<number> => {
         ) AS latest
       ) >= ${JOB_RUNS_KEPT_PER_JOB}
   `;
-  return deleted.count;
-};
+    return deleted.count;
+  });
 
 // How long the Hub keeps a change record, counted from its latest attempt.
 export const CHANGE_RECORD_RETENTION_DAYS = 365;

@@ -34,9 +34,8 @@ const PURGE_TIMEOUT = '10min';
 const SERVICE_PURGE_TIMEOUT = '2min';
 
 // What a System's Reports left, children before the rows they reference and
-// the System's row last. Vitals go before Harness process readings, the order
-// the Vitals prune deletes them in, so the two cannot deadlock. Each statement
-// takes the System's name as $1.
+// the System's row last. Each statement takes the System's name as $1. The
+// Vitals prune leaves the System alone meanwhile (uploads.ts).
 const HISTORY = [
   'DELETE FROM condition_transitions WHERE condition IN (SELECT id FROM conditions WHERE system = $1)',
   'DELETE FROM load_episode_samples WHERE condition IN (SELECT id FROM conditions WHERE system = $1)',

@@ -1,14 +1,17 @@
 import { expect, test } from 'bun:test';
 
 import { sample } from '@heimdall/schema/testing';
-import type { SQL } from 'bun';
+import { SQL } from 'bun';
 
 import { recordRefusal } from './change-records.ts';
 import { MIGRATIONS } from './migrations.ts';
+import { prunePass } from './prune-pass.ts';
 import { pruneApprovals, pruneServiceStops, pruneVitals } from './retention.ts';
 import {
   approveDevice,
+  failure,
   issueApproval,
+  lockWaits,
   NOW,
   push,
   report,
@@ -247,4 +250,111 @@ test('an upgrade counts what is already there', async () => {
       count_kept_process_rollups CASCADE;`);
   await sql.begin((tx) => tx.unsafe(upgrade));
   expect([...(await kept())]).toEqual([...before]);
+});
+
+// The Hub's whole prune, with both windows short enough that one old reading is past each.
+const pruneAll = (sql: SQL) => {
+  const windows = { rawVitalsDays: 14, rollupDays: 14 };
+  return prunePass({
+    now: () => NOW,
+    retention: {
+      current: () => windows,
+      inForce: () => ({ value: windows }),
+      refresh: () => Promise.resolve(true),
+    },
+    signal: new AbortController().signal,
+    sql,
+    status: {
+      pass: async (_name, task) => {
+        await task();
+      },
+    },
+  }).run();
+};
+
+// Runs `during` while a monitoring purge of laptop-1 has deleted its history and not
+// committed, on a pool whose statements give up soon, then rolls the purge back. The
+// purge waits for the Hub settings, which it takes last.
+const whilePurging = async (
+  h: Awaited<ReturnType<typeof startHub>>,
+  during: (sql: SQL) => Promise<void>,
+) => {
+  const lock = await h.db.sql.reserve();
+  const impatient = new SQL(h.db.url.href, { connection: { statement_timeout: 2000 } });
+  await lock`BEGIN`;
+  await lock`SELECT FROM hub_settings_areas FOR UPDATE`;
+  const purged = failure(purgeSystem(h.db.sql, { system: 'laptop-1', transcripts: false }));
+  try {
+    await lockWaits(h.db.sql, 1);
+    await during(impatient);
+  } finally {
+    await h.db.sql`
+      SELECT pg_cancel_backend(pid) FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+    await purged;
+    await lock`ROLLBACK`;
+    await lock.release();
+    await impatient.close();
+  }
+};
+
+test('a prune leaves out a System that is being purged, and a later one deletes its rows', async () => {
+  await using h = await startHub();
+  const { sql } = h.db;
+  const old = NOW - 20 * DAY;
+  await store(h, [old]);
+  await push(h.hub, report('server-1', [old]), { token: 'server-token' });
+  for (const system of ['laptop-1', 'server-1']) {
+    // oxlint-disable-next-line no-await-in-loop -- one process each.
+    await timeline(NOW).addProcess(sql, {
+      end: -20 * 86_400,
+      pid: 1,
+      readings: 'both',
+      start: -20 * 86_400 - 60,
+      system,
+    });
+    // What a pass that was cut off leaves of an hour it emptied.
+    // oxlint-disable-next-line no-await-in-loop -- one row each.
+    await sql`INSERT INTO kept_vitals VALUES (${system}, 'vitals_samples', ${new Date(old - DAY)}, 0)`;
+    // One Service stop and one job run past their 90 days, and the 14 later runs that stay.
+    // oxlint-disable-next-line no-await-in-loop -- one statement each.
+    await sql`
+      INSERT INTO service_stops (system, service, stopped_at, ongoing, restarts, sent_at, received_at)
+      SELECT ${system}, 'web', at - interval '91 days', false, 0, at, at
+      FROM (SELECT ${new Date(NOW)}::timestamptz AS at) now`;
+    // oxlint-disable-next-line no-await-in-loop -- one statement each.
+    await sql`
+      INSERT INTO job_runs (system, job, started_at, finished_at, exit_status, sent_at, received_at)
+      SELECT ${system}, 'backup', t, t, 0, t, t
+      FROM generate_series(${new Date(NOW - 91 * DAY)}::timestamptz,
+        ${new Date(NOW - 63 * DAY)}::timestamptz, interval '2 days') t`;
+  }
+  // How many rows of each table, and of the kept counts, a System has.
+  const held = async (system: string) => {
+    const [row]: Record<string, number>[] = await sql`
+      SELECT
+        (SELECT count(*)::int FROM vitals_samples WHERE system = ${system}) AS samples,
+        (SELECT count(*)::int FROM vitals_rollups WHERE system = ${system}) AS vitals,
+        (SELECT count(*)::int FROM disk_rollups WHERE system = ${system}) AS disks,
+        (SELECT count(*)::int FROM harness_process_samples s
+          JOIN harness_processes p ON p.id = s.process WHERE p.system = ${system}) AS readings,
+        (SELECT count(*)::int FROM harness_process_rollups r
+          JOIN harness_processes p ON p.id = r.process WHERE p.system = ${system}) AS rollups,
+        (SELECT count(*)::int FROM kept_vitals WHERE system = ${system} AND rows = 0) AS emptied,
+        (SELECT count(*)::int FROM service_stops WHERE system = ${system}) AS stops,
+        (SELECT count(*)::int - 14 FROM job_runs WHERE system = ${system}) AS runs`;
+    return Object.values(row ?? {});
+  };
+  await unpair(sql, 'laptop-1');
+  const before = await held('laptop-1');
+  expect(before.every((count) => count > 0)).toBe(true);
+
+  await whilePurging(h, async (impatient) => {
+    await pruneAll(impatient);
+    expect(await held('server-1')).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+  expect(await held('laptop-1')).toEqual(before);
+
+  await pruneAll(sql);
+  expect(await held('laptop-1')).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
 });
