@@ -88,14 +88,12 @@ export type CostBucket = { end: number; start: number };
 // What requests in one bucket cost, per Harness, System, model, and project,
 // the four ways the chart splits its bars. `project` and `model` are NO_KEY
 // when unknown.
-export type CostCell = {
+export type CostCell = PeriodTotals & {
   bucket: number;
   harness: string;
   model: string;
-  pricedCostUsd: number;
   project: string;
   system: string;
-  unpricedRequests: number;
 };
 
 export type CostChart = {

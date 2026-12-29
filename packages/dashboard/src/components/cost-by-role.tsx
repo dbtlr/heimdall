@@ -3,7 +3,6 @@ import { useId } from 'react';
 import { costByRole, costByRoleNote, missedTagsSentence } from '../lib/cost-by-role.ts';
 import type { ClassColumn, SeatRow } from '../lib/cost-by-role.ts';
 import type { CostClass } from '../lib/cost-roles.ts';
-import { formatCost } from '../lib/time.ts';
 import type { MissedTags, RoleSplit } from '../server/role-split-types.ts';
 
 // What each column says the class holds, under its amount.
@@ -28,9 +27,7 @@ function Seats({ seats }: { seats: readonly SeatRow[] }) {
         >
           <Swatch className="h-2 w-3.5 shrink-0 rounded-[2px]" color={seat.shade} />
           <span className="min-w-0 wrap-anywhere">{seat.name}</span>
-          <span className="ml-auto shrink-0 pl-3 font-semibold tabular-nums">
-            {formatCost(seat.costUsd)}
-          </span>
+          <span className="ml-auto shrink-0 pl-3 font-semibold tabular-nums">{seat.amount}</span>
         </li>
       ))}
     </ul>
@@ -46,7 +43,7 @@ function Column({ column, seats }: { column: ClassColumn; seats: readonly SeatRo
         {column.label}
       </p>
       <p className="mt-1 text-[22px] leading-tight font-semibold tabular-nums">
-        {formatCost(column.costUsd)}
+        {column.amount}
         {column.percent !== undefined && (
           <span className="ml-1.5 text-sm font-normal text-muted-foreground">
             {column.percent}%
@@ -70,7 +67,7 @@ function ClassKey({ columns }: { columns: readonly ClassColumn[] }) {
         <li className="flex items-center gap-2" key={column.class}>
           <Swatch className="size-2.5 shrink-0 rounded-[3px]" color={column.color} />
           {column.label}
-          <b className="font-semibold tabular-nums">{formatCost(column.costUsd)}</b>
+          <b className="font-semibold tabular-nums">{column.amount}</b>
           {column.percent !== undefined && (
             <span className="text-muted-foreground tabular-nums">{column.percent}%</span>
           )}
@@ -107,15 +104,13 @@ export function CostByRole({
     missedTags === undefined
       ? undefined
       : missedTagsSentence(missedTags.tags, missedTags.rangeText);
-  const stripLabel = view.columns
-    .map(({ costUsd, label }) => `${label} ${formatCost(costUsd)}`)
-    .join(', ');
+  const stripLabel = view.columns.map(({ amount, label }) => `${label} ${amount}`).join(', ');
   return (
     <section aria-labelledby={headingId} className="card-surface rounded-xl border p-4">
       <h2 className="flex flex-wrap items-baseline gap-x-3 text-base font-semibold" id={headingId}>
         Cost by role
         <span className="text-sm font-normal text-muted-foreground">
-          {costByRoleNote(periodName, view.unpricedRequests)}
+          {costByRoleNote(periodName, view.totals)}
         </span>
       </h2>
       {view.strip.length > 0 && (

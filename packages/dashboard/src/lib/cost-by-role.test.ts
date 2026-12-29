@@ -39,10 +39,10 @@ describe('costByRole', () => {
       'var(--role-delegated)',
     ]);
     expect(view.seats.map(({ name }) => name)).toEqual(['breaker', 'verifier', 'seat unknown']);
-    expect(view.columns.map(({ costUsd, label, percent }) => [label, costUsd, percent])).toEqual([
-      ['Main', 40, 40],
-      ['Review', 30, 30],
-      ['Delegated', 30, 30],
+    expect(view.columns.map(({ amount, label, percent }) => [label, amount, percent])).toEqual([
+      ['Main', '$40.00', 40],
+      ['Review', '$30.00', 30],
+      ['Delegated', '$30.00', 30],
     ]);
   });
 
@@ -52,7 +52,7 @@ describe('costByRole', () => {
     );
     expect(noReview.seats).toEqual([]);
     expect(noReview.strip.map(({ key }) => key)).toEqual(['main', 'delegated']);
-    expect(noReview.unpricedRequests).toBe(5);
+    expect(noReview.totals.unpricedRequests).toBe(5);
 
     const zeroClass = costByRole(
       split({
@@ -72,7 +72,28 @@ describe('costByRole', () => {
       undefined,
       undefined,
     ]);
-    expect(nothingPriced.unpricedRequests).toBe(3);
+    expect(nothingPriced.totals.unpricedRequests).toBe(3);
+  });
+
+  test('a class or seat with no priced request says so, with no share, and a partly priced one is a lower bound', () => {
+    const view = costByRole(
+      split({
+        classes: { delegated: cost(0, 10), main: cost(75), review: cost(25, 5) },
+        seats: [
+          { ...cost(25, 5), seat: 'a' },
+          { ...cost(0, 10), seat: 'b' },
+        ],
+      }),
+    );
+    expect(view.columns.map(({ amount, label, percent }) => [label, amount, percent])).toEqual([
+      ['Main', '$75.00', 75],
+      ['Review', 'At least $25.00', 25],
+      ['Delegated', 'No list price', undefined],
+    ]);
+    expect(view.seats.map(({ amount, name }) => [name, amount])).toEqual([
+      ['a', 'At least $25.00'],
+      ['b', 'No list price'],
+    ]);
   });
 
   test('lists six known seats in full, and past six keeps five plus one rolled-up row', () => {
@@ -100,8 +121,13 @@ describe('costByRole', () => {
 
 describe('notes and missed tags', () => {
   test('costByRoleNote names the period and any unpriced requests', () => {
-    expect(costByRoleNote('30 days', 0)).toBe('30 days, at list price');
-    expect(costByRoleNote('Today', 2)).toBe('Today, at list price · at least, 2 requests unpriced');
+    expect(costByRoleNote('30 days', cost(1))).toBe('30 days, at list price');
+    expect(costByRoleNote('Today', cost(1, 2))).toBe(
+      'Today, at list price · at least, 2 requests unpriced',
+    );
+    expect(costByRoleNote('Today', cost(0, 10))).toBe(
+      'Today, at list price · 10 requests unpriced',
+    );
   });
 
   test('missedTagsSentence reports missed tags, all tagged, and empty periods', () => {

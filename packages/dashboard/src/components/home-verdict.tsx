@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 
 import { wholeDollars } from '../lib/home-agents.ts';
 import type { HomeVerdict, VerdictLevel } from '../lib/home.ts';
+import { amountText, pricingOf } from '../lib/pricing.ts';
 import { cn } from '../lib/utils.ts';
 import type { PeriodTotals } from '../server/agents-overview-types.ts';
 import { PhraseText } from './date-time.tsx';
@@ -32,11 +33,28 @@ function Figure({ children, label, of }: { children: ReactNode; label: ReactNode
   );
 }
 
+// A cost in whole dollars. A lower bound is rounded down, so it still holds.
+function WholeCost({ totals }: { totals: PeriodTotals }) {
+  const pricing = pricingOf(totals);
+  if (pricing === 'none') {
+    return amountText(totals);
+  }
+  if (pricing === 'exact') {
+    return wholeDollars(totals.pricedCostUsd);
+  }
+  return (
+    <>
+      <span className="text-[13px] font-normal text-muted-foreground">at least </span>
+      {wholeDollars(Math.floor(totals.pricedCostUsd))}
+    </>
+  );
+}
+
 // Home's first card: the verdict sentence, the facts behind it, and the
 // figures beside them, two by two on a phone: the fleet's Systems awake and
 // Services up, with how many are unknown beside them, and, once agent work is
 // read, the Sessions running and today's cost in whole dollars, marked "at
-// least" when a request has no list price.
+// least" when only some requests have a list price.
 export function HomeVerdictCard({
   agents,
   figures,
@@ -101,10 +119,7 @@ export function HomeVerdictCard({
             <>
               <Figure label="Sessions running">{agents.running}</Figure>
               <Figure label="agents today">
-                {agents.today.unpricedRequests > 0 && (
-                  <span className="text-[13px] font-normal text-muted-foreground">at least </span>
-                )}
-                {wholeDollars(agents.today.pricedCostUsd)}
+                <WholeCost totals={agents.today} />
               </Figure>
             </>
           )}

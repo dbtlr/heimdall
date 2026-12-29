@@ -131,8 +131,7 @@ export function AgentsCost({
               barNames,
               kind: 'trend',
               most: series.most,
-              unpriced: series.unpriced,
-              values: series.values,
+              totals: series.totals,
             }}
             pick={pick}
             rows={rows}

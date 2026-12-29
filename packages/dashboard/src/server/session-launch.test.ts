@@ -238,6 +238,7 @@ describe('the launch tree', () => {
     expect(found.tree?.members.find((m) => m.sessionId === 'g1')).toMatchObject({
       costUsd: undefined,
       pricedCostUsd: 0,
+      requests: 2,
       unpricedRequests: 2,
     });
   });

@@ -4,12 +4,11 @@ import { useState } from 'react';
 
 import { foldRows, formatPercent, LEGEND_SHOWN } from '../lib/agents-breakdown.ts';
 import type { BreakdownRow } from '../lib/agents-breakdown.ts';
-import { binAmountText } from '../lib/agents-chart.ts';
 import { costWords } from '../lib/fleet-board.ts';
 import { linkableProject } from '../lib/project-activity.ts';
 import { cn } from '../lib/utils.ts';
 import { AGENTS_BREAKDOWNS } from '../server/agents-overview-types.ts';
-import type { AgentsBreakdown } from '../server/agents-overview-types.ts';
+import type { AgentsBreakdown, PeriodTotals } from '../server/agents-overview-types.ts';
 import { viewLink, ViewLinkLabel, ViewLinks } from './patterns/view-links.tsx';
 
 export const SWITCH_LABELS: Record<AgentsBreakdown, string> = {
@@ -51,8 +50,7 @@ export type RowMeasure =
       barNames: readonly string[];
       kind: 'trend';
       most: number;
-      unpriced: Map<string, number[]>;
-      values: Map<string, number[]>;
+      totals: Map<string, PeriodTotals[]>;
     };
 
 function Trend({
@@ -60,34 +58,34 @@ function Trend({
   color,
   most,
   name,
-  unpriced,
-  values,
+  totals,
 }: {
   barNames: readonly string[];
   color: string;
   most: number;
   name: string;
-  unpriced: readonly number[];
-  values: readonly number[];
+  totals: readonly PeriodTotals[];
 }) {
-  const amountAt = (index: number) => binAmountText(values[index] ?? 0, unpriced[index] ?? 0);
-  const words = values.map((_, index) => `${barNames[index] ?? ''} ${amountAt(index)}`).join(', ');
+  const words = totals.map((bar, index) => `${barNames[index] ?? ''} ${costWords(bar)}`).join(', ');
   return (
     <span
       aria-label={`${name}: ${words}`}
       className="flex h-8 min-w-0 flex-[4] items-end gap-px"
       role="img"
     >
-      {values.map((cost, index) => (
+      {totals.map((bar, index) => (
         <span
           className="block min-w-0 flex-1 rounded-t-[2px]"
           // oxlint-disable-next-line react/no-array-index-key -- one bar per bucket, in order.
           key={index}
           style={{
             background: color,
-            height: most > 0 && cost > 0 ? `max(1px, ${String((cost / most) * 100)}%)` : 0,
+            height:
+              most > 0 && bar.pricedCostUsd > 0
+                ? `max(1px, ${String((bar.pricedCostUsd / most) * 100)}%)`
+                : 0,
           }}
-          title={`${barNames[index] ?? ''}: ${amountAt(index)}`}
+          title={`${barNames[index] ?? ''}: ${costWords(bar)}`}
         />
       ))}
     </span>
@@ -158,8 +156,7 @@ function BreakdownKey({
               color={row.color}
               most={measure.most}
               name={row.name}
-              unpriced={measure.unpriced.get(row.key) ?? []}
-              values={measure.values.get(row.key) ?? []}
+              totals={measure.totals.get(row.key) ?? []}
             />
             <span className="hidden w-24 shrink-0 text-right text-muted-foreground tabular-nums md:block">
               {row.requests} {row.requests === 1 ? 'request' : 'requests'}

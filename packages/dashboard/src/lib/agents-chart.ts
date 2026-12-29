@@ -6,12 +6,14 @@ import type {
   AgentsRange,
   CostBucket,
   CostCell,
+  PeriodTotals,
 } from '../server/agents-overview-types.ts';
 import { LEGEND_SHOWN, NEUTRAL_COLOR } from './agents-breakdown.ts';
 import type { BreakdownRow } from './agents-breakdown.ts';
 import { niceDomain } from './chart-scale.ts';
 import type { Domain } from './chart-scale.ts';
-import { formatClock, formatCost } from './time.ts';
+import { addTotals, NO_REQUESTS } from './pricing.ts';
+import { formatClock } from './time.ts';
 
 // The bars for a period from `from` to `now` in `timeZone`: the Today range
 // has one per local hour since midnight, the current hour included and still
@@ -64,15 +66,9 @@ export const hourNames = (buckets: readonly CostBucket[], timeZone: string): str
   );
 };
 
-export type StackSegment = {
-  color: string;
-  key: string;
-  pricedCostUsd: number;
-  unpricedRequests: number;
-};
-// `total` is the bar's priced cost, a lower bound while `unpricedRequests`
-// counts any request in it with no list price.
-export type BarStack = { segments: StackSegment[]; total: number; unpricedRequests: number };
+export type StackSegment = { color: string; key: string; totals: PeriodTotals };
+// `totals` sums the bar's requests, whichever segment holds them.
+export type BarStack = { segments: StackSegment[]; totals: PeriodTotals };
 
 // The key of the segment that holds every key without a color of its own.
 export const OTHERS_KEY = '\u0000others';
@@ -83,8 +79,8 @@ const keyOf = (by: AgentsBreakdown, cell: CostCell): string =>
 // Each bar's stack split by `by`, the segments in the legend's order from the
 // bottom up, so a key sits at the same height in every bar. Keys with a color
 // of their own (the first LEGEND_SHOWN rows) get a segment each; the rest merge
-// into one "others" segment on top. A key whose requests had no list price keeps
-// a segment with no cost, so the bar's words can say so.
+// into one "others" segment on top. A key whose requests cost $0 or had no list
+// price keeps a segment with no cost, so the bar's words can say so.
 export const barStacks = (
   cells: readonly CostCell[],
   bucketCount: number,
@@ -96,65 +92,38 @@ export const barStacks = (
   const rank = (key: string) => order.get(key) ?? Number.MAX_SAFE_INTEGER;
   const isOther = (key: string) => rank(key) >= LEGEND_SHOWN;
   return Array.from({ length: bucketCount }, (_, bucket) => {
-    const amounts = new Map<string, Pick<StackSegment, 'pricedCostUsd' | 'unpricedRequests'>>();
+    const amounts = new Map<string, PeriodTotals>();
     for (const cell of cells) {
-      if (cell.bucket === bucket && (cell.pricedCostUsd > 0 || cell.unpricedRequests > 0)) {
+      if (cell.bucket === bucket && cell.requests > 0) {
         const key = keyOf(by, cell);
         const shown = isOther(key) ? OTHERS_KEY : key;
-        const sum = amounts.get(shown);
-        amounts.set(shown, {
-          pricedCostUsd: (sum?.pricedCostUsd ?? 0) + cell.pricedCostUsd,
-          unpricedRequests: (sum?.unpricedRequests ?? 0) + cell.unpricedRequests,
-        });
+        amounts.set(shown, addTotals(amounts.get(shown) ?? NO_REQUESTS, cell));
       }
     }
     const segments = [...amounts]
-      .map(([key, { pricedCostUsd, unpricedRequests }]) => ({
-        color: colors.get(key) ?? NEUTRAL_COLOR,
-        key,
-        pricedCostUsd,
-        unpricedRequests,
-      }))
+      .map(([key, totals]) => ({ color: colors.get(key) ?? NEUTRAL_COLOR, key, totals }))
       .toSorted((a, b) => rank(a.key) - rank(b.key));
-    return {
-      segments,
-      total: segments.reduce((sum, segment) => sum + segment.pricedCostUsd, 0),
-      unpricedRequests: segments.reduce((sum, segment) => sum + segment.unpricedRequests, 0),
-    };
+    return { segments, totals: [...amounts.values()].reduce(addTotals, NO_REQUESTS) };
   });
 };
 
-// Each key's priced cost per bar, from the same cells as the stacks, its
-// requests per bar with no list price, and the most any key cost in one bar,
-// which Compare models scales every row to.
+// What each key's requests in every bar cost, from the same cells as the
+// stacks, and the most any key cost in one bar, which Compare models scales
+// every row to.
 export const keySeries = (
   cells: readonly CostCell[],
   bucketCount: number,
   by: AgentsBreakdown,
-): { most: number; unpriced: Map<string, number[]>; values: Map<string, number[]> } => {
-  const values = new Map<string, number[]>();
-  const unpriced = new Map<string, number[]>();
-  const add = (into: Map<string, number[]>, key: string, bucket: number, amount: number) => {
-    const series = into.get(key) ?? Array.from({ length: bucketCount }, () => 0);
-    series[bucket] = (series[bucket] ?? 0) + amount;
-    into.set(key, series);
-  };
+): { most: number; totals: Map<string, PeriodTotals[]> } => {
+  const totals = new Map<string, PeriodTotals[]>();
   for (const cell of cells) {
     const key = keyOf(by, cell);
-    add(values, key, cell.bucket, cell.pricedCostUsd);
-    add(unpriced, key, cell.bucket, cell.unpricedRequests);
+    const bars = totals.get(key) ?? Array.from({ length: bucketCount }, () => NO_REQUESTS);
+    bars[cell.bucket] = addTotals(bars[cell.bucket] ?? NO_REQUESTS, cell);
+    totals.set(key, bars);
   }
-  const most = Math.max(0, ...[...values.values()].flat());
-  return { most, unpriced, values };
-};
-
-// One bar's amount in words: a lower bound while some of its requests had no
-// list price, and "No list price" when none of the cost is known.
-export const binAmountText = (pricedCostUsd: number, unpricedRequests: number): string => {
-  if (unpricedRequests === 0) {
-    return formatCost(pricedCostUsd);
-  }
-  return pricedCostUsd > 0 ? `At least ${formatCost(pricedCostUsd)}` : 'No list price';
+  const most = Math.max(0, ...[...totals.values()].flat().map((bar) => bar.pricedCostUsd));
+  return { most, totals };
 };
 
 // The value scale: from $0 to a whole multiple of two steps at or above

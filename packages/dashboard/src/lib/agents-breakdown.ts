@@ -8,6 +8,8 @@ import type {
   PeriodTotals,
 } from '../server/agents-overview-types.ts';
 import { harnessColor, harnessName } from './lane.ts';
+import { pricingOf } from './pricing.ts';
+import type { Pricing } from './pricing.ts';
 
 // How many keys the legend lists before the rest fold into "N more".
 export const LEGEND_SHOWN = 5;
@@ -17,17 +19,13 @@ const SERIES_COLORS = [1, 2, 3, 4, 5].map((index) => `var(--series-${String(inde
 // merged rest never reads as a row of its own.
 export const NEUTRAL_COLOR = 'var(--chart-other)';
 
-// `exact` has a list price for every request, `at-least` is a lower bound,
-// and `none` has no priced request at all.
-export type RowPricing = 'at-least' | 'exact' | 'none';
-
 export type BreakdownRow = PeriodTotals & {
   color: string;
   key: string;
   name: string;
   // Share of the priced total in percent; undefined for a row with no list price.
   percent: number | undefined;
-  pricing: RowPricing;
+  pricing: Pricing;
 };
 
 type Group = KeyTotals & { name: string };
@@ -87,13 +85,6 @@ export const sessionsIn = <S extends AgentsSession>(
   by === 'model'
     ? sessions.filter((session) => session.models.includes(key))
     : sessions.filter((session) => keyOf(by, session) === key);
-
-const pricingOf = (group: PeriodTotals): RowPricing => {
-  if (group.unpricedRequests === 0) {
-    return 'exact';
-  }
-  return group.unpricedRequests >= group.requests ? 'none' : 'at-least';
-};
 
 const byCostThenName = (left: Group, right: Group) => {
   if (left.pricedCostUsd !== right.pricedCostUsd) {

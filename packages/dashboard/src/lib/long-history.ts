@@ -6,35 +6,33 @@
 import { CONDITION_KIND_NAMES } from '@heimdall/schema';
 import type { ConditionKind } from '@heimdall/schema';
 
+import type { PeriodTotals } from '../server/agents-overview-types.ts';
 import type { ConditionMark } from '../server/fleet-overview-types.ts';
 import type { ServiceChange } from '../server/home-types.ts';
 import type { CostBucket, ProcessSeries } from '../server/system-detail-types.ts';
 import { spanHolding } from './bucket-edges.ts';
+import { addTotals, NO_REQUESTS } from './pricing.ts';
 import { laneConditions, systemEvents } from './system-events.ts';
 import { xPercent } from './time.ts';
 import type { Window } from './time.ts';
 
-// One bar of the cost chart: its bucket's cost by Harness, Claude Code first,
-// and its total.
+// One bar of the cost chart: what its bucket's requests cost by Harness,
+// Claude Code first, and in all.
 export type CostBar = {
-  parts: { costUsd: number; harness: string }[];
+  parts: { harness: string; totals: PeriodTotals }[];
   t: number;
-  totalUsd: number;
-  unpriced: number;
+  totals: PeriodTotals;
 };
 
-// The cost buckets as bars, one per bucket with any cost, in time order.
+// The cost buckets as bars, one per bucket with any request, in time order.
 export const costBars = (costs: readonly CostBucket[]): CostBar[] => {
   const bars = new Map<number, CostBar>();
-  for (const { costUsd, harness, t, unpriced } of costs) {
-    let bar = bars.get(t);
-    if (bar === undefined) {
-      bar = { parts: [], t, totalUsd: 0, unpriced: 0 };
-      bars.set(t, bar);
-    }
-    bar.parts.push({ costUsd, harness });
-    bar.totalUsd += costUsd;
-    bar.unpriced += unpriced;
+  for (const { costUsd, harness, requests, t, unpriced } of costs) {
+    const totals = { pricedCostUsd: costUsd, requests, unpricedRequests: unpriced };
+    const bar = bars.get(t) ?? { parts: [], t, totals: NO_REQUESTS };
+    bar.parts.push({ harness, totals });
+    bar.totals = addTotals(bar.totals, totals);
+    bars.set(t, bar);
   }
   for (const bar of bars.values()) {
     bar.parts.sort((a, b) => a.harness.localeCompare(b.harness));

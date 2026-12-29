@@ -1,6 +1,7 @@
 // The Session page's launch tree: the outline of the Sessions a
 // Session launched, and what its tree total says in each of its three states.
 
+import type { PeriodTotals } from '../server/agents-overview-types.ts';
 import type {
   LaunchTree,
   SessionKey,
@@ -8,6 +9,8 @@ import type {
   SessionTotals,
   TreeMember,
 } from '../server/session-view-types.ts';
+import { costWords } from './fleet-board.ts';
+import { amountText, pricingOf } from './pricing.ts';
 import { formatCost } from './time.ts';
 
 export type OutlineRow = { depth: number; member: TreeMember };
@@ -63,18 +66,22 @@ export type TreeTotalText = {
   value: string;
   // What the amount covers.
   note: string;
-  // This Session's own total, subagents included, as a phrase; undefined
-  // while its totals are not stored yet.
+  // What this Session's own total is, subagents included, with its verb, such
+  // as "is $18.42"; undefined while its totals are not stored yet.
   own: string | undefined;
 };
 
+// A member's cost in the outline, and the same inside a sentence.
+export const memberCost = (totals: PeriodTotals): string =>
+  `${pricingOf(totals) === 'at-least' ? 'at least ' : ''}${amountText(totals)}`;
+
 const ownCostOf = (own: SessionTotals) =>
-  own.costUsd === undefined ? `at least ${formatCost(own.pricedCostUsd)}` : formatCost(own.costUsd);
+  pricingOf(own) === 'none' ? 'has no list price' : `is ${memberCost(own)}`;
 
 /**
  * What the tree total says: the list-price total when every member is totaled
- * and every request priced, a lower bound while a request is unpriced, and
- * only a priced subtotal while a member's totals are not stored yet.
+ * and every request priced, a lower bound while only some are, "No list price"
+ * while none is, and only a priced subtotal while a member's totals are not stored yet.
  */
 export const treeTotalText = (
   { members, total }: LaunchTree,
@@ -93,7 +100,7 @@ export const treeTotalText = (
     return {
       note: `${count(total.sessions, 'Session', 'Sessions')}, ${count(total.unpricedRequests, 'request', 'requests')} unpriced.`,
       own: ownCost,
-      value: `At least ${formatCost(total.pricedCostUsd)}`,
+      value: costWords(total),
     };
   }
   return {

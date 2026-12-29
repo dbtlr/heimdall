@@ -379,6 +379,7 @@ type MemberRow = PlaceRow & {
   parent_source: string | null;
   parent_system: string | null;
   priced_cost_usd: number | null;
+  requests: number | null;
   role: string | null;
   role_class: string;
   seat: string | null;
@@ -434,6 +435,7 @@ const toMember = (row: MemberRow): TreeMember => {
     costUsd: optional(row.cost_usd),
     parent,
     pricedCostUsd: row.priced_cost_usd ?? 0,
+    requests: row.requests ?? 0,
     role: optional(row.role),
     roleClass: roleClassOf(row.role_class),
     seat: optional(row.seat),
@@ -492,7 +494,8 @@ export const readLaunched = async (sql: SQL, key: SessionKey): Promise<Launched>
                s.first_cwd, s.last_cwd, s.first_git_branch, s.last_git_branch, s.role, s.seat,
                s.role_class, t.cost_usd::float8 AS cost_usd,
                t.priced_cost_usd::float8 AS priced_cost_usd,
-               t.unpriced_requests::int AS unpriced_requests, t.session_id IS NOT NULL AS totaled
+               t.requests::int AS requests, t.unpriced_requests::int AS unpriced_requests,
+               t.session_id IS NOT NULL AS totaled
         FROM insight.session_tree(${harness}, ${system}, ${source}, ${sessionId}) m
         CROSS JOIN LATERAL (
           SELECT x.started_at, x.ended_at, x.repository, x.first_cwd, x.last_cwd,
@@ -503,7 +506,7 @@ export const readLaunched = async (sql: SQL, key: SessionKey): Promise<Launched>
           OFFSET 0
         ) s
         LEFT JOIN LATERAL (
-          SELECT y.session_id, y.cost_usd, y.priced_cost_usd, y.unpriced_requests
+          SELECT y.session_id, y.cost_usd, y.priced_cost_usd, y.requests, y.unpriced_requests
           FROM insight.session_totals y
           WHERE (y.harness, y.system, y.source, y.session_id)
               = (m.harness, m.system, m.source, m.session_id)

@@ -168,6 +168,7 @@ export type TreeMember = SessionPlace & {
   costUsd: number | undefined;
   parent: SessionKey | undefined;
   pricedCostUsd: number;
+  requests: number;
   role: string | undefined;
   roleClass: CostClass;
   seat: string | undefined;

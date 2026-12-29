@@ -33,8 +33,14 @@ export type MemoryBucket = {
 export type LoadBucket = { high: number; low: number; t: number; value: number };
 
 // The list-price cost of one Harness's requests on the System in one bucket,
-// starting at `t`; `unpriced` counts its requests with no list price.
-export type CostBucket = { costUsd: number; harness: string; t: number; unpriced: number };
+// starting at `t`; `unpriced` counts those of its `requests` with no list price.
+export type CostBucket = {
+  costUsd: number;
+  harness: string;
+  requests: number;
+  t: number;
+  unpriced: number;
+};
 
 // What the 30 d and 1 y ranges draw in place of Session lanes and
 // per-Condition spans, which a year holds too many of to read.
@@ -241,7 +247,9 @@ export type BucketInspection = {
   cpu: Spread | undefined;
   // Over 30 d, the local day holding the bucket, whose cost its cost bar
   // shows; undefined over 1 y, where the bucket is that day.
-  day: { costUsd: number; end: number; start: number; unpricedRequests: number } | undefined;
+  day:
+    | { costUsd: number; end: number; requests: number; start: number; unpricedRequests: number }
+    | undefined;
   end: number;
   load1: Spread | undefined;
   memory: (Spread & { totalBytes: number }) | undefined;
@@ -249,6 +257,8 @@ export type BucketInspection = {
   // The start of the first 5-minute rollup in it whose uptime says the System
   // had just booted.
   rebootedAt: number | undefined;
+  // Those whose cost it gives.
+  requests: number;
   // How many 5-minute rollups it holds.
   rollups: number;
   // Whether the bucket ends before the raw samples kept, so the top CPU
