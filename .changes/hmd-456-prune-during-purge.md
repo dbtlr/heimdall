@@ -1,0 +1,1 @@
+- **A purge no longer stops the hourly prune** (HMD-456). While a System is being purged, the Hub skips its Vitals, job runs and Service stops, and still prunes every other System. A later prune deletes what was skipped and still past its window.
