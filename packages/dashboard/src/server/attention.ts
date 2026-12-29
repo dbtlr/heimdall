@@ -12,6 +12,7 @@ import {
 import type { UpdateManager, RebootObservation } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
+import { jobResult, namedRun } from '../lib/job-result.ts';
 import { OLD_EVIDENCE_MS } from './attention-types.ts';
 import type {
   Attention,
@@ -26,12 +27,14 @@ import {
   conditionKind,
   field,
   filesOf,
+  heldRuns,
   judgedFilesRecords,
+  NO_RUNS,
   scheduleOf,
   text,
-  toRun,
 } from './hub-rows.ts';
-import type { ChecksRow, RecordRow, RunRow } from './hub-rows.ts';
+import type { ChecksRow, MirroredRunRow, RecordRow } from './hub-rows.ts';
+import { readStoredResults } from './stored-results.ts';
 import type { Disk } from './system-detail-types.ts';
 
 export type ConditionRow = {
@@ -56,10 +59,9 @@ type ChecksSetRow = ChecksRow & { received_at: Date; system: string };
 
 type RunSetRow = { received_at: Date; system: string };
 
-type MirroredRunRow = RunRow & {
-  latest_success: RunRow['latest_run'] | null;
-  system: string;
-};
+type SystemRunRow = MirroredRunRow & { system: string };
+
+type StoredResults = Awaited<ReturnType<typeof readStoredResults>>;
 
 type MirroredRecordRow = RecordRow & { system: string };
 
@@ -84,12 +86,14 @@ export type Held = {
   checks: ChecksSetRow | undefined;
   clockOffsetAt: number | undefined;
   conditions: ConditionRow[];
-  jobRuns: Map<string, MirroredRunRow>;
+  jobRuns: Map<string, SystemRunRow>;
   lastSeenAt: number | undefined;
   records: MirroredRecordRow[];
   runSet: RunSetRow | undefined;
   sample: SampleRow | undefined;
   sleeps: boolean;
+  // The history's results for a job the mirrored runs cannot speak for.
+  storedOf: (job: string) => ReturnType<StoredResults>;
   updateManagers: UpdateManager[];
   reboot: RebootObservation | undefined;
   // The stored observations that no longer parse: the pending_update subject
@@ -225,18 +229,24 @@ const jobFacts = (held: Held, row: ConditionRow, now: number): Found => {
   const runs = held.jobRuns.get(row.subject);
   const record = recordOf(held, 'job', row.subject);
   const job = jobTarget(record);
+  const result = jobResult({
+    failing: row.kind === 'job_failing',
+    mirrored: runs === undefined ? NO_RUNS : heldRuns(runs),
+    runsSent: held.runSet !== undefined,
+    stored: held.storedOf(row.subject),
+  });
   const facts: AttentionFacts =
     row.kind === 'job_failing'
       ? {
           job,
           kind: 'job_failing',
-          latestRun: runs === undefined ? undefined : toRun(runs.latest_run),
+          latestRun: namedRun(result.latestRun),
           reason: row.latest_reason,
         }
       : {
           job,
           kind: 'job_overdue',
-          latestSuccess: runs?.latest_success == null ? undefined : toRun(runs.latest_success),
+          latestSuccess: result.lastSuccess,
           reason: row.latest_reason,
           schedule: scheduleOf(record?.schedule),
         };
@@ -483,9 +493,10 @@ const heldOf = (
     checks: Map<string, ChecksSetRow[]>;
     conditions: Map<string, ConditionRow[]>;
     records: Map<string, MirroredRecordRow[]>;
-    runs: Map<string, MirroredRunRow[]>;
+    runs: Map<string, SystemRunRow[]>;
     runSets: Map<string, RunSetRow[]>;
     samples: Map<string, SampleRow[]>;
+    storedResults: StoredResults;
     systems: Map<string, SystemRow[]>;
     updateManagers: Map<string, UpdateObservationRow[]>;
     reboots: Map<string, ObservationRow[]>;
@@ -510,6 +521,7 @@ const heldOf = (
     runSet: rows.runSets.get(name)?.[0],
     sample: rows.samples.get(name)?.[0],
     sleeps: rows.systems.get(name)?.[0]?.sleeps === true,
+    storedOf: (job) => rows.storedResults(name, job),
     // A malformed observation is left out, so its source has no current check,
     // and its subject is kept so the item can say why.
     unreadableUpdates: new Set(
@@ -532,16 +544,28 @@ export const readAttention = async (
     return [];
   }
   const names = systems.map(({ name }) => name);
-  const [conditions, checks, runSets, runs, records, held, samples, updateManagers, reboots]: [
+  const [
+    conditions,
+    checks,
+    runSets,
+    runs,
+    records,
+    held,
+    samples,
+    updateManagers,
+    reboots,
+    storedResults,
+  ]: [
     ConditionRow[],
     ChecksSetRow[],
     RunSetRow[],
-    MirroredRunRow[],
+    SystemRunRow[],
     MirroredRecordRow[],
     SystemRow[],
     SampleRow[],
     UpdateObservationRow[],
     ObservationRow[],
+    StoredResults,
   ] = await Promise.all([
     sql`
       SELECT id, system, kind, level, subject, raised_at, latest_at, latest_reason
@@ -585,6 +609,15 @@ export const readAttention = async (
       FROM update_managers WHERE system IN ${sql(names)}
     `,
     sql`SELECT system, observation FROM reboot_observations WHERE system IN ${sql(names)}`,
+    readStoredResults(
+      sql,
+      sql`
+        SELECT system, subject AS job, kind = 'job_overdue' AS wants_success
+        FROM conditions
+        WHERE system IN ${sql(names)} AND cleared_at IS NULL
+          AND kind IN ('job_failing', 'job_overdue')
+      `,
+    ),
   ]);
   const grouped = {
     checks: bySystem(checks),
@@ -594,6 +627,7 @@ export const readAttention = async (
     runSets: bySystem(runSets),
     runs: bySystem(runs),
     samples: bySystem(samples),
+    storedResults,
     systems: bySystem(held),
     updateManagers: bySystem(updateManagers),
   };

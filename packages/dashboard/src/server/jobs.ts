@@ -1,19 +1,22 @@
-// What the Jobs page reads. Three statements over every paired System, so
+// What the Jobs page reads. Four statements over every paired System, so
 // their count does not grow with Systems or jobs. History supplies at most
-// STRIP_RUNS stored runs per job, which also give a selected job its runs. A separate lookup finds the earliest
-// start in the backlog received since the job was first mirrored, which
-// can move the cutoff for missed runs earlier.
+// STRIP_RUNS stored runs per job, which also give a selected job its runs, and
+// the result of a job whose latest runs the mirror lacks. A separate lookup
+// finds the earliest start in the backlog received since the job was first
+// mirrored, which can move the cutoff for missed runs earlier.
 
 import { latestScheduledTime, nextScheduledTime, SYSTEM_MAX_JOBS } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
 import { homeJob, orderJobs } from '../lib/home-jobs.ts';
+import { jobResult, jobWithResult } from '../lib/job-result.ts';
 import { DEFAULT_GRACE_MINUTES, jobStrip, STRIP_RUNS } from '../lib/jobs.ts';
 import { inSnapshot } from './fleet-overview.ts';
 import { field, scheduleOf, text, toRun } from './hub-rows.ts';
 import type { RunRow } from './hub-rows.ts';
-import type { JobSelection, Jobs, JobsRow, JobsSelection } from './jobs-types.ts';
+import type { JobEvidence, JobSelection, Jobs, JobsRow, JobsSelection } from './jobs-types.ts';
 import { settleAll } from './snapshot.ts';
+import { pairedJobs, readStoredResults } from './stored-results.ts';
 import type { JobRun } from './system-detail-types.ts';
 
 const DAY_MS = 86_400_000;
@@ -28,8 +31,10 @@ type JobRow = {
   first_mirrored_at: Date | null;
   oldest_backlog_run: Date | null;
   latest_run: RunRow['latest_run'] | null;
+  latest_success: RunRow['latest_run'] | null;
   name: string;
   record: unknown;
+  runs_sent: boolean;
   sends_history: boolean | null;
   system: string;
   time_zone: string | null;
@@ -73,7 +78,8 @@ const readJobRows = (sql: SQL, system?: string): Promise<JobRow[]> => sql`
     ) h ON true
     WHERE y.name = coalesce(${system ?? null}::text, y.name)
   )
-  SELECT r.system, r.name, r.record, u.latest_run, s.time_zone, s.sends_history,
+  SELECT r.system, r.name, r.record, u.latest_run, u.latest_success, s.time_zone,
+    s.sends_history, rs.system IS NOT NULL AS runs_sent,
     f.first_mirrored_at,
     (
       SELECT min(j.started_at) FILTER (WHERE j.received_at >= f.first_mirrored_at)
@@ -83,6 +89,7 @@ const readJobRows = (sql: SQL, system?: string): Promise<JobRow[]> => sql`
   FROM mirrored_records r
   LEFT JOIN paired_systems p ON p.system = r.system
   LEFT JOIN mirrored_runs u ON u.system = r.system AND u.job = r.name
+  LEFT JOIN run_sets rs ON rs.system = r.system
   LEFT JOIN s ON s.name = r.system
   LEFT JOIN records_first_mirrored f
     ON f.system = r.system AND f.kind = 'job' AND f.name = r.name
@@ -173,9 +180,8 @@ const jobState = (row: JobRow, opened: ReadonlyMap<string, OpenRow>) => {
   return { ...home, latestRun, overdueSince, row };
 };
 
-// The job as the page lists it. Its latest run and state come from the latest
-// run the Hub mirrors and the job Conditions, as on Home and in the Hub's
-// judgment; the history lists the earlier runs, with the latest run added when
+// The job by its evidence. Its latest run and state come from the latest run
+// the Hub mirrors and the job Conditions, as in the Hub's judgment; the history lists the earlier runs, with the latest run added when
 // the history does not hold it yet. A System with no run in the Hub's run
 // history has no strip, since its earlier runs are unknown, not missed.
 const jobRow = (
@@ -185,7 +191,7 @@ const jobRow = (
     now,
     sendsHistory,
   }: { history: readonly JobRun[]; now: number; sendsHistory: boolean },
-): JobsRow => {
+): JobEvidence => {
   const schedule = scheduleOf(field(row.record, 'schedule'));
   const graceMinutes = field(row.record, 'graceMinutes');
   const grace = typeof graceMinutes === 'number' ? graceMinutes : DEFAULT_GRACE_MINUTES;
@@ -295,19 +301,27 @@ export const readJobEvidence = async (
       sendsHistory: sendingHistory.has(item.system),
     }),
   );
-  const runsFor = (job: JobsRow) =>
+  const runsFor = (job: JobEvidence) =>
     job.strip === undefined
       ? undefined
       : runsOf(job.latestRun, historyFor(job)).slice(0, STRIP_RUNS);
-  const conditionFor = (item: JobsRow, kind: 'job_overdue' | 'job_failing') =>
+  const conditionFor = (item: JobEvidence, kind: 'job_overdue' | 'job_failing') =>
     opened.get(`${keyOf(item.system, item.name)}/${kind}`);
-  return { conditionFor, jobs, omitted: ordered.length - jobs.length, runsFor };
+  const rowOf = new Map(rows.map((row) => [keyOf(row.system, row.name), row]));
+  const mirrorFor = (item: JobEvidence) => {
+    const row = rowOf.get(keyOf(item.system, item.name));
+    return {
+      latestSuccess: row?.latest_success == null ? undefined : toRun(row.latest_success),
+      runsSent: row?.runs_sent === true,
+    };
+  };
+  return { conditionFor, jobs, mirrorFor, omitted: ordered.length - jobs.length, runsFor };
 };
 
 // A stored start is unique per job. Check for the mirrored start across
 // *all* stored runs, even if it fell outside the strip. All the selected
 // jobs with known history share one count query.
-export const readRunCounts = async (sql: SQL, system: string, jobs: readonly JobsRow[]) => {
+export const readRunCounts = async (sql: SQL, system: string, jobs: readonly JobEvidence[]) => {
   const known = jobs
     .filter((job) => job.strip !== undefined)
     .map((job) => ({ name: job.name, started: job.latestRun?.started }));
@@ -330,11 +344,34 @@ const readJobsSnapshot = async (
   sql: SQL,
   { now, selection }: { now: number; selection?: JobSelection | undefined },
 ): Promise<Jobs> => {
-  const { jobs, runsFor } = await readJobEvidence(sql, now);
+  const [{ conditionFor, jobs: evidence, mirrorFor, runsFor }, storedOf] = await settleAll([
+    readJobEvidence(sql, now),
+    readStoredResults(sql, pairedJobs(sql)),
+  ]);
+  const jobs = orderJobs(
+    evidence.map((job): JobsRow => {
+      const { latestSuccess, runsSent } = mirrorFor(job);
+      const failing = conditionFor(job, 'job_failing') !== undefined;
+      const result = jobResult({
+        failing,
+        mirrored: { latestRun: job.latestRun, latestSuccess },
+        runsSent,
+        stored: storedOf(job.system, job.name),
+      });
+      const facts = {
+        dueAt: undefined,
+        failing,
+        name: job.name,
+        overdueSince: conditionFor(job, 'job_overdue')?.raised_at.getTime(),
+        system: job.system,
+      };
+      return { ...job, ...jobWithResult(facts, result), ...result };
+    }),
+  );
   if (selection === undefined) {
     return { jobs, now };
   }
-  const selected = jobs.find(
+  const selected = evidence.find(
     ({ name, system }) => system === selection.system && name === selection.job,
   );
   const found: JobsSelection =

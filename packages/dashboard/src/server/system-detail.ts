@@ -5,6 +5,7 @@ import type { SQL } from 'bun';
 import { validZone } from '../lib/agents-search.ts';
 import { edgeSpans, longEdges, spanHolding } from '../lib/bucket-edges.ts';
 import type { LongEdges } from '../lib/bucket-edges.ts';
+import { jobResult } from '../lib/job-result.ts';
 import { foldQuietProcesses } from '../lib/long-history.ts';
 import { laneConditions, levelHeldIn } from '../lib/system-events.ts';
 import { SYSTEM_ACTIVITY_RANGE } from './activity-types.ts';
@@ -35,12 +36,13 @@ import {
   byCheck,
   field,
   filesOf,
+  heldRuns,
   judgedFilesRecords,
+  NO_RUNS,
   scheduleOf,
   text,
-  toRun,
 } from './hub-rows.ts';
-import type { ChecksRow, RecordRow, RunRow } from './hub-rows.ts';
+import type { ChecksRow, MirroredRunRow, RecordRow } from './hub-rows.ts';
 import { readMemoryHolders } from './memory-holders.ts';
 import { hasRawFrom } from './retention.ts';
 import { readRollupBuckets } from './rollup-buckets.ts';
@@ -48,6 +50,7 @@ import { readServices } from './services.ts';
 import type { Silence } from './silences-types.ts';
 import { readSilences } from './silences.ts';
 import { readSnapshot, settleAll } from './snapshot.ts';
+import { readStoredResults } from './stored-results.ts';
 import type {
   BucketInspection,
   BucketProcess,
@@ -1097,21 +1100,29 @@ const readSystemRecordsSnapshot = async (
   sql: SQL,
   { name, now }: { name: string; now: number },
 ): Promise<SystemRecords> => {
-  const [records, checks, runs, openJobConditions, zones]: [
+  const [records, checks, runs, openJobConditions, zones, storedOf]: [
     RecordRow[],
     ChecksRow[],
-    RunRow[],
+    MirroredRunRow[],
     { kind: string; subject: string }[],
-    { time_zone: string | null }[],
+    { runs_sent: boolean; time_zone: string | null }[],
+    Awaited<ReturnType<typeof readStoredResults>>,
   ] = await Promise.all([
     sql`SELECT kind, name, record FROM mirrored_records WHERE system = ${name} ORDER BY kind, name`,
     sql`SELECT services, files, file_records FROM check_sets WHERE system = ${name}`,
-    sql`SELECT job, latest_run FROM mirrored_runs WHERE system = ${name}`,
+    sql`SELECT job, latest_run, latest_success FROM mirrored_runs WHERE system = ${name}`,
     sql`
       SELECT kind, subject FROM conditions
       WHERE system = ${name} AND cleared_at IS NULL AND kind IN ('job_failing', 'job_overdue')
     `,
-    sql`SELECT time_zone FROM systems WHERE name = ${name}`,
+    sql`
+      SELECT time_zone, EXISTS (SELECT 1 FROM run_sets WHERE system = ${name}) AS runs_sent
+      FROM systems WHERE name = ${name}
+    `,
+    readStoredResults(
+      sql,
+      sql`SELECT system, name AS job, false AS wants_success FROM mirrored_records WHERE system = ${name} AND kind = 'job'`,
+    ),
   ]);
   const timeZone = zones[0]?.time_zone ?? undefined;
   // The Services page's own reader, for this System alone, so one rule says
@@ -1136,7 +1147,7 @@ const readSystemRecordsSnapshot = async (
       name: record,
     };
   });
-  const runOf = new Map(runs.map((row) => [row.job, toRun(row.latest_run)]));
+  const runOf = new Map(runs.map((row) => [row.job, heldRuns(row)]));
   return {
     recorded: {
       applications: of('application').map(({ name: app, record }): RecordedApplication => {
@@ -1154,17 +1165,23 @@ const readSystemRecordsSnapshot = async (
       files,
       jobs: of('job').map(({ name: job, record }): RecordedJob => {
         const schedule = scheduleOf(record.schedule);
+        const open = openJobConditions
+          .filter((row) => row.subject === job)
+          .map((row) => row.kind)
+          .filter(isJobCondition);
         return {
-          latestRun: runOf.get(job),
+          latestRun: jobResult({
+            failing: open.includes('job_failing'),
+            mirrored: runOf.get(job) ?? NO_RUNS,
+            runsSent: zones[0]?.runs_sent === true,
+            stored: storedOf(name, job),
+          }).latestRun,
           name: job,
           nextRunAt:
             timeZone === undefined
               ? undefined
               : nextScheduledTime({ after: now, schedule, timeZone }),
-          open: openJobConditions
-            .filter((row) => row.subject === job)
-            .map((row) => row.kind)
-            .filter(isJobCondition),
+          open,
           schedule,
         };
       }),

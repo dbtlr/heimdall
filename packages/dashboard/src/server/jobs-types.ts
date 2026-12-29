@@ -4,8 +4,9 @@
 
 import { SYSTEM_NAME } from '@heimdall/schema';
 
+import type { LastSuccess, LatestRun } from '../lib/job-result.ts';
 import type { StripCell } from '../lib/jobs.ts';
-import type { HomeJob } from './home-types.ts';
+import type { HomeJob, MirroredJobState } from './home-types.ts';
 import type { JobRun, ScheduleEntry } from './system-detail-types.ts';
 
 // A job as Home states it (`state`, and `at` when that began), with what the
@@ -14,7 +15,8 @@ export type JobsRow = HomeJob & {
   // The awake time the Hub waits after a scheduled time for a run before it
   // raises Job overdue.
   graceMinutes: number;
-  latestRun: JobRun | undefined;
+  lastSuccess: LastSuccess;
+  latestRun: LatestRun;
   // The job's next scheduled time, undefined when its System's time zone is
   // unknown or the schedule names no time.
   nextDue: number | undefined;
@@ -29,6 +31,13 @@ export type JobsRow = HomeJob & {
   timeZone: string | null;
   // For an overdue job, the latest scheduled time its grace has passed since.
   wasDueAt: number | undefined;
+};
+
+// A job by the runs the Hub mirrors and its open Conditions alone, as the MCP
+// answers give it, before the run history completes its result.
+export type JobEvidence = Omit<JobsRow, 'lastSuccess' | 'latestRun' | 'state'> & {
+  latestRun: JobRun | undefined;
+  state: MirroredJobState;
 };
 
 // One job on one System, which the page selects as `/jobs?system=…&job=…`;

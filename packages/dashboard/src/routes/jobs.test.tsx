@@ -30,6 +30,7 @@ const row = (name: string, system: string): JobsRow => ({
   at: undefined,
   graceMinutes: 60,
   lastRunAt: undefined,
+  lastSuccess: undefined,
   latestRun: undefined,
   name,
   nextDue: NOW + 3_600_000,

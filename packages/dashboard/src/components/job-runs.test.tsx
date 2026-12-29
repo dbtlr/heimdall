@@ -31,6 +31,7 @@ const row = (more: Partial<JobsRow>): JobsRow => ({
   at: undefined,
   graceMinutes: 60,
   lastRunAt: undefined,
+  lastSuccess: undefined,
   latestRun: undefined,
   name: 'backup',
   nextDue: AT_1330 + DAY,
@@ -128,15 +129,28 @@ describe('JobsList', () => {
       { at: AT_1330 - DAY, kind: 'missed' as const },
       { at: AT_1330, kind: 'failed' as const },
     ];
-    const html = await render(<JobsList jobs={[row({ state: 'failing', strip })]} now={NOW} />);
+    const html = await render(
+      <JobsList jobs={[row({ latestRun: 'unavailable', state: 'failing', strip })]} now={NOW} />,
+    );
     expect(html).toContain('aria-label="Last 2 runs, 1 missed: succeeded, missed, failed"');
     expect(html).toContain('Run history</th>');
     expect(html).not.toContain('not run yet');
     expect(html).toMatch(/Latest: <span[^>]*>unavailable</u);
   });
 
+  test('a stored failure with no Condition open is shown without the alert mark or red ink', async () => {
+    const failed = run(AT_1330, 1);
+    const job = row({ latestRun: { ...failed, fromHistory: true }, state: 'unknown' });
+    const list = await render(<JobsList jobs={[job]} now={NOW} />);
+    expect(list).toMatch(/Latest: <span class="">/u);
+    expect(list).toContain('data-level="unknown"');
+    const selected = await render(<SelectedJob job={job} now={NOW} runs={[failed]} />);
+    expect(selected).toContain('data-outcome="failed-earlier"');
+    expect(selected).toContain('data-run="historical-failure"');
+  });
+
   test('a failing job with no run in the history does not say that it has no runs yet', async () => {
-    const job = row({ state: 'failing', strip: [] });
+    const job = row({ latestRun: 'unavailable', state: 'failing', strip: [] });
     const list = await render(<JobsList jobs={[job]} now={NOW} />);
     const selected = await render(<SelectedJob job={job} now={NOW} runs={[]} />);
     for (const html of [list, selected]) {

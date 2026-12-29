@@ -30,6 +30,8 @@ See [Service status and availability](../reference/dashboard.md#service-status-a
 | --- | --- |
 | **Failing** | Check the job’s exit status and its own log. |
 | **Overdue** | Check whether the System was awake long enough after the scheduled time. Look for a missing success report. |
+| **Unavailable** | The Hub cannot say how the latest run went. Check the job’s own log, and see [a dropped result](../reference/dashboard.md#a-dropped-result). |
+| **Failed**, without the alert mark | A run in the history failed, and it is not the open failure. Check the newer runs. If there are none, the Hub lacks the latest result, so check the job’s own log. |
 | **no run history** | Check whether the Collector sent run history. The Hub can know the latest result without a full history. |
 | **no runs yet** | Check when the job should first run. |
 | **records no job named** | Check whether the provisioner removed or renamed the job, or whether the System is still paired. Use the links to the same job name on other Systems, if any. |

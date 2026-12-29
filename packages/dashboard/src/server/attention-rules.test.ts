@@ -22,6 +22,7 @@ const held = (parts: Partial<Held> = {}): Held => ({
   runSet: undefined,
   sample: undefined,
   sleeps: false,
+  storedOf: () => undefined,
   unreadableUpdates: new Set(),
   updateManagers: [],
   ...parts,

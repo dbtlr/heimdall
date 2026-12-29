@@ -26,6 +26,7 @@ const row = (more: Partial<JobsRow>): JobsRow => ({
   at: undefined,
   graceMinutes: 60,
   lastRunAt: undefined,
+  lastSuccess: undefined,
   latestRun: undefined,
   name: 'backup',
   nextDue: TOMORROW_1330,
@@ -101,6 +102,7 @@ describe('selectedJobView', () => {
   test('an overdue job names its deadline and its last success, not a run outcome', () => {
     const view = selectedJobView(
       row({
+        lastSuccess: earlier[0],
         latestRun: earlier[0],
         state: 'overdue',
         wasDueAt: AT_1330 - 60 * MINUTE,
@@ -140,7 +142,11 @@ describe('selectedJobView', () => {
   });
 
   test('a failing job whose latest run the Hub no longer holds does not read as one that never ran', () => {
-    const view = selectedJobView(row({ state: 'failing' }), undefined, NOW);
+    const view = selectedJobView(
+      row({ latestRun: 'unavailable', state: 'failing' }),
+      undefined,
+      NOW,
+    );
     expect(view.outcome).toBe('failed');
     expect(text(view.latest)).toBe('Unavailable');
   });

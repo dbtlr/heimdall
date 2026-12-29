@@ -59,7 +59,7 @@ test('a failing job stays bad when it is also overdue', () => {
 });
 
 test('a failing job stays bad while its latest run is unavailable, and does not read as one that never ran', () => {
-  const line = jobLine(job({ open: ['job_failing'] }), NOW);
+  const line = jobLine(job({ latestRun: 'unavailable', open: ['job_failing'] }), NOW);
   expect(line.state).toBe('bad');
   expect(words(line)).toBe('Daily at 03:00. Failing. Latest run unavailable.');
 });

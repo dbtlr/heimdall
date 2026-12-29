@@ -6,6 +6,7 @@
 
 import type { JobsRow } from '../server/jobs-types.ts';
 import type { JobRun } from '../server/system-detail-types.ts';
+import { namedRun } from './job-result.ts';
 import { dueWords, stripCounts } from './jobs.ts';
 import { whenAt } from './phrase.ts';
 import type { Phrase } from './phrase.ts';
@@ -23,8 +24,17 @@ export const RUNS_SHOWN = 3;
 
 // Where the selected job stands: its latest run failed or Job failing is
 // open; Job overdue is open; it passed; it passed right after a failed run;
-// or it has never run, so its state is unknown.
-export type JobOutcome = 'failed' | 'not-run' | 'overdue' | 'passed' | 'recovered';
+// or it has never run, so its state is unknown. When no Condition is open and
+// the Hub lacks its latest run, only an earlier run that failed is known, or
+// the latest run is unavailable.
+export type JobOutcome =
+  | 'failed'
+  | 'failed-earlier'
+  | 'not-run'
+  | 'overdue'
+  | 'passed'
+  | 'recovered'
+  | 'unavailable';
 
 // One actual run. `historical` marks any failure other than the open one, the
 // latest run of a failing job: an earlier run, or any run once the job is no
@@ -65,10 +75,14 @@ const outcomeOf = (job: JobsRow, runs: readonly JobRun[] | undefined): JobOutcom
       return 'not-run';
     }
     case 'ok': {
-      const [latest, previous] = runs ?? [];
-      return latest?.exitStatus === 0 && previous !== undefined && previous.exitStatus !== 0
-        ? 'recovered'
-        : 'passed';
+      const latest = namedRun(job.latestRun);
+      const previous = runs?.find(
+        ({ started }) => latest !== undefined && started < latest.started,
+      );
+      return previous !== undefined && previous.exitStatus !== 0 ? 'recovered' : 'passed';
+    }
+    case 'unknown': {
+      return namedRun(job.latestRun) === undefined ? 'unavailable' : 'failed-earlier';
     }
     default: {
       const _exhaustive: never = job.state;
@@ -79,24 +93,23 @@ const outcomeOf = (job: JobsRow, runs: readonly JobRun[] | undefined): JobOutcom
 
 // "Failed 13:30 · 12 s · Exit 1"; a recovery adds "Previous run failed".
 // An overdue job states its deadline elsewhere, so here it names its last
-// success, or that no run is recorded, as the design contract asks. A failing
-// job did run, so without its latest run it says only that it is unavailable.
+// success, or that no run is recorded, as the design contract asks.
 const latestWords = (
   outcome: JobOutcome,
-  latest: JobRun | undefined,
-  runs: readonly JobRun[] | undefined,
+  { lastSuccess, latestRun }: Pick<JobsRow, 'lastSuccess' | 'latestRun'>,
   now: number,
 ): Phrase => {
   if (outcome === 'overdue') {
-    const success = (runs ?? (latest === undefined ? [] : [latest])).find(
-      ({ exitStatus }) => exitStatus === 0,
-    );
-    return success === undefined
-      ? ['No run recorded']
-      : ['Last success ', whenAt(success.started, now)];
+    if (lastSuccess === undefined) {
+      return ['No run recorded'];
+    }
+    return lastSuccess === 'unavailable'
+      ? ['Last success unavailable']
+      : ['Last success ', whenAt(lastSuccess.started, now)];
   }
+  const latest = namedRun(latestRun);
   if (latest === undefined) {
-    return [outcome === 'failed' ? 'Unavailable' : 'No run recorded'];
+    return [latestRun === undefined ? 'No run recorded' : 'Unavailable'];
   }
   return [
     latest.exitStatus === 0 ? 'Passed ' : 'Failed ',
@@ -114,11 +127,13 @@ export const selectedJobView = (
   now: number,
 ): SelectedJobView => {
   const outcome = outcomeOf(job, runs);
-  const lines = runs?.map((item, index): RunLine => ({
+  const latest = namedRun(job.latestRun);
+  const lines = runs?.map((item): RunLine => ({
     duration: formatSpan(item.finished - item.started),
     exitStatus: item.exitStatus,
     failed: item.exitStatus !== 0,
-    historical: item.exitStatus !== 0 && !(index === 0 && outcome === 'failed'),
+    historical:
+      item.exitStatus !== 0 && !(outcome === 'failed' && item.started === latest?.started),
     started: item.started,
   }));
   const cells = job.strip ?? [];
@@ -128,7 +143,7 @@ export const selectedJobView = (
       phrase: dueWords(job, now),
     },
     earlier: lines?.slice(RUNS_SHOWN) ?? [],
-    latest: latestWords(outcome, runs?.[0] ?? job.latestRun, runs, now),
+    latest: latestWords(outcome, job, now),
     outcome,
     runs: lines,
     shown: lines?.slice(0, RUNS_SHOWN) ?? [],

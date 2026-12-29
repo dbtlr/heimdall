@@ -72,7 +72,14 @@ const axisStretchesOf = (rows: readonly StretchRow[], windowMs: number) => {
     );
 };
 
-const noJobs = (): JobFigures => ({ due: 0, failing: 0, ok: 0, overdue: 0, total: 0 });
+const noJobs = (): JobFigures => ({
+  due: 0,
+  failing: 0,
+  ok: 0,
+  overdue: 0,
+  total: 0,
+  unknown: 0,
+});
 const noTotals = (): PeriodTotals => ({ pricedCostUsd: 0, requests: 0, unpricedRequests: 0 });
 
 const addJob = (figures: JobFigures, { state }: Pick<RecordedJob, 'state'>): JobFigures => ({

@@ -23,6 +23,7 @@ const jobs = (more: Partial<FleetSummary['jobs']> = {}): FleetSummary['jobs'] =>
   ok: 9,
   overdue: 0,
   total: 9,
+  unknown: 0,
   ...more,
 });
 
@@ -61,7 +62,7 @@ describe('fleetCounts', () => {
     expect(
       fleetCounts(
         summary({
-          jobs: jobs({ due: 1, ok: 8 }),
+          jobs: jobs({ due: 1, ok: 7, unknown: 1 }),
           running: undefined,
           services: services({ lastKnown: 3, unknown: 2, up: 22 }),
         }),
@@ -69,7 +70,7 @@ describe('fleetCounts', () => {
     ).toEqual([
       '5 of 6 Systems reporting, 1 asleep',
       '22 of 24 Services up, 2 unknown, 3 last known',
-      '8 of 9 jobs passed, 1 not run yet',
+      '7 of 9 jobs passed, 1 not run yet, 1 unknown',
     ]);
     expect(
       fleetCounts(
@@ -195,7 +196,7 @@ const row = (more: Partial<FleetSystemRow> = {}): FleetSystemRow => ({
   cpuLimitPercent: undefined,
   disk: undefined,
   gaps: [],
-  jobs: { due: 0, failing: 0, ok: 0, overdue: 0, total: 0 },
+  jobs: jobs({}),
   lastSeenAt: NOW - 5000,
   latest: { cpuBusyPercent: 12, current: true, memoryUsedPercent: 40, t: NOW - 5000 },
   levels: {},
@@ -250,14 +251,13 @@ describe('a System row', () => {
     expect(
       servicesCell({ down: 0, lastKnown: 0, restarted: 0, total: 0, unknown: 0, up: 0 }),
     ).toEqual([{ text: 'None' }]);
-    expect(jobsCell({ due: 1, failing: 1, ok: 1, overdue: 1, total: 4 })).toEqual([
+    expect(jobsCell(jobs({ due: 1, failing: 1, ok: 1, overdue: 1, unknown: 1 }))).toEqual([
       { level: 'alert', text: '1 failed' },
       { level: 'warning', text: '1 overdue' },
       { text: '1 ok' },
       { text: '1 not run yet' },
+      { text: '1 unknown' },
     ]);
-    expect(jobsCell({ due: 0, failing: 0, ok: 0, overdue: 0, total: 0 })).toEqual([
-      { text: 'None' },
-    ]);
+    expect(jobsCell(jobs({ ok: 0 }))).toEqual([{ text: 'None' }]);
   });
 });

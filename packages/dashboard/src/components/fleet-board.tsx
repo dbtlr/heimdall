@@ -591,6 +591,7 @@ const RUN_WORDS: Record<JobState, string> = {
   failing: 'Failed',
   ok: 'Passed',
   overdue: 'Overdue',
+  unknown: 'Unavailable',
 };
 
 const RUN_MARK: Record<JobState, 'alert' | 'unknown' | 'up' | 'warning'> = {
@@ -598,15 +599,25 @@ const RUN_MARK: Record<JobState, 'alert' | 'unknown' | 'up' | 'warning'> = {
   failing: 'alert',
   ok: 'up',
   overdue: 'warning',
+  unknown: 'unknown',
 };
 
-// When a job's latest run finished, or, never having run, when it is due. A
-// failing job did run, even after the Hub dropped its latest run.
+// A run dates an unknown job only when it failed.
+const runWord = ({ lastRunAt, state }: FleetJob) =>
+  state === 'unknown' && lastRunAt !== undefined ? 'Failed' : RUN_WORDS[state];
+
+// Whether the job ran, or may have, while the Hub names no run of it.
+const runUnavailable = ({ lastSuccess, state }: FleetJob) =>
+  state === 'failing' ||
+  state === 'unknown' ||
+  (state === 'overdue' && lastSuccess.kind === 'unreported');
+
+// When a job's latest run finished, or, never having run, when it is due.
 const runTime = (job: FleetJob, now: number): Phrase => {
   if (job.lastRunAt !== undefined) {
     return [whenAt(job.lastRunAt, now)];
   }
-  if (job.state === 'failing') {
+  if (runUnavailable(job)) {
     return ['Run unavailable'];
   }
   return job.at === undefined
@@ -648,13 +659,13 @@ function LatestRuns({ board }: { board: FleetBoard }) {
                 <span className={cn(job.state === 'failing' && 'font-semibold')}>
                   <StatusLabel
                     className={
-                      job.state === 'ok' || job.state === 'due'
-                        ? 'text-muted-foreground'
-                        : undefined
+                      job.state === 'failing' || job.state === 'overdue'
+                        ? undefined
+                        : 'text-muted-foreground'
                     }
                     mark={RUN_MARK[job.state]}
                   >
-                    {RUN_WORDS[job.state]}
+                    {runWord(job)}
                   </StatusLabel>
                 </span>
                 <span className="min-w-14 text-right text-muted-foreground tabular-nums">

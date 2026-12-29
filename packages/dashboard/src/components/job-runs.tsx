@@ -13,10 +13,12 @@ import type { StatusMark } from './patterns/status-label.tsx';
 
 const OUTCOME: Record<JobOutcome, { mark: StatusMark; word: string }> = {
   failed: { mark: 'alert', word: 'Failed' },
+  'failed-earlier': { mark: 'unknown', word: 'Failed' },
   'not-run': { mark: 'unknown', word: 'Not run yet' },
   overdue: { mark: 'warning', word: 'Overdue' },
   passed: { mark: 'up', word: 'Passed' },
   recovered: { mark: 'cleared', word: 'Recovered' },
+  unavailable: { mark: 'unknown', word: 'Unavailable' },
 };
 
 const LINK =

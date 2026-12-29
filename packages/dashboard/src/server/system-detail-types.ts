@@ -7,6 +7,7 @@ import type { ConditionKind, ConditionLevel } from '@heimdall/schema';
 
 import type { DiskBands } from '../lib/disk-forecast.ts';
 import type { DiskGrowth } from '../lib/disk-growth.ts';
+import type { LatestRun } from '../lib/job-result.ts';
 import type {
   ConditionMark,
   CpuBucket,
@@ -303,7 +304,7 @@ export type ScheduleEntry = {
 };
 
 export type RecordedJob = {
-  latestRun: JobRun | undefined;
+  latestRun: LatestRun;
   name: string;
   // When the job is next due after the page's time, in its System's time zone;
   // undefined when the zone is unknown or the schedule names no time.

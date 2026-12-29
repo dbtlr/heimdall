@@ -328,7 +328,8 @@ describe('readJobs with a selected job', () => {
       selection: { job: 'backup', system: 'server-1' },
     });
 
-    expect([plain.statements(), selected.statements()]).toEqual([4, 4]);
+    // Five statements, and the two fragments that one of them is built from.
+    expect([plain.statements(), selected.statements()]).toEqual([7, 7]);
     expect(bare).toEqual(list);
     const runs = selection?.found === true ? selection.runs : undefined;
     expect(runs?.map(({ started }) => (NOW - started) / HOUR)).toEqual([...Array(14).keys()]);

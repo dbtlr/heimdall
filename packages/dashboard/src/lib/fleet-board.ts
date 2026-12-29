@@ -61,8 +61,10 @@ const servicesCount = ({ down, lastKnown, total, unknown, up }: ServiceFigures) 
 };
 
 // "1 of 9 jobs failing, 1 overdue", "All 9 jobs passed", or "8 of 9 jobs
-// passed, 1 not run yet". Passed means the latest run succeeded.
-const jobsCount = ({ due, failing, ok, overdue, total }: JobFigures) => {
+// passed, 1 not run yet". Passed means the newest run the Hub can name succeeded.
+// A job with no Condition open counts as unknown when that run is an earlier one
+// that failed, or when the Hub can name none.
+const jobsCount = ({ due, failing, ok, overdue, total, unknown }: JobFigures) => {
   if (total === 0) {
     return 'No job recorded';
   }
@@ -80,6 +82,7 @@ const jobsCount = ({ due, failing, ok, overdue, total }: JobFigures) => {
       ? `All ${String(total)} jobs passed`
       : `${String(ok)} of ${plural(total, 'job')} passed`,
     due > 0 && `${String(due)} not run yet`,
+    unknown > 0 && `${String(unknown)} unknown`,
   ]);
 };
 
@@ -221,12 +224,13 @@ export const servicesCell = ({ down, lastKnown, unknown, up }: ServiceFigures): 
   ]);
 
 // A row's jobs by state, failures first.
-export const jobsCell = ({ due, failing, ok, overdue }: JobFigures): CellPart[] =>
+export const jobsCell = ({ due, failing, ok, overdue, unknown }: JobFigures): CellPart[] =>
   parts([
     failing > 0 && { level: 'alert', text: `${String(failing)} failed` },
     overdue > 0 && { level: 'warning', text: `${String(overdue)} overdue` },
     ok > 0 && { text: `${String(ok)} ok` },
     due > 0 && { text: `${String(due)} not run yet` },
+    unknown > 0 && { text: `${String(unknown)} unknown` },
   ]);
 
 // A list-price amount: "At least" the priced subtotal when some requests have
