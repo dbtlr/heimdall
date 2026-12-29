@@ -1,6 +1,7 @@
 import type { OpenGeneration } from '@heimdall/schema';
 import type { SQL } from 'bun';
 
+import { isDeadlock } from './deadlock.ts';
 import { forgetDeletedGenerations, holdProjection, holdSpawningLinks } from './projection.ts';
 import { refreshStatistics } from './statistics.ts';
 import { seeSystem } from './store.ts';
@@ -141,20 +142,10 @@ const DELETE_TIMEOUT = '10min';
 
 type Matched = { id: string; stored_bytes: string };
 
-// PostgreSQL's deadlock_detected, which Bun reports in `errno`. It aborts one
-// transaction of the deadlock, and nothing of it commits.
-const DEADLOCK_DETECTED = '40P01';
-
 // How many times a delete tries its transaction when PostgreSQL aborts it for
 // a deadlock, and the wait after the first failure, doubling after each.
 const DELETE_TRIES = 3;
 const DELETE_BACKOFF_MS = 100;
-
-const isDeadlock = (error: unknown): boolean =>
-  typeof error === 'object' &&
-  error !== null &&
-  'errno' in error &&
-  error.errno === DEADLOCK_DETECTED;
 
 // Deletes whole generations on purpose, as of `now`, and answers how many it
 // removed and their gzipped size; a dry run only answers. A deleted
