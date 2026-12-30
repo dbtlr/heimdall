@@ -1,0 +1,1 @@
+- **Replacing a client’s token, or removing its grant to issue Pairing codes, withdraws the codes it issued** (HMD-459). A code that somebody got with a leaked token no longer pairs a Collector after you replace that token. **Access** names the Systems before and after the change. Systems already paired stay paired.
