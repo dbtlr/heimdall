@@ -198,7 +198,11 @@ test('a new token ends the old one at once and keeps the client, and a lost one 
   await w.grant(first.id, ['silence']);
   const lost = await answerOf(w.replace(first.id));
   expect(lost.body).toMatchObject({
-    change: { detail: null, operation: 'replace_client_token', target: { id: first.id } },
+    change: {
+      detail: { pairingCodes: [] },
+      operation: 'replace_client_token',
+      target: { id: first.id },
+    },
     client: { grants: ['silence'], id: first.id, name: 'agent' },
   });
   expect(await refusalOf(operate(w.h.hub, SELF, { token: first.token }))).toEqual([

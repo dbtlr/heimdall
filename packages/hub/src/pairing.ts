@@ -184,9 +184,10 @@ export const withdrawCode = async (
 };
 
 // Withdraws every code `issuer` issued that still waits, in the transaction that revokes
-// it, and answers them by System. Only the record of an issue says who made it. That
-// record names one code, so a newer one from someone else for the same System stays. The
-// issuer's row is already gone, so a code it was issuing is stored by now or never is.
+// it, replaces its token, or takes its grant to issue codes, and answers them by System.
+// Only the record of an issue says who made it. That record names one code, so a newer one
+// from someone else for the same System stays. Call it after that change to the issuer's
+// row, which waits for a code it is issuing and refuses the next, so none is missed.
 export const withdrawCodesOf = async (
   tx: SQL,
   { issuer, now }: { issuer: Pick<OperatorCaller, 'id' | 'kind'>; now: number },

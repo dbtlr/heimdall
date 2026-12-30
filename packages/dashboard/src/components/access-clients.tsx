@@ -15,11 +15,15 @@ import {
   draftedEdit,
   grantCount,
   GRANT_WORDS,
+  grantsNotice,
   issuerName,
   lastUsedText,
+  replacedNote,
+  replacingWithdraws,
   revokedNotice,
+  revokingWithdraws,
+  savingWithdraws,
   toggledDraft,
-  withdrawsCodes,
 } from '../lib/access.ts';
 import type { GrantDraft } from '../lib/access.ts';
 import { controlState, HUB_TOO_OLD, HUB_UNREACHABLE } from '../lib/operator.ts';
@@ -45,8 +49,12 @@ import { BUTTON_LOOKS } from './ui/button-look.ts';
 import { Checkbox } from './ui/checkbox.tsx';
 import { Field, FieldDescription, FieldLabel } from './ui/field.tsx';
 
-// A client's token, by the client it is for.
-export type ClientToken = { client: { id: string; name: string }; value: string };
+// A client's token, by the client it is for. `note` says what else its issue changed.
+export type ClientToken = {
+  client: { id: string; name: string };
+  note?: string | undefined;
+  value: string;
+};
 
 // What a page can do to a client, each from the button that was pressed.
 export type ClientCommands = Record<
@@ -90,15 +98,18 @@ function GrantRow({ grant, isGranted }: { grant: ClientGrant; isGranted: boolean
   );
 }
 
-// One grant, to tick. A dashed box is not saved, and says what the Hub holds.
+// One grant, to tick. A dashed box is not saved, and says what the Hub holds. `effect`
+// says what else saving it changes.
 function GrantBox({
   drafted,
+  effect,
   grant,
   isDisabled,
   isGranted,
   onToggle,
 }: {
   drafted: boolean | undefined;
+  effect: string | undefined;
   grant: ClientGrant;
   isDisabled: boolean;
   isGranted: boolean;
@@ -126,6 +137,7 @@ function GrantBox({
           <FieldDescription className="pt-0.5">
             {hint}
             {drafted !== undefined && ` Active: ${isGranted ? 'allowed' : 'not allowed'}.`}
+            {effect !== undefined && ` ${effect}`}
           </FieldDescription>
         </span>
       </Field>
@@ -207,16 +219,19 @@ export function TokenDialog({
       title={`Token for ${token?.client.name ?? ''}`}
     >
       {token !== undefined && (
-        <ShownOnce
-          className="wrap-anywhere"
-          copyLabel="Copy token"
-          kind="token"
-          label={`Token for ${token.client.name}`}
-          value={token.value}
-        >
-          Put it in the client’s configuration. It works until you replace or revoke it. If it is
-          lost, use Replace token to get another.
-        </ShownOnce>
+        <>
+          <ShownOnce
+            className="wrap-anywhere"
+            copyLabel="Copy token"
+            kind="token"
+            label={`Token for ${token.client.name}`}
+            value={token.value}
+          >
+            Put it in the client’s configuration. It works until you replace or revoke it. If it is
+            lost, use Replace token to get another.
+          </ShownOnce>
+          {token.note !== undefined && <p>{token.note}</p>}
+        </>
       )}
     </TaskDialog>
   );
@@ -233,12 +248,14 @@ export function ReplaceToken({
   task: RowTask<AccessClient>;
 }) {
   const { send } = useOperator();
+  const withdraws = replacingWithdraws(client?.pairingCodes ?? []);
   return (
     <Confirmation
       asked={asked}
       changes={[
         'The token it uses now stops working at once.',
         'It can change nothing until it has the new token.',
+        ...(withdraws === undefined ? [] : [withdraws]),
       ]}
       confirm="Replace token"
       // Not `useHubChange`: the token shows even if the page cannot be read again.
@@ -250,7 +267,13 @@ export function ReplaceToken({
           path: `/clients/${client?.id ?? ''}/token`,
         })
       }
-      onDone={(answer) => onToken({ client: answer.client, value: answer.token })}
+      onDone={({ change, client: replaced, token }) =>
+        onToken({
+          client: replaced,
+          note: change === null ? undefined : replacedNote(change),
+          value: token,
+        })
+      }
       operation="replace_client_token"
       returnTo={heading}
       stays={['Its name and grants.', 'What it can read, which needs no token.']}
@@ -295,7 +318,7 @@ export function RevokeClient({
     >
       Its token stops working at once, for good. It can still read. To let it make changes again,
       add it as a new client. What it already changed stays.{' '}
-      {withdrawsCodes(client?.pairingCodes ?? [])}
+      {revokingWithdraws(client?.pairingCodes ?? [])}
     </Confirmation>
   );
 }
@@ -335,7 +358,7 @@ export function EditGrants({
     if (sent.kind === 'done') {
       onDraft(NO_DRAFT);
       asked.close();
-      notify({ kind: 'done', text: `Grants of ${client.name} saved.` });
+      notify(grantsNotice(client.name, sent.answer.change));
     } else if (sent.kind === 'refused' && sent.code === 'invalid_request') {
       // How a Hub answers that takes only a whole list of grants.
       setOutcome({ kind: 'failed', text: HUB_TOO_OLD });
@@ -382,6 +405,11 @@ export function EditGrants({
           {group.grants.map((grant) => (
             <GrantBox
               drafted={draft[grant]}
+              effect={
+                grant === 'pairing_codes' && draft[grant] === false
+                  ? savingWithdraws(client.pairingCodes)
+                  : undefined
+              }
               grant={grant}
               isDisabled={state === 'blocked' || isRevoked}
               isGranted={client.grants.includes(grant)}

@@ -40,7 +40,7 @@ Reading needs no client.
 
 5. Select **Save grants**. The grants are saved once the editor closes. A save changes only the boxes you changed, so it keeps what another device set meanwhile. If you select **Close** instead, the client’s page says how many grants are not saved, until you leave **Access**.
 
-To change the grants later, select the client in the list and repeat steps 4 and 5. Clearing **Issue and withdraw Pairing codes** also withdraws every code the client issued that still waits. Systems already paired stay paired. If the token never appeared, or you closed it too soon, [replace it](#replace-a-token).
+To change the grants later, select the client in the list and repeat steps 4 and 5. If you save the grants without **Issue and withdraw Pairing codes**, the Hub also withdraws every code the client issued that still waits. Systems already paired stay paired. If the token never appeared, or you closed it too soon, [replace it](#replace-a-token).
 
 To connect a coding agent, continue with [its MCP configuration](agents.md#give-the-agent-its-own-identity). A provisioner sends the token to the Hub itself.
 

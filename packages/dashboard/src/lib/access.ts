@@ -4,7 +4,7 @@ import {
   PURGE_SCOPES,
   readOverrideField,
   RETENTION_FIELDS,
-  RevokeDetailSchema,
+  WithdrawnCodesSchema,
 } from '@heimdall/schema';
 import type { ChangeRecord, ClientGrant, PurgeScope, RetentionField } from '@heimdall/schema';
 
@@ -274,46 +274,79 @@ const releasedName = (detail: AccessChange['detail']): string => {
 const codesWord = (systems: readonly string[]) =>
   systems.length === 1 ? 'Pairing code' : 'Pairing codes';
 
-// The Systems whose Pairing codes ended with a revoked device or client. Undefined when the
-// Hub recorded none, not even an empty list: it is too old to withdraw them.
+// The Systems whose Pairing codes ended with what a device or client could do. Undefined
+// when the Hub recorded none, not even an empty list: it is too old to withdraw them.
 const withdrawnIn = (detail: unknown): string[] | undefined =>
-  RevokeDetailSchema.safeParse(detail).data?.pairingCodes.map(({ system }) => system);
+  WithdrawnCodesSchema.safeParse(detail).data?.pairingCodes.map(({ system }) => system);
 
-const revoked = (subject: string, detail: AccessChange['detail']): string => {
+// `did`, with the Pairing codes that it withdrew.
+const withCodes = (did: string, detail: AccessChange['detail']): string => {
   const systems = withdrawnIn(detail) ?? [];
   return systems.length === 0
-    ? `${subject} revoked`
-    : `${subject} revoked, which withdrew its ${codesWord(systems)} for ${listNames(systems)}`;
+    ? did
+    : `${did}, which withdrew its ${codesWord(systems)} for ${listNames(systems)}`;
 };
 
-// What the question before a revocation says of the waiting Pairing codes that go with it.
-export const withdrawsCodes = (systems: readonly string[]): string | undefined =>
+// What a question or an editor says of the waiting Pairing codes that a change withdraws:
+// `said` puts the codes in its sentence. Undefined when none waits.
+const endsCodes = (
+  systems: readonly string[],
+  said: (codes: string) => string,
+): string | undefined =>
   systems.length === 0
     ? undefined
-    : `This also withdraws the ${codesWord(systems)} it issued for ${listNames(systems)}. Systems already paired stay paired.`;
+    : `${said(`the ${codesWord(systems)} it issued for ${listNames(systems)}`)} Systems already paired stay paired.`;
+
+const areWithdrawn = (systems: readonly string[]) =>
+  `${systems.length === 1 ? 'is' : 'are'} withdrawn.`;
+
+export const revokingWithdraws = (systems: readonly string[]) =>
+  endsCodes(systems, (codes) => `This also withdraws ${codes}.`);
+
+export const replacingWithdraws = (systems: readonly string[]) =>
+  endsCodes(systems, (codes) => `${capitalized(codes)} ${areWithdrawn(systems)}`);
+
+export const savingWithdraws = (systems: readonly string[]) =>
+  endsCodes(systems, (codes) => `Saving withdraws ${codes}.`);
+
+type Made = Pick<ChangeRecord, 'detail'>;
+
+const LEFT_WAITING =
+  'This Hub version does not withdraw the Pairing codes it issued. One that waits still works until it expires or is withdrawn under Collectors. Upgrade the Hub.';
+
+const itsCodes = (systems: readonly string[]): string | undefined =>
+  systems.length === 0
+    ? undefined
+    : `Its ${codesWord(systems)} for ${listNames(systems)} ${areWithdrawn(systems)}`;
+
+// `text`, with what became of the waiting Pairing codes in a change that ends them.
+const codesNotice = (text: string, { detail }: Made): Outcome => {
+  const systems = withdrawnIn(detail);
+  return systems === undefined
+    ? { detail: LEFT_WAITING, kind: 'done', text }
+    : { kind: 'done', text: [text, itsCodes(systems)].filter(Boolean).join(' ') };
+};
 
 // What came of revoking `name`. `change` is null when somebody else revoked it first.
-export const revokedNotice = (
-  name: string,
-  change: Pick<ChangeRecord, 'detail'> | null,
-): Outcome => {
-  const systems = change === null ? [] : withdrawnIn(change.detail);
-  const text = `${name} revoked.`;
-  if (systems === undefined) {
-    return {
-      detail:
-        'This Hub version does not withdraw the Pairing codes it issued. One that waits still works until it expires or is withdrawn under Collectors. Upgrade the Hub.',
-      kind: 'done',
-      text,
-    };
-  }
-  return {
-    kind: 'done',
-    text:
-      systems.length === 0
-        ? text
-        : `${text} Its ${codesWord(systems)} for ${listNames(systems)} ${systems.length === 1 ? 'is' : 'are'} withdrawn.`,
-  };
+export const revokedNotice = (name: string, change: Made | null): Outcome =>
+  change === null
+    ? { kind: 'done', text: `${name} revoked.` }
+    : codesNotice(`${name} revoked.`, change);
+
+// What came of saving the grants of `name`. `change` is null when the Hub held them
+// already. Only the loss of the grant to issue Pairing codes ends the waiting ones.
+export const grantsNotice = (name: string, change: Made | null): Outcome => {
+  const text = `Grants of ${name} saved.`;
+  const removed = detailOf(change?.detail, 'removed');
+  return change !== null && Array.isArray(removed) && removed.includes('pairing_codes')
+    ? codesNotice(text, change)
+    : { kind: 'done', text };
+};
+
+// What stands beside a client's new token about the Pairing codes issued before it.
+export const replacedNote = ({ detail }: Made): string | undefined => {
+  const systems = withdrawnIn(detail);
+  return systems === undefined ? LEFT_WAITING : itsCodes(systems);
 };
 
 // What each operation did, by the names the Hub recorded.
@@ -337,15 +370,16 @@ const DID: Record<string, (name: string, change: AccessChange) => string> = {
     `${releasedName(detail)} released from ${textIn(detail, 'manager') ?? 'its manager'}`,
   rename_device: (name, { detail }) =>
     `Device ${textIn(detail, 'previousName') ?? ''} renamed to ${name}`,
-  replace_client_token: (name) => `Token of client ${name} replaced`,
-  revoke_client: (name, { detail }) => revoked(`Client ${name}`, detail),
-  revoke_device: (name, { detail }) => revoked(`Device ${name}`, detail),
+  replace_client_token: (name, { detail }) => withCodes(`Token of client ${name} replaced`, detail),
+  revoke_client: (name, { detail }) => withCodes(`Client ${name} revoked`, detail),
+  revoke_device: (name, { detail }) => withCodes(`Device ${name} revoked`, detail),
   set_client_grants: (name, { detail }) => {
     const [added, removed] = [grantsIn(detail?.added), grantsIn(detail?.removed)];
-    return `Client ${name} ${[
+    const did = `Client ${name} ${[
       ...(added === '' ? [] : [`may now ${added}`]),
       ...(removed === '' ? [] : [`may no longer ${removed}`]),
     ].join(', and ')}`;
+    return withCodes(did, detail);
   },
   set_silence: (name, { at, detail }) => {
     const until = Date.parse(textIn(detail, 'until') ?? '');

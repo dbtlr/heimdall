@@ -10,7 +10,7 @@ import {
   lastUsed,
   lastUsedText,
   revokedNotice,
-  withdrawsCodes,
+  revokingWithdraws,
 } from '../lib/access.ts';
 import { controlState } from '../lib/operator.ts';
 import { useHubChange } from '../lib/use-hub-change.ts';
@@ -189,7 +189,7 @@ export function RevokeDevice({
       <p>
         {isThis ? 'This browser' : 'It'} goes back to read only at once. To change anything from it
         again, approve it with a new code. The devices it approved and the clients it added stay.{' '}
-        {withdrawsCodes(device?.pairingCodes ?? [])}
+        {revokingWithdraws(device?.pairingCodes ?? [])}
       </p>
       {isLast && (
         <p className="mt-2">

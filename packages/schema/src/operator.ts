@@ -141,15 +141,16 @@ export const ClientTokenSchema = ClientChangedSchema.extend({ token: z.string() 
 // The answer to removing something: a device, a client, or a waiting code.
 export const RemovedSchema = z.object({ change: ChangeRecordSchema.nullable() });
 
-// The `detail` of a change that revoked a device or a client: the waiting Pairing codes
-// it had issued, which ended with it. A Hub that left them working recorded no detail.
+// In the `detail` of a change that ended what a device or a client may do: the waiting
+// Pairing codes it had issued, which ended with it. A Hub that left them working recorded
+// no such list.
 const WithdrawnPairingCodeSchema = z.object({
   expiresAt: z.iso.datetime(),
   id: z.string(),
   system: z.string(),
 });
 export type WithdrawnPairingCode = z.infer<typeof WithdrawnPairingCodeSchema>;
-export const RevokeDetailSchema = z.object({ pairingCodes: z.array(WithdrawnPairingCodeSchema) });
+export const WithdrawnCodesSchema = z.object({ pairingCodes: z.array(WithdrawnPairingCodeSchema) });
 
 // Who set a silence, by the name it has now or had last. A silence older than
 // the Hub's record of setters has an `unknown` one. Only a client and a device
