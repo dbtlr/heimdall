@@ -75,6 +75,18 @@ Only a compiled binary can install or uninstall a Service. The [Service referenc
 
 The [dashboard guide](../../docs/dashboard/README.md) links to tasks and the [page reference](../../docs/reference/dashboard.md). The reference describes the current release. The design contract sets the direction for changes.
 
+## Choose the browser checks to run
+
+CI runs none of the `scripts/check-*.ts` browser checks. Before you open a pull request for an interface change, run each check that covers what you changed.
+
+| Change | Check |
+| --- | --- |
+| Fonts or text layout | [check-inter.ts](#check-layout-while-inter-loads) |
+| Themes or colors | [check-appearance.ts](#check-the-theme-on-first-paint) |
+| Filters, navigation, page titles, or focus | [check-controls.ts](#check-the-shared-controls) |
+| Dialogs, sheets, or changes to the Hub | [check-dialogs.ts](#check-the-dialogs) |
+| Page loading, refresh, or errors | [check-recovery.ts](#check-recovery-from-a-failed-read) |
+
 ## Check both themes
 
 Choose **System**, **Light**, or **Dark** under **Appearance** in **More**: from 1024 px the button with three dots at the end of the top bar, below it the last tab. Each browser keeps the choice under the `heimdall:appearance` key in local storage: `system`, `light`, or `dark`. The [resolver](src/lib/appearance.ts) runs from an inline script in `<head>` before the body paints. After hydration it applies changes from other tabs and, under `system` only, device changes. A missing, unknown, or unreadable value follows the device. Without JavaScript the server's Dusk stays.
