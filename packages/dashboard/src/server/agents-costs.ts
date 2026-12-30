@@ -40,91 +40,54 @@ const windowsOf = (buckets: CostChart['buckets'], from: Date) =>
     start: Math.max(start, from.getTime()),
   }));
 
-// What requests in the period cost in each of `buckets`, per Harness, System,
-// model, and working directory, in one statement however many Sessions there
-// are. As for the Session and model totals, a Session whose whole
-// span starts and ends inside one bucket takes its stored model totals. A
-// Session that starts before the period or crosses a bucket's edge uses the
-// window's model totals, which can reuse the stored intervals inside it. The
-// spans select the Sessions from the period and limit them to `system` for a
-// System page. Call it inside a snapshot.
-export const readCells = async (
-  sql: SQL,
-  { from, project, to }: Period,
-  buckets: CostChart['buckets'],
-  system?: string,
-): Promise<CellRow[]> => {
-  const windows = JSON.stringify(
-    buckets.map(({ end, start }, index) => ({
-      end_at: new Date(end).toISOString(),
-      i: index,
-      start_at: new Date(start).toISOString(),
-    })),
-  );
-  return sql`
-    WITH windows AS MATERIALIZED (
-      SELECT j.i, greatest(j.start_at, ${from}) AS start_at, j.end_at
-      FROM jsonb_to_recordset(${windows}::text::jsonb) AS j (i int, start_at timestamptz, end_at timestamptz)
-    ),
-    spans AS MATERIALIZED (
-      SELECT k.*, s.repository, coalesce(s.last_cwd, s.first_cwd) AS cwd
-      FROM (${sessionSpans(sql, { from, project, system, to })}) k
-      CROSS JOIN LATERAL (
-        SELECT x.repository, x.first_cwd, x.last_cwd
-        FROM insight.sessions x
-        WHERE (x.harness, x.system, x.source, x.session_id)
-            = (k.harness, k.system, k.source, k.session_id)
-        OFFSET 0
-      ) s
-    )
-    SELECT w.i AS bucket, k.harness, k.system, t.model, k.repository, k.cwd,
-           coalesce(sum(t.priced_cost_usd), 0)::float8 AS priced_cost_usd,
-           sum(t.requests)::float8 AS requests,
-           sum(t.unpriced_requests)::float8 AS unpriced_requests
-    FROM windows w
-    JOIN spans k ON k.last_request_at >= w.start_at AND k.first_request_at < w.end_at
-    CROSS JOIN LATERAL (
-      SELECT x.model, x.requests, x.priced_cost_usd, x.unpriced_requests
-      FROM insight.session_model_totals x
-      WHERE (x.harness, x.system, x.source, x.session_id)
-          = (k.harness, k.system, k.source, k.session_id)
-        AND k.first_request_at >= w.start_at AND k.last_request_at < w.end_at
-        AND k.last_request_at <= ${to}
-      UNION ALL
-      SELECT r.model, r.requests, r.priced_cost_usd, r.unpriced_requests
-      FROM session_window_model_totals(k.harness, k.system, k.source, k.session_id,
-        w.start_at, least(w.end_at, ${to}::timestamptz + interval '1 microsecond')) r
-      WHERE NOT (k.first_request_at >= w.start_at AND k.last_request_at < w.end_at
-                 AND k.last_request_at <= ${to})
-    ) t
-    WHERE t.requests > 0
-    GROUP BY w.i, k.harness, k.system, t.model, k.repository, k.cwd
-  `;
-};
-
-// readCells for a chart's buckets, which follow each other without a gap,
-// leaving out each Session whose whole span starts and ends inside one
-// bucket: the caller has its stored model totals already (see wholeCells).
-// Each other Session reads every bucket's model totals at once, which reuse
-// the stored intervals inside each bucket. Call it inside a snapshot.
-const readCrossingCells = async (
+// What requests in the period cost in each of `windows`, which follow each
+// other without a gap, per Harness, System, model, and working directory, in
+// one statement however many Sessions there are. A Session whose whole span
+// starts and ends inside one window has stored model totals for it:
+// `wholeSessions` says whether they are read here, or left out because the
+// caller has them already (see wholeCells). Each other Session reads every
+// window's model totals at once, which reuse the stored intervals inside each
+// window. The spans select the Sessions from the period and limit them to its
+// System, if it names one. Call it inside a snapshot.
+export const readWindowCostCells = async (
   sql: SQL,
   { from, project, system, to }: Period,
-  buckets: CostChart['buckets'],
+  windows: CostChart['buckets'],
+  wholeSessions: 'leave-out' | 'read',
 ): Promise<CellRow[]> => {
-  const windows = JSON.stringify(
-    windowsOf(buckets, from).map(({ end, i, start }) => ({
+  const json = JSON.stringify(
+    windowsOf(windows, from).map(({ end, i, start }) => ({
       end_at: new Date(end).toISOString(),
       i,
       start_at: new Date(start).toISOString(),
     })),
   );
-  // A Session lies whole in one bucket when its first and last request fall
-  // in the same window; the last edge is the period's end, as in readCells.
+  // A Session that starts after the last window has nothing to read. An
+  // inspected bucket can end long before the period does.
+  const lastEnd = new Date(Math.min(to.getTime(), windows.at(-1)?.end ?? to.getTime()));
+  // A Session lies whole in one window when its first and last request fall
+  // in the same one; the last edge is no later than the period's end.
+  const windowTotals = sql`session_windows_model_totals(k.harness, k.system, k.source,
+    k.session_id, e.edges)`;
+  const totals =
+    wholeSessions === 'leave-out'
+      ? windowTotals
+      : sql`(
+          SELECT c.window_index, c.model, c.requests, c.priced_cost_usd, c.unpriced_requests
+          FROM ${windowTotals} c
+          WHERE NOT k.whole
+          UNION ALL
+          SELECT width_bucket(k.first_request_at, e.edges), x.model, x.requests,
+                 x.priced_cost_usd, x.unpriced_requests
+          FROM insight.session_model_totals x
+          WHERE (x.harness, x.system, x.source, x.session_id)
+              = (k.harness, k.system, k.source, k.session_id)
+            AND k.whole
+        )`;
   return sql`
     WITH windows AS MATERIALIZED (
       SELECT j.i, j.start_at, j.end_at
-      FROM jsonb_to_recordset(${windows}::text::jsonb) AS j (i int, start_at timestamptz, end_at timestamptz)
+      FROM jsonb_to_recordset(${json}::text::jsonb) AS j (i int, start_at timestamptz, end_at timestamptz)
     ),
     edges AS MATERIALIZED (
       SELECT array_agg(w.start_at ORDER BY w.i)
@@ -136,7 +99,7 @@ const readCrossingCells = async (
       SELECT k.*,
              width_bucket(k.first_request_at, e.edges) = width_bucket(k.last_request_at, e.edges)
                AND width_bucket(k.first_request_at, e.edges) BETWEEN 1 AND e.windows AS whole
-      FROM (${sessionSpans(sql, { from, project, system, to })}) k, edges e
+      FROM (${sessionSpans(sql, { from, project, system, to: lastEnd })}) k, edges e
     ),
     -- Each Session's metadata, read once by its key.
     keyed AS MATERIALIZED (
@@ -149,24 +112,23 @@ const readCrossingCells = async (
             = (k.harness, k.system, k.source, k.session_id)
         OFFSET 0
       ) s
-      WHERE NOT k.whole
+      ${wholeSessions === 'leave-out' ? sql`WHERE NOT k.whole` : sql``}
     )
     SELECT t.window_index - 1 AS bucket, k.harness, k.system, t.model, k.repository, k.cwd,
            coalesce(sum(t.priced_cost_usd), 0)::float8 AS priced_cost_usd,
            sum(t.requests)::float8 AS requests,
            sum(t.unpriced_requests)::float8 AS unpriced_requests
     FROM keyed k, edges e
-    CROSS JOIN LATERAL session_windows_model_totals(k.harness, k.system, k.source, k.session_id,
-      e.edges) t
+    CROSS JOIN LATERAL ${totals} t
     WHERE t.requests > 0
     GROUP BY t.window_index, k.harness, k.system, t.model, k.repository, k.cwd
   `;
 };
 
 // The cells of the Sessions listed whole whose span starts and ends inside
-// one bucket, from their stored model totals, as readCells reads them. A
-// timestamp read in milliseconds compares with a bucket's edges, which are
-// whole milliseconds, as PostgreSQL compares it.
+// one bucket, from their stored model totals, as readWindowCostCells reads
+// them. A timestamp read in milliseconds compares with a bucket's edges,
+// which are whole milliseconds, as PostgreSQL compares it.
 const wholeCells = (
   sessions: readonly WholeSession[],
   buckets: CostChart['buckets'],
@@ -235,7 +197,10 @@ export const readCostChart = async (
 ): Promise<CostChart> => {
   const { buckets, unit } = chartBuckets(range, period.from.getTime(), now, timeZone);
   const windows = buckets.map((bucket) => throughPeriodEnd(bucket, now, period.to));
-  const [read, given] = await settleBoth(readCrossingCells(sql, period, windows), whole);
+  const [read, given] = await settleBoth(
+    readWindowCostCells(sql, period, windows, 'leave-out'),
+    whole,
+  );
   const merged = new Map<string, CostCell>();
   for (const row of [...wholeCells(given, windows, period.from), ...read]) {
     const cell: CostCell = {

@@ -10,7 +10,7 @@ import { foldQuietProcesses } from '../lib/long-history.ts';
 import { laneConditions, levelHeldIn } from '../lib/system-events.ts';
 import { SYSTEM_ACTIVITY_RANGE } from './activity-types.ts';
 import { readActivitySnapshot } from './activity.ts';
-import { readCells, throughPeriodEnd } from './agents-costs.ts';
+import { readWindowCostCells, throughPeriodEnd } from './agents-costs.ts';
 import { periodEnd } from './agents-overview.ts';
 import { readAttention } from './attention.ts';
 import { readConditionLimits } from './condition-limits.ts';
@@ -285,20 +285,19 @@ const readReboots = async (
 };
 
 // The list-price cost of System `name`'s requests up to `periodEnd(now)` in
-// each bucket of `edges`, per Harness, read and priced bar by bar through
-// readCells (and throughPeriodEnd). The Agents chart prices the same bars
-// once per Session through readCrossingCells and wholeCells; the
-// system-detail-long tests keep a bar here and Agents' bar for the System on
-// that day in agreement.
+// each bucket of `edges`, per Harness, read through readWindowCostCells (and
+// throughPeriodEnd), as the Agents chart's bars are; the system-detail-long
+// tests keep a bar here and Agents' bar for the System on that day in
+// agreement.
 const readCostBuckets = async (
   sql: SQL,
   { edges, name, now }: { edges: readonly number[]; name: string; now: number },
 ): Promise<CostBucket[]> => {
   const spans = edgeSpans(edges);
-  const period = { from: new Date(edges[0] ?? now), to: periodEnd(now) };
+  const period = { from: new Date(edges[0] ?? now), system: name, to: periodEnd(now) };
   const windows = spans.map((span) => throughPeriodEnd(span, now, period.to));
   const costs = new Map<string, CostBucket>();
-  for (const row of await readCells(sql, period, windows, name)) {
+  for (const row of await readWindowCostCells(sql, period, windows, 'read')) {
     const t = spans[row.bucket]?.start ?? 0;
     const key = JSON.stringify([t, row.harness]);
     const cost = costs.get(key) ?? {
@@ -968,10 +967,21 @@ export const readBucket = (
       drawn === undefined ? holding(edges?.days ?? []) : dayHolding(t, timeZone);
     const day = range === '30d' ? dayOf() : undefined;
     const [startAt, endAt, costsTo] = [new Date(t), new Date(end), periodEnd(now)];
-    const [vitals, reboots, costs, sessions, processes, marks]: [
+    // A window's cost cells. The bucket and its day overlap, so each is read
+    // on its own. Until the Hub refreshes a Session, a cost bar can already
+    // count a new request that is missing here.
+    const readCostsOf = (window: { end: number; start: number }) =>
+      readWindowCostCells(
+        tx,
+        { from: new Date(window.start), system: name, to: costsTo },
+        [throughPeriodEnd(window, now, costsTo)],
+        'read',
+      );
+    const [vitals, reboots, costs, dayCosts, sessions, processes, marks]: [
       BucketVitalsRow[],
       number[],
-      Awaited<ReturnType<typeof readCells>>,
+      Awaited<ReturnType<typeof readWindowCostCells>>,
+      Awaited<ReturnType<typeof readWindowCostCells>>,
       number,
       BucketProcessRow[],
       ConditionRow[],
@@ -990,15 +1000,8 @@ export const readBucket = (
         WHERE system = ${name} AND bucket >= ${startAt} AND bucket < ${endAt}
       `,
       readReboots(tx, { from: t, name, to: end }),
-      // The bucket's cost, then its day's, read as the cost bars read them.
-      readCells(
-        tx,
-        { from: new Date(day?.start ?? t), to: costsTo },
-        [{ end, start: t }, ...(day === undefined ? [] : [day])].map((window) =>
-          throughPeriodEnd(window, now, costsTo),
-        ),
-        name,
-      ),
+      readCostsOf({ end, start: t }),
+      day === undefined ? [] : readCostsOf(day),
       countSessions(tx, { from: t, name, to: end }),
       tx`
         SELECT p.id::float8 AS process_id, p.harness, p.pid, p.cwd, p.repository,
@@ -1029,14 +1032,11 @@ export const readBucket = (
     const row = vitals[0];
     const memory =
       row === undefined ? undefined : spread(row.memory_average, row.memory_low, row.memory_high);
-    const costOf = (bucket: number) => {
-      const rows = costs.filter((cost) => cost.bucket === bucket);
-      return {
-        costUsd: rows.reduce((total, cost) => total + cost.priced_cost_usd, 0),
-        requests: rows.reduce((total, cost) => total + cost.requests, 0),
-        unpricedRequests: rows.reduce((total, cost) => total + cost.unpriced_requests, 0),
-      };
-    };
+    const costOf = (rows: typeof costs) => ({
+      costUsd: rows.reduce((total, cost) => total + cost.priced_cost_usd, 0),
+      requests: rows.reduce((total, cost) => total + cost.requests, 0),
+      unpricedRequests: rows.reduce((total, cost) => total + cost.unpriced_requests, 0),
+    });
     const transitions = await readConditionTransitions(tx, marks);
     // The Conditions the lane draws, so the inspector names no note the open
     // Conditions leave to Maintenance or Services.
@@ -1051,9 +1051,9 @@ export const readBucket = (
         level: levelHeldIn(mark, { from: t, to: end }),
         subject: mark.subject,
       })),
-      ...costOf(0),
+      ...costOf(costs),
       cpu: row === undefined ? undefined : spread(row.cpu_average, row.cpu_low, row.cpu_high),
-      day: day === undefined ? undefined : { ...day, ...costOf(1) },
+      day: day === undefined ? undefined : { ...day, ...costOf(dayCosts) },
       end,
       load1: row === undefined ? undefined : spread(row.load_average, row.load_low, row.load_high),
       memory:

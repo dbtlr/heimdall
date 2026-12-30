@@ -253,6 +253,25 @@ describe('the System page over 30 d and 1 y', () => {
     const year = await detail(h, '1y');
     expect(year.long?.reboots).toEqual([boot]);
   });
+
+  test("leaves requests stamped after the period's end out of the bar holding now", async () => {
+    await using h = await startHub();
+    await hear(h);
+    await price(h);
+    // The period ends 5 minutes past now; the second request is beyond it,
+    // and still inside today's bar.
+    await addSession(h.db.sql, {
+      id: 's1',
+      model: 'priced-model',
+      requests: [-3600, 600],
+      system: 'server-1',
+    });
+
+    const month = await detail(h, '30d');
+    expect(month.long?.costs).toEqual([
+      { costUsd: 5, harness: 'claude-code', requests: 1, t: TODAY, unpriced: 0 },
+    ]);
+  });
 });
 
 describe("the long ranges in the viewer's zone", () => {
