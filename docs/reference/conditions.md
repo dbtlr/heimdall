@@ -28,7 +28,7 @@ Pending packages share a Condition per package source. A confirmed security upda
 
 A [Service stop](../integrations/records.md#find-service-stops) requires supervisor evidence. A reboot starts a fresh baseline. A failed HTTP request alone records no stop. A recovered restart leaves a note for 24 hours after the latest stop. Repeats alone never increase its urgency.
 
-On macOS, launchd provides no stop or restart timestamps. The Collector uses the previous check time for the stop and the time it next sees the Service running for the restart. Checks normally run a minute apart, so a brief restart can appear to last a full minute.
+On macOS, launchd provides no stop or restart timestamps. The Collector dates the stop from the start of the last check that read the Service’s state from launchd. It dates the restart from the time it next sees the Service running. Checks normally run a minute apart, so a brief restart can appear to last a full minute. A check that fails, for example by timing out, reads no state. One failed check can make a brief restart appear to last about two minutes, and each further failure in a row adds about another minute.
 
 ## Jobs
 
