@@ -660,7 +660,7 @@ After 502, 503, or a lost connection, the outcome is unknown. Read the current s
 - **Issuing a code** uses `POST`. A repeat issues a new code, and the lost one never works. A new approval code replaces the one its issuer has waiting. A new Pairing code replaces the one its System has waiting, whoever issued it.
 - **Redeeming a code** happens once. If the answer is lost, repeating it answers `invalid_code`. If the device then appears in the list as never used, its browser never received the token. Revoke that device, then issue and redeem a new code. Until it is revoked, it holds its name.
 - **Creating a client** shows its token once. If the answer is lost, revoke that client and create it again. Until it is revoked, it holds its name.
-- **Replacing a client’s token** uses `POST` and shows the new token once. If the answer is lost, replace it again. The client keeps its grants, and the lost token ends. Assume that the old token and the client’s waiting Pairing codes ended with the first request.
+- **Replacing a client’s token** uses `POST` and shows the new token once. If the answer is lost, replace it again. The client keeps its grants, and the lost token ends. Assume that the old token ended with the first request.
 - **Sending a test message** can send a second one. If the answer is lost, check the device before you repeat it.
 
 ### Change records
