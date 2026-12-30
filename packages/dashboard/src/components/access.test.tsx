@@ -596,6 +596,10 @@ test('a replaced token shows on its own, and a refused or lost replacement stays
   await press('Replace token');
   expect(dialogs()).toEqual(['Token for maintenance-agent']);
   expect(dialogText()).toContain('token-shown-once');
+  // This Hub records no Pairing codes, so it is one that leaves them working.
+  expect(dialogText()).toContain(
+    'This Hub version did not withdraw the Pairing codes maintenance-agent issued.',
+  );
 });
 
 const ISSUER = { ...client('1', 'deploy-agent', ['pairing_codes']), pairingCodes: ['laptop-1'] };
@@ -667,7 +671,9 @@ test('a revoked client leaves for the lists, and a lost answer keeps the questio
   expect(dialogs()).toEqual([]);
   expect(router.state.location.pathname).toBe('/access');
   expect(notices()).toContain('maintenance-agent revoked.');
-  expect(notices()).toContain('This Hub version does not withdraw the Pairing codes it issued.');
+  expect(notices()).toContain(
+    'This Hub version did not withdraw the Pairing codes maintenance-agent issued.',
+  );
 });
 
 test('a client’s address marks Clients as the one current section', async () => {

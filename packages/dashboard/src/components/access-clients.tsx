@@ -270,7 +270,7 @@ export function ReplaceToken({
       onDone={({ change, client: replaced, token }) =>
         onToken({
           client: replaced,
-          note: change === null ? undefined : replacedNote(change),
+          note: change === null ? undefined : replacedNote(replaced.name, change),
           value: token,
         })
       }

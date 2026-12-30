@@ -359,7 +359,7 @@ test('a revocation says which Pairing codes it withdrew, and that a Hub which re
   );
   expect(revokedNotice('iPhone', { detail: null })).toEqual({
     detail:
-      'This Hub version does not withdraw the Pairing codes it issued. One that waits still works until it expires or is withdrawn under Collectors. Upgrade the Hub.',
+      'This Hub version did not withdraw the Pairing codes iPhone issued. One that waits still works until it expires or is withdrawn under Collectors. Upgrade the Hub.',
     kind: 'done',
     text: 'iPhone revoked.',
   });
@@ -368,14 +368,14 @@ test('a revocation says which Pairing codes it withdrew, and that a Hub which re
 });
 
 const LEFT_WAITING =
-  'This Hub version does not withdraw the Pairing codes it issued. One that waits still works until it expires or is withdrawn under Collectors. Upgrade the Hub.';
+  'This Hub version did not withdraw the Pairing codes agent issued. One that waits still works until it expires or is withdrawn under Collectors. Upgrade the Hub.';
 
 test('a new token says which Pairing codes ended with the old one, and that an older Hub left them working', () => {
-  expect(replacedNote({ detail: { pairingCodes: [] } })).toBeUndefined();
-  expect(replacedNote({ detail: { pairingCodes: [codeFor('laptop-1')] } })).toBe(
+  expect(replacedNote('agent', { detail: { pairingCodes: [] } })).toBeUndefined();
+  expect(replacedNote('agent', { detail: { pairingCodes: [codeFor('laptop-1')] } })).toBe(
     'Its Pairing code for laptop-1 is withdrawn.',
   );
-  expect(replacedNote({ detail: null })).toBe(LEFT_WAITING);
+  expect(replacedNote('agent', { detail: null })).toBe(LEFT_WAITING);
 });
 
 test('saved grants speak of Pairing codes only when the client lost the grant to issue them', () => {

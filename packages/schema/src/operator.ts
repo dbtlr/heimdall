@@ -141,9 +141,9 @@ export const ClientTokenSchema = ClientChangedSchema.extend({ token: z.string() 
 // The answer to removing something: a device, a client, or a waiting code.
 export const RemovedSchema = z.object({ change: ChangeRecordSchema.nullable() });
 
-// In the `detail` of a change that ended what a device or a client may do: the waiting
-// Pairing codes it had issued, which ended with it. A Hub that left them working recorded
-// no such list.
+// In the `detail` of a change that revoked a device or a client, replaced a client's
+// token, or took its grant to issue codes: the waiting Pairing codes it had issued, which
+// that change withdrew. A Hub that left them working recorded no such list.
 const WithdrawnPairingCodeSchema = z.object({
   expiresAt: z.iso.datetime(),
   id: z.string(),

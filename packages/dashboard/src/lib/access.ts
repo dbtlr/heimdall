@@ -274,8 +274,9 @@ const releasedName = (detail: AccessChange['detail']): string => {
 const codesWord = (systems: readonly string[]) =>
   systems.length === 1 ? 'Pairing code' : 'Pairing codes';
 
-// The Systems whose Pairing codes ended with what a device or client could do. Undefined
-// when the Hub recorded none, not even an empty list: it is too old to withdraw them.
+// The Systems whose Pairing codes a change of the device or client that issued them
+// withdrew. Undefined when the Hub recorded none, not even an empty list: it is too old to
+// withdraw them.
 const withdrawnIn = (detail: unknown): string[] | undefined =>
   WithdrawnCodesSchema.safeParse(detail).data?.pairingCodes.map(({ system }) => system);
 
@@ -311,19 +312,20 @@ export const savingWithdraws = (systems: readonly string[]) =>
 
 type Made = Pick<ChangeRecord, 'detail'>;
 
-const LEFT_WAITING =
-  'This Hub version does not withdraw the Pairing codes it issued. One that waits still works until it expires or is withdrawn under Collectors. Upgrade the Hub.';
+const leftWaiting = (name: string) =>
+  `This Hub version did not withdraw the Pairing codes ${name} issued. One that waits still works until it expires or is withdrawn under Collectors. Upgrade the Hub.`;
 
 const itsCodes = (systems: readonly string[]): string | undefined =>
   systems.length === 0
     ? undefined
     : `Its ${codesWord(systems)} for ${listNames(systems)} ${areWithdrawn(systems)}`;
 
-// `text`, with what became of the waiting Pairing codes in a change that ends them.
-const codesNotice = (text: string, { detail }: Made): Outcome => {
+// `text`, with what became of the Pairing codes `name` had waiting in a change that ends
+// them.
+const codesNotice = (text: string, name: string, { detail }: Made): Outcome => {
   const systems = withdrawnIn(detail);
   return systems === undefined
-    ? { detail: LEFT_WAITING, kind: 'done', text }
+    ? { detail: leftWaiting(name), kind: 'done', text }
     : { kind: 'done', text: [text, itsCodes(systems)].filter(Boolean).join(' ') };
 };
 
@@ -331,7 +333,7 @@ const codesNotice = (text: string, { detail }: Made): Outcome => {
 export const revokedNotice = (name: string, change: Made | null): Outcome =>
   change === null
     ? { kind: 'done', text: `${name} revoked.` }
-    : codesNotice(`${name} revoked.`, change);
+    : codesNotice(`${name} revoked.`, name, change);
 
 // What came of saving the grants of `name`. `change` is null when the Hub held them
 // already. Only the loss of the grant to issue Pairing codes ends the waiting ones.
@@ -339,14 +341,14 @@ export const grantsNotice = (name: string, change: Made | null): Outcome => {
   const text = `Grants of ${name} saved.`;
   const removed = detailOf(change?.detail, 'removed');
   return change !== null && Array.isArray(removed) && removed.includes('pairing_codes')
-    ? codesNotice(text, change)
+    ? codesNotice(text, name, change)
     : { kind: 'done', text };
 };
 
-// What stands beside a client's new token about the Pairing codes issued before it.
-export const replacedNote = ({ detail }: Made): string | undefined => {
+// What stands beside the new token of client `name` about the Pairing codes issued before.
+export const replacedNote = (name: string, { detail }: Made): string | undefined => {
   const systems = withdrawnIn(detail);
-  return systems === undefined ? LEFT_WAITING : itsCodes(systems);
+  return systems === undefined ? leftWaiting(name) : itsCodes(systems);
 };
 
 // What each operation did, by the names the Hub recorded.
