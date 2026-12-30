@@ -39,8 +39,12 @@ Use a current branch based on `main` with full Git history. Loom uses the commit
    ```
 
 3. Inspect [CHANGELOG.md](../CHANGELOG.md), the three package versions, and `bun.lock`. Check that the cut consumed the fragments. Invalid fragments, an empty set, or an existing version heading prevent a normal cut.
-4. Open a pull request for the cut. Wait for CI to pass and merge the release change.
-5. **Pushing a version tag publishes a release.** Check that the tag matches the merged package version. Set `tag` to the release tag and `pr` to the merged cut’s PR number. The values below illustrate the format.
+4. Read the whole new changelog section once. Correct any entry that a later change in the same release made untrue.
+5. Open a pull request for the cut. Wait for CI to pass and merge the release change.
+
+   If a `build darwin-arm64` job is cancelled after about 15 minutes and shows no steps, GitHub found no macOS runner for it. Once the run ends, queue the job again with `gh run rerun <run> --failed`.
+
+6. **Pushing a version tag publishes a release.** Check that the tag matches the merged package version. Set `tag` to the release tag and `pr` to the merged cut’s PR number. The values below illustrate the format.
 
    ```sh
    tag=v0.11.0
@@ -50,7 +54,7 @@ Use a current branch based on `main` with full Git history. Loom uses the commit
    git show --no-patch "$commit"
    ```
 
-6. After confirming the merge commit, tag that exact commit.
+7. After confirming the merge commit, tag that exact commit.
 
    ```sh
    git tag "$tag" "$commit"
