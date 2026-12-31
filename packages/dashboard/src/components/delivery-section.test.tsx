@@ -226,6 +226,18 @@ test('what is typed while the Hub answers stays a draft, and the outcome claims 
   expect(words(dialog())).not.toContain('after you began');
 });
 
+test('a new server that the page shows before its editor closes does not ask for its secrets again', async () => {
+  const p = await open(deliveryOf(), { answer: () => Promise.withResolvers<Response>().promise });
+  await press(p.user, 'Change channel');
+  await fill(p.user, field('channel.server'), 'https://b.example');
+  await fill(p.user, field('channel.topic'), TOPIC);
+  await press(p.user, 'Remove the token');
+  await press(p.user, 'Change ntfy server');
+  await p.read(deliveryOf({ server: 'https://b.example', setAt: NOW }, at(4)));
+  expect(words(dialog())).toContain('Waiting for the Hub');
+  expect(words(dialog())).not.toMatch(/Enter the .* again/u);
+});
+
 test('another person’s change is named with when and from what, and is then built on without a second refusal', async () => {
   const p = await open(deliveryOf(), { answer: () => stored(5) });
   await press(p.user, 'Change channel');

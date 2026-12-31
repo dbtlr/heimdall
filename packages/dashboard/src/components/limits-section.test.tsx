@@ -404,6 +404,16 @@ test('a draft overtaken by a change the page has not shown is refused once, says
   });
 });
 
+test('a change that the page shows before its editor closes is not called a change under the draft', async () => {
+  const p = await open(START, { answer: () => Promise.withResolvers<Response>().promise });
+  await press(p.user, 'Change disk limits');
+  await fill(p.user, field(' disk.alert'), '94');
+  await press(p.user, 'Apply disk limits');
+  await p.read(pageOf([{ ...FLEET_ALERT, value: 94 }, SERVER_WARNING], { version: 4 }));
+  expect(words(dialog())).toContain('Waiting for the Hub');
+  expect(words(dialog())).not.toContain('Your draft is kept');
+});
+
 test('a draft is not refused for a change the page has shown, whatever else changes after it', async () => {
   const p = await open(START, { answer: () => stale(4) });
   await press(p.user, 'Change disk limits');

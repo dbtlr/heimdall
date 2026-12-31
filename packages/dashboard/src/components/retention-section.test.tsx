@@ -464,6 +464,34 @@ test('a length typed while a change is out stays a draft of what that change sto
   ]);
 });
 
+test('a length typed while a change is out is not told of that change once the page shows it', async () => {
+  const p = await open(retentionOf(), { change: () => Promise.withResolvers<Response>().promise });
+  await draft(p.user, '30');
+  await press(p.user, 'Keep 30 days');
+  await fill(p.user, field(), '31');
+  await p.read(retentionOf(30, { activeVersion: 2, stored: [windowOf(30)], storedVersion: 2 }));
+  expect(words(dialog())).toContain('Waiting for the Hub');
+  expect(words(dialog())).not.toContain('after you read it');
+});
+
+test('what somebody else made of a window stays said while the draft is out', async () => {
+  const p = await open(retentionOf(), { change: () => Promise.withResolvers<Response>().promise });
+  await draft(p.user, '30');
+  await p.read(
+    retentionOf(21, {
+      activeVersion: 2,
+      stored: [windowOf(21, { setBy: PHONE })],
+      storedVersion: 2,
+    }),
+  );
+  const said = /Phone changed this from 14 to 21 days at .+, after you read it\./u;
+  expect(words(dialog())).toMatch(said);
+  await press(p.user, 'Keep 30 days');
+  await p.read(retentionOf(30, { activeVersion: 3, stored: [windowOf(30)], storedVersion: 3 }));
+  expect(words(dialog())).toContain('Waiting for the Hub');
+  expect(words(dialog())).toMatch(said);
+});
+
 test('a length typed while an answer was being lost outlives the change that the page then finds', async () => {
   const answer = Promise.withResolvers<Response>();
   const p = await open(retentionOf(), { change: () => answer.promise });

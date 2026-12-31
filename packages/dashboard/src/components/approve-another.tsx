@@ -3,11 +3,12 @@ import { useRouter } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 
+import { isLoadRunning } from '../lib/refresh.ts';
 import { useHubChange } from '../lib/use-hub-change.ts';
 import { cn } from '../lib/utils.ts';
 import type { AccessRead } from '../server/access-types.ts';
 import { browser } from './auto-refresh.tsx';
-import { OperatorControl } from './operator.tsx';
+import { OperatorControl, useOperator } from './operator.tsx';
 import { Confirmation, useConfirmation } from './patterns/confirmation.tsx';
 import { notify } from './patterns/notice.tsx';
 import { OutcomeLine, outcomeOf } from './patterns/outcome-line.tsx';
@@ -39,7 +40,7 @@ const LOOK_EVERY_MS = 3000;
 // The approval code this page issued last. The page holds it until it is left, so
 // closing its dialog leaves the code waiting and `show` opens it again.
 export const useApprovalCode = () => {
-  const change = useHubChange();
+  const { send } = useOperator();
   const trigger = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const [isPending, setPending] = useState(false);
@@ -53,7 +54,8 @@ export const useApprovalCode = () => {
     }
     setPending(true);
     setProblem(undefined);
-    const sent = await change({
+    // Not `useHubChange`: the code shows without waiting for the page to be read again.
+    const sent = await send({
       answers: ApprovalCodeIssuedSchema,
       body: {},
       method: 'POST',
@@ -165,7 +167,8 @@ export function ApprovalCodeDialog({
     () =>
       isFollowed
         ? browser.repeat(() => {
-            if (!browser.isHidden()) {
+            // A slow read is left to end, also the one that withdrawing the code waits for.
+            if (!browser.isHidden() && !isLoadRunning(router.state)) {
               void router.invalidate({ filter: (match) => match.routeId === '/access' });
             }
           }, LOOK_EVERY_MS)

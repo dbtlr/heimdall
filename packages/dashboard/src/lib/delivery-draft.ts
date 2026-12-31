@@ -207,7 +207,8 @@ export type DeliveryDrafting = {
   drafted: readonly DeliveryField[];
   // What to send, less the version and whether delivery is on.
   input: Pick<ChangeDeliverySettingsInput, 'channel' | 'dashboard'>;
-  // Secrets that were entered before the stored server changed.
+  // Secrets that were entered before the stored server changed. None while they are out,
+  // when the page can already show the server they were sent with.
   outdated: readonly DeliverySecret[];
   // What the Hub would refuse, by the rules it goes by.
   problems: readonly LimitProblem[];
@@ -243,7 +244,7 @@ export const draftingOf = (
     return entry === undefined ? [] : [{ entry, secret }];
   });
   const outdated = entries
-    .filter(({ entry }) => entry.serverSetAt !== serverSetAt(read))
+    .filter(({ entry }) => !task.isPending && entry.serverSetAt !== serverSetAt(read))
     .map(({ secret }) => secret);
   const entered = (secret: DeliverySecret) =>
     entries.find((each) => each.secret === secret && !outdated.includes(secret))?.entry.text;
