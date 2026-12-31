@@ -8,13 +8,17 @@ name: Changelog guard
 # due, such as a refactor, tests, CI, or a dependency update.
 #
 # The guard runs on every PR and decides for itself whether it applies, so it
-# can be a required check. Label events re-run it when the label changes.
+# can be a required check. Label events re-run it when the label changes. Each
+# run reads the labels the pull request has by then, not those of its event: a
+# pull request opened with the label sends its first event without it, and a
+# rerun repeats the event of the run it replaces.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   changelog-guard:
@@ -32,8 +36,11 @@ jobs:
       - name: Require a fragment for a change to what ships
         env:
           BASE_REF: ${{ github.base_ref }}
-          SKIP_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.labels[].name')
+          echo "Labels: $(paste -sd, - <<<"${labels:-none}")"
           skip=()
-          if [ "$SKIP_LABEL" = true ]; then skip=(--skip-label); fi
+          if grep -Fxq skip-changelog <<<"$labels"; then skip=(--skip-label); fi
           bun run --silent release changelog guard --base "origin/$BASE_REF" "${skip[@]}"
