@@ -252,7 +252,7 @@ describe('readFleetBoard', () => {
     const { exceptions } = await board(h);
     const success = (job: string) =>
       exceptions.shown.find(({ item }) => item.subject === job)?.lastSuccess;
-    expect(success('backup')).toEqual({ at: NOW - 5 * HOUR, kind: 'at' });
+    expect(success('backup')).toEqual({ at: NOW - 5 * HOUR - MINUTE, kind: 'at' });
     expect(success('prune')).toEqual({ kind: 'never' });
     expect(success('sync')).toEqual({ kind: 'unreported' });
   });

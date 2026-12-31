@@ -1,0 +1,1 @@
+- **Fleet dates a job's last success by when it started** (HMD-463). A failing or overdue job's line on Fleet gave the time its last success finished. For an overdue job, the attention list gave the time it started, and so did the View runs page unless the job was also failing. A long job then showed two different times under the same words.

@@ -363,7 +363,7 @@ For **Vitals**, check `samples` beside each average. A gap means the Hub has no 
 
 For a **Service**, check its own `status`. A Service can be `up` with a `restarted` note. An open Service down takes precedence. If the status is `unknown`, look at `checksAt` and the last checks. Missing or old checks cannot establish that the Service is up.
 
-For a **job**, check `runsAt` and `runsKnown`. If `runsKnown` is false, the Hub cannot judge the latest runs. A job can become `overdue` before its first run. A missed time during sleep can appear before the job is overdue because the Hub waits for awake time.
+For a **job**, check `runsAt` and `runsKnown`. If `runsKnown` is false, the Hub cannot judge the latest runs. `state` and `latestRun` never use the run history, whatever `runsKnown` says, so `state` can be `due` while `runs` lists a run. A job can become `overdue` before its first run. A missed time during sleep can appear before the job is overdue because the Hub waits for awake time.
 
 For a **Collector**, check `firstAcceptedReport` and `lastAcceptedReportAt`, not `lastSeenAt`, which a rejected Report or a transcript upload also moves. A `stale` Condition is the Hub's judgment. `asleepInferred` is an inference. The answer never holds a Pairing code or a token.
 

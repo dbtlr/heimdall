@@ -103,7 +103,7 @@ const successOf = (success: LastSuccess): JobSuccess => {
   if (success === undefined) {
     return { kind: 'never' };
   }
-  return success === 'unavailable' ? { kind: 'unreported' } : { at: success.finished, kind: 'at' };
+  return success === 'unavailable' ? { kind: 'unreported' } : { at: success.started, kind: 'at' };
 };
 
 // When a job that never ran is next scheduled, in its System's zone; undefined

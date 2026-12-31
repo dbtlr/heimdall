@@ -165,7 +165,7 @@ test('a failing job names its stored failure, and no run when the newest stored 
 
   expect(await pagesOf(h, 'backup')).toEqual({
     attention: ['Exit status 1'],
-    exceptions: ['Last success 07:01'],
+    exceptions: ['Last success 07:00'],
     home: 'failed 10:01',
     list: '10:00 · 1 min · exit 1',
     states: ['failing', 'failing', 'bad'],
@@ -174,10 +174,10 @@ test('a failing job names its stored failure, and no run when the newest stored 
   });
   const both = await pagesOf(h, 'both');
   expect(both.attention.toSorted()).toEqual(['Exit status 1', 'Last success Mon 06:00']);
-  expect(both.exceptions).toEqual(['Last success Mon 06:01', 'Last success Mon 06:01']);
+  expect(both.exceptions).toEqual(['Last success Mon 06:00', 'Last success Mon 06:00']);
   expect(await pagesOf(h, 'sync')).toEqual({
     attention: ['Run unavailable'],
-    exceptions: ['Last success 10:01'],
+    exceptions: ['Last success 10:00'],
     home: 'failed',
     list: 'unavailable',
     states: ['failing', 'failing', 'bad'],
@@ -194,7 +194,7 @@ test('an overdue job names its newest stored success, however many runs failed s
 
   expect(await pagesOf(h, 'prune')).toEqual({
     attention: ['Last success 07:00'],
-    exceptions: ['Last success 07:01'],
+    exceptions: ['Last success 07:00'],
     home: 'overdue since 11:30',
     list: '11:00 · 1 min · exit 1',
     states: ['overdue', 'overdue', 'warning'],
@@ -380,7 +380,7 @@ test('a last success that later latest runs hold as a failure is not named from 
 
   expect(await pagesOf(h, 'backup')).toMatchObject({
     attention: ['Last success Sun 03:00'],
-    exceptions: ['Last success Sun 03:01'],
+    exceptions: ['Last success Sun 03:00'],
     list: '09:00 · 1 min · exit 1',
   });
 });
@@ -426,7 +426,7 @@ test('the last success is the newest the history holds, beside a latest run that
   await sendRuns(h, NOW - 3 * HOUR, { history: [again], latest, success: older });
 
   expect(await pagesOf(h, 'backup')).toMatchObject({
-    exceptions: ['Last success Sat 03:01', 'Last success Sat 03:01'],
+    exceptions: ['Last success Sat 03:00', 'Last success Sat 03:00'],
     states: ['failing', 'failing', 'bad'],
     viewRuns: 'Failed 03:00 · 1 min · Exit 1',
   });
@@ -435,7 +435,7 @@ test('the last success is the newest the history holds, beside a latest run that
   await sendRuns(h, NOW, { history: [], latest, success: null });
   expect(await pagesOf(h, 'backup')).toMatchObject({
     attention: ['Exit status 1', 'Last success Sat 03:00'],
-    exceptions: ['Last success Sat 03:01', 'Last success Sat 03:01'],
+    exceptions: ['Last success Sat 03:00', 'Last success Sat 03:00'],
     states: ['failing', 'failing', 'bad'],
   });
 });
