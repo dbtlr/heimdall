@@ -31,21 +31,51 @@ jobs:
           --health-timeout=5s
           --health-retries=15
           --tmpfs /var/lib/postgresql:rw,size=1g
-    env:
+    env: &database
       HEIMDALL_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
+      - &tools
+        uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
         with:
           version: 2026.10.2
-      - run: bun install --frozen-lockfile
+      - &install
+        run: bun install --frozen-lockfile
       - run: bun run check
-      - run: bun run test
+      - &test
+        run: bun run test
       - name: Compile and smoke-test the binaries
         run: |
           for binary in collector hub dashboard; do
             bun run "build:$binary"
             "./dist/heimdall-$binary" --version | grep -E "^heimdall-$binary v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)? \(Report schema v[0-9]+\)$"
           done
+
+  # The tests again on the oldest PostgreSQL that Heimdall supports, where a
+  # function added in a later version fails.
+  postgres-15:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:15
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        # This image's volume is one directory deeper than that of 18.
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=2s
+          --health-timeout=5s
+          --health-retries=15
+          --tmpfs /var/lib/postgresql/data:rw,size=1g
+    env: *database
+    steps:
+      - *checkout
+      - *tools
+      - *install
+      - *test

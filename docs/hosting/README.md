@@ -6,7 +6,7 @@ Run the Hub and dashboard under the same account on one System. Give each monito
 
 ## Prepare PostgreSQL
 
-Use a dedicated database. The Hub applies migrations and creates its tables, schemas, and views on startup. The dashboard uses the same database role. In a database the Hub owns, it can revoke temporary table privileges from other roles.
+Use PostgreSQL 15 or later and a dedicated database. The Hub applies migrations and creates its tables, schemas, and views on startup. The dashboard uses the same database role. In a database the Hub owns, it can revoke temporary table privileges from other roles.
 
 1. If you manage PostgreSQL yourself, run these commands as a PostgreSQL administrator on the database machine. They create a login and database for a new installation. Skip this step if your provider has already created them.
 
