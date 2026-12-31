@@ -5,6 +5,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  notFound,
   Outlet,
   RouterProvider,
 } from '@tanstack/react-router';
@@ -386,6 +387,67 @@ test('a failed refresh dates the line by the oldest readings on screen, not the 
 
     expect(page.textContent).toContain('page readings');
     expect(page.textContent).toMatch(/Last updated at \S*:32/u);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('a page that is gone leaves its earlier readings out of the time on the line', async () => {
+  let isGone = false;
+  let isLayoutDown = false;
+  const root = createRootRoute({
+    component: () => (
+      <>
+        <RefreshNotice />
+        <Outlet />
+      </>
+    ),
+    loader: keepReadings(() => {
+      if (isLayoutDown) {
+        throw new Error('connection refused');
+      }
+      return { count: 0 };
+    }),
+  });
+  const service = createRoute({
+    component: () => <main>Service readings</main>,
+    getParentRoute: () => root,
+    loader: keepReadings(() => {
+      if (isGone) {
+        throw notFound();
+      }
+      return { up: true };
+    }),
+    notFoundComponent: () => <main>Service not found</main>,
+    path: '/service',
+  });
+  const router = createRouter({
+    ...ROUTER_OPTIONS,
+    history: createMemoryHistory({ initialEntries: ['/service'] }),
+    isServer: false,
+    routeTree: root.addChildren([service]),
+  });
+  keepReadingsOf(router);
+  const refresh = async () => {
+    await router.invalidate();
+    await settle();
+  };
+  const realNow = Date.now;
+  try {
+    // Read at 14:32 and gone at 14:47, when the layout is read for the last time.
+    clockAt(0);
+    await router.load();
+    const page = show(<RouterProvider router={router} />);
+    await settle();
+    isGone = true;
+    clockAt(15);
+    await refresh();
+    isLayoutDown = true;
+    clockAt(18);
+    await refresh();
+
+    expect(page.textContent).toContain('Service not found');
+    expect(page.textContent).toMatch(/Last updated at \S*:47/u);
   } finally {
     Date.now = realNow;
   }

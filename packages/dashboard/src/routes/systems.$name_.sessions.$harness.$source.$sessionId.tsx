@@ -9,11 +9,12 @@ import { SessionLaunchCard } from '../components/session-launch.tsx';
 import { SessionTabs } from '../components/session-tabs.tsx';
 import { SessionTimeline } from '../components/session-timeline.tsx';
 import { SessionTrace } from '../components/session-trace.tsx';
-import { keepReadings } from '../lib/kept-readings.ts';
+import { isShownAsRead, keepReadings } from '../lib/kept-readings.ts';
 import { showsLaunch } from '../lib/launch-tree.ts';
 import { contentFrame } from '../lib/layout.ts';
 import { pageHead } from '../lib/page-title.ts';
 import type { TitledMatch } from '../lib/page-title.ts';
+import { isTimedRefresh } from '../lib/refresh.ts';
 import { sessionSearch } from '../lib/session-search.ts';
 import type { SessionSearch } from '../lib/session-search.ts';
 import { agentLanes, sessionTitle } from '../lib/session.ts';
@@ -63,6 +64,10 @@ export const Route = createFileRoute('/systems/$name_/sessions/$harness/$source/
   ),
   // The defaults stay out of the URL, so a plain link opens the Timeline.
   search: { middlewares: [stripSearchParams({ filter: 'everything', tab: 'timeline' })] },
+  // The timed refresh leaves an open Session as it was read, unless its readings are
+  // kept from a failed read: then it reads them again, so the refresh line can go.
+  // For any other load the router decides, so opening the Session again reads it.
+  shouldReload: (call) => (isTimedRefresh() && isShownAsRead(call) ? false : undefined),
   validateSearch: (search: Partial<SessionSearch> & SearchSchemaInput) => sessionSearch(search),
 });
 

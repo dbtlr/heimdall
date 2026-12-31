@@ -1,7 +1,7 @@
 import { useRouter } from '@tanstack/react-router';
 import { useEffect } from 'react';
 
-import { isLoadRunning, keepRefreshing } from '../lib/refresh.ts';
+import { isLoadRunning, keepRefreshing, refreshPage } from '../lib/refresh.ts';
 import type { RefreshHost } from '../lib/refresh.ts';
 
 // The browser's visibility and timers, which every watcher of the page uses.
@@ -21,20 +21,17 @@ export const browser: RefreshHost = {
   },
 };
 
-// A Session's data is read once it is shown, and a tick would restart its
-// heavy load, so the Session page is left out of the refresh.
-const SESSION_ROUTE = '/systems/$name_/sessions/$harness/$source/$sessionId';
-
 // Reads the page's data again every 15 seconds while the tab is visible,
 // through the router, so the page keeps its place and state. A tick that finds
-// the last load still running waits for the next.
+// the last load still running waits for the next. An open Session is left as it is,
+// unless its last read failed.
 export function AutoRefresh() {
   const router = useRouter();
   useEffect(
     () =>
       keepRefreshing(
         () => {
-          void router.invalidate({ filter: (match) => match.routeId !== SESSION_ROUTE });
+          void refreshPage(router);
         },
         browser,
         { isPending: () => isLoadRunning(router.state) },

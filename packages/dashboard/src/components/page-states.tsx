@@ -36,14 +36,17 @@ export function RefreshNotice() {
     refreshFailures.snapshot,
     refreshFailures.snapshot,
   );
-  // The oldest readings on screen: the layout can have read since the page.
+  // The oldest readings on screen: the layout can have read since the page, also when
+  // the layout's read is the one that failed, since a Session is not refreshed.
   const updatedAt = useMatches({
-    select: (matches) =>
-      Math.min(
-        ...matches
-          .filter(({ status }) => status !== 'error')
-          .map(({ id }) => failures.get(id)?.updatedAt ?? Infinity),
-      ),
+    select: (matches) => {
+      const shown = matches.filter(
+        ({ loaderData, status }) => status === 'success' && loaderData !== undefined,
+      );
+      return shown.some(({ id }) => failures.has(id))
+        ? Math.min(...shown.map((match) => (failures.get(match.id) ?? match).updatedAt))
+        : Infinity;
+    },
   });
   if (updatedAt === Infinity) {
     return null;
