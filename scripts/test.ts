@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { stopTestServer, testServerUrl } from '../packages/hub/src/testing/postgres.ts';
+import { summarizeFailures } from './test-summary.ts';
 
 const TEST_FILE = /(?:[._]test|[._]spec)\.tsx?$/u;
 const ROOT = join(import.meta.dir, '..');
@@ -66,6 +67,8 @@ const buildShards = async (): Promise<Shard[]> => {
         .map((pkg) => packageTargets(pkg)),
     )
   ).flat();
+  // Named file by file: `bun test` reads `scripts` as a filter that matches every package's.
+  otherTargets.push(...(await testFilesUnder('scripts')));
 
   return [
     { name: 'hub-1', targets: hubEven },
@@ -107,14 +110,18 @@ const runShard = async (shard: Shard, env: Record<string, string | undefined>, l
   });
   const code = await child.exited;
   const elapsedMs = performance.now() - started;
-  const output = `${await stdout.text()}${await stderr.text()}`;
-  const ended = elapsedMs < SHARD_LIMIT_MS ? '' : '\nThe shard ran out of time and was stopped.\n';
+  const errorOutput = await stderr.text();
+  const output = `${await stdout.text()}${errorOutput}`;
+  const timedOut = elapsedMs >= SHARD_LIMIT_MS;
+  const ended = timedOut ? '\nThe shard ran out of time and was stopped.\n' : '';
   return {
     code,
     counts: parseCounts(output),
     elapsedMs,
     name: shard.name,
     output: `${output}${ended}`,
+    stderr: errorOutput,
+    timedOut,
   };
 };
 
@@ -189,6 +196,10 @@ try {
   console.log(
     `\nTotal: ${String(totals.pass)} pass, ${String(totals.skip)} skip, ${String(totals.fail)} fail, ${String(totals.expects)} expect() calls across ${String(totals.files)} files [${totalSeconds}s]`,
   );
+  const summary = summarizeFailures(results);
+  if (summary.length > 0) {
+    console.log(`\nFailed:\n${summary.join('\n')}`);
+  }
   if (failed) {
     process.exitCode = 1;
   }
