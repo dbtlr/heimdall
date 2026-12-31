@@ -183,10 +183,10 @@ export type HomeJob = {
   system: string;
 };
 
-// What the Hub holds of a job's latest success: when it finished; `never` when
-// the System sends readable runs and none succeeded; `unreported` when the Hub
-// cannot say: no runs sent, or the latest ones over budget or unreadable and no
-// success in the history.
+// What the Hub holds of a job's latest success: when it started; `never` when
+// the System sends readable runs, none succeeded, and the history holds no newer
+// run; `unreported` when the Hub cannot say: no runs sent, or neither the
+// results it holds nor the history has a success.
 // Never a time of zero.
 export type JobSuccess = { at: number; kind: 'at' } | { kind: 'never' | 'unreported' };
 
