@@ -596,6 +596,61 @@ test('a replaced token shows on its own, and a refused or lost replacement stays
   await press('Replace token');
   expect(dialogs()).toEqual(['Token for maintenance-agent']);
   expect(dialogText()).toContain('token-shown-once');
+  // This Hub records no Pairing codes, so it is one that leaves them working.
+  expect(dialogText()).toContain(
+    'This Hub version did not withdraw the Pairing codes maintenance-agent issued.',
+  );
+});
+
+const ISSUER = { ...client('1', 'deploy-agent', ['pairing_codes']), pairingCodes: ['laptop-1'] };
+const withdrawn = {
+  pairingCodes: [{ expiresAt: '2026-12-22T12:10:00.000Z', id: '3', system: 'laptop-1' }],
+};
+
+test('replacing a token names the Pairing codes that go with it, before and beside the new one', async () => {
+  await openClient(() =>
+    Response.json({
+      change: { ...record('replace_client_token'), detail: withdrawn },
+      client: { grants: ['pairing_codes'], id: '1', name: 'deploy-agent' },
+      token: 'token-shown-once',
+    }),
+  );
+  await press('Replace token');
+  expect(dialogText()).not.toContain('Pairing code');
+  await press('Cancel');
+  refresh([ISSUER]);
+  await settle();
+  await press('Replace token');
+  expect(dialogText()).toContain(
+    'The Pairing code it issued for laptop-1 is withdrawn. Systems already paired stay paired.',
+  );
+  await press('Replace token');
+  expect(dialogs()).toEqual(['Token for deploy-agent']);
+  expect(dialogText()).toContain('Its Pairing code for laptop-1 is withdrawn.');
+});
+
+test('clearing the grant to issue Pairing codes names the ones that saving withdraws, and the notice the ones it did', async () => {
+  await openClient(() =>
+    Response.json({
+      change: {
+        ...record('set_client_grants'),
+        detail: { added: [], removed: ['pairing_codes'], ...withdrawn },
+      },
+      client: { grants: [], id: '1', name: 'deploy-agent' },
+    }),
+  );
+  refresh([ISSUER]);
+  await settle();
+  await press('Change grants');
+  expect(dialogText()).not.toContain('Saving withdraws');
+  await tick('Issue and withdraw Pairing codes');
+  expect(dialogText()).toContain(
+    'Saving withdraws the Pairing code it issued for laptop-1. Systems already paired stay paired.',
+  );
+  await press('Save grants');
+  expect(notices()).toContain(
+    'Grants of deploy-agent saved. Its Pairing code for laptop-1 is withdrawn.',
+  );
 });
 
 test('a revoked client leaves for the lists, and a lost answer keeps the question though the client is gone', async () => {
@@ -616,7 +671,9 @@ test('a revoked client leaves for the lists, and a lost answer keeps the questio
   expect(dialogs()).toEqual([]);
   expect(router.state.location.pathname).toBe('/access');
   expect(notices()).toContain('maintenance-agent revoked.');
-  expect(notices()).toContain('This Hub version does not withdraw the Pairing codes it issued.');
+  expect(notices()).toContain(
+    'This Hub version did not withdraw the Pairing codes maintenance-agent issued.',
+  );
 });
 
 test('a client’s address marks Clients as the one current section', async () => {

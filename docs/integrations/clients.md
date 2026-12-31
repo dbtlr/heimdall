@@ -40,7 +40,7 @@ Reading needs no client.
 
 5. Select **Save grants**. The grants are saved once the editor closes. A save changes only the boxes you changed, so it keeps what another device set meanwhile. If you select **Close** instead, the client’s page says how many grants are not saved, until you leave **Access**.
 
-To change the grants later, select the client in the list and repeat steps 4 and 5. If the token never appeared, or you closed it too soon, [replace it](#replace-a-token).
+To change the grants later, select the client in the list and repeat steps 4 and 5. If you save the grants without **Issue and withdraw Pairing codes**, the Hub also withdraws every code the client issued that still waits. Systems already paired stay paired. If the token never appeared, or you closed it too soon, [replace it](#replace-a-token).
 
 To connect a coding agent, continue with [its MCP configuration](agents.md#give-the-agent-its-own-identity). A provisioner sends the token to the Hub itself.
 
@@ -276,6 +276,8 @@ Replace a token that may have leaked, or on your own schedule. The client keeps 
 4. [Check the new token](#check-the-token).
 
 If the new token never appeared, replace it again. The one you missed stops working.
+
+Replacing the token also withdraws every Pairing code the client issued that still waits, and the dialog with the new token names their Systems. If the program was pairing one of them, let it issue another code. A System that already used a code stays paired. If the token leaked, check **Recent changes** for each System the client issued a code for, and unpair any you did not pair yourself.
 
 To change tokens without a gap, create a second client under another name with the same grants. Move the program to it, check its token, and then revoke the first client.
 

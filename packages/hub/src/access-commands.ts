@@ -1,4 +1,4 @@
-import { RevokeDetailSchema } from '@heimdall/schema';
+import { WithdrawnCodesSchema } from '@heimdall/schema';
 import type { ChangeRecord } from '@heimdall/schema';
 import { escapeControlCharacters } from '@loomcli/core';
 import type { ActionHandler } from '@loomcli/core';
@@ -78,7 +78,7 @@ const LIST = new Intl.ListFormat('en', { type: 'conjunction' });
 
 // What a revocation did: whom it revoked, and the Pairing codes that ended with it.
 const revokedLines = ({ detail, target }: ChangeRecord): string[] => {
-  const { pairingCodes } = RevokeDetailSchema.parse(detail);
+  const { pairingCodes } = WithdrawnCodesSchema.parse(detail);
   const systems = LIST.format(pairingCodes.map(({ system }) => system));
   return [
     `Revoked ${target?.name ?? ''}. The Hub refuses its next request.`,

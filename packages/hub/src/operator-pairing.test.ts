@@ -4,7 +4,7 @@ import {
   ChangeRecordSchema,
   PairingCodeIssuedSchema,
   PairingCodeWithdrawnSchema,
-  RevokeDetailSchema,
+  WithdrawnCodesSchema,
 } from '@heimdall/schema';
 
 import {
@@ -274,54 +274,140 @@ test.each(['client', 'device'] as const)(
   },
 );
 
-test.each(['client', 'device'] as const)(
-  'a code that a %s is still issuing when it is revoked never pairs a System',
-  async (kind) => {
+// A client that may issue Pairing codes and silence Systems.
+const codeIssuer = async (h: Hub, desk: { id: string; name: string; token: string }) => {
+  const client = await createClient(h, desk, 'agent');
+  await operate(h.hub, ['PUT', `/clients/${client.id}/grants`], {
+    body: { grants: ['pairing_codes', 'silence'] },
+    token: desk.token,
+  });
+  return client;
+};
+
+// The changes to a client that end the codes it has waiting, but not the client.
+const REPLACE_TOKEN = ['POST', 'token', {}] as const;
+const REMOVE_GRANT = ['PUT', 'grants', { added: [], removed: ['pairing_codes'] }] as const;
+const SET_OTHER_GRANTS = ['PUT', 'grants', { grants: ['silence', 'unpair'] }] as const;
+
+test.each([
+  ['replacing its token', REPLACE_TOKEN, {}],
+  ['removing its grant', REMOVE_GRANT, { added: [], removed: ['pairing_codes'] }],
+  ['a list without its grant', SET_OTHER_GRANTS, { added: ['unpair'], removed: ['pairing_codes'] }],
+] as const)(
+  "%s withdraws each waiting code a client issued, and nobody else's",
+  async (_, [method, path, body], recorded) => {
     await using h = await startHub();
     const desk = await approveDevice(h, 'Desk Firefox');
-    const caller =
-      kind === 'device' ? await approveDevice(h, 'iPhone') : await createClient(h, desk, 'agent');
-    if (kind === 'client') {
-      await operate(h.hub, ['PUT', `/clients/${caller.id}/grants`], {
-        body: { grants: ['pairing_codes'] },
-        token: desk.token,
-      });
+    const agent = await codeIssuer(h, desk);
+    const [server, laptop, lost] = [
+      await issueBy(h, agent.token, 'server-1'),
+      await issueBy(h, agent.token),
+      await issueBy(h, agent.token, 'nas-1'),
+    ];
+    const newer = await issueBy(h, desk.token, 'nas-1');
+
+    const answer = await answerOf(
+      operate(h.hub, [method, `/clients/${agent.id}/${path}`], { body, token: desk.token }),
+    );
+
+    expect(answer.status).toBe(200);
+    const expiresAt = iso(NOW + 10 * MINUTE);
+    expect(ChangeRecordSchema.parse(answer.body.change).detail).toEqual({
+      ...recorded,
+      pairingCodes: [
+        { expiresAt, id: laptop.pairingCode.id, system: 'laptop-1' },
+        { expiresAt, id: server.pairingCode.id, system: 'server-1' },
+      ],
+    });
+    for (const { pairingCode } of [server, laptop, lost]) {
+      // oxlint-disable-next-line no-await-in-loop -- one request at a time.
+      expect((await redeem(h.hub, { code: pairingCode.code })).status).toBe(400);
     }
+    expect(await reports(h, 'laptop-token')).toBe(200);
+    expect((await redeem(h.hub, { code: newer.pairingCode.code })).status).toBe(200);
+  },
+);
+
+test('a change of other grants leaves the codes a client issued waiting', async () => {
+  await using h = await startHub();
+  const desk = await approveDevice(h, 'Desk Firefox');
+  const agent = await codeIssuer(h, desk);
+  const { pairingCode } = await issueBy(h, agent.token);
+
+  const { body } = await answerOf(
+    operate(h.hub, ['PUT', `/clients/${agent.id}/grants`], {
+      body: { added: ['unpair'], removed: ['silence'] },
+      token: desk.token,
+    }),
+  );
+
+  expect(ChangeRecordSchema.parse(body.change).detail).toEqual({
+    added: ['unpair'],
+    removed: ['silence'],
+  });
+  expect((await redeem(h.hub, { code: pairingCode.code })).status).toBe(200);
+});
+
+test.each([
+  ['device', 'is revoked', ['DELETE', '', undefined]],
+  ['client', 'is revoked', ['DELETE', '', undefined]],
+  ['client', 'gets a new token', REPLACE_TOKEN],
+  ['client', 'loses the grant', REMOVE_GRANT],
+] as const)(
+  'a code that a %s is still issuing when it %s never pairs a System',
+  async (kind, _, [method, path, body]) => {
+    await using h = await startHub();
+    const desk = await approveDevice(h, 'Desk Firefox');
+    const caller = kind === 'device' ? await approveDevice(h, 'iPhone') : await codeIssuer(h, desk);
     await issueBy(h, desk.token);
     const lock = await h.db.sql.reserve();
     await lock`BEGIN`;
     await lock`SELECT 1 FROM pairing_codes WHERE system = 'laptop-1' FOR UPDATE`;
     const issuing = issueBy(h, caller.token);
     await lockWaits(h.db.sql, 1);
-    const revoking = answerOf(
-      operate(h.hub, ['DELETE', `/${kind}s/${caller.id}`], { token: desk.token }),
+    const ending = answerOf(
+      operate(h.hub, [method, `/${kind}s/${caller.id}${path && `/${path}`}`], {
+        ...(body !== undefined && { body }),
+        token: desk.token,
+      }),
     );
     await lockWaits(h.db.sql, 2);
     await lock`COMMIT`;
     await lock.release();
 
     const { pairingCode } = await issuing;
-    expect((await revoking).body.change).toMatchObject({
+    expect((await ending).body.change).toMatchObject({
       detail: { pairingCodes: [{ id: pairingCode.id, system: 'laptop-1' }] },
     });
     expect((await redeem(h.hub, { code: pairingCode.code })).status).toBe(400);
   },
 );
 
+// Whether a change that ends its issuer's access withdrew a code.
+const withdrew = async (sent: Promise<Response>) => {
+  const { detail } = ChangeRecordSchema.parse((await answerOf(sent)).body.change);
+  return WithdrawnCodesSchema.parse(detail).pairingCodes.length > 0 ? 'done' : 'none';
+};
+
 // What can meet on one System that is paired and has a code waiting, and what
 // each answers. `end` unpairs over the API and names the pairing it ends;
 // `unpair` is the CLI's, which names the System. `revoke` ends the device that
-// issued the code; another one makes every other change.
-type Act = 'end' | 'redeem' | 'replace' | 'revoke' | 'unpair' | 'withdraw';
+// issued the code, and `retoken` and `ungrant` change the client that did; another
+// device makes every other change.
+type Act = 'end' | 'redeem' | 'replace' | 'retoken' | 'revoke' | 'ungrant' | 'unpair' | 'withdraw';
 
 // Runs `first` and `second` on laptop-1's waiting code so that both wait for
 // its row, in that order. Answers what each said, and what was left: the tokens
 // that report, and the codes that wait.
 const meet = async (first: Act, second: Act) => {
   await using h = await startHub();
-  const { token } = await approveDevice(h, 'Desk Firefox');
-  const issuer = await approveDevice(h, 'iPhone');
+  const desk = await approveDevice(h, 'Desk Firefox');
+  const { token } = desk;
+  const isClients = [first, second].some((act) => act === 'retoken' || act === 'ungrant');
+  const issuer = isClients ? await codeIssuer(h, desk) : await approveDevice(h, 'iPhone');
   const { pairingCode } = await issueBy(h, issuer.token);
+  const changeClient = ([method, path, body]: typeof REMOVE_GRANT | typeof REPLACE_TOKEN) =>
+    withdrew(operate(h.hub, [method, `/clients/${issuer.id}/${path}`], { body, token }));
   const [pairing] = await h.db.sql`
     SELECT id::text FROM paired_systems WHERE system = 'laptop-1'`;
   let rotated: string | undefined;
@@ -340,13 +426,9 @@ const meet = async (first: Act, second: Act) => {
       await issueBy(h, token);
       return 'done';
     },
-    revoke: async () => {
-      const { body } = await answerOf(
-        operate(h.hub, ['DELETE', `/devices/${issuer.id}`], { token }),
-      );
-      const { detail } = ChangeRecordSchema.parse(body.change);
-      return RevokeDetailSchema.parse(detail).pairingCodes.length > 0 ? 'done' : 'none';
-    },
+    retoken: () => changeClient(REPLACE_TOKEN),
+    revoke: () => withdrew(operate(h.hub, ['DELETE', `/devices/${issuer.id}`], { token })),
+    ungrant: () => changeClient(REMOVE_GRANT),
     unpair: async () => (await unpair(h.db.sql, 'laptop-1')).kind,
     withdraw: async () => {
       const { body, status } = await answerOf(remove(h, token, pairingCode.id));
@@ -413,6 +495,10 @@ test.each([
   ['replace', 'revoke', ['done', 'none'], ['new'], ['old']],
   ['revoke', 'unpair', ['done', 'unpaired'], [], []],
   ['unpair', 'revoke', ['unpaired', 'none'], [], []],
+  ['retoken', 'redeem', ['done', 'refused'], [], ['old']],
+  ['redeem', 'retoken', ['done', 'none'], [], ['new']],
+  ['ungrant', 'redeem', ['done', 'refused'], [], ['old']],
+  ['redeem', 'ungrant', ['done', 'none'], [], ['new']],
 ] as const)(
   '%s then %s at once on one code leave one consistent pairing',
   async (first, second, said, codes, tokens) => {

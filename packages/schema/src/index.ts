@@ -449,7 +449,7 @@ export {
   DeviceChangedSchema,
   ReleaseSettingInputSchema,
   RemovedSchema,
-  RevokeDetailSchema,
+  WithdrawnCodesSchema,
   OperatorSelfSchema,
   OperatorSilenceSchema,
   PairingCodeIssuedSchema,

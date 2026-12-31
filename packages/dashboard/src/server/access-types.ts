@@ -30,7 +30,7 @@ export type AccessClient = {
   // As for a device.
   lastUsedAt: number | undefined;
   name: string;
-  // As for a device.
+  // As for a device. A new token, or the loss of `pairing_codes`, withdraws them too.
   pairingCodes: string[];
 };
 

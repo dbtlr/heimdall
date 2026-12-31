@@ -9,6 +9,8 @@ import {
   lastUsed,
   lastUsedText,
   readCursor,
+  grantsNotice,
+  replacedNote,
   revokedNotice,
   suggestedName,
   toggledDraft,
@@ -44,6 +46,11 @@ test.each([
   ['rename_device', { previousName: 'Phone' }, 'Device Phone renamed to server-1'],
   ['create_client', null, 'Client server-1 added'],
   ['replace_client_token', null, 'Token of client server-1 replaced'],
+  [
+    'replace_client_token',
+    { pairingCodes: [codeFor('laptop-1')] },
+    'Token of client server-1 replaced, which withdrew its Pairing code for laptop-1',
+  ],
   ['revoke_client', null, 'Client server-1 revoked'],
   ['revoke_client', { pairingCodes: [] }, 'Client server-1 revoked'],
   [
@@ -65,6 +72,11 @@ test.each([
     'set_client_grants',
     { added: [], removed: ['unpair'] },
     'Client server-1 may no longer unpair Systems',
+  ],
+  [
+    'set_client_grants',
+    { added: [], pairingCodes: [codeFor('laptop-1')], removed: ['pairing_codes'] },
+    'Client server-1 may no longer issue and withdraw Pairing codes, which withdrew its Pairing code for laptop-1',
   ],
   ['set_silence', { replaced: null, until }, 'server-1 silenced for 2 h'],
   [
@@ -347,12 +359,38 @@ test('a revocation says which Pairing codes it withdrew, and that a Hub which re
   );
   expect(revokedNotice('iPhone', { detail: null })).toEqual({
     detail:
-      'This Hub version does not withdraw the Pairing codes it issued. One that waits still works until it expires or is withdrawn under Collectors. Upgrade the Hub.',
+      'This Hub version did not withdraw the Pairing codes iPhone issued. One that waits still works until it expires or is withdrawn under Collectors. Upgrade the Hub.',
     kind: 'done',
     text: 'iPhone revoked.',
   });
   // Somebody else revoked it first, so this answer knows nothing of its codes.
   expect(revokedNotice('iPhone', null)).toEqual({ kind: 'done', text: 'iPhone revoked.' });
+});
+
+const LEFT_WAITING =
+  'This Hub version did not withdraw the Pairing codes agent issued. One that waits still works until it expires or is withdrawn under Collectors. Upgrade the Hub.';
+
+test('a new token says which Pairing codes ended with the old one, and that an older Hub left them working', () => {
+  expect(replacedNote('agent', { detail: { pairingCodes: [] } })).toBeUndefined();
+  expect(replacedNote('agent', { detail: { pairingCodes: [codeFor('laptop-1')] } })).toBe(
+    'Its Pairing code for laptop-1 is withdrawn.',
+  );
+  expect(replacedNote('agent', { detail: null })).toBe(LEFT_WAITING);
+});
+
+test('saved grants speak of Pairing codes only when the client lost the grant to issue them', () => {
+  const saved = { kind: 'done', text: 'Grants of agent saved.' } as const;
+  const lost = { added: [], removed: ['pairing_codes'] };
+  expect(grantsNotice('agent', { detail: { added: [], removed: ['unpair'] } })).toEqual(saved);
+  expect(grantsNotice('agent', null)).toEqual(saved);
+  expect(grantsNotice('agent', { detail: { ...lost, pairingCodes: [] } })).toEqual(saved);
+  expect(
+    grantsNotice('agent', { detail: { ...lost, pairingCodes: [codeFor('laptop-1')] } }),
+  ).toEqual({
+    kind: 'done',
+    text: 'Grants of agent saved. Its Pairing code for laptop-1 is withdrawn.',
+  });
+  expect(grantsNotice('agent', { detail: lost })).toEqual({ ...saved, detail: LEFT_WAITING });
 });
 
 test('a device’s and a client’s page are titled by name, under Access', () => {

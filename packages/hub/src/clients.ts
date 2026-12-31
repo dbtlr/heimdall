@@ -102,8 +102,9 @@ const editedGrants = (held: readonly ClientGrant[], edit: GrantEdit): ClientGran
     ? CLIENT_GRANTS.filter((grant) => edit.grants.includes(grant))
     : [...new Set([...held.filter((grant) => !edit.removed.includes(grant)), ...edit.added])];
 
-// Makes `edit` to the grants that client `id` holds now. When it leaves them as they
-// are, `change` is null. Undefined when no client has that id.
+// Makes `edit` to the grants that client `id` holds now. One that takes `pairing_codes`
+// away withdraws the Pairing codes the client has waiting. When it leaves the grants as
+// they are, `change` is null. Undefined when no client has that id.
 export const setClientGrants = async (
   tx: SQL,
   { actor, edit, id, now }: { actor: Actor; edit: GrantEdit; id: string; now: number },
@@ -121,9 +122,12 @@ export const setClientGrants = async (
     return { change: null, client };
   }
   await tx`UPDATE clients SET grants = ${wanted}::text[] WHERE id = ${id}::bigint`;
+  const withdrawn = removed.includes('pairing_codes')
+    ? { pairingCodes: await withdrawCodesOf(tx, { issuer: { id, kind: 'client' }, now }) }
+    : {};
   const change = await recordChange(tx, {
     actor,
-    detail: { added, removed },
+    detail: { added, removed, ...withdrawn },
     now,
     operation: 'set_client_grants',
     target: targetOf(client),
@@ -131,7 +135,8 @@ export const setClientGrants = async (
   return { change, client };
 };
 
-// Gives client `id` a new token, which ends the one it had. Its grants stay.
+// Gives client `id` a new token, which ends the one it had, and withdraws the Pairing
+// codes it has waiting, since whoever held the old token can hold one. Its grants stay.
 // Undefined when no client has that id.
 export const replaceClientToken = async (
   tx: SQL,
@@ -145,8 +150,10 @@ export const replaceClientToken = async (
   if (client === undefined) {
     return undefined;
   }
+  const pairingCodes = await withdrawCodesOf(tx, { issuer: { id, kind: 'client' }, now });
   const change = await recordChange(tx, {
     actor,
+    detail: { pairingCodes },
     now,
     operation: 'replace_client_token',
     target: targetOf(client),
