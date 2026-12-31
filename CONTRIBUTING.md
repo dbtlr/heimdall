@@ -22,7 +22,7 @@ bun install --frozen-lockfile
 
 **Keep test runs away from your live configuration, user Services, and databases.** The dashboard can fall back to your home Hub database. [Seed a disposable database](packages/dashboard/README.md#seed-a-scratch-database) before starting it locally.
 
-1. For a temporary cluster, put PostgreSQL’s `initdb` and `pg_ctl` on `PATH` and leave `HEIMDALL_TEST_DATABASE_URL` unset. CI uses PostgreSQL 18.
+1. For a temporary cluster, put PostgreSQL’s `initdb` and `pg_ctl` on `PATH` and leave `HEIMDALL_TEST_DATABASE_URL` unset. CI runs the tests on PostgreSQL 18, and on 15, the oldest version that Heimdall supports. To repeat a failure on 15, use the container below with `postgres:15`.
 
    If PostgreSQL 18 is installed but its programs are not on `PATH`, add its `bin` directory to `PATH` for the run. If it is not installed, start a throwaway container and name it in `HEIMDALL_TEST_DATABASE_URL`. Docker picks a free port, and only this machine can reach it.
 
