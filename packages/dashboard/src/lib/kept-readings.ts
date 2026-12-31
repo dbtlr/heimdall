@@ -122,6 +122,13 @@ const addressOf = (call: LoaderCall) =>
 export const readingsKept = (routeId: string): boolean =>
   [...failures.values()].some((failure) => failure.routeId === routeId);
 
+// Whether the page a call reads for is on screen with what its latest read answered,
+// not with readings kept from one that failed.
+export const isShownAsRead = (call: LoaderCall): boolean => {
+  const shown = shownBy?.state.matches.find((match) => isShownAddress(match, call));
+  return shown !== undefined && !failures.has(shown.id);
+};
+
 // A read that succeeds ends the failures recorded for its address, looked up
 // by route and address rather than by the matches on screen: a page opened
 // again reads before it is shown, under the match id its failure was recorded
@@ -146,7 +153,11 @@ export const keepReadings =
     try {
       const data = await load(call);
       read.data = data;
-      forget(call);
+      // The page never shows the answer of a read that the router gave up, so that answer
+      // does not end a newer read's failure.
+      if (!call.abortController.signal.aborted) {
+        forget(call);
+      }
       return data;
     } catch (error) {
       read.hasFailed = !call.abortController.signal.aborted;
