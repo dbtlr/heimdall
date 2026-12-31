@@ -12,6 +12,7 @@ import {
 import type { UserEvent } from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 
+import { keepReadings, keepReadingsOf } from '../lib/kept-readings.ts';
 import { operatorSession } from '../lib/operator.ts';
 import { OperatorProvider } from './operator.tsx';
 import { settle, show } from './ui/test-dom.ts';
@@ -64,15 +65,22 @@ export const record = (operation: string): ChangeRecord => ({
 });
 
 // Shows `node` at the last of `paths`, the ones before it being where the
-// person came from, or with `everywhere` at every address. `asked` holds every change sent, and none of the questions
-// about who the browser is, which `askAgain` asks once more.
+// person came from, or with `everywhere` at every address. `load` reads the page's data, as a route's loader.
+// `asked` holds every change sent, and none of the questions about who the browser is, which `askAgain` asks
+// once more.
 export const showRouted = async (
   node: ReactNode,
   {
     answer = reader,
     everywhere = false,
+    load,
     paths = ['/here'],
-  }: { answer?: Answer; everywhere?: boolean; paths?: string[] } = {},
+  }: {
+    answer?: Answer;
+    everywhere?: boolean;
+    load?: Parameters<typeof keepReadings>[0];
+    paths?: string[];
+  } = {},
 ) => {
   const asked: Asked[] = [];
   const session = operatorSession({
@@ -97,7 +105,12 @@ export const showRouted = async (
       </OperatorProvider>
     ),
   });
-  const here = createRoute({ component: () => node, getParentRoute: () => root, path: '/here' });
+  const here = createRoute({
+    component: () => node,
+    getParentRoute: () => root,
+    ...(load !== undefined && { loader: keepReadings(load) }),
+    path: '/here',
+  });
   const elsewhere = createRoute({
     component: () => (everywhere ? node : <p>Elsewhere</p>),
     getParentRoute: () => root,
@@ -107,6 +120,9 @@ export const showRouted = async (
     history: createMemoryHistory({ initialEntries: paths.slice(0, 1) }),
     routeTree: root.addChildren([here, elsewhere]),
   });
+  if (load !== undefined) {
+    keepReadingsOf(router);
+  }
   await router.load();
   const container = show(<RouterProvider router={router} />);
   for (const to of paths.slice(1)) {

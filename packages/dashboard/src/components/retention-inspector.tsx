@@ -7,6 +7,7 @@ import type { ReactNode, RefObject } from 'react';
 import { capitalized, setterName } from '../lib/limit-words.ts';
 import { controlState, HUB_UNREACHABLE } from '../lib/operator.ts';
 import type { Sent } from '../lib/operator.ts';
+import { rereadPage } from '../lib/reread-page.ts';
 import {
   activeDays,
   DAY_MS,
@@ -529,7 +530,10 @@ export function RetentionInspector({
   const drafting = retentionDraftingOf(read, field, task);
   const { days, isDrafted, isShorter, text } = drafting;
   const isAwaited = task.awaits !== undefined && (storedVersion ?? 0) < task.awaits;
-  const isMoved = drafting.isMoved && !isAwaited;
+  // What somebody else changed is said as it was known when the draft went out, since the
+  // page can show what the draft stored before the editor closes.
+  const isMoved = useHeld(drafting.isMoved && !isAwaited, task.isPending);
+  const readBefore = useHeld(read, task.isPending);
   const words = WINDOW_WORDS[field];
   const active = activeDays(read, field);
   const stored = storedWindow(read, field);
@@ -625,7 +629,7 @@ export function RetentionInspector({
       return sent;
     }
     if (sent.kind === 'refused') {
-      await router.invalidate();
+      await rereadPage(router);
     }
     const refusal = refusalOf(sent, to);
     if (refusal.kind === 'review') {
@@ -818,7 +822,7 @@ export function RetentionInspector({
         <DraftNotice>
           {isMoved && task.refusal?.kind !== 'stale' && task.base !== undefined && (
             <>
-              <Moved field={field} now={now} read={read} was={task.base} />
+              <Moved field={field} now={now} read={readBefore} was={task.base} />
               <Kept days={days} />
             </>
           )}

@@ -591,9 +591,13 @@ function OverrideForm({
   // Removing and keeping stand in one place, so focus passes from one to the other.
   const removal = useRef<HTMLButtonElement>(null);
   const { draft, duplicate, isDrafted } = drafting;
+  // What it knew as the draft went out, since the page can show what the draft stored
+  // before the editor closes.
+  const changed = useHeld(drafting.changed, task.isPending);
+  const readBefore = useHeld(read, task.isPending);
   return (
     <>
-      <ChangedSince drafting={drafting} now={now} read={read} />
+      <ChangedSince drafting={{ ...drafting, changed }} now={now} read={readBefore} />
       <PriceHistoryChart
         draft={typed !== undefined && isDrafted ? draftPrice(drafting) : undefined}
         now={now}

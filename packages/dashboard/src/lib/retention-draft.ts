@@ -52,8 +52,8 @@ export const rangeText = (field: RetentionField) => {
 };
 
 export type RetentionTask = {
-  // The version that this browser's latest change stored. Until the page has read it, what
-  // the page shows as stored is older than the draft.
+  // The version that this browser's latest change stored. After a read that failed, what the
+  // page shows as stored is older than the draft until it has read that version.
   awaits?: number | undefined;
   // What was stored when the draft began.
   base?: number | undefined;

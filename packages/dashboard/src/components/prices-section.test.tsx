@@ -284,6 +284,27 @@ test('an override removed under its open form says who and when, in a line that 
   expect(document.activeElement === field('input')).toBe(true);
 });
 
+test('what somebody else made of an override stays said while the draft is out', async () => {
+  const p = await open(pricesOf(), { answer: () => Promise.withResolvers<Response>().promise });
+  await press(p.user, 'Change the override from 1 Dec 2026 for all prompts');
+  await fill(p.user, field('input'), '4.50');
+  await p.read(pricesOf([], at(4)));
+  expect(words(dialog())).toContain('Somebody else removed this override');
+  await press(p.user, 'Change override from 1 Dec');
+  expect(words(dialog())).toContain('Waiting for the Hub');
+  expect(words(dialog())).toContain('Somebody else removed this override');
+});
+
+test('a removal that the page shows before its editor closes is not put down to somebody else', async () => {
+  const p = await open(pricesOf(), { answer: () => Promise.withResolvers<Response>().promise });
+  await press(p.user, 'Change the override from 1 Dec 2026 for all prompts');
+  await press(p.user, 'Remove this override');
+  await press(p.user, 'Remove override from 1 Dec');
+  await p.read(pricesOf([], at(4)));
+  expect(words(dialog())).toContain('Waiting for the Hub');
+  expect(words(dialog())).not.toContain('Somebody else removed this override');
+});
+
 test('a closed draft of an override that somebody removed is listed with who did, and can be taken out', async () => {
   const p = await open();
   await press(p.user, 'Change the override from 1 Dec 2026 for all prompts');

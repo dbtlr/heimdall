@@ -26,7 +26,8 @@ export const CHANGE_LIMITS = 'change_condition_limits';
 
 // What a draft of one kind comes to against the page as last read.
 export type Drafting = {
-  // What somebody else changed since the draft began.
+  // What somebody else changed since the draft began. None while this draft is out, when
+  // the page can already show what it stored.
   changes: readonly LimitChange[];
   conflicts: readonly GapProblem[];
   // Every limit whose text differs from what is stored, by key.
@@ -52,7 +53,10 @@ const draftingOf = (kind: LimitKindSpec, view: LimitsView, task: LimitTask): Dra
     ...unreadable,
   ]);
   return {
-    changes: task.draft === undefined ? [] : changesSince(kind.key, view, task.draft.base),
+    changes:
+      task.draft === undefined || task.isPending
+        ? []
+        : changesSince(kind.key, view, task.draft.base),
     conflicts: edits.length === 0 ? [] : limitConflicts(kind.key, next),
     drafted,
     edits,

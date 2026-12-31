@@ -1,0 +1,1 @@
+- **A dashboard editor that closes after a change shows the new value** (HMD-462). An editor or a question now waits until the page has read the change, however slow that read is. Before, it could close onto the old value for a moment. If the read fails, it still closes, and the page says that it shows earlier readings.
