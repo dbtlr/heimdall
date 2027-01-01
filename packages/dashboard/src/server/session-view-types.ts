@@ -132,7 +132,7 @@ export type SessionView = SessionKey & {
 export type SessionPeriod = PeriodTotals & { from: number; range: AgentsRange; to: number };
 
 // The page's read: the Session, and its share of the period it was opened from.
-export type SessionPage = SessionView & { period: SessionPeriod | undefined };
+export type SessionPage = SessionView & { period: SessionPeriod | undefined; running: boolean };
 
 // Where a conversation's role came from: a session tag, T3 Code's
 // sub-agent preamble, or neither.

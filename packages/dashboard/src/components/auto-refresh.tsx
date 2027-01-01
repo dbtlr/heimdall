@@ -23,8 +23,8 @@ export const browser: RefreshHost = {
 
 // Reads the page's data again every 15 seconds while the tab is visible,
 // through the router, so the page keeps its place and state. A tick that finds
-// the last load still running waits for the next. An open Session is left as it is,
-// unless its last read failed.
+// the last load still running waits for the next. A completed Session keeps its last
+// successful reading unless a later read failed.
 export function AutoRefresh() {
   const router = useRouter();
   useEffect(

@@ -23,6 +23,7 @@ useDocument();
 // How often the layout and the Session were read, and whether those reads fail.
 const reads = { layout: 0, session: 0 };
 let isDown = false;
+let running = false;
 // What a read waits for before it answers.
 let hold: PromiseWithResolvers<undefined> | undefined;
 const answer =
@@ -50,7 +51,12 @@ beforeAll(async () => {
     // Each answer says which read it came from.
     getSessionView: async () => {
       reads.session += 1;
-      return answer({ harness: 'claude-code', project: 'heimdall', read: reads.session })();
+      return answer({
+        harness: 'claude-code',
+        project: 'heimdall',
+        read: reads.session,
+        running,
+      })();
     },
   }));
 });
@@ -64,6 +70,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   isDown = false;
+  running = false;
   hold = undefined;
 });
 
@@ -135,7 +142,23 @@ const openSession = async () => {
   return { go, page, router, tick };
 };
 
-test('the refresh of an open Session reads the layout and leaves the Session as it is', async () => {
+test('a running Session refreshes through its first completed reading, then keeps it', async () => {
+  running = true;
+  const { router, tick } = await openSession();
+  await tick();
+  expect(reads.session).toBe(1);
+
+  running = false;
+  await tick();
+  await tick();
+
+  expect(reads).toEqual({ layout: 3, session: 2 });
+  expect(router.state.matches.at(-1)?.loaderData).toMatchObject({
+    view: { read: 2, running: false },
+  });
+});
+
+test('the refresh of a completed Session reads only the layout', async () => {
   const { tick } = await openSession();
 
   await tick();

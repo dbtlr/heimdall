@@ -337,7 +337,7 @@ Under the header, every browser reads whether a silence holds, until when, and w
 
 | Event | Behavior |
 | --- | --- |
-| Visible page, every 15 seconds | The dashboard reads the page again unless another load is running. An open Session page keeps its current data, and only the counts and navigation around it are read. If the Session’s last read failed, each refresh reads it until a read succeeds. |
+| Visible page, every 15 seconds | The dashboard reads the page again unless another load is running. Once a [Session](dashboard-sessions.md#refresh-lag) stops running, only the counts and navigation around it refresh. If the Session’s last read failed, each refresh reads it until a read succeeds. |
 | A page’s address changes as it opens | If that cuts off the page’s read, the dashboard reads the page again at once. |
 | Hidden page becomes visible | The dashboard resumes data refresh and checks the build. A different build triggers a reload. |
 | Visible page, on load and every minute | The browser checks the server’s build. A change offers **New version ready** and **Reload**. **More** also offers **Update** beside the dashboard version. |

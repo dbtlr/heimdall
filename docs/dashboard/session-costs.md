@@ -33,6 +33,8 @@ For example, one Session used two models today and started yesterday. Each view 
 
 While a Session runs, a strip above **List-price cost** shows it with its lifetime cost and its requests per five minutes over the last hour. Select its project to open the Session.
 
+Keep the Session page visible to follow its cost and requests. The page refreshes every 15 seconds while the Session is running. After five minutes without a request, the figures stay fixed. If work resumes, reload the page or open the Session again.
+
 ## Check the split by role
 
 Compare **Cost by role** with the selected period’s total. Select **Review by seat** to list the seats that contributed to the estimate.
