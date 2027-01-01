@@ -78,6 +78,8 @@ The Hub stores Session totals and refreshes them after requests arrive. A Sessio
 
 For partial intervals, the dashboard can price individual requests before the Hub has refreshed the corresponding totals. After a price change, a chart bar and a stored total can briefly disagree. The project’s lanes and active time also depend on refreshed data.
 
-The dashboard refreshes visible lists automatically. An open Session page keeps its data until you reload it, open it again or change its period. After a failed refresh, **Retry** reads it too. If that read fails, each refresh reads the Session until a read succeeds. [Hub status](../dashboard/check-the-hub.md) shows whether processing has fallen behind.
+The dashboard refreshes visible lists and running Sessions [every 15 seconds](dashboard.md#page-refresh-and-build-updates). When a read finds no request in the five-minute running window, the Session page keeps that reading. If work resumes, reload the page, open the Session again or change its period.
+
+After a failed refresh, **Retry** reads the Session too. If that read fails, each refresh reads the Session until a read succeeds. [Hub status](../dashboard/check-the-hub.md) shows whether processing has fallen behind.
 
 [Dashboard reference](dashboard.md)

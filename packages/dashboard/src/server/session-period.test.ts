@@ -3,8 +3,7 @@ import { expect, test } from 'bun:test';
 import { startHub, timeline } from '@heimdall/hub/testing';
 
 import { readAgentsOverview } from './agents-overview.ts';
-import { sessionPeriod } from './session-period.ts';
-import { readSessionView } from './session-view.ts';
+import { readSessionPage } from './session-period.ts';
 
 // Half past midnight, so a Session that began before midnight crosses Today's start.
 const NOW = Date.UTC(2026, 9, 7, 0, 30);
@@ -51,12 +50,16 @@ test('a Session crossing Today’s start counts the same requests on its page as
     timeZone: 'UTC',
   });
   const row = overview.table.sessions.find((session) => session.sessionId === 'late');
-  const view = await readSessionView(h.db.sql, key);
+  const view = await readSessionPage(h.db.sql, {
+    ...key,
+    now: NOW,
+    period: { range: 'today', timeZone: 'UTC' },
+  });
   if (row === undefined || view === undefined) {
     throw new Error('The Session is missing from a read.');
   }
 
-  const period = sessionPeriod(view.requests, { now: NOW, range: 'today', timeZone: 'UTC' });
+  const { period } = view;
 
   expect(period).toEqual({
     from: Date.UTC(2026, 9, 7),
@@ -68,4 +71,14 @@ test('a Session crossing Today’s start counts the same requests on its page as
   });
   expect(period).toMatchObject({ pricedCostUsd: 2, requests: 3, unpricedRequests: 1 });
   expect(view.totals.pricedCostUsd).toBe(4);
+  expect(view.running).toBe(true);
+
+  // The last eligible request is now over five minutes old. The outlier
+  // an hour ahead must not keep the page refreshing.
+  const later = await readSessionPage(h.db.sql, {
+    ...key,
+    now: NOW + 7 * 60_000 + 1,
+    period: undefined,
+  });
+  expect(later?.running).toBe(false);
 });

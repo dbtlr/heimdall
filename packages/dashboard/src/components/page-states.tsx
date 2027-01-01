@@ -37,7 +37,7 @@ export function RefreshNotice() {
     refreshFailures.snapshot,
   );
   // The oldest readings on screen: the layout can have read since the page, also when
-  // the layout's read is the one that failed, since a Session is not refreshed.
+  // the layout's read is the one that failed, since a completed Session stays fixed.
   const updatedAt = useMatches({
     select: (matches) => {
       const shown = matches.filter(

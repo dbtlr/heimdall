@@ -64,9 +64,8 @@ export const Route = createFileRoute('/systems/$name_/sessions/$harness/$source/
   ),
   // The defaults stay out of the URL, so a plain link opens the Timeline.
   search: { middlewares: [stripSearchParams({ filter: 'everything', tab: 'timeline' })] },
-  // The timed refresh leaves an open Session as it was read, unless its readings are
-  // kept from a failed read: then it reads them again, so the refresh line can go.
-  // For any other load the router decides, so opening the Session again reads it.
+  // The timer invalidates running Sessions. For the rest, keep a successful
+  // reading and let the router retry failures or read a Session opened again.
   shouldReload: (call) => (isTimedRefresh() && isShownAsRead(call) ? false : undefined),
   validateSearch: (search: Partial<SessionSearch> & SearchSchemaInput) => sessionSearch(search),
 });

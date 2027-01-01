@@ -1,9 +1,10 @@
 import type { SQL } from 'bun';
 
 import { validZone } from '../lib/agents-search.ts';
+import { isRunning } from '../lib/home-agents.ts';
 import { AGENTS_RANGES } from './agents-overview-types.ts';
 import type { AgentsRange, PeriodTotals } from './agents-overview-types.ts';
-import { agentsPeriod, sessionsPeriod } from './agents-overview.ts';
+import { agentsPeriod, periodEnd, sessionsPeriod } from './agents-overview.ts';
 import type {
   SessionKey,
   SessionPage,
@@ -63,10 +64,14 @@ export const readSessionPage = async (
   { now, period, ...key }: ReturnType<typeof parseSessionPageInput> & { now: number },
 ): Promise<SessionPage | undefined> => {
   const view = await readSessionView(sql, key);
-  return view === undefined
-    ? undefined
-    : {
-        ...view,
-        period: period === undefined ? undefined : sessionPeriod(view.requests, { ...period, now }),
-      };
+  if (view === undefined) {
+    return undefined;
+  }
+  // Use the same clock and request window as Agents, even across midnight.
+  const through = periodEnd(now).getTime();
+  return {
+    ...view,
+    period: period === undefined ? undefined : sessionPeriod(view.requests, { ...period, now }),
+    running: view.requests.some(({ at }) => at <= through && isRunning(at, now)),
+  };
 };

@@ -1,4 +1,4 @@
-import type { AnyRouter } from '@tanstack/react-router';
+import type { getRouter } from '../router.tsx';
 
 // How often the pages read their data again.
 export const REFRESH_EVERY_MS = 15_000;
@@ -64,8 +64,6 @@ export const isLoadRunning = ({
   matches: readonly { isFetching: false | string }[];
 }): boolean => isLoading || matches.some((match) => match.isFetching !== false);
 
-// A Session's data is read once it is shown, and a refresh would restart its heavy load,
-// so the timed refresh leaves the Session page out, unless its last read failed.
 const SESSION_ROUTE = '/systems/$name_/sessions/$harness/$source/$sessionId';
 
 let isTimed = false;
@@ -74,12 +72,13 @@ let isTimed = false;
 // Session route's `shouldReload`.
 export const isTimedRefresh = (): boolean => isTimed;
 
-// Reads the page on screen again, except a Session shown as it was last read. The filter
-// only keeps the Session from being marked invalid, which would read it whatever its route
-// says. The router still reads a page that is not marked, so the route's `shouldReload` has
-// to decline.
-export const refreshPage = async (router: AnyRouter): Promise<void> => {
-  const load = router.invalidate({ filter: (match) => match.routeId !== SESSION_ROUTE });
+// Invalidation forces a read even when shouldReload declines it. Use the last
+// reading's running flag so even after a long pause we fetch the final totals.
+// The Session route handles retries and navigation for the remaining matches.
+export const refreshPage = async (router: ReturnType<typeof getRouter>): Promise<void> => {
+  const load = router.invalidate({
+    filter: (match) => match.routeId !== SESSION_ROUTE || match.loaderData?.view.running === true,
+  });
   isTimed = true;
   // The refresh's own load has begun by now. The next one is somebody's navigation.
   const stopListening = router.subscribe('onBeforeLoad', () => {
